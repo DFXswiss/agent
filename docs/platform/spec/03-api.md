@@ -597,6 +597,7 @@ Its approval key is its own Ed25519 signing key: an `ssh-ed25519` line, whose cr
 - `register/begin {own_key: true}` → `{proof}`, the challenge of the act `approval_key_add` (`objects.json`, `agent_proof_challenge`); `register/finish {proof_id, signature}` → `{credential_id}`.
   A browser session that sends one of these forms is `400 request_invalid`.
 - `GET /v1/me/approval-passkeys?agent_keys=true` also answers `agent_keys:[{agent_id,credential_id,key,fingerprint,created_at}]` on the first page, the keys of the caller's active agents; without the query the answer has exactly the fields above.
+  An agent that asks with the query is the caller's active agent with full access (`agents.fullaccess.require_active_full`); every other agent is `403 forbidden`, a revoked one `401 key_revoked`.
 - `DELETE` with the credential ID of an agent's key retires that key.
 - Such a key is an approval key only while its agent is active; it ends with the agent's revocation, in the transaction of the revocation.
 - Audit `agent.proof {proof: agent_key, agent, act, step}`, and the person is told (`agent_act`).

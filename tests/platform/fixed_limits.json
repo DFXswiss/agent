@@ -4481,6 +4481,7 @@
    "/properties/act/anyOf/0/properties/run_id/anyOf/0/maximum": "integer"
   },
   "contracts/api/device-request-release-review.response.json": {
+   "/properties/agent/anyOf/0/properties/gen/anyOf/0/maximum": "integer",
    "/properties/approved/items/maximum": "integer",
    "/properties/approved/maxItems": "answer",
    "/properties/no_access/items/maximum": "integer",

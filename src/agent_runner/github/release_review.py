@@ -49,17 +49,29 @@ when all of this holds, and asks for nothing of the person:
   (`require_full_act`);
 - `key` is the agent's key of the log, and the SSHSIG verifies with it over exactly the text;
 - **the hub is asked before every write** (check 4): it serves the request of a revoked agent no more, so its answer
-  is a refusal and nothing is written; without an answer nothing is written either. Its answer names in `agent` the
+  is a refusal, which ends the request, and nothing is written; without an answer nothing is written either, and the
+  executor asks again (**A refusal and no answer are two reasons**). Its answer names in `agent` the
   agent and the generation the approval is stored with, and the executor writes only when both are those of the agent
   its log proves (`_stands`). When the approval counts no longer the hub answers `ended` `unapproved`.
 
 An agent whose log proves no kind of access, a session's agent and a body of the person's form from an agent end
 `review_invalid`.
 
-**No answer is never a refusal of the agent.** When the hub does not answer the question before the write, or the
-executor holds no verified log of its organization, nothing is written and the outcome is `review_unreachable`: it
-names what could not be reached, never `review_invalid` or a lack of rights, because what could not be read proves
-nothing against anybody.
+**A refusal and no answer are two reasons** (ADR-5312 section 9). In both nothing is written.
+
+- The hub refuses the question before the write: it says that it serves the request no more (`403`, `404`, also for
+  the request of a revoked agent, and `key_revoked`; `requests.service.serves_no_more`, the rule of `Flow.confirm`).
+  The request ends at once with the hub's own code (`RequestClosed`; the log line `closed … code=<code>`) and without
+  an outcome: the hub ended the request itself and takes no answer to it, so there is nothing to report and nothing
+  to ask again.
+- The hub gives no answer that says anything about the request: no answer at all, one that does not verify, `429`,
+  every `5xx` and every other refusal. Nobody refused, so the executor asks again every `PAUSE_S` seconds like after
+  a `wait`, and only when its time is over the outcome is `review_unreachable`. That outcome is one after which the
+  same release text is approved again (`agent_hub.release.review.RENEWABLE`).
+
+**No answer is never a refusal of the agent.** `review_unreachable` names what could not be reached - the hub, or the
+verified log of the executor's organization, which the device does not hold - and never `review_invalid` or a lack of
+rights, because what could not be read proves nothing against anybody.
 
 **That write is the only request about the pull request** (rule E-93, points 3 and 8): no read before it, none after it
 and none between two tries; beside it GitHub is only told to make the App's token for this write, for the installation
@@ -83,7 +95,8 @@ The answer is `{step: "done", outcome}`; the outcome also goes to the hub as a p
 (`Flow.respond`), since the merge waits for it: `given`; `review_not_connected` (this device cannot open the App's
 record, or the App is not installed on the repository, or its record names no installation there); `review_no_access`
 (GitHub refuses the App the write); `review_refused` (GitHub refused the review, for example for a pull request of the
-App itself); `review_stale`; `review_invalid`; `review_unreachable` (nobody confirmed the review);
+App itself); `review_stale`; `review_invalid`; `review_unreachable` (nobody confirmed the review, or the hub gave no
+answer until the time was over);
 `review_facts_missing` (the hub had no fresh facts, and nothing was written). The executor cannot tell whether the
 target allowlists the key: the hub checked that before it released the request, and the merge and the target check it
 again.
@@ -111,7 +124,7 @@ from agent_runner.github import app, ops, release_text
 from agent_runner.github.client import GitHubError
 from agent_runner.github.release_text import Release
 from agent_runner.orgs.book import book_for
-from agent_runner.requests.service import Flow
+from agent_runner.requests.service import Flow, RequestClosed, serves_no_more
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 KIND = "github.release_review"
@@ -291,10 +304,17 @@ class Verdict:
 
 
 async def _ask(flow: Flow) -> Verdict | None:
-    """Whether the hub lets the executor write now (check 4 of the module docstring); None when it does not answer."""
+    """Whether the hub lets the executor write now (check 4 of the module docstring). None when it gave no answer that
+    says anything about the request, so the question is asked again; `RequestClosed` with the hub's own code when it
+    refuses the question, because it serves the request no more (**A refusal and no answer are two reasons**)."""
     path = f"/v1/device/requests/{flow.id}/release-review"
     try:
         answer = await flow.service.sync.client.request("POST", path, {})
+    except HubRefusal as refusal:
+        flow.service.line(f"release_review request_id={flow.id} hub={refusal.code} status={refusal.status}")
+        if serves_no_more(refusal):
+            raise RequestClosed(refusal.code) from None
+        return None
     except HubTransportError as error:
         flow.service.line(f"release_review request_id={flow.id} hub={error.reason}")
         return None
@@ -411,8 +431,8 @@ async def _confirmed(flow: Flow, account: int, end: float) -> None:
         await flow.sleep(PAUSE_S)
         try:
             found = await _ask(flow)
-        except HubRefusal:
-            return
+        except RequestClosed:
+            return  # the hub serves the request no more: the review GitHub named as made stays given
         if found is None:
             continue
         if account in found.no_access:
@@ -436,6 +456,7 @@ async def _reviewed(flow: Flow) -> None:
         flow.service.line(f"release_review request_id={flow.id} app={reason}")
         raise Ended(NOT_CONNECTED) from None
     except (HubRefusal, HubTransportError):
+        # the hub did not hand out the App's record or its organization: not the question before the write (`_ask`)
         raise Ended(UNREACHABLE) from None
 
 

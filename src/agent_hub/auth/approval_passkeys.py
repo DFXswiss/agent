@@ -21,7 +21,9 @@ slot `passkey:<credential>`). A person may hold several.
   it counts, and that work would grow with the keys of the person (KONZEPT E-87). With the query `agent_keys=true`
   the first page also names `agent_keys`: the approval keys of the person's active agents with full access
   (`auth.approval_agent`, ADR-5312), each with its agent, its `ssh-ed25519` line and its fingerprint; a later page names
-  none, and without the query the answer has exactly the fields above.
+  none, and without the query the answer has exactly the fields above. An agent that asks with the query is the
+  person's active agent with full access (`approval_agent.require_reader`, `agents.fullaccess.require_active_full`):
+  every other agent is `403 forbidden`, a revoked one `401 key_revoked`.
 - `POST /v1/me/approval-passkeys/register/begin {assertion}`: like a further sign-in passkey, a session alone may not
   add one (04-crypto.md section 5.6): `assertion` is a fresh assertion of an active sign-in passkey of the caller over
   the challenge of `POST /v1/me/recovery/begin`, checked by `agent_hub.me.recovery_code` and audited as
@@ -261,11 +263,14 @@ def listing(
 ) -> dict[str, Any]:
     """`GET /v1/me/approval-passkeys` (module docstring). Each read takes one row more than the page has room for, which
     says whether a further page follows. `agent_keys` (the query `agent_keys=true`): the first page also names the
-    approval keys of the person's active agents; without it the answer has the fields a client of ADR-849 knows."""
+    approval keys of the person's active agents; without it the answer has the fields a client of ADR-849 knows. An
+    agent that asks with it is judged first (`approval_agent.require_reader`)."""
     user_id = _user(principal)
     place = after or _START[SIGN_IN]
     reads = (SIGN_IN, DEDICATED) if place[0] == SIGN_IN else (DEDICATED,)
     with transaction(context.pool) as connection:
+        if agent_keys:  # on every page that names the query: an asking agent passes only with full access
+            approval_agent.require_reader(connection, principal)
         named = None if first is None else _named(connection, user_id, first)
         front = [named] if named is not None and after is None else []
         room = limit - len(front)

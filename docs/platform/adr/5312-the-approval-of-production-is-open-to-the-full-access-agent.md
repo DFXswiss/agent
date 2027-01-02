@@ -75,6 +75,7 @@ An agent approves with its own signing key, the one its certificate names; it ma
 - `register/finish {proof_id, signature}` takes the signature and marks the agent's key as its approval key.
 - The key's public form is an `ssh-ed25519` line, and its fingerprint is the one of that line.
   `GET /v1/me/approval-passkeys?agent_keys=true` lists it under `agent_keys` with the agent it belongs to.
+  The person reads that list in the browser; an agent that asks for it passes only through `agents.fullaccess.require_active_full`, the same access rule as every list of what the person's agents made.
   Without that query the answer keeps exactly the fields its clients check, and so do the answers of a deploy target and of a release request: an agent's approval is told apart by the fingerprint of its key and by the audit row.
 - `DELETE /v1/me/approval-passkeys/{credential_id}` retires it; its credential ID is the SHA-256 of its key blob.
   An agent also retires a dedicated approval passkey of its person through this route.
@@ -158,7 +159,7 @@ The executor takes it only when all of this holds:
 3. The agent's statement for the act `release_approve` verifies with the agent's key of that log over what the executor builds itself: its organization, the request of the release text and the SHA-256 of that text, on the executor's clock and once (`require_full_act`).
 4. The key of the body is the agent's key of the log, and its SSHSIG verifies over exactly the release text.
 5. Before every write the executor asks the hub (`POST /v1/device/requests/{id}/release-review`).
-   The hub serves the request of a revoked agent no longer, so the answer is a refusal and nothing is written; without an answer nothing is written either.
+   The hub serves the request of a revoked agent no longer, so the answer is a refusal, which ends the request, and nothing is written; without an answer nothing is written either, and the executor asks again (**A refusal and no answer are two reasons**).
    The answer names the agent and the generation the approval is stored with, and the executor writes only when both are those of the agent its log proves.
    When the agent's approval counts no longer (its key is no approval key any more, or the operator's list names it no longer) the hub answers `ended` with `unapproved`.
 
@@ -174,8 +175,19 @@ The signature of an agent's own key counts only for an agent with full access th
 While a log of the person is missing, no key of an agent counts, and the reason is `log_unavailable`, never `agent_unproven`.
 The approval page counts its "signatures on the platform" by the same rule, from the verified logs of the person in front of it and never from an answer of the hub.
 
+**A refusal and no answer are two reasons.**
+The central executor tells the two apart by the rule of every request flow of the runner (`agent_runner.requests.service.serves_no_more`), and in both it writes nothing.
+
+- A refusal is the hub's word that it serves the request no more: `403`, `404` (also for the request of a revoked agent) and `key_revoked`.
+  The request ends at once with the hub's own code and without an outcome, because the hub ended it itself and takes no answer to it; the question is not asked again.
+- No answer is everything that says nothing about the request: no answer at all, one that does not verify, `429`, every `5xx` and every other refusal.
+  Nobody refused, so the executor asks again every 10 seconds, and only when its time is over it ends `review_unreachable`.
+  This reason passes: the same release text can be approved again after it (`agent_hub.release.review.RENEWABLE`), and an answer that comes in time lets the review happen in the same request.
+
+The set of outcomes stays as it is: the first reason is the hub's own code, so no new outcome, column value or text of the web client is needed.
+
 **No answer is never a refusal of the agent.**
-A receiver that gets no answer does not act, and it names what it could not reach as the reason: the central executor ends `review_unreachable` when the hub does not answer or when it holds no verified log of its organization, and a reader of a mailbox says `log_unavailable`.
+A receiver that gets no answer does not act, and it names what it could not reach as the reason: the central executor ends `review_unreachable` when the hub gives no answer until its time is over or when it holds no verified log of its organization, and a reader of a mailbox says `log_unavailable`.
 Neither reports a lack of rights, a revocation or an invalid request for it, because what could not be read proves nothing against anybody.
 
 ### 10. The commands of the agent tool
@@ -210,7 +222,7 @@ The hub's own steps (sections 4 to 7) read the hub's own record of the agent.
 ## What stays open
 
 - **The web view of what an agent made.**
-  The view of the devices, keys and approvals of the person's agents, with the take-over of a device, is open work that follows this pull request in a pull request of its own, together with the fields of the hub it reads.
+  The view of the devices, keys and approvals of the person's agents, with the take-over of a device, follows this pull request in a pull request of its own, #5662, which is stacked on this one, together with the fields of the hub it reads.
   The routes it builds on are `GET /v1/me/approval-passkeys?agent_keys=true` and `PUT /v1/deploy-targets/{id}/ask` with `take_over`.
 
 ## Rejected

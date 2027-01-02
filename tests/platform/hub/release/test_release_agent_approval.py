@@ -207,6 +207,27 @@ def test_the_key_of_a_revoked_agent_is_no_approval_key(checkpoints: Checkpoints)
     assert [key["credential_id"] for key in listed] == [kept]  # the other agent of the person keeps its own
 
 
+def test_the_list_of_agent_keys_has_the_same_access_rule_as_every_list_of_agents(checkpoints: Checkpoints) -> None:
+    """ADR-5312 section 4, the same access rule for both lists: the person reads the keys of their agents in the
+    browser, and an agent that asks for them passes only through `fullaccess.require_active_full`. The agent of a
+    session is refused the query and reads the person's own keys as every agent does."""
+    writer = checkpoints.scene.writer
+    agent, client = _agent(checkpoints, writer.id)
+    credential = own.register(client, agent.identity)
+    asked = f"{own.KEYS}?agent_keys=true"
+    for reader in (writer.browser, client):  # the person, and the person's agent with full access
+        assert [key["credential_id"] for key in reader.get(asked).json()["agent_keys"]] == [credential]
+    of_session = session_client(checkpoints, writer.id)
+    refused = of_session.get(asked)
+    assert (refused.status_code, refused.json()["error"]) == (403, "forbidden")
+    plain = of_session.get(own.KEYS)
+    assert (plain.status_code, "agent_keys" in plain.json()) == (200, False)
+    # a revoked agent reads nothing any more
+    own.revoke(checkpoints.outbox.hub, writer.id, agent.agent_id)
+    gone = client.get(asked)
+    assert (gone.status_code, gone.json()["error"]) == (401, "key_revoked")
+
+
 def test_nobody_but_the_agent_registers_its_key(checkpoints: Checkpoints) -> None:
     scene = checkpoints.scene
     writer = scene.writer

@@ -210,6 +210,15 @@ class RequestClosed(Exception):
 UNREACHABLE = "hub_unreachable"
 """The code of `RequestClosed` when the hub gave no answer that says anything about the request: nobody refused it."""
 
+
+def serves_no_more(refusal: HubRefusal) -> bool:
+    """Whether a refusal of the hub says that it serves the request no more (`RequestService.confirm`, which names the
+    sources of the rule): `403`, `404` and `key_revoked`. Every other refusal says nothing about the right."""
+    from agent_runner.assignments.teardown import KEY_REVOKED  # noqa: PLC0415 - it reads areas that import this one
+
+    return refusal.status in (403, 404) or refusal.code == KEY_REVOKED
+
+
 ORG_KINDS = frozenset({"claude.login", "mailbox.check", "program.login", "vnc.open"})
 """The kinds whose sealed body may name an organization as `owner` (ADR-1892): the login and the mailbox check of the
 organization's subscription, and the screen of the check for humans of its login, by an active admin, and the login
@@ -868,14 +877,12 @@ class RequestService:
         the device itself (`assignments.tasks.probe`). Everything else says nothing about the right and is
         `UNREACHABLE`: `429` and every `5xx` (as `github.hubpull`, `vaultuse.item`), no answer or one that does not
         verify or cannot be read (also a code outside `HUB_ERROR_CODES`, `sync.http`), and every other refusal, such
-        as a clock that is off (`time_skew`). The log line names what came."""
-        from agent_runner.assignments.teardown import KEY_REVOKED  # noqa: PLC0415 - it reads areas that import this one
-
+        as a clock that is off (`time_skew`). The log line names what came (`serves_no_more`)."""
         try:
             await self.sync.client.request("GET", f"/v1/device/requests/{request_id}")
             return
         except HubRefusal as refusal:
-            if refusal.status in (403, 404) or refusal.code == KEY_REVOKED:
+            if serves_no_more(refusal):
                 raise RequestClosed(refusal.code) from None
             self.line(f"confirm_unanswered request_id={request_id} status={refusal.status} code={refusal.code}")
         except HubTransportError as error:
