@@ -166,3 +166,56 @@ def test_checkpoints_with_trees_near_the_bounds_leave_the_event_loop_responsive(
         assert len(await objects(ck)) == EXPORTS
 
     run(rig, body)
+
+
+def test_a_checkout_and_commits_of_a_large_repository_leave_the_event_loop_responsive(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5176: a checkout and a commit record 100 000 paths and, with the file modes, a second large set of
+    them. All of it is decoded, changed and encoded in the worker processes, with the parent's recorded tree and with
+    the one GitHub lists; a trivial coroutine beside it gets its turns."""
+    files = {path: blob for repo in range(REPOS) for path, blob in large_tree(repo).items()}
+    paths = list(files)
+    executable = frozenset(paths[::2])
+    in_daemon: list[str] = []
+
+    def walked(*_args: Any, **_kwargs: Any) -> Any:
+        in_daemon.append("walked")
+        raise AssertionError("a large tree was walked in the daemon's process")
+
+    async def body(env: Env) -> None:
+        ck = await streaming_kit(env)
+        sid = await ck.pk.add_session(state="working")
+        where: dict[str, Any] = {"directory": "repos/o/r", "repo": "o/r", "branch": "main", "modes": True}
+        entries: list[dict[str, Any]] = [
+            {"path": paths[0], "mode": "100644", "type": "blob", "sha": "a" * 40},
+            {"path": paths[2], "mode": "100644", "type": "blob", "sha": None},
+            {"path": paths[1], "mode": "100755", "type": "blob", "sha": "b" * 40},
+        ]
+        await asyncio.gather(*(offload.export_body([], **LIMITS) for _ in range(offload.WORKERS)))
+        async with ck.pk.env.pool.connection() as conn:
+            with monkeypatch.context() as patch:
+                for name in ("encode", "decode", "applied"):
+                    patch.setattr(gittree, name, walked)
+                async with loopprobe.Probe() as probe:
+                    base = Base("repos/o/r", "o/r", "1" * 40, "main", files, executable=executable)
+                    await gittree.record_checkout(conn, sid, base)
+                    assert await gittree.record_commit(
+                        conn, sid, **where, parent="1" * 40, commit="2" * 40, entries=entries
+                    )
+                    listed: dict[str, Any] = {"parent_files": files, "parent_executable": executable}
+                    assert await gittree.record_commit(
+                        conn, sid, **where, parent="9" * 40, commit="3" * 40, entries=entries, **listed
+                    )
+            assert in_daemon == []
+            assert probe.turns > 0
+            cur = await conn.execute("SELECT commit_sha, files, executable FROM runner.git_tree ORDER BY commit_sha")
+            rows = {
+                row[0][0]: (gittree.decode(row[1]), frozenset(gittree.decode(row[2]))) for row in await cur.fetchall()
+            }
+        assert rows["1"] == (files, executable)
+        made = {**files, paths[0]: "a" * 40, paths[1]: "b" * 40}
+        del made[paths[2]]
+        assert rows["2"] == rows["3"] == (made, (executable | {paths[1]}) - {paths[0], paths[2]})
+
+    run(rig, body)

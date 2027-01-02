@@ -792,7 +792,7 @@ def test_a_job_no_session_got_yet_is_told_once() -> None:
 
 
 def test_the_row_of_the_mode_s_end_is_no_job_and_leaves_the_end_the_last_word() -> None:
-    """The hub ends the mode itself (`coordinator.store.hub_ended`): that row has the time of the end, and it names no
+    """The hub's row of the end of the mode (`coordinator.store.end_rows`): it has the time of the end, and it names no
     number of the task's newest pull request, whose later rows without one would be nobody's then."""
     end: tuple[float, str, dict[str, Any]] = (10, OFF, {})
     on = (20, "review_1", {"reason": "review_running"})
