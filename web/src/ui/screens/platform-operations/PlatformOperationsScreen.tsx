@@ -56,7 +56,7 @@ function Items({ answer, now }: { readonly answer: Operations; readonly now: num
         <ResponsiveTable
           label={t('platform-operations.worst')}
           columns={columns}
-          rows={operationsRows(answer.items, now)}
+          rows={operationsRows(answer, now)}
           getKey={rowKey}
           rowAttributes={rowAttributes}
           testId="platform-operations.table"

@@ -306,8 +306,11 @@ def test_a_measurement_from_before_the_clock_was_set_back_is_grey(hub: HubHarnes
     now = hub.clock.advance(-3600)
     write(hub, [item("c", YELLOW, now, kind="second")], owns={"second"})
     with hub.pool.connection() as connection:  # as the rows were before that pass
-        connection.execute("UPDATE hub.ops_item SET colour = 'green', changed_at = measured_at WHERE key = 'a'")
-        connection.execute("UPDATE hub.ops_item SET colour = 'red', changed_at = measured_at WHERE key = 'b'")
+        for key, colour in (("a", "green"), ("b", "red")):
+            connection.execute(
+                "UPDATE hub.ops_item SET colour = %s, changed_at = measured_at, stale_at = %s WHERE key = %s",
+                (colour, before + timedelta(seconds=60), key),
+            )
         connection.execute(
             "UPDATE hub.ops_item SET measured_at = %s, stale_at = %s WHERE key = %s",
             (before, before + timedelta(seconds=60), store.SUMMARY),
@@ -348,6 +351,97 @@ def test_a_summary_never_outlives_what_it_counts_when_the_clock_is_set_back(hub:
     hub.clock.advance(-4)
     found = read(hub)
     assert (found["items"][0]["colour"], found["summary"]) == (GREY, None)
+
+
+@pytest.mark.parametrize("state", ["ok", "not_judged"])
+def test_every_time_behind_an_item_counts_after_the_clock_was_set_back(
+    hub: HubHarness, published: MemoryPublisher, state: str
+) -> None:
+    """An item was found from two times, half a minute apart, and is as old as the older one. The clock falls back to
+    between them: a part of it lies in the future now, so it holds no more - for the colour, the order, the numbers and
+    since when -, before its own writer runs and after a pass of another one, and its own pass has nothing to add."""
+    operator = person(hub)
+    colour = GREEN if state == "ok" else GREY
+    first = hub.clock()
+    latest = hub.clock.advance(30)
+    of_two = item("a", colour, first, seconds=90, state=state, latest_at=latest)
+    other = item("x", YELLOW, latest, kind="second")
+    write(hub, [of_two])
+    write(hub, [other], owns={"second"})
+    assert colours(hub) == {"x": YELLOW, "a": colour}
+    now = hub.clock.advance(-20)
+
+    def line() -> tuple[str, str, str]:
+        (found,) = [row for row in read(hub)["items"] if row["key"] == "a"]
+        assert found["measured_at"] == format_time(first)  # the age it was given stays
+        return found["colour"], found["stale_at"], found["changed_at"]
+
+    grey = (GREY, format_time(now), format_time(now))
+    assert line() == grey  # before any pass
+    assert read(hub)["summary"] is None
+    for order in store.ORDERS:
+        assert [row["colour"] for row in read(hub, order)["items"]] == [GREY, GREY]
+    told(published)
+    again = item("x", YELLOW, now, kind="second")
+    assert write(hub, [again], owns={"second"}).changed
+    assert told(published) == [operator]
+    assert line() == grey
+    assert {name: read(hub)["summary"][name] for name in COLOURS} == {"green": 0, "yellow": 1, "red": 0, "grey": 1}
+    hub.clock.advance(5)
+    assert line() == grey  # the end that pass stored, not the time of each look
+    assert not write(hub, [of_two]).changed
+    assert told(published) == []
+    assert line() == grey
+
+
+def test_a_part_of_an_item_less_than_a_second_ahead_changes_nothing(hub: HubHarness) -> None:
+    now = hub.clock()
+    write(hub, [item("a", GREEN, now - ONE_SECOND, latest_at=now + ONE_SECOND)])
+    assert colours(hub) == {"a": GREEN}
+    assert read(hub)["summary"]["green"] == 1
+
+
+def test_an_item_dated_in_the_future_is_stored_and_told_once(hub: HubHarness, published: MemoryPublisher) -> None:
+    """Its writer finds the same measurement in every pass until the clock has caught up: the first pass says that it
+    counts no more, and the others nothing."""
+    operator = person(hub)
+    future = item("a", RED, hub.clock())
+    write(hub, [future])
+    now = hub.clock.advance(-3600)
+    told(published)
+    assert write(hub, [future]).changed
+    assert told(published) == [operator]
+    for _ in range(3):
+        hub.clock.advance(store.RENEW_SECONDS / 4)  # too early to renew the numbers
+        assert not write(hub, [future]).changed
+        assert stored(hub) == {"a": (GREY, now)}
+        (found,) = read(hub)["items"]
+        assert (found["colour"], found["stale_at"], found["changed_at"]) == (GREY, format_time(now), format_time(now))
+    assert told(published) == []
+
+
+def test_a_measured_grey_row_is_what_it_is_since_its_end(hub: HubHarness) -> None:
+    """Grey already, and measured: once it has ended nothing is known since then, and the row says the same time before
+    and after its writer stores that nothing is known."""
+    began = hub.clock()
+    write(hub, [item("a", GREY, began, state="not_judged")])
+
+    def since() -> str:
+        (found,) = read(hub)["items"]
+        return str(found["changed_at"])
+
+    hub.clock.advance(59.999)
+    assert since() == format_time(began)
+    hub.clock.advance(120)
+    ended = format_time(began + timedelta(seconds=60))
+    assert since() == ended
+    write(hub, [item("x", GREEN, hub.clock(), kind="second")], owns={"second"})
+    assert {row["changed_at"] for row in read(hub)["items"] if row["key"] == "a"} == {ended}
+    write(hub, [], owns={"second"})
+    for _ in range(2):
+        write(hub, [Item("a", PROBE, "unknown", GREY, "a", "device-a", measured_at=began)])
+        assert since() == ended
+        hub.clock.advance(5)
 
 
 def test_two_clocks_less_than_a_second_apart_change_nothing(hub: HubHarness) -> None:

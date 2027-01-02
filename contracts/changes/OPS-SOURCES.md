@@ -28,7 +28,7 @@ Decisions:
 - The audit details name the kind of a source, never its name or origin.
 - Every refused report token gets the same `401 unauthorized` without a detail.
 - An item of the list holds `stale_at`; the hub answers it grey from then on, whatever colour is stored, and a reader that keeps an answer shows it so too.
-- The state `outdated` is a result past its `stale_at`; `stale` is a status of the backup and red.
+- The state `outdated` is a result past its `stale_at`, or one that arrived more than a second in the future since the hub's clock was set back; `stale` is a status of the backup and red.
 
 Compatibility: an older web app ignores the new frame and the new fields, and no existing field changes its meaning.
 A report without `tests` stays valid, so the hub may be released before its reporters.

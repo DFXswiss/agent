@@ -9,7 +9,8 @@
 - `hub.ops_report`: the newest result per source and kind. The job `ops.probe` writes the kinds `PROBED`, the report
   route the kinds `REPORTED`. `colour` and `stale_at` are stored: a result is green only from good data. The pass of the
   job turns a row whose `stale_at` has passed grey (`expire`), and the list does the same between two passes
-  (`listed`), so no reader gets an old result as good. A replaced result is kept in `hub.row_history`
+  (`listed`), so no reader gets an old result as good; nor one that arrived in what is the future since the clock was
+  set back (`_item`). A replaced result is kept in `hub.row_history`
   (`agent_hub.storage.history`), with the failed tests of a run, which stand in its `value`; the passed ones have the
   column `passed_tests`, whose replaced value is not kept.
 
@@ -35,6 +36,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.jobs import wake
 from agent_hub.ops import SOURCES_JOB
+from agent_hub.ops.store import ahead
 from agent_hub.platform.fleet import ADMIN_ROLES
 from agent_hub.stream.publish import Audience, publish
 
@@ -246,14 +248,22 @@ LISTED = (
     " FROM hub.ops_report r WHERE r.source_id = s.id ORDER BY r.kind),"
     " ARRAY(SELECT r.measured_at FROM hub.ops_report r WHERE r.source_id = s.id ORDER BY r.kind),"
     " ARRAY(SELECT r.stale_at FROM hub.ops_report r WHERE r.source_id = s.id ORDER BY r.kind),"
-    " ARRAY(SELECT r.changed_at FROM hub.ops_report r WHERE r.source_id = s.id ORDER BY r.kind)"
+    " ARRAY(SELECT r.changed_at FROM hub.ops_report r WHERE r.source_id = s.id ORDER BY r.kind),"
+    " ARRAY(SELECT r.received_at FROM hub.ops_report r WHERE r.source_id = s.id ORDER BY r.kind)"
     " FROM hub.ops_source s ORDER BY s.retired_at DESC NULLS FIRST, s.name, s.id LIMIT %s"
 )
 """The sources and their stored rows in one statement, each source's results by the prefix of their primary key. A
 retired source comes without its passed tests, so only the live ones, at most `MAX_LIVE`, add to the answer's size."""
 
 
-def _item(row: Mapping[str, Any], now: datetime, measured: Any, stale: Any, changed: datetime) -> dict[str, Any]:
+def _item(
+    row: Mapping[str, Any], now: datetime, measured: Any, stale: Any, changed: datetime, received: Any
+) -> dict[str, Any]:
+    """A stored result as it is answered at `now`. One that arrived at a time that is now in the future has ended now:
+    the clock was set back since, so nobody knows how old it is, whatever its reporter says (`agent_hub.ops.store.ahead`,
+    08-monitoring.md section 8.3)."""
+    if ahead(received, now):
+        stale, changed = min(stale, now), min(changed, now)
     ended = {"state": OUTDATED, "colour": GREY} if stale is not None and stale <= now else {}
     return {
         **row,

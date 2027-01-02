@@ -894,6 +894,63 @@ def test_an_old_report_is_grey_and_said_once(
     assert woken == []
 
 
+def test_a_delayed_report_is_grey_once_the_clock_is_set_back_to_before_its_arrival(
+    watch: Watch, published: MemoryPublisher
+) -> None:
+    """A run ended at t and its report arrived twenty seconds later; the clock falls back to ten seconds after t. Its
+    measurement lies in the past and its arrival does not: no page says good, neither before the job ran nor after, and
+    once the clock has passed the arrival again the page says since when nothing is known."""
+    context, operator = context_of(watch.hub), admin(watch)
+    tests = add(operator, "live-a", "live_tests")
+    report, measured = live(watch), format_time(watch.now())
+    watch.hub.clock.advance(20)
+    assert send(watch, tests["token"], report).json() == {"status": "stored"}
+    jobs.store_sources(context)
+
+    def line() -> tuple[str, str]:
+        (found,) = read(watch.hub)["items"]
+        assert found["measured_at"] == measured
+        return found["colour"], found["changed_at"]
+
+    def result() -> dict[str, Any]:
+        (source,) = operator.browser.get(SOURCES_PATH).json()["sources"]
+        (found,) = source["items"]
+        assert "received_at" not in found
+        return dict(found)
+
+    assert (line()[0], result()["colour"]) == (GREEN, GREEN)
+    now = format_time(watch.hub.clock.advance(-10))
+    assert line() == (GREY, now)
+    told(published)
+    for frames in (1, 0, 0):
+        jobs.store_sources(context)
+        assert len(told(published)) == frames
+        assert line() == (GREY, now)
+        found = result()
+        assert (found["state"], found["colour"], found["measured_at"]) == ("outdated", GREY, measured)
+        assert found["stale_at"] == format_time(watch.now())
+        assert found["changed_at"] <= found["stale_at"]
+        watch.hub.clock.advance(1)
+
+
+def test_a_green_source_counts_by_the_newest_arrival_of_its_results(watch: Watch, network: Network) -> None:
+    """One result is half a minute newer than the others: after the clock fell back to between them the line is grey,
+    before the job of the sources ran as well as after."""
+    context, env = context_of(watch.hub), add(admin(watch))
+    network(healthy)
+    assert probe_pass(watch)
+    assert send(watch, env["token"], log_access(watch)).status_code == 200
+    watch.hub.clock.advance(30)
+    assert send(watch, env["token"], host(watch)).status_code == 200
+    jobs.store_sources(context)
+    assert [line["colour"] for line in read(watch.hub)["items"]] == [GREEN]
+    watch.hub.clock.advance(-20)
+    for _ in range(2):
+        assert [line["colour"] for line in read(watch.hub)["items"]] == [GREY]
+        jobs.store_sources(context)
+    assert read(watch.hub)["items"][0]["value"] == {"result": "host"}
+
+
 def test_every_stored_result_and_every_change_of_the_sources_wakes_their_job(
     watch: Watch, network: Network, woken: list[tuple[str, float]]
 ) -> None:
@@ -1207,6 +1264,42 @@ def test_an_evaluation_dated_in_the_future_is_no_all_clear(watch: Watch) -> None
     jobs.store_alerts(context)
     assert alerts(watch) == [("alerts", None, "ok", GREEN)]
     assert read(watch.hub)["items"][0]["measured_at"] == format_time(watch.now())
+
+
+@pytest.mark.parametrize("without", [None, VOLUME], ids=["all-clear", "not-judged"])
+def test_a_rule_evaluated_later_than_the_others_counts_after_the_clock_was_set_back(
+    watch: Watch, without: str | None
+) -> None:
+    """One rule was evaluated half a minute after the others, as by `alerts.connections`, and the clock falls back to
+    between the two: the line holds no more, for a reader as for the job, and both say the same time."""
+    context = context_of(watch.hub)
+    judged(watch, without)
+    watch.hub.clock.advance(30)
+    state(watch, GROWTH, {}, "ok", 4)
+    jobs.store_alerts(context)
+    before = ("not_judged", GREY) if without else ("ok", GREEN)
+    assert alerts(watch) == [("alerts", None, *before)]
+    now = format_time(watch.hub.clock.advance(-20))
+    assert alerts(watch) == [("alerts", None, before[0], GREY)]
+    assert read(watch.hub)["items"][0]["changed_at"] == now
+    jobs.store_alerts(context)
+    assert alerts(watch) == [("alerts", None, "unknown", GREY)]
+    watch.hub.clock.advance(5)
+    jobs.store_alerts(context)
+    assert read(watch.hub)["items"][0]["changed_at"] == now
+
+
+def test_an_evaluation_that_was_not_complete_is_unknown_since_its_end(watch: Watch) -> None:
+    """The line was grey before its end and is grey after it: what it says changed at the end, also before the job
+    stored that nothing is known."""
+    judged(watch, without=VOLUME)
+    jobs.store_alerts(context_of(watch.hub))
+    ended = format_time(watch.now() + timedelta(seconds=STALE_SECONDS))
+    watch.hub.clock.advance(STALE_SECONDS + 30)
+    assert read(watch.hub)["items"][0]["changed_at"] == ended
+    jobs.store_alerts(context_of(watch.hub))
+    assert alerts(watch) == [("alerts", None, "unknown", GREY)]
+    assert read(watch.hub)["items"][0]["changed_at"] == ended
 
 
 def test_after_the_clock_was_set_back_alerts_are_the_last_known_until_the_next_evaluation(watch: Watch) -> None:

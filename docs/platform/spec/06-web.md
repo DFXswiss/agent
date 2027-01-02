@@ -5429,8 +5429,11 @@ The page shows at a glance what works and what does not: one row per item the hu
 - **A row** names the item, its kind, its state in words, its colour as a badge with a word, and the age of the value.
   A colour never stands alone.
   A kind or a state the client does not know gets a neutral word, never the raw code.
-  Every age on the page is counted on the hub's clock (`as_of`), so a wrong clock in the browser changes none; the exact time on demand is the one the hub stored.
+  Every age on the page is counted on the hub's clock (`as_of`) and the time that has passed since the request, which a clock that only runs forward measures (`performance.now`).
+  So neither a wrong clock in the browser nor one corrected while the page stands open changes an age; the exact time on demand is the one the hub stored.
+  A time the hub dated more than a second in its future, as after its clock was set back, has no age: the page shows the exact time it names, never "in 2 hours".
 - **Old or missing data is grey, never green.**
+  For this end the browser's own clock counts too where it says that more time has passed, as after the sleep of a device: a row may turn grey too early then, never too late.
   A shown row turns grey at its `stale_at` on the hub's clock and then says "No current data" with the last known state; a source whose result has ended says "Out of date".
 - **Live without polling**: the page reads when it opens, on the frame `platform_operations` and after a reconnect.
   The hub sends the frame for a change and for a renewed measurement (`08-monitoring.md` §8.4), so no timer of the page sends a request.

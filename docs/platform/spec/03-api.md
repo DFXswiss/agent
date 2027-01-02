@@ -6203,7 +6203,9 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     `order` `state` (default) lists the worst first (red, yellow, grey, green), `kind` by kind and within it the worst first; default limit 500, `truncated` when more items exist.
     `summary` is `{total, green, yellow, red, grey, measured_at, stale_at}` as the writers keep it, null while there is no item or the kept numbers are older than their `stale_at`.
     An item whose `stale_at` has passed is served and ordered as grey with `changed_at` its end, and a client turns an item it shows grey at that moment on the hub's clock (`as_of`).
-    An item or a summary dated more than a second in the future, as after the clock was set back, counts as ended now: the item is grey with `as_of` as its `stale_at`, the summary null.
+    An item or a summary dated more than a second in the future, as after the clock was set back, counts as ended: the item is grey, the summary null.
+    Its `stale_at` is `as_of` until the next pass of a writer stores that end, and that stored time from then on.
+    An item that follows from several times counts as dated in the future when one of them is, though its `measured_at` is the oldest.
     `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
     The frame `platform_operations` (§5) says when to read again; no client asks at an interval.
     An unknown `order` and a `limit` outside its bounds are `400 request_invalid`.

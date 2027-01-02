@@ -10,7 +10,8 @@
     ["measured_at", "timestamp with time zone"],
     ["stale_at", "timestamp with time zone"],
     ["changed_at", "timestamp with time zone"],
-    ["rank", "smallint"]
+    ["rank", "smallint"],
+    ["latest_at", "timestamp with time zone"]
   ],
   "primary_key": ["key"],
   "closed": [
