@@ -1235,8 +1235,9 @@ def start_hub(
     # running hub is without an owner
     with timing.attributed("models.names"), transaction(pool) as connection:
         names.fill(connection, config.model_catalog.labels())
-    with timing.attributed("subscriptions.fill_usage_hours"), transaction(pool) as connection:
-        hub_start.no_hours_left(connection, clock())
+    if options.get("jobs") is None:  # a hub with a job list of its own has no back-fill whose end this would be
+        with timing.attributed("subscriptions.fill_usage_hours"), transaction(pool) as connection:
+            hub_start.no_hours_left(connection, clock())
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
     with hub_start.once_per_process():
