@@ -9393,7 +9393,7 @@ GitHub identity (KOR-47, ADR-078 §§2–4): every `github.*` type except `githu
 `github_identity` (an identity record ID).
 Before the type's own checks the runner resolves the identity the operation
 acts with – the parameter, the session's, the task's, the workgroup's default, the organization's default, for the
-writes of a task's branch (`github.commit`, `github.push`, `github.rebase`, `github.create_branch`, `github.delete_branch`,
+writes of a task's branch (`github.commit`, `github.push`, `github.rebase`, `github.create_branch`,
 `github.create_pull_request`, `github.merge_base`) an identity that signs (a company record's GitHub App counts as one:
 GitHub signs its commits, ADR-681 section 4) and may write the repository itself (not only through its fork) while the own primary identity does not sign (FIX-03), the own primary identity of the task owner while the owner released it to the workgroup (ADR-636, E-72 point 1B), the operator's account – among
 the identities that human (the task owner, whoever instructs) may use (own records,
@@ -9484,15 +9484,6 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Dedupe fields: repo, branch
   - Window: 24 h
   - Result: `{branch,sha}` (409, or 422 "Reference already exists", at GitHub ⇒ `branch_exists`, non-retryable; a retry that finds the branch at the resolved commit succeeds)
-- Type: `github.delete_branch`
-  - Params: `{repo,branch,expected_sha,github_identity?}`
-  - Formal checks (runner): as `github.push`: allow-list (when set); branch syntax; not protected by the workgroup's setting; `expected_sha` a commit ID; class `write`
-  - Dedupe fields: –
-  - Window: –
-  - Result: `{branch,sha,pull_requests}` – the branch is deleted only while its head is `expected_sha`: `sha` is that commit, with which `github.create_branch` restores the branch, and `pull_requests` the numbers of the pull requests that were open from it (the first 100), which GitHub closes;
-    a missing branch ⇒ `not_found`; another head ⇒ `non_fast_forward`, its message `head_changed:` with the head found, nothing deleted;
-    what GitHub refuses (a protected branch, the default branch, a missing right) ⇒ `upstream_error`, non-retryable, with GitHub's own reason unchanged; an unreachable GitHub, a `429`, a `5xx` and a deletion without an answer while the branch is still there ⇒ `upstream_error`, retryable;
-    a branch is never deleted without a comparison of its head made at GitHub itself
 - Type: `github.commit`
   - Params: `{repo,branch,message,paths?,github_identity?,author?,committer?,co_authors?,signing?,merge?,decisions?,allow_empty?}`
   - Formal checks (runner): allow-list (when set); branch not protected; message 1–4096 chars without a trailer-like line `co-authored-by:`, `signed-off-by:` or `committed-by:` (any case, leading spaces allowed;
