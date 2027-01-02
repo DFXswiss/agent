@@ -1132,6 +1132,48 @@ def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: st
     assert times == [(datetime(2027, 1, 1, 12, tzinfo=UTC),)]
 
 
+def test_the_former_orchestrators_migration_spares_what_ended_under_the_lasting_mark(
+    runner_dsn: str, tmp_path: Path
+) -> None:
+    """`20270102052000_former_orchestrators` on a device whose runner kept the lasting mark already
+    (`20270102034527_orchestrator_session`), in a private organization on a platform device: only a session that had
+    ended when that mark came counts as a former orchestrator (`before`). One that ended later without a mark is an
+    ordinary session and keeps its due checkpoint (`after`); a marked one asks for nothing (`marked`). Red before: the
+    update ended the request of `after` too, and the next session of its task had no conversation."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270102052000_" and not path.name.startswith("20270101234653_"):
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    before, after, marked, org = uid(), uid(), uid(), uid()
+    genesis = json.dumps({"body": {"type": "genesis", "private": True}, "sig": "x"})
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute("INSERT INTO runner.log_entry VALUES (%s, 0, %s, 'x')", (org, genesis))
+        for session, seconds in ((before, -1), (after, 1), (marked, 1)):
+            ids = (session, uid(), org, uid())
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, created_at, ended_at)"
+                " SELECT %s::uuid, %s::uuid, %s::uuid, %s::uuid, 'stopped', v.applied_at - interval '1 hour',"
+                " v.applied_at + make_interval(secs => %s)"
+                " FROM runner.schema_version v WHERE v.version = 20270102034527",
+                (*ids, seconds),
+            )
+            conn.execute(
+                "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, turn_ended, due_seq, last_at,"
+                " due_at) VALUES (%s, %s, %s, %s, true, 7, now(), now())",
+                ids,
+            )
+        conn.execute("INSERT INTO runner.orchestrator_session VALUES (%s, now())", (marked,))
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute(
+            "SELECT c.session_id::text, c.due_at IS NOT NULL, c.due_seq, o.session_id IS NOT NULL"
+            " FROM runner.context_session c LEFT JOIN runner.orchestrator_session o ON o.session_id = c.session_id"
+        ).fetchall()
+    assert sorted(rows) == sorted([(before, False, 8, True), (after, True, 7, False), (marked, False, 8, True)])
+
+
 def test_the_skill_settings_migration_pulls_the_org_scopes_again(runner_dsn: str, tmp_path: Path) -> None:
     """`0076_skill_settings` (ADR-433 section 1): an older runner moved its cursor past `settings.skills` events it had
     no consumer for; the org scopes start again from 0, a workgroup scope keeps its cursor."""

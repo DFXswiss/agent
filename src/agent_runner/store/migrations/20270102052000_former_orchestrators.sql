@@ -10,19 +10,23 @@
 -- The runner before that migration kept no mark, and its request rows do not tell a former orchestrator apart: an
 -- export from before the pairing may have ended after a turn of the orchestrator and left its `git` behind, and a
 -- request from before it may still be due when the pairing moved on. That runner deleted the row only of a session that
--- ended.
+-- ended. So only a session that had ended when that migration was applied (`runner.schema_version`) can lack a mark it
+-- needs: one that ended later had its row taken over or was marked when it became the orchestrator, and without a mark
+-- it is an ordinary session, whose last checkpoint stays due.
 --
--- What tells them apart is the log of the organization, which the runner stores only after it verified it
+-- What tells those of before apart is the log of the organization, which the runner stores only after it verified it
 -- (`orgs.book`): a session of an organization that is not private never got the keys of an orchestrator
 -- (`orchestrator.work`, `orgs.book.private_refusal`), and only the first entry of the log says whether it is private.
 -- Nor did a session on a device of an organization itself, whatever its organization (`orchestrator.work`): only the
 -- enrolment of such a device stores keys of the source `package` (`enroll.org.store_enrollment`), together with the
 -- first rows of its store, and a platform device never has one.
--- So such a session stays an ordinary one with its last checkpoint still due. Each other session that ended before this
--- update counts as a former orchestrator, also one whose log this device does not hold.
+-- So such a session stays an ordinary one with its last checkpoint still due. Each other session that ended before the
+-- mark was kept counts as a former orchestrator, also one whose log this device does not hold.
 INSERT INTO runner.orchestrator_session (session_id, marked_at)
   SELECT s.id, COALESCE(s.ended_at, now()) FROM runner.session s
   WHERE s.depth = 0 AND s.state IN ('stopped', 'failed')
+    AND COALESCE(s.ended_at, s.created_at)
+      < (SELECT v.applied_at FROM runner.schema_version v WHERE v.version = 20270102034527)
     AND NOT EXISTS (SELECT 1 FROM runner.scope_key k WHERE k.source = 'package')
     AND NOT EXISTS (
       SELECT 1 FROM runner.log_entry g
