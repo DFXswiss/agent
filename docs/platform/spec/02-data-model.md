@@ -2543,6 +2543,7 @@ The backup exports none of them: a restored hub projects its audit again.
     A kept row of any other event makes the workgroup `stale` at once, keeps `newest_seq`, `newest_ts` and `newest_id` and clears `told_seq`; `newest_seq` is 0 wherever `newest_id` is NULL.
     The repair of the existing rows waits for running writers: hub migration `20270101170400_merge_constraints_repair_waits` locks `wg_merge_constraints` against writes first, before that migration wherever both are pending
     A run of the migrations takes `wg_merge_constraints` before this table, as a publication does: hub migration `20270101115900_merge_constraints_kept_rows_first` takes that lock before every migration that takes either table, whichever of them are pending
+    A publication takes its lock on `wg_merge_constraints` before it reads this table (`agent_hub.mergepolicy.constraints.KEPT_FIRST`), so one that begins beside such a run waits there and holds nothing of this table
 - Table: `log_query`
   - Columns: (`operation_id`, `attempt` 1–4) PK, `org_id`, `wg_id`, `task_id`, `session_id`, `owner_id`, `triggered_by` NULL, `device_id`, `logql` (1–2048), `range_start`, `range_end`, `row_limit` (1–1000), `direction` (`backward`/`forward`), `outcome` NULL (`ok`, `params_invalid`, `upstream_error`, `timeout`), `entries` NULL, `started_at`, `finished_at` NULL;
     indexes (`wg_id`, `started_at` DESC, `operation_id` DESC), the same with `attempt` DESC (`log_query_order`, migration `20261230094238_log_query_order`: the whole order of the list), (`owner_id`, `started_at` DESC), (`task_id`, `started_at` DESC), (`started_at`) WHERE unfinished
@@ -3167,7 +3168,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `core_pull_task` [AO] **(new, ADR-1137)**
   - Columns: `id` PK, `org_id`, `repo_id` → `core_repo`, `number`, `task_id`, `session_id` NULL, `operation_id` NULL, `role` NULL (a role of `pr_involvement`), `source` (`operation` with a role and an operation, `title` without), `at`,
     `pull_id` NULL (GitHub's ID of the pull request a `created` or `adopted` row named, check `core_pull_task_pull_id_check`; migration `20261231054500_core_pull_task_pull_id`, ADR-695 addendum of 2026-12-31:
-    a creation counts for an exemption only as the creation of the pull request the mirror holds under that ID with the reader's creation time and author's login, without one only by the times, `at` being the hub's receive time of the end, with the gaps the addendum names; a row of anybody else counts against it whatever it names, `agent_hub.automerge.admins.creation_counts`)
+    a creation counts for an exemption only as the creation of the pull request the mirror holds under that ID with the reader's creation time and author's login, without one only by the times, `at` being the hub's receive time of the end,
+    and never when it names another ID than `core_pull.github_id` (addendum of 2027-01-02, which names the gap that stays); a row of anybody else counts against it whatever it names, `agent_hub.automerge.admins.creation_counts`)
   - Keys: index (`repo_id`, `number`, `at` DESC)
   - Notes: the task links of a core pull request (ADR-1137 section 6); append-only (`hub.refuse_change()`, E-66).
     A row that makes the rule name a task sets `core_pull.claimed` of its pull request (trigger `core_pull_task_claims`); closing or reopening a task sets it anew for its working rows (trigger `task_core_pull_claims`).
@@ -4438,6 +4440,8 @@ with the actor `hub` and `release` and `commit` in the detail: the platform did 
 counts and a closed code only), context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested,piece,declared?}` (`piece`: the position of the refused chunk; `declared`:
 the object size the chunk declared, ADR-111 addendum "a refused checkpoint stores nothing") written by the hub for a commit and for a chunk refused for a quota, `session.context_restored {object_id,workspace,stale}` and `session.context_fallback {reason}` sent by the runner), `platform.<entry type>`, `read.<resource>` (every authenticated read endpoint and
 every session platform read reported by a runner).
+Since 2027-01-01 an operation leaves one row, the row of its end (`operation.succeeded`, `failed` or `expired`, with `accepted_at` and `started_at` in the detail) or of the decision that refused it (ADR-063 section 4).
+No `operation.executing` is written any more, and `operation.accepted` only where the decision keeps more than the operation itself (a record, a to-do's work, the end of a review comment); `operation_transition` keeps every step.
 Since 2026-12-15 `event.append_batch` also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result` (ADR-063 section 4, addendum of 2026-12-15).
 Since [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) no `workvm.run` or `workvm.state` is stored, so it counts none of them.
 `detail` schemas per action list only metadata fields.

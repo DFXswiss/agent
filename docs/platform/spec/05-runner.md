@@ -1789,6 +1789,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   600–2592000).
 - **Freed at once** when the task is closed (reconcile step `workvm`, `task_closed`) or the session ends (observer of
   `session.state`, `session_ended`; the task VM when no session of the task is active any more).
+- **Never kept stopped** ([ADR-5782](../adr/5782-a-work-vm-works-or-is-deleted.md), 13-work-vm.md §7): where the points below stop a work VM, the runner deletes it (reason of the stop), and a stopped VM that still exists is deleted by the next idle pass without the keep time.
 - **Freed when idle**: every minute the idle pass stops (`limactl stop`, `workvm.state` `stopped`, reason `idle`) a
   task or session VM with no tool call for `decisions.idle.workvm_s`, no running job (`workvm-job list`) and no call in
   progress.
@@ -7257,6 +7258,7 @@ It enforces the effective profile three times:
   the child's profile against the ceiling without the computed profile and answers the child's own effective profile
   as `child_profile`, which the runner keeps for the child instead of its parent's. The runner decides this by the
   field, never by the profile's name (rule E-76).
+  The hub also marks every profile that may open or change a pull request, so such a session's `review` child reaches the hub's check (ADR-094 §1).
 - **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
   the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
   `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
@@ -7274,7 +7276,7 @@ carries `brief: "orchestrator_session"` the rules of the role `orchestrator` (§
 What a device applies beyond the types is the hub's decision (rule E-76): to a runner that announced `profile.tools`
 a profile of the section `agent_profiles` and of `child_profile` carries `withheld_tools`, `brief` and
 `children_at_hub` where the hub set them (`contracts/common.json#/$defs/device_agent_profile`; for the computed
-`task_orchestrator` only, so never for a child of the orchestrator session).
+`task_orchestrator` all three, for a profile that may open or change a pull request `children_at_hub` alone).
 The runner keeps them with the profile and sends `withheld_tools` and `brief` with `POST /v1/sessions` only to a
 guest with the change `ADR-1012-tools` (or a new VM); an older guest gets the profile without them and decides as its
 golden was built.
