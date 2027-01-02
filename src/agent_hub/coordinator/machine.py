@@ -3799,14 +3799,9 @@ def _red(
     retry = not (state.limited or light.manual_retry(facts.repo) or light.platform_runs(facts.repo))
     if retry:
         state = _hub_retries(facts, state, now)
-    if facts.rerun and not state.reran and retry:
-        # ADR-1467: the red runs are re-run once before the model looks at them; no round, nothing is fixed
-        rerun = _order(state, now, make_id, RERUN, runs=facts.rerun, run=running, records=facts.records, **kept)
-        return replace(rerun, reran=facts.rerun, running=running, running_since=since)
-    lost = _rerun_again(facts, state, now) if retry else None
-    if lost is not None:
-        back = replace(_step(state, RERUN, now), tries=state.tries, running=running, running_since=since)
-        return _offered(facts, back, replace(lost, run=running), now, make_id)
+        rerun = _retried(facts, state, now, make_id, left)
+        if rerun is not None:
+            return rerun
     until = _rerun_left(facts, state, now)
     open_ = bool(set(facts.rerun) & set(_awaited(state))) and now - _rerun_began(facts, state) <= RERUN_WAIT
     if open_ or until is not None:
@@ -3822,6 +3817,24 @@ def _red(
     again = why == ROWS_OPEN and _had_rows(state)  # the head's one job for its rows returns, in its round
     fixed = _round(state, FIX_CHECKS, now, make_id, counted=again, run=run, comment_id=comment_id, **named, **kept)
     return replace(fixed, running=running, running_since=since)
+
+
+def _retried(
+    facts: Facts, state: State, now: datetime, make_id: MakeId, left: tuple[int, datetime | None] | None
+) -> State | None:
+    """The red head with its job `rerun` (`_red`, whose `left` this is): the red runs are re-run once before the model
+    looks at them (ADR-1467), without a round, since nothing is fixed, or that job again where it was lost with its
+    session and never ran (`_rerun_again`). None where no retry is to be ordered."""
+    running, since = (None, None) if left is None else left
+    if facts.rerun and not state.reran:
+        kept = {} if running is None else {"tries": state.tries}
+        rerun = _order(state, now, make_id, RERUN, runs=facts.rerun, run=running, records=facts.records, **kept)
+        return replace(rerun, reran=facts.rerun, running=running, running_since=since)
+    lost = _rerun_again(facts, state, now)
+    if lost is None:
+        return None
+    back = replace(_step(state, RERUN, now), tries=state.tries, running=running, running_since=since)
+    return _offered(facts, back, replace(lost, run=running), now, make_id)
 
 
 def _on_red_base(facts: Facts, state: State, now: datetime) -> bool:
