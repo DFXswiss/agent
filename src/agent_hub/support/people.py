@@ -20,6 +20,7 @@ import psycopg
 
 from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.db.arrays import uuid_array
+from agent_hub.jobs import wake
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs import logs as org_logs
 from agent_hub.support import notify, store
@@ -31,18 +32,29 @@ PAGE_ROWS = 100
 """How many waiting rows one statement of the job reads, the oldest first; a pass reads page by page to the last one."""
 
 
-def note(connection: Connection, joined: Sequence[str], left: Sequence[str], at: datetime) -> bool:
-    """Store that the users `joined` and `left` support, for every organization with an active release; whether there is
-    something to tell."""
+WOKEN: set[UUID] = set()
+"""The rows of `support_people_due` whose append woke the job in this process (`wake_for`), until the job forgets them.
+A row it finds that is not in here has lost its event."""
+
+
+def note(connection: Connection, joined: Sequence[str], left: Sequence[str], at: datetime) -> UUID | None:
+    """Store that the users `joined` and `left` support, for every organization with an active release; the row, for
+    which the caller wakes the job after its commit (`wake_for`), None when there is nothing to tell."""
     if not joined and not left:
-        return False
+        return None
     stored = connection.execute(
         "INSERT INTO hub.support_people_due (id, joined_ids, left_ids, org_ids, at)"
         " SELECT gen_random_uuid(), %s::uuid[], %s::uuid[], array_agg(DISTINCT org_id ORDER BY org_id), %s"
-        " FROM hub.support_release HAVING count(*) > 0",
+        " FROM hub.support_release HAVING count(*) > 0 RETURNING id",
         (uuid_array(joined), uuid_array(left), at),
-    )
-    return stored.rowcount > 0
+    ).fetchone()
+    return None if stored is None else stored[0]
+
+
+def wake_for(due: UUID) -> None:
+    """The event of the committed row `due`: the job begins its next pass now and knows what woke it."""
+    WOKEN.add(due)
+    wake(JOB)
 
 
 def waiting(connection: Connection, after: tuple[datetime, UUID] | None) -> list[tuple[datetime, UUID, list[UUID]]]:

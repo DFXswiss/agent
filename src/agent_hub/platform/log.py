@@ -73,9 +73,9 @@ class AppendResult:
     """`(user, agent)` of the session orchestrators on a decertified device (ADR-082 section 9.6)."""
     hints: tuple[tuple[UUID, UUID], ...] = field(default=())
     """`(device, session)` of those orchestrators: the hint `session.orchestrator` after the commit."""
-    support_changed: bool = False
-    """Organizations wait to be told of a change of the support roster: the job `support.tell_people` is to be woken
-    after the commit (ADR-096)."""
+    support_due: UUID | None = None
+    """The row that names the organizations to be told of a change of the support roster: the job `support.tell_people`
+    is to be woken for it after the commit (ADR-096)."""
 
 
 def hub_error(error: CryptoError, pointer: str | None = None) -> HubError:
@@ -160,7 +160,7 @@ def _append(
         if decertified:
             projection.mark_rotation_pending(connection, decertified)
         joined, left = support.sync_people(connection, final, now)
-        support_changed = people.note(connection, joined, left, now)
+        support_due = people.note(connection, joined, left, now)
         if decertified:  # its audit rows take the audit lock: after every row of an organization (module docstring)
             revoked = orchestrator.revoke_unfit(connection, now, decertified=decertified)
     return AppendResult(
@@ -170,7 +170,7 @@ def _append(
         decertified=tuple(decertified),
         revoked=tuple(revoked),
         hints=tuple(orchestrator.session_hints(connection, [agent for _user, agent in revoked])),
-        support_changed=support_changed,
+        support_due=support_due,
     )
 
 

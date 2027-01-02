@@ -224,7 +224,7 @@ Until the pull request that opens it lands, the code still behaves as described 
 - **When a change of the roster is told** (amendment of 2027-01-02, [ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)): the platform-log append that gives or takes the role changes the person's access in its own transaction, as before, and stores one row in `support_people_due` that names the organizations with an active release.
   The job `support.tell_people`, woken by the append after its commit (its interval of 5 seconds is only the safety net), tells one organization per transaction: it adds the owed rotations of §3 to `org.rotation_pending`, writes the audit rows `support.people` and the notifications, and takes the organization off the row.
   So each organization is told once, also after a crash, and one that fails holds up no other.
-  What a pass finds without a wake, also the first pass of a hub process, it tells and logs as a defect of the event path; what an earlier pass left is logged only once.
+  Each wake names its row: a row without one of its own is told all the same and logged once as a defect of the event path, also in the first pass of a hub process and when the event of another row arrives meanwhile.
   What is owed is derived from the roster and the stored wraps when the job comes, and every org append derives it as well.
   An organization sees the state where it did: `rotation_pending` of `GET /v1/orgs/{org}`, its audit and its admins' notifications.
   Before, the append did this for every organization itself, so its time grew with their number.

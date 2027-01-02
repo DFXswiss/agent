@@ -205,8 +205,8 @@ async def append_log(body: AppendRequest, context: Context, request: Request) ->
     org_logs.PLATFORM_LOGS.put(result.state)
     # committed: the prepared candidate lists of the platform mode are built right after the answer (ADR-1963)
     candidate_rows.moved(platform=1)
-    if result.support_changed:
-        wake(support_people.JOB)  # it tells the organizations with a release at once, one by one (ADR-096)
+    if result.support_due is not None:  # the job tells the organizations with a release at once, one by one (ADR-096)
+        support_people.wake_for(result.support_due)
     for device in result.decertified:
         try:  # after commit: a failing fan-out must not turn a stored append into an error (the CLI would retry)
             publish(Audience(kind="device", id=UUID(device)), "decertified", {})

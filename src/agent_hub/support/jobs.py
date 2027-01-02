@@ -7,9 +7,9 @@
   the process ends in the middle;
 - `support.tell_people` tells the organizations with an active release that a person joined or left support
   (`agent_hub.support.people`, table `support_people_due`), one organization per transaction, and publishes its
-  notifications after each commit. The append that changed the roster wakes it after its commit (`agent_hub.jobs.wake`),
-  so its interval is only the safety net: what a pass finds without a wake, also the first one of a process, is logged
-  as a defect of the event path (`LOST`).
+  notifications after each commit. The append that changed the roster wakes it for its row after its commit
+  (`people.wake_for`), so its interval is only the safety net: a row without a wake of its own is logged as a defect of
+  the event path (`LOST`), also in the first pass of a process.
 
 What fails is logged and left for the next pass; the others are told all the same. A pass of `support.tell_people` reads
 every waiting row, so rows that keep failing hold up no later one."""
@@ -17,14 +17,12 @@ every waiting row, so rows that keep failing hold up no later one."""
 from __future__ import annotations
 
 import logging
-from collections import Counter
-from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.jobs import Job, wakes
+from agent_hub.jobs import Job
 from agent_hub.notifications.rules import publish_rows
 from agent_hub.support import notify, people
 
@@ -59,63 +57,48 @@ def tell_access(context: Any) -> int:
 
 
 LOST = (
-    "support.tell_people: the timed pass found row %s with %d organization(s) to tell, no event woke the job"
+    "support.tell_people: a pass found row %s with %d organization(s) to tell, no event woke the job for it"
     " (a defect of the event path)"
 )
-Waiting = tuple[UUID, UUID]
-"""A row of `support_people_due` and an organization it names."""
+REPORTED: set[UUID] = set()
+"""The waiting rows this process logged as `LOST`, so one that keeps failing is logged once."""
 
 
-@dataclass
-class Passes:
-    """What the passes of `support.tell_people` in this process know of its wakes, to tell a lost event."""
-
-    wakes: int = 0
-    """The wakes of the job before its newest pass began, 0 before the first: while the number stays, no event brought
-    what a pass finds, also in the first pass of a process, whose predecessor may have ended before its wake."""
-    left: frozenset[Waiting] = frozenset()
-    """What that pass could not tell. It is found already, so the next pass reports no lost event for it."""
+def _report_lost(due: UUID, orgs: int) -> None:
+    """Log the row as a defect of the event path when no event woke the job for it (CONTRIBUTING.md, hard rule, point
+    6). Each row is judged by its own wake (`people.WOKEN`), since one for another row says nothing about it."""
+    if due not in people.WOKEN and due not in REPORTED:
+        LOG.warning(LOST, due, orgs)
+        REPORTED.add(due)
 
 
-PASSES = Passes()
-
-
-def _tell_orgs(context: Any, due: UUID, orgs: list[UUID]) -> dict[Waiting, bool | None]:
-    """Tell the organizations of one row: True for each one told, False for one that failed and stays on the row for
-    the next pass, None for one another process told or holds."""
-    root = context.config.platform_root_key
-    found: dict[Waiting, bool | None] = {}
+def _tell_orgs(context: Any, due: UUID, orgs: list[UUID]) -> int:
+    """Tell the organizations of one row; the number told. One that fails stays on the row for the next pass. A lost
+    event is logged before the commit that takes an organization off the row, so no end of the process loses the line.
+    What another process told or holds is left to that one."""
+    root, told = context.config.platform_root_key, 0
     for org in orgs:
         try:
             with transaction(context.pool) as connection:
                 notices = people.tell(connection, root, due, org)
+                if notices is not None:
+                    _report_lost(due, len(orgs))
         except Exception:
             LOG.exception("support.tell_people row %s organization %s failed", due, org)
-            found[due, org] = False
+            _report_lost(due, len(orgs))
             continue
-        found[due, org] = None if notices is None else True
         if notices is not None:
             publish_rows(notices, context.pool)
-    return found
-
-
-def _report_lost(found: dict[Waiting, bool | None], before: int) -> None:
-    """Log what a pass `found` without a wake as a defect of the event path, each row with the number of its
-    organizations (CONTRIBUTING.md, hard rule, point 6). `before`: the wakes before the pass began. They are compared at
-    its end, since a wake follows the commit the pass may have read."""
-    if wakes(people.JOB) == PASSES.wakes:
-        lost = Counter(key[0] for key, told in found.items() if told is not None and key not in PASSES.left)
-        for due, count in lost.items():
-            LOG.warning(LOST, due, count)
-    PASSES.wakes = before  # a wake that came while the pass ran counts for the next one too
-    PASSES.left = frozenset(key for key, told in found.items() if not told)
+            told += 1
+    return told
 
 
 def tell_people(context: Any) -> int:
     """One pass over every waiting row, so one that fails again holds up no later one; the number of organizations told
     (logged when there were some)."""
-    before = wakes(people.JOB)
-    found: dict[Waiting, bool | None] = {}
+    told = 0
+    woken = set(people.WOKEN)
+    waiting: set[UUID] = set()
     after: tuple[datetime, UUID] | None = None
     while True:
         with transaction(context.pool) as connection:
@@ -123,10 +106,12 @@ def tell_people(context: Any) -> int:
         if not page:
             break
         for _at, due, orgs in page:
-            found |= _tell_orgs(context, due, orgs)
+            waiting.add(due)
+            told += _tell_orgs(context, due, orgs)
         after = page[-1][:2]
-    _report_lost(found, before)
-    told = sum(done is True for done in found.values())
+    # the rows an earlier pass brought to their end; one woken while this pass ran stays
+    people.WOKEN.difference_update(woken - waiting)
+    REPORTED.intersection_update(waiting)
     if told:
         LOG.info("support.tell_people organizations=%d", told)
     return told

@@ -358,16 +358,21 @@ def test_a_timed_pass_logs_what_no_wake_announced_as_a_defect(
     desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The process that stored a change ended between its commit and its wake: whichever pass finds the row tells it and
-    logs the lost event, once. What a wake announced, and what an earlier pass left, is none."""
+    logs the lost event, once. A row with a wake of its own is none; the wake of another row, before or while the pass
+    runs, hides nothing."""
     person = world.user()
     roots.support(person)
     assert release(desk, desk.scene.admin, "read", [person]).status_code == 200
 
-    def stored() -> str:
-        """A committed change without a wake; the log line of its loss."""
+    def stored() -> uuid.UUID:
+        """A committed change without a wake, later than the ones before."""
+        desk.hub.clock.advance(1)
         with desk.hub.pool.connection() as connection, connection.transaction():
-            assert people.note(connection, [], [person.id], desk.hub.clock())
-        ((due,),) = desk.rows("SELECT id FROM hub.support_people_due")
+            due = people.note(connection, [], [person.id], desk.hub.clock())
+        assert due is not None
+        return due
+
+    def lost(due: uuid.UUID) -> str:
         return jobs.LOST % (due, 1)
 
     def passed() -> tuple[int, list[str]]:
@@ -376,26 +381,46 @@ def test_a_timed_pass_logs_what_no_wake_announced_as_a_defect(
         told = tell_people(desk)
         return told, [line for line in caplog.messages if "a defect of the event path" in line]
 
-    monkeypatch.setattr(jobs, "PASSES", jobs.Passes(wakes=runner.wakes(people.JOB)))
-    line = stored()
-    assert passed() == (1, [line])
+    # as in a new process: nothing woke it yet
+    monkeypatch.setattr(people, "WOKEN", set())
+    monkeypatch.setattr(jobs, "REPORTED", set())
+    first = stored()
+    assert passed() == (1, [lost(first)])
     assert passed() == (0, [])
-    stored()
-    runner.wake(people.JOB)
+    people.wake_for(stored())
     assert passed() == (1, [])
-    # the first pass of the next process
-    monkeypatch.setattr(runner, "_WAKES", {})
-    monkeypatch.setattr(jobs, "PASSES", jobs.Passes())
-    line = stored()
-    assert passed() == (1, [line])
+
+    # the wake of a later row came before the pass
+    first, second = stored(), stored()
+    people.wake_for(second)
+    assert passed() == (2, [lost(first)])
+
+    # a later row is stored and woken while the pass tells the first one
+    tell = people.tell
+    later: list[uuid.UUID] = []
+
+    def overlapped(*given: Any) -> Any:
+        if not later:
+            later.append(stored())
+            people.wake_for(later[0])
+        return tell(*given)
+
+    first = stored()
+    with monkeypatch.context() as meanwhile:
+        meanwhile.setattr(people, "tell", overlapped)
+        assert passed() == (2, [lost(first)])
+    assert set(later) == people.WOKEN
+    assert passed() == (0, [])
+    assert not people.WOKEN
+    assert not jobs.REPORTED
 
     def broken(*_args: Any) -> None:
         raise RuntimeError("the organization cannot be told")
 
-    line = stored()
+    first = stored()
     with monkeypatch.context() as failing:
         failing.setattr(people, "append_audits", broken)
-        assert passed() == (0, [line])
+        assert passed() == (0, [lost(first)])
         assert passed() == (0, [])
     assert passed() == (1, [])
 
