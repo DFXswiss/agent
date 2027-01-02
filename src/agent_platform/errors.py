@@ -730,9 +730,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "which accesses offer each now and why not, and the models the provider does not offer at all."
     ),
     ("hub_refused", "confirmation_required"): (
-        "This is a step of the person (ADR-1750): ask your user to confirm it in the web client (Settings, "
-        '"Confirmations", with the passkey) before `expires_at`, then run exactly the same command again; the '
-        "confirmation holds for this one request only. `agent-platform confirmations list` shows the open ones."
+        "This is a step of the person (ADR-1750), and nobody confirmed it while the command waited: run the command "
+        'again when your user is there to confirm it in the web client (Settings, "Confirmations", with the passkey); '
+        "the command waits for the decision. A confirmation holds for one request only, so one given after the command "
+        "ended completes nothing. `agent-platform confirmations list` shows the open ones."
     ),
     ("hub_refused", "confirmation_declined"): (
         "Your user declined this step; nothing was changed. Do not repeat it unless your user asks for it again."

@@ -29,7 +29,22 @@ The start is the hub's `created_at` of the user's own self-wrap, which nothing s
 withholds a rotation the logs owe, as it can by refusing the rotation request; it cannot make the
 new key reach a device the verified logs do not entitle. A loss is handled once: like the browser per sign-in, the tool
 keeps the keys of the losses a rotation handled with its pairing (`handled_losses` in `state.json`, the newest
-`HANDLED_MAX`), so the checks around every writing command (`upkeep`) do not rotate again for the same loss. `--force`
+`HANDLED_MAX`), so the checks around every writing command (`upkeep`) do not rotate again for the same loss.
+
+A rotation another client made settles a loss within the margin too, by what the margin asks: whether the device can
+read the newest epoch (`unsettled`, ADR-5858). `cred_holders` names every recipient of that epoch's wraps and the hub
+deletes none of them, so a device that is not among them never got the key. Only with holders of exactly the newest
+epoch, not cut, and a known start that is not in the future; a loss later than `SKEW` after the start stays owed. So
+the attempts end with the first epoch of any client that leaves the lost device out. A hub that leaves a device out of
+the holders withholds a rotation, as it can by the start; no holders make a key reach a device. Nothing is remembered
+of it: every check reads the holders again.
+
+An automatic check (`rotate_if_owed`) never waits for the person. Where the hub asks for a confirmation, the body of
+the refused rotation is kept for as long as the confirmation lives, and the next check sends it once the person
+confirmed, if it would make the same rotation itself (`_confirmed`, `stepmemory`). `credentials rotate` waits for the
+decision and looks at no memory.
+
+`--force`
 rotates without a loss. The rotation's own new epoch (or another client's) raises the bound above such an epoch, so it
 opens again for what is still sealed under it; neither the further steps nor `follow_replacements` re-sign a record
 under it, because they re-sign only under an epoch the user, the actor or an active agent wrapped to the actor
@@ -69,6 +84,7 @@ browser) left under an older epoch are sealed again; its answer names `vault_res
 from __future__ import annotations
 
 import argparse
+import contextlib
 import secrets
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
@@ -82,6 +98,7 @@ from agent_platform.commands import Context, Tree
 from agent_platform.credentials import KINDS, valid_body
 from agent_platform.errors import PlatformError
 from agent_platform.resign import SKEW, Resigner
+from agent_platform.stepmemory import ROTATE
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import b64u_decode, body_json, format_time, parse_json, parse_time
 from agent_runner.crypto.errors import CryptoError, fail
@@ -91,8 +108,9 @@ from agent_runner.crypto.log.verify import VerifiedLog
 from agent_runner.crypto.log.wraps import CRED, WrapSlot, cred_readers
 from agent_runner.subscription_kinds import BY_KIND
 
-ROTATE = "/v1/me/credentials/rotate"
 HANDLED_MAX = 256
+HOLDERS_MAX = 10_000
+"""The most holders `GET /v1/me` names (the hub's `MAX_HOLDERS`): a list this long may be cut."""
 FURTHER: tuple[tuple[str, Callable[[Account, Resigner], int]], ...] = (
     ("github", identities.rewrap_own),
     ("subscriptions", subscriptions.resign_replaced),
@@ -186,6 +204,23 @@ def rotation_owed(losses: Iterable[Loss], start: datetime | None, now: datetime,
     if start is None or start > now + SKEW:
         return True
     return any(loss.at >= start - SKEW for loss in pending)
+
+
+def unsettled(
+    groups: Sequence[Losses], latest: OwnKey, holders: tuple[int, list[str]] | None, now: datetime
+) -> list[Losses]:
+    """`groups` without the losses the newest epoch settled although they lie within `SKEW` of its start: the device is
+    not among the holders of that epoch (module docstring). Holders that are missing, of another epoch or cut at
+    `HOLDERS_MAX`, and an unknown or future start, settle nothing."""
+    start = latest.created_at
+    if start is None or start > now + SKEW:
+        return list(groups)
+    if holders is None or holders[0] != latest.epoch or len(holders[1]) >= HOLDERS_MAX:
+        return list(groups)
+    held = set(holders[1])
+    return [
+        {device: loss for device, loss in found.items() if device in held or loss.at > start + SKEW} for found in groups
+    ]
 
 
 def handled_losses(account: Account) -> list[str]:
@@ -376,7 +411,7 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     lost_holders = from_holders if view.holders is not None and view.holders[0] == latest.epoch else {}
     # a device may have lost eligibility in several ways (a log entry, leaving, holding the key): each loss counts
     groups = [*from_logs, lost_holders]
-    if not force and not _owed(account, latest, groups, now):
+    if not force and not _owed(account, latest, unsettled(groups, latest, view.holders, now), now):
         return {"status": "not_owed", "lost_devices": _devices(groups)}
     if split.unjudged:  # it waits for every log of the user's orgs: an unjudged epoch may open once they are at hand
         if force:
@@ -389,9 +424,33 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
     for kind in dropped:
         _delete(account, kind)
     epoch = max([latest.epoch, *split.beyond]) + 1
-    key = secrets.token_bytes(32)
-    excluded = _excluded(view.platform, view.states)
-    recipients = sorted(cred_readers(view.states, user, excluded))
+    recipients = sorted(cred_readers(view.states, user, _excluded(view.platform, view.states)))
+    replaced = [{"id": str(header["id"]), "sig": sig} for header, _body, sig in opened]
+    with contextlib.nullcontext() if account.steps is None else account.steps.held():
+        kept = _confirmed(account, epoch, recipients, replaced)
+        _post(account, _sealed(account, view, epoch, recipients, opened, replaced) if kept is None else kept)
+    account.refresh_wraps()
+    remember_handled(account, _every(groups))
+    return {
+        "status": "rotated",
+        "epoch": epoch,
+        "records": len(replaced),
+        "dropped": dropped,
+        "recipients": len(recipients),
+        "lost_devices": _devices(groups),
+    }
+
+
+def _sealed(
+    account: Account,
+    view: _View,
+    epoch: int,
+    recipients: Sequence[str],
+    opened: Sequence[tuple[dict[str, Any], object, str]],
+    replaced: Sequence[dict[str, str]],
+) -> dict[str, Any]:
+    """The rotation to `epoch` under a fresh key: its wraps for `recipients` and every opened record under it."""
+    user, key = account.user_id, secrets.token_bytes(32)
     wraps = [make_wrap(account.signer, WrapSlot(CRED, user, epoch, r), _kem(view, account, r), key) for r in recipients]
     records = []
     for header, body, _sig in opened:
@@ -405,18 +464,28 @@ def _attempt(account: Account, force: bool, former: Sequence[VerifiedLog]) -> di
             ts=sublist.signed_at(str(header["kind"]), header["ts"]),
         )
         records.append(seal_credential(key, fields, body_json(body), account.signer.sig))
-    replaced = [{"id": str(header["id"]), "sig": sig} for header, _body, sig in opened]
-    _post(account, {"epoch": epoch, "wraps": wraps, "records": records, "replaced": replaced})
+    return {"epoch": epoch, "wraps": wraps, "records": records, "replaced": list(replaced)}
+
+
+def _confirmed(
+    account: Account, epoch: int, recipients: Sequence[str], replaced: Sequence[dict[str, str]]
+) -> dict[str, Any] | None:
+    """Within the lock of an unattended check: the rotation an earlier check sent and the person confirmed since, when
+    this check would make the same one - the same epoch, recipients and replaced records, each decided anew by the
+    caller; None to seal a fresh one. While this process waited for the lock another one may have rotated: a newer epoch
+    is the conflict the hub would answer, found before the person is asked about a rotation that cannot succeed."""
+    if account.steps is None:
+        return None
     account.refresh_wraps()
-    remember_handled(account, _every(groups))
-    return {
-        "status": "rotated",
-        "epoch": epoch,
-        "records": len(records),
-        "dropped": dropped,
-        "recipients": len(recipients),
-        "lost_devices": _devices(groups),
-    }
+    split = account.cred_split()
+    if max([*split.kept, *split.beyond, *split.unjudged], default=0) >= epoch:
+        raise PlatformError("hub_refused", hub_error="version_conflict", status=409)
+    kept = account.steps.confirmed("POST", ROTATE)
+    wraps = None if kept is None else kept.get("wraps")
+    if kept is None or not isinstance(wraps, list) or not all(isinstance(wrap, dict) for wrap in wraps):
+        return None
+    sent = (kept.get("epoch"), [wrap.get("recipient_id") for wrap in wraps], kept.get("replaced"))
+    return kept if sent == (epoch, list(recipients), list(replaced)) else None
 
 
 def _open_records(
@@ -589,8 +658,10 @@ def _reseal_vault(account: Account) -> dict[str, Any]:
 
 def rotate_if_owed(account: Account, former: Sequence[VerifiedLog] = ()) -> dict[str, Any]:
     """The check the browser's re-wrap job runs after a membership change (module docstring); a rotation a record blocks
-    did not happen, so the command it follows names it in `refused`."""
-    result = rotate_credentials(account, former=former)
+    did not happen, so the command it follows names it in `refused`. The change is the command's act and the rotation is
+    not, so it never waits for the person (`Account.unattended`)."""
+    with account.unattended():
+        result = rotate_credentials(account, former=former)
     if result["status"] == "blocked":
         refusals.refuse("credentials", PlatformError("credentials_blocked", kinds=result["kinds"]))
     return result

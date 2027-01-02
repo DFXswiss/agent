@@ -27,7 +27,10 @@ wraps; the platform log only for an admin of an org with platform devices or for
 `GET /v1/orgs/{org}/catch-up` per org, and `GET /v1/orgs/{org}` for an org with a support release).
 A failing step never stops the command, but the command does not answer success then: the step stands in `refused` as
 `upkeep.<step>` (`agent_platform.refusals`: `ok: false`, `partly_refused`, everything the command did stays in the
-answer). The result gets `upkeep` only when a step did something or failed, with
+answer). Nor does a step ever hold it: one the person must confirm fails at once, its `next` names what completes it,
+and while the person is asked no further command asks again (`Account.unattended`, `stepmemory`, ADR-5858); the command
+itself may wait for the person where its own act is such a step.
+The result gets `upkeep` only when a step did something or failed, with
 `removed_agents` (`{org_id, agent_id, changed, seq, rotated}`), `agent_added` (`{org_id, seq}`), `rotated` (`{org_id,
 scope, scope_id, epoch}`), `unassigned_devices`, `credentials` (the check's result when it rotated, is blocked or
 waits), `resigned` (`{agents, <name>_resealed?, <name>_rewrap_error?}` when replaced agents were handled),
@@ -140,19 +143,23 @@ def follow_up(account: Account, report: Report) -> None:
 
 
 def around(account: Account, work: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """`prepare`, the command, `follow_up`; the report as `upkeep` when it is not empty."""
+    """`prepare`, the command, `follow_up`; the report as `upkeep` when it is not empty. Only the command itself may
+    wait for the person (module docstring)."""
     report: Report = {}
-    prepare(account, report)
+    with account.unattended():
+        prepare(account, report)
     result = work()
-    follow_up(account, report)
+    with account.unattended():
+        follow_up(account, report)
     return {**result, "upkeep": report} if report else result
 
 
 def sync(account: Account) -> Report:
     """`prepare` and `follow_up` without a command (`claude watch`); failures also go to stderr as codes."""
     report: Report = {}
-    prepare(account, report)
-    follow_up(account, report)
+    with account.unattended():
+        prepare(account, report)
+        follow_up(account, report)
     for error in report.get("errors", []):
         print(f"agent-platform: {error['step']} failed: {error['error']}", file=sys.stderr)
     return report

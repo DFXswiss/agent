@@ -970,6 +970,7 @@ ADRs exist in both repositories and are cited by number only.
   - As built: Whether a loss of eligibility is older than the current `CK` epoch is decided against the hub's `created_at` of the user's own self-wrap, which nothing signs: a hub that dates the self-wrap after a loss makes the loss look handled and withholds a rotation the verified logs owe (as it can by refusing `POST /v1/me/credentials/rotate`);
     it cannot make a new key reach a device the logs do not entitle.
     The web client and the agent tool share this (agent-core: `web/src/core/jobs/credential-rewrap.ts`; agent: `src/agent_platform/credkey.py`).
+    Within the 5-minute margin of that start the agent tool also reads `cred_holders` of `GET /v1/me`: a loss of a device that holds no wrap of the newest epoch is settled (ADR-5858); a hub that leaves a device out withholds a rotation in the same way.
   - Source: agent: decisions/KOR-42.md
   - Handling: deviation
 - §: §12.1 (layout)

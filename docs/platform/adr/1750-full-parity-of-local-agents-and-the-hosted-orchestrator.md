@@ -116,7 +116,9 @@ How it is built (`agent_hub.stepconfirm`, migration `20261219174500_step_confirm
 - An agent paired to a session that is not the hosted orchestrator (E-72) keeps the refusal.
 - An account without a passkey keeps the behaviour without the switch: it has no person's authenticator, and the hosted orchestrator exists only for an account with a passkey, because its pairing is confirmed by the person's browser session and an account's last passkey cannot be removed.
 - Every stored, confirmed, declined and consumed confirmation is audited as `auth.step_confirmation` with the agent; the hub never deletes a row (E-66).
-- The agent tool waits for the person's decision and repeats exactly the same request, so a command that draws a new key each run (`credentials rotate`) completes; `confirmations list` and `confirmations decline` read and decline for both sides.
+- The agent tool waits for the person's decision and, once confirmed, repeats exactly the same request, so a command that draws a new key each run (`credentials rotate`) completes.
+  A step of the tool's own upkeep holds no command, and an expired or declined confirmation is followed by no second request ([ADR-5858](5858-an-upkeep-step-never-holds-the-command.md)).
+  `confirmations list` and `confirmations decline` read and decline for both sides.
 - The agent tool in a session no longer refuses `passkey remove`, `agents confirm`, `agents revoke`, `credentials rotate`, `vault confirm`, `vault decide`, `vault send`, `vault vm`, `mailbox write` and `org catch-up --trust`: their hub route decides.
 - `agents revoke --all` and an agent's revocation of itself write nothing before the person's decision.
   While the step confirmation decides, the tool sends the gated request first and leaves the log clean-up to the user's other clients and the web client's background job.

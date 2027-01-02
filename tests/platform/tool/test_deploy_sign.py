@@ -838,7 +838,7 @@ def test_a_store_the_person_confirms_with_the_passkey_is_sent_once_more(
     """Storing the signature is a step of the person (ADR-1750): the hub's `403 confirmation_required` is waited out
     while the person confirms it with the passkey in the web client, and the same sealed entry is stored once more."""
     monkeypatch.setattr("agent_platform.hub.time.sleep", lambda _seconds: None)
-    hub.add_route("GET", r"/v1/me/step-confirmations", lambda request, body: (200, {"confirmations": [], "cut": False}))
+    hub.add_route("GET", r"/v1/me/step-confirmations/[0-9a-f-]+", lambda request, body: (200, {"state": "confirmed"}))
     device = Device(tool, hub, account)
     rid = device.propose(request_text())
     key = make_key(tmp_path)

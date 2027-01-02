@@ -105,7 +105,7 @@ Line numbers 2509 to 2744 hold one entry per step that names a person, a browser
 - `pairing.py:140`, `:580`, `:643`: `pair` and the pairing of a registration open the approval page; `kept` (group A, D8).
 - `selfadd.py:81`, `convert.py:84`: an agent with its own identity adds itself to an organization, one without converts first; `equal` in effect.
 - `trust.py:109` `org catch-up --trust`: takes the exact name only the person confirms; `kept` (group A, D14).
-- `hub.py:251` step confirmation: tells the agent to ask its person, waits up to 300 seconds and repeats the request; `kept` (group A, D4).
+- `hub.py:251` step confirmation: tells the agent to ask its person, waits up to 300 seconds and repeats the confirmed request; a step of the tool's own upkeep waits for nobody (ADR-5858); `kept` (group A, D4).
 - `security.py:549` `confirmations list|decline`: `equal`; confirming is D4.
 - `security.py:234`, `security.py:240`: open the settings page and answer `opened`; `kept` (group A, D16 and D17).
 - `revoke.py:137`: revoking itself after a confirmation leaves the clean-up of the logs to other clients, each named in `left`; `equal`.
@@ -214,7 +214,7 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
 ### Group A: agents, sign-in and keys
 
 - D4, the step confirmation (`hub.py:251`, row 602).
-  Blocks: the steps of `agents.scope.ORCHESTRATOR_EXCEPTIONS` wait up to 300 seconds for the person's single-use confirmation.
+  Blocks: a command whose own act is a step of `agents.scope.ORCHESTRATOR_EXCEPTIONS` waits up to 300 seconds for the person's single-use confirmation; the same step in the tool's upkeep is reported and stays undone until then.
   Decision: ADR-1750 gap G1, 11-agent-access.md section 6; it protects the account's keys, agents and vault approvals from a taken-over agent.
   Opened: each command sends its request once and the hub carries it out on the agent's signature, without `403 confirmation_required`.
   Opened: `confirmations confirm --id` sends `POST /v1/me/step-confirmations/{id}/confirm` for a step another agent of the person left open.

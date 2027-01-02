@@ -3073,8 +3073,8 @@ When your user removes a sign-in passkey whose line is allowlisted, an operator 
 `deploy sign` signs one with your user's SSH key only after your user confirms it on a terminal, so a session never
 signs (`no_terminal`).
 Storing the signature is a step of the person: when the hub answers `confirmation_required`, your user confirms it in
-the web client (Settings, "Confirmations", with the passkey); the command waits for that decision and then stores the
-same signature once more.
+the web client (Settings, "Confirmations", with the passkey); the command waits for that decision and, once confirmed,
+stores the same signature once more.
 The approval page of a deploy request (`/deploy/<target>/<request ID>`) and the notification `deploy.attention`, which
 tells each person asked once per open request and opens that page, are built.
 The audit names a deploy target only by its ID (`deploy.target`, `deploy.entry`, `deploy.auth_refused`), never its
@@ -3563,7 +3563,8 @@ user's confirmation as well, but only here, not on your user's own computer: one
 section 3).
 While the switch `step_confirmation` is on, every agent of an account with a passkey, local or hosted, gets
 `confirmation_required` for a step of the person, and you for a new admin too: tell your user to confirm it in the web (Settings, "Confirmations", with the
-passkey), and the tool waits for the decision and repeats exactly the same request once (ADR-1750 gap G1).
+passkey), and the tool waits up to five minutes for the decision and repeats exactly the same request once when your user confirmed it (ADR-1750 gap G1).
+A declined, expired or undecided one ends the command, and nothing is sent again; a step of the tool's own upkeep holds no command ("Key changes the tool makes by itself").
 Only a few steps are still refused here (`not_in_session`, whose `next` lists them): adding a passkey, a new recovery
 code, the laptop bridge and the commands that act on the computer the tool runs on; `agents revoke --all` and
 revoking yourself are refused too while the switch `step_confirmation` does not decide them.
@@ -3781,6 +3782,10 @@ does the same around its commands, so you never need to ask for it:
 
 A result names what was done under `upkeep`, only when something was done or failed.
 A step of it that failed stands in `refused` and makes the answer `partly_refused`: your command itself went through, so do not repeat it; take the entry's `next`.
+No step of it ever holds your command.
+One your user must confirm (`upkeep.credentials` with `reason: confirmation_required`) is reported at once: ask your user to confirm it in the web (Settings, "Confirmations", with the passkey) before its `expires_at`.
+The next command that writes before then, also `status`, completes it; while it is open no further command asks your user again, and after it expired the next one does.
+`credentials rotate` asks for the same change and waits for the decision.
 If a key change is owed that
 your user may not make, the tool does not write there (`rotation_pending`) until an admin (or a writer of the
 workgroup) has made it, in a browser or with an agent: nothing new reaches the member who left.

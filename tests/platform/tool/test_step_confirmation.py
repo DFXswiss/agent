@@ -38,7 +38,7 @@ def test_a_confirmation_required_names_the_confirmation_and_the_next_step() -> N
 
 
 class Fake:
-    """`AgentClient` with its sends replaced: the step, then the list of open confirmations."""
+    """`AgentClient` with its sends replaced: the step, then the states of its confirmation."""
 
     def __init__(self, answers: list[Any]) -> None:
         self.client = hub.AgentClient.__new__(hub.AgentClient)
@@ -59,14 +59,13 @@ class Fake:
 
 def test_the_tool_waits_for_the_decision_and_repeats_the_same_body(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("agent_platform.hub.time.sleep", lambda _seconds: None)
-    open_one = {"confirmations": [{"confirmation_id": IDENT}], "cut": False}
-    fake = Fake([required(), open_one, {"confirmations": [], "cut": False}, {"rotated": True}])
+    fake = Fake([required(), {"state": "open"}, {"state": "confirmed"}, {"rotated": True}])
     body = {"epoch": 2, "wraps": ["random"]}
     assert fake.client.call("POST", "/v1/me/credentials/rotate", body) == {"rotated": True}
     assert fake.sent == [
         ("POST", "/v1/me/credentials/rotate", body),
-        ("GET", hub.CONFIRMATIONS, None),
-        ("GET", hub.CONFIRMATIONS, None),
+        ("GET", f"{hub.CONFIRMATIONS}/{IDENT}", None),
+        ("GET", f"{hub.CONFIRMATIONS}/{IDENT}", None),
         ("POST", "/v1/me/credentials/rotate", body),
     ]
 
@@ -84,21 +83,20 @@ def test_without_waiting_the_refusal_is_the_answer(monkeypatch: pytest.MonkeyPat
 def test_a_wait_that_runs_out_ends_in_the_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("agent_platform.hub.time.sleep", lambda _seconds: None)
     monkeypatch.setattr(hub, "CONFIRM_WAIT_MAX_S", 2 * hub.CONFIRM_POLL_S)
-    open_one = {"confirmations": [{"confirmation_id": IDENT}], "cut": False}
-    fake = Fake([required(), open_one, open_one])
+    fake = Fake([required(), {"state": "open"}, {"state": "open"}])
     with pytest.raises(PlatformError):
         fake.client.call("DELETE", "/v1/passkeys/AAAA")
     assert len(fake.sent) == 3
 
 
-def test_an_answer_without_a_list_ends_the_wait_in_the_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A list answer of another shape is no decision: the tool stops waiting and repeats nothing."""
+def test_an_answer_without_a_state_ends_the_wait_in_the_refusal(monkeypatch: pytest.MonkeyPatch) -> None:
+    """An answer of another shape is no decision: the tool stops waiting and repeats nothing."""
     monkeypatch.setattr("agent_platform.hub.time.sleep", lambda _seconds: None)
     fake = Fake([required(), {"confirmations": "none"}])
     with pytest.raises(PlatformError) as caught:
         fake.client.call("DELETE", "/v1/passkeys/AAAA")
     assert caught.value.fields["reason"] == "confirmation_required"
-    assert fake.sent == [("DELETE", "/v1/passkeys/AAAA", None), ("GET", hub.CONFIRMATIONS, None)]
+    assert fake.sent == [("DELETE", "/v1/passkeys/AAAA", None), ("GET", f"{hub.CONFIRMATIONS}/{IDENT}", None)]
 
 
 class Account:

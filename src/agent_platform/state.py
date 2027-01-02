@@ -21,6 +21,10 @@ the paired state above stays untouched until the pairing completes.
 again; a changed event is a new key and is verified. It is a cache of what the hub keeps (KONZEPT E-50): losing it
 costs only the next verification. It holds what the keys in this directory can open anyway.
 
+`steps.json` (`0600`, ADR-5858) keeps the confirmations the person was asked for steps of the tool's own upkeep, for at
+most the five minutes one lives (`stepmemory`); `steps.lock` is the lock around such a step and holds nothing. Losing
+either costs one confirmation more.
+
 `replacements.jsonl` (`0600`, ADR-082 section 9.14) keeps one line per pairing that replaced the state of this
 computer and per state deleted after `key_revoked` or by `agents revoke` of this agent: when, the agent replaced, the
 new agent (null for a deletion) and the reason - the one of `--replace --reason`, or a fixed one (`*_REASON`). A new
@@ -57,6 +61,7 @@ REPLACEMENTS_FILE = "replacements.jsonl"
 TITLES_FILE = "titles.json"
 TITLES_MAX = 20_000
 """The most verified task titles `titles.json` keeps (the newest ones)."""
+STEPS_FILE = "steps.json"
 PARALLEL_REASON = "confirmed in the browser while another pairing completed on this computer (without --replace)"
 """The journaled reason of a pairing that replaces one stored here meanwhile (`Home.replace_state`)."""
 REVOKED_REASON = "revoked at the hub (key_revoked): its state and keys were deleted on this computer"
@@ -217,20 +222,44 @@ class Home:
         return {key: value for key, value in found.items() if isinstance(key, str) and isinstance(value, str)}
 
     def save_titles(self, titles: Mapping[str, str]) -> None:
-        """Keep the newest `TITLES_MAX` verified titles (`0600`, written whole). Through a temporary file of its own
-        name (not `_write`'s fixed one), so two `pr list` running at once never remove each other's file; the last
-        one to finish wins, and a write that fails raises `OSError` for the caller, for whom it is only a cache loss."""
+        """Keep the newest `TITLES_MAX` verified titles (`_write_shared`); a write that fails is only a cache loss for
+        the caller."""
         kept = dict(list(titles.items())[-TITLES_MAX:])
+        self._write_shared(self.titles_file, {"v": 1, "titles": kept})
+
+    def _write_shared(self, path: Path, data: Mapping[str, Any]) -> None:
+        """A file several commands write at once (`0600`, written whole): through a temporary file of its own name (not
+        `_write`'s fixed one), so two running at once never remove each other's file; the last one to finish wins, and a
+        write that fails raises `OSError`."""
         self.ensure_dir()
-        fd, temporary = tempfile.mkstemp(prefix=f".{TITLES_FILE}.", suffix=".tmp", dir=self.path)  # mode 0600
+        fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=self.path)  # mode 0600
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                handle.write(json.dumps({"v": 1, "titles": kept}, sort_keys=True) + "\n")
-            os.replace(temporary, self.titles_file)
+                handle.write(json.dumps(data, sort_keys=True) + "\n")
+            os.replace(temporary, path)
         except BaseException:
             with contextlib.suppress(FileNotFoundError):
                 os.unlink(temporary)
             raise
+
+    # --- steps.json (ADR-5858) ---
+
+    @property
+    def steps_file(self) -> Path:
+        return self.path / STEPS_FILE
+
+    def load_steps(self) -> dict[str, Any]:
+        """The confirmations the upkeep remembers (`stepmemory`); empty without the file and, unlike every other file
+        here, also when it is unsound: a memory that is lost asks the person once more and must stop no command."""
+        try:
+            data = json.loads(self._read(self.steps_file))
+        except (OSError, ValueError, PlatformError):
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def save_steps(self, data: Mapping[str, Any]) -> None:
+        """Replace `steps.json` (`_write_shared`); also one that is unsound."""
+        self._write_shared(self.steps_file, {**data, "v": 1})
 
     # --- private keys ---
 
@@ -405,6 +434,6 @@ class Home:
         """Remove the state and the private keys (after `key_revoked`, or before a new pairing)."""
         if where == KEYCHAIN and agent_id is not None:
             run_security(self.security, ["delete-generic-password", "-s", KEYCHAIN_SERVICE, "-a", agent_id])
-        for path in (self.key_file, self.state_file):
+        for path in (self.key_file, self.state_file, self.steps_file):
             with contextlib.suppress(FileNotFoundError):
                 path.unlink()
