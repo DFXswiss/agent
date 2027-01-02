@@ -21,6 +21,7 @@ from agent_doubles.github.repos import Repo
 from agent_hub import repo_names
 from agent_hub.merging import grants
 from agent_hub.pulls import renames
+from agent_hub.release import totals
 from agent_hub.webhooks import relay, store
 from tests.platform.hub.pulls.covered.support import HOME, ORG, OTHER_ORG, World, fact
 
@@ -413,7 +414,7 @@ def test_a_grant_from_before_the_known_time_of_the_taken_name_moves_and_a_later_
     taken(listed, later)
     listed.writer.execute(
         "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, until, set_by, set_at)"
-        " VALUES (%s, %s, %s, %s, %s, 'main', false, %s, %s, %s)",
+        " VALUES (%s, %s, %s, %s, %s, 'main', true, %s, %s, %s)",
         (uuid4(), ORG, ORG, uuid4(), OLD, later + timedelta(days=1), PERSON, later),
     )
     listed.clock.advance(600)
@@ -497,20 +498,20 @@ RULE_OF = (
 def test_a_rule_another_one_replaced_applies_to_no_repository_that_gets_the_name_later(listed: World) -> None:
     listed.writer.execute(
         "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, set_by, set_at)"
-        " VALUES (%s, %s, 'develop', 'review2', 'all', %s, %s)",
+        " VALUES (%s, %s, 'develop', 'both', 'all', %s, %s)",
         (ORG, NEW, PERSON, listed.clock()),
     )
     told(listed, "renamed", NEW, before=OLD)
     rows = listed.writer.execute("SELECT repo, merge_after, pulls FROM hub.core_merge_rule ORDER BY 1").fetchall()
     [aside] = held(listed, "core_merge_rule")
-    assert rows == [(NEW, "review2", "all"), (aside, "review1", "admins")]  # kept as it was, and live nowhere
+    assert rows == [(NEW, "both", "all"), (aside, "review1", "admins")]  # kept as it was, and live nowhere
     listed.clock.advance(600)
     told(listed, "created", OLD, ident=OTHER_IDENT)
     listed.writer.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at) VALUES (%s, %s, %s, %s, %s)",
         (uuid4(), ORG, OLD, OTHER_IDENT, listed.clock()),
     )
-    assert [listed.one(RULE_OF, ident) for ident in (IDENT, OTHER_IDENT)] == [("review2",), (None,)]
+    assert [listed.one(RULE_OF, ident) for ident in (IDENT, OTHER_IDENT)] == [("both",), (None,)]
 
 
 def test_a_failure_of_the_rename_leaves_the_delivery_handed_on(listed: World, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -549,5 +550,85 @@ def test_every_table_the_rename_moves_has_its_columns(world: World) -> None:
             " AND c.column_name = 'repo' AND c.data_type = 'text'"
         ).fetchall()
     }
-    # rows no writer changes, which are history, and the leads with a statement of their own
-    assert named - {table.name for table in renames.TABLES} == {"merge_operation", "orchestrator_lead"}
+    # rows no writer changes, which are history; the leads with a statement of their own; and the totals of releases,
+    # which the change of the repository's name marks and the job counts again (the two tests below)
+    own = {"merge_operation", "orchestrator_lead", "release_total"}
+    assert named - {table.name for table in renames.TABLES} == own
+
+
+def release_of(world: World, repo: UUID) -> None:
+    """An open release pull request of a listed repository."""
+    now = world.clock()
+    world.writer.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, class, counted, merge_ready, release, read_at, written_by) VALUES (%s, %s, %s, 9,"
+        " 'Invented release', 'dev-one', false, 'open', 'main', 'staging', %s, %s, %s, 'release', true, false, true,"
+        " %s, 'reconcile')",
+        (uuid4(), ORG, repo, "a" * 40, now, now, now),
+    )
+
+
+def counted(world: World) -> list[tuple[Any, ...]]:
+    """The totals of `PERSON` after a step of their job: repository, organizations that keep the release, grants."""
+    with world.writer.transaction():
+        totals.step(world.writer, world.clock())
+    return world.writer.execute(
+        "SELECT repo, reviews, places FROM hub.release_total WHERE person_id = %s AND number = 9 ORDER BY 1", (PERSON,)
+    ).fetchall()
+
+
+def marked(world: World) -> bool:
+    """Whether a mark of the organization stands: no page shows a total until the job counted again."""
+    (found,) = world.one("SELECT EXISTS (SELECT 1 FROM hub.release_total_due WHERE org_id = %s)", ORG)
+    return bool(found)
+
+
+@pytest.fixture
+def released(listed: World) -> World:
+    """`PERSON` is a member with a live grant for the release of the listed repository, and both are counted."""
+    now = listed.clock()
+    listed.writer.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
+        " VALUES (%s, %s, 'user', 'member', 0)",
+        (ORG, PERSON),
+    )
+    listed.writer.execute(
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", (ORG, ORG)
+    )
+    listed.writer.execute(
+        "INSERT INTO hub.wg_access (wg_id, user_id, access, granted_seq) VALUES (%s, %s, 'write', 0)", (ORG, PERSON)
+    )
+    listed.writer.execute(
+        "INSERT INTO hub.merge_grant (id, org_id, wg_id, person_id, repo, base, release, until, set_by, set_at)"
+        " VALUES (%s, %s, %s, %s, %s, 'main', true, NULL, %s, %s)",
+        (uuid4(), ORG, ORG, PERSON, OLD, PERSON, now),
+    )
+    release_of(listed, row_of(listed))
+    assert counted(listed) == [(OLD, 1, 1)]
+    assert not marked(listed)
+    return listed
+
+
+def test_the_totals_of_a_release_follow_a_rename_and_not_the_one_that_takes_the_name(released: World) -> None:
+    told(released, "renamed", NEW, before=OLD)
+    assert marked(released)
+    assert counted(released) == [(NEW, 1, 1)]
+    released.clock.advance(600)
+    told(released, "created", OLD, ident=OTHER_IDENT)
+    assert counted(released) == [(NEW, 1, 1)]
+    other = uuid4()
+    released.writer.execute(
+        "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at) VALUES (%s, %s, %s, %s, %s)",
+        (other, ORG, OLD, OTHER_IDENT, released.clock()),
+    )
+    release_of(released, other)
+    assert counted(released) == [(NEW, 1, 1), (OLD, 1, 0)]  # its own release, without the grant of the renamed one
+
+
+def test_the_totals_of_a_release_count_no_grant_that_is_held(released: World) -> None:
+    """Nobody knows since when the old name is taken, so the grant is held and the release stands under the new name."""
+    released.clock.advance(600)
+    says(released, HOME, NEW, OLD, **{NEW: IDENT, OLD: OTHER_IDENT})
+    released.pass_()
+    assert marked(released)
+    assert counted(released) == [(NEW, 1, 0)]
