@@ -491,6 +491,19 @@ newer than it, so the proof holds `owners.CHAIN_MAX` heads, the most that proves
 newest row of each head."""
 
 
+def replayed(hub: Any, now: Any, case: str, measured: dict[str, list[float]]) -> None:
+    """A page of the replay of the decisions (`evaluation.replay.DECISIONS`), full in every call and the first call
+    measured like the others: `mergerules.FACT` of each row walks the rules of its repository, which the repositories
+    have not `without a rule` and have under `candidates`' rule (to-do of #5480)."""
+    page = {"repo": UUID(int=0), "number": 0, "since": now - timedelta(days=30), "limit": replay.PAGE}
+    counts: list[int] = []
+    with hub.pool.connection() as connection:
+        measured[f"replay.DECISIONS, a page {case}"] = every_call(
+            lambda: counts.append(len(connection.execute(replay.DECISIONS, page).fetchall()))
+        )
+    assert set(counts) == {replay.PAGE}, case
+
+
 def sites(
     owner: psycopg.Connection[Any],
     hub: Any,
@@ -534,7 +547,7 @@ def sites(
         )
     ]
     reviews = {"org": org, "name": name, "head": head, "number": number, "same": device_reviews.SAME_HEAD}
-    page = {"repo": UUID(int=0), "number": 0, "since": now - timedelta(days=30), "limit": replay.PAGE}
+    replayed(hub, now, "with a rule of each repository", measured)
     with hub.pool.connection() as connection:
         found = connection.execute(
             "SELECT hub.core_head_chain(%s, (SELECT head FROM hub.core_pull WHERE repo_id = %s AND number = %s), %s)",
@@ -565,7 +578,6 @@ def sites(
             ("prflow.facts._FACTS_RECORDED", prflow_facts._FACTS_RECORDED, (repo, number)),
             ("device_reviews.BY_NUMBER", device_reviews.BY_NUMBER, reviews),
             ("device_reviews.BY_HEAD", device_reviews.BY_HEAD, reviews),
-            ("replay.DECISIONS, a page", replay.DECISIONS, page),
         ]
         for label, sql, params in statements:
             print("rows", label, len(connection.execute(sql, params).fetchall()))
@@ -749,6 +761,7 @@ def test_the_statements_of_the_merge_owners_are_measured(
 
         measured["owners.put, an end rolled back"] = every_call(saved)
         heads_of(owner, connection, org=org_id, scene_=scene_, one=one, now=now, measured=measured)
+    replayed(hub, now, "without a rule", measured)  # before `candidates` gives every repository one
     candidates(owner, hub, now, org, database=migrated_db, measured=measured)
     sites(owner, hub, now, org, one, database=migrated_db, measured=measured)
     # last, so that no figure above is of another volume: the decision's row after a week without GitHub (`outage`)
