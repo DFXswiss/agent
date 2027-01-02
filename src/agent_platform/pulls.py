@@ -792,10 +792,11 @@ def _without_task(states: ShownStates, org: str, links: list[dict[str, Any]]) ->
     """What `pr list --org` adds to the links: `without_task`, the open pull requests the hub keeps that no task links
     (`ShownStates.without_task`, without one of `links`: a link the hub cannot tie to its pull request is opened here
     alone), each with its address and state, `without_link`, the open ones whose row names a task the caller reads and
-    that none of `links` names (`ShownStates.with_task`: the hub recorded the task from the title alone, so the pull
-    request would be in neither list), each with that `task` as well, `unread`, the repositories the hub cannot read or
-    has not read yet, with the reason, and their numbers `unreadable_total` and `pending_total`, which the hub says to a
-    member it does not tell the names (`ShownStates.totals`)."""
+    that none of `links` names (`ShownStates.with_task`: the hub recorded the task from the title alone, or it is a
+    release, which no open link names, so the pull request would be in neither list), each with that `task` as well,
+    `unread`, the repositories the hub cannot read or has not read yet, with the reason, and their numbers
+    `unreadable_total` and `pending_total`, which the hub says to a member it does not tell the names
+    (`ShownStates.totals`)."""
     linked = {key_of(str(link["repo"]), int(link["number"])) for link in links if link["repo"] is not None}
 
     def unlinked(items: list[dict[str, Any]]) -> list[dict[str, Any]]:

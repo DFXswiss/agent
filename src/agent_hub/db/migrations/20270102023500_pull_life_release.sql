@@ -1,5 +1,6 @@
 -- 20270102023500_pull_life_release: Which of the pull requests the course counts from are releases of the flow
 -- requires: 20261231104300_pull_course
+-- requires: 20270101060005_pull_life_lock_order
 --
 -- A release pull request of the flow (`develop` into `staging`, `staging` into `main`, `develop` into `main` or `master`)
 -- is no open pull request in any count, and the chart over time counts its past by the same rule (ADR-1516 section 18).

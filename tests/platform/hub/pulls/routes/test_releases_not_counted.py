@@ -129,8 +129,9 @@ def test_a_delivery_that_makes_a_pull_request_a_release_begins_the_pass_of_the_l
     repo = seed.repo(NAME)
     seed.pull(repo, 1, head="develop", base="feature-2", title="A title", counted=False, release=True)
 
-    def handed(base: str, seconds: int) -> bool:
+    def handed(base: str, seconds: int, before: str | None = None) -> bool:
         payload = payload_of(1, "A title", at(desk, seconds), "edited")
+        payload["changes"] = {"body": {"from": ""}} if before is None else {"base": {"ref": {"from": before}}}
         payload["pull_request"]["head"]["ref"] = "develop"
         payload["pull_request"]["base"]["ref"] = base
         with desk.hub.pool.connection() as connection, connection.transaction():
@@ -138,6 +139,6 @@ def test_a_delivery_that_makes_a_pull_request_a_release_begins_the_pass_of_the_l
         assert isinstance(reads, handoff.Reads)
         return reads.moved
 
-    assert handed("main", 1)
+    assert handed("main", 1, before="feature-2")
     assert not handed("main", 2)
-    assert handed("feature-2", 3)
+    assert handed("feature-2", 3, before="main")

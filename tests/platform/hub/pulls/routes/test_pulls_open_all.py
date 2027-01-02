@@ -2,7 +2,8 @@
 repositories of the organization's overview setting, the full list of the one page "Pull Requests" - exactly the rows
 `open-counts` counts, and the release pull requests, which it does not count, in a list of their own, each with its
 state in the order of precedence, its blockers, its responsible task and person of a readable workgroup and who acts
-next; the total of the same statement; the hub's filters, orders and keyset pages; a route only while the feature `pulls_one_page` is on."""
+next; the total of the same statement; the hub's filters, orders and keyset pages; a route only while the feature
+`pulls_one_page` is on."""
 
 from __future__ import annotations
 
@@ -1550,10 +1551,10 @@ def test_the_reads_answer_exactly_what_the_database_holds(desk: Desk, seed: Seed
     assert numbers(read(desk, age="7d")) == [1, 3, 5]
     assert numbers(read(desk, next="hub")) == [1]
     figures = desk.scene.reader.browser.get(counts).json()
-    assert (figures["total"], figures["uncounted"], figures["counted_at"]) == (48, 0, format_time(at))
-    assert figures["figures"]["all"]["states"]["ready"] == 42
+    assert (figures["total"], figures["uncounted"], figures["counted_at"]) == (47, 0, format_time(at))
+    assert figures["figures"]["all"]["states"]["ready"] == 41
     assert figures["figures"]["feature"]["no_task"] == 47
-    assert [entry["open"] for entry in figures["repos"]] == [48, None]
+    assert [entry["open"] for entry in figures["repos"]] == [47, None]
     listed = desk.scene.reader.browser.get(
         f"/v1/orgs/{desk.scene.org}/pulls/open-list", params={"repo": "example-org/app", "age": "7d"}
     ).json()
@@ -1564,7 +1565,7 @@ def test_the_reads_answer_exactly_what_the_database_holds(desk: Desk, seed: Seed
     # counted the names and compared two numbers (Review 1 of #4386)
     seed.run("UPDATE hub.core_pull_counted SET size = 41", {})
     short = desk.scene.reader.browser.get(counts, params={"limit": "1"}).json()
-    assert (len(short["repos"]), short["repos_total"], short["total"]) == (1, 41, 8)
+    assert (len(short["repos"]), short["repos_total"], short["total"]) == (1, 41, 7)
     seed.run("UPDATE hub.core_pull_counted SET known = false", {})
     unknown = desk.scene.reader.browser.get(counts).json()
     assert (unknown["total"], unknown["figures"], read(desk)["total"]) == (None, None, None)

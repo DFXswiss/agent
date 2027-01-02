@@ -176,7 +176,8 @@ def test_a_release_an_older_hub_stored_without_the_word_is_read_again_at_once(
     assert story.read() == 2
     story.count()
     check_all(story, story.desk.scene.writer)
-    assert story.desk.fleet.rows("SELECT number FROM hub.pull_life WHERE release IS NULL AND ended_at IS NOT NULL") == []
+    unsaid = "SELECT number FROM hub.pull_life WHERE release IS NULL AND ended_at IS NOT NULL"
+    assert story.desk.fleet.rows(unsaid) == []
     woken.clear()
     story.later(60)
     story.count()
