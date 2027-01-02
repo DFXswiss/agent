@@ -85,9 +85,9 @@ OUTCOME: LiteralString = (
     " FROM (SELECT %s::text AS name, %s::timestamptz AS at) o WHERE p.id = %s AND p.light_head = %s"
 )
 """The outcome of exactly the start the pass read, on the row by its primary key. `light_at` of a start that was sent is
-the time of that or, when later, of a read written while it was sent: no read up to then tells the checks it brings
-(`outside_merge._STARTED`; `outside_read.WRITE` moves it on for a read that began before it). Every other one keeps the
-time it was asked for."""
+the time of that or, when later, of the read the row keeps by then, also of one that began after it was sent: no read up
+to then tells the checks it brings (`outside_merge._STARTED`; `outside_read.WRITE` moves it on for a read that began
+before it). Every other one keeps the time it was asked for."""
 UNSETTLED = "unsettled"
 """The outcome of a start a stopped hub left `claimed` (`SETTLE`): it may have been sent, so it is never sent again."""
 SETTLE: LiteralString = (

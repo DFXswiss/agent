@@ -31,7 +31,7 @@
    feature `log.org_assign` on its live channel (`409 peer_outdated`, ADR-075 §5: older runners cannot read the new
    entries); likewise `log.support` for the support release (ADR-096), `log.trust` for `trust` (ADR-082 section 9.1
    as amended) and `log.agents_alongside` for a batch that adds an agent `alongside` or adds a device to an org whose
-   log holds such an entry (ADR-432);
+   log holds such an entry (ADR-432), and `log.agent_access` for the kind of access of an agent (ADR-4880);
 6b. a batch in which a platform device joins by itself (ADR-471), or that adds a device (other than by its own
    `accept`) to an org whose log holds such a join, only when every active device of the org after the batch reports
    `log.platform_join` (`409 peer_outdated`: older runners refuse the entry);
@@ -65,6 +65,7 @@ from agent_hub.audit.invites import audit_invite_use
 from agent_hub.crypto.encoding import b64u_decode, canonical
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.features import (
+    LOG_AGENT_ACCESS,
     LOG_AGENTS_ALONGSIDE,
     LOG_ORG_ASSIGN,
     LOG_PLATFORM_JOIN,
@@ -452,13 +453,42 @@ def require_alongside_feature(
     """ADR-432: `409 peer_outdated` (with `detail.devices`) for a batch that adds an agent `alongside` while an active
     device of the org has not announced `log.agents_alongside`, and for a batch that adds a device (other than by its
     own `accept`) to an org whose log already holds such an entry: an older runner would stop at the unknown member."""
-    if not any(alongside(cast(Body, entry["body"])) for entry in after.entries):
+    _require_feature_of(connection, before, after, bodies, holds=alongside, feature=LOG_AGENTS_ALONGSIDE)
+
+
+def states_access(body: Body) -> bool:
+    """An entry that states the kind of access of an agent (ADR-4880): `agent_access`, or an entry that adds its agent
+    with `access`."""
+    if body["type"] in ("agent_access", "agent_add"):
+        return "access" in body
+    member = body.get("agent") if body["type"] in ("genesis", "accept") else None
+    return isinstance(member, dict) and "access" in member
+
+
+def require_agent_access_feature(
+    connection: Connection, before: VerifiedLog | None, after: VerifiedLog, bodies: Sequence[Body]
+) -> None:
+    """ADR-4880: the same refusal (`409 peer_outdated`) for the kind of access of an agent and `log.agent_access`: an
+    older runner would stop at the unknown member or entry type."""
+    _require_feature_of(connection, before, after, bodies, holds=states_access, feature=LOG_AGENT_ACCESS)
+
+
+def _require_feature_of(
+    connection: Connection,
+    before: VerifiedLog | None,
+    after: VerifiedLog,
+    bodies: Sequence[Body],
+    *,
+    holds: Callable[[Body], bool],
+    feature: str,
+) -> None:
+    if not any(holds(cast(Body, entry["body"])) for entry in after.entries):
         return
     accepted = {str(body["subject"]) for body in bodies if body["type"] == "accept" and body.get("kind") == DEVICE}
     devices = members(after.state)[1] - accepted
-    if not any(alongside(body) for body in bodies) and before is not None:
+    if not any(holds(body) for body in bodies) and before is not None:
         devices -= members(before.state)[1]
-    outdated = outdated_devices(connection, devices, LOG_AGENTS_ALONGSIDE)
+    outdated = outdated_devices(connection, devices, feature)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated[:MAX_DETAIL_DEVICES]})
 
@@ -540,6 +570,7 @@ def append_batch(
     require_org_assign_feature(connection, log.state, after.state, bodies)
     require_support_feature(connection, log, after, bodies)
     require_alongside_feature(connection, log, after, bodies)
+    require_agent_access_feature(connection, log, after, bodies)
     require_platform_join_feature(connection, log, after)
     _accepts(connection, org_id, bodies, appender, now)
     excluded = frozenset() if platform is None else platform.excluded(after.state)

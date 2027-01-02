@@ -54,6 +54,9 @@ begins to wait and begins again when the next time passes, so its interval only 
 (`agent_hub.attention.signals.follow_times`).
 
 `attention.standstill` counts the tasks that stand still with open work (`agent_hub.attention.standstill`, ADR-4783).
+
+`attention.organizations` counts the open tasks of each person per organization right after the change that moved them
+(`agent_hub.attention.organizations`, KONZEPT E-101).
 """
 
 from __future__ import annotations
@@ -64,7 +67,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from agent_hub.attention import pulls, signals, standstill, store
+from agent_hub.attention import organizations, pulls, signals, standstill, store
 from agent_hub.attention.derive import (
     BEFORE_4759,
     HUB_CONTINUES,
@@ -380,4 +383,12 @@ JOBS = (
     Job("attention.recheck", INTERVAL_SECONDS, recheck, initial_delay_seconds=30.0, wakeable=True),
     Job(signals.WAITS, signals.WAITS_INTERVAL_S, signals.follow_times, initial_delay_seconds=10.0, wakeable=True),
     Job(standstill.JOB, INTERVAL_SECONDS, standstill.count, initial_delay_seconds=45.0, wakeable=True),
+    Job(
+        organizations.JOB,
+        organizations.NET_SECONDS,
+        organizations.drain,
+        initial_delay_seconds=2.0,
+        wakeable=True,
+        spacing_seconds=organizations.SPACING_SECONDS,
+    ),
 )

@@ -834,7 +834,12 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
   - Body fields: `subject` (agent ID), `user`, `pub{kem,sig}`, `gen`, `cert`
   - Who may append (checked against the state before the entry): the user or the agent itself (`by == subject`, signed with `pub.sig`); `user` an active user; `cert = Ed25519_user(P‖"agent-cert\0"‖canonical({agent,gen,pub,user,v:1}))` valid under the user's key; `subject` never a principal of the org except the same agent returning with its user and its own `gen`;
     `gen` greater than every other agent generation of that user in the log; an active agent of the user with a lower `gen` is removed by this entry (its R owed in the batch); otherwise `log_agent`.
-    ADR-432: with `alongside: true` `gen` only differs from every other agent's of the user and is above that of every agent added without it, and nobody is removed; `cert` with `v:2` (every certificate issued since ADR-432) is valid only with `alongside`, with `v:1` in both forms; written by the agent itself with `alongside`, `gen` is above that of every agent of the user in the log
+    ADR-432: with `alongside: true` `gen` only differs from every other agent's of the user and is above that of every agent added without it, and nobody is removed; `cert` with `v:2` (every certificate issued since ADR-432) is valid only with `alongside`, with `v:1` in both forms; written by the agent itself with `alongside`, `gen` is above that of every agent of the user in the log.
+    [ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md): an optional `access` (`full` or `session`) states the kind of access, only together with `alongside`; `cert` is then the form `v:3`, whose text carries the same `access`, and that form is valid in no other entry (`log_agent` otherwise).
+    An agent that returns with its user keeps the kind the log states for it
+- Type: `agent_access` **(new, ADR-4880)**
+  - Body fields: `subject` (agent ID), `access` full|session
+  - Who may append (checked against the state before the entry): the user of the active agent `subject` with its own key only, never an agent and never an admin (`log_rights`); `access` differs from the kind the log states (`log_agent`); the hub also requires that every active device member announced `log.agent_access` (`409 peer_outdated`)
 - Type: `rotate`
   - Body fields: `scope` org|wg, `scope_id`, `epoch` (= current + 1)
   - Who may append (checked against the state before the entry): org: admin; wg: admin or wg writer
@@ -879,8 +884,13 @@ Everything else (reading, writing, leaving with `remove`) is the same as for any
 **Agents (ADR-082):** `genesis` and `accept` (user) may carry `agent{id,pub,gen,cert}`; the entry is then signed by the
 agent's key and adds the agent with the `agent_add` rule.
 An agent principal has exactly the rights of its active user
-(`acting(by)` for every right of an author; never for `subject`), is a reader of every scope its user reads and of the
+(`acting(by)` for every right of an author; never for `subject`; the one exception is `agent_access`, which only the user's own key writes), is a reader of every scope its user reads and of the
 user's `cred` scope, and never has a role, access or assignment of its own.
+A receiver that verifies an act of an agent with full access itself takes the verified log of the one organization it decides for, which it names from its own configuration (`require_full_agent` in `log/wraps`, ADR-4880): in that log the agent is active and acts for this active user with `access` `full`, and no verified log of the user revokes it (`log_rights` otherwise).
+The log of another organization never stands in for it; other logs of the user only ever take an agent away.
+No time and no sign-in of the user ends the agent; a revocation ends it there once that log shows it, which is later than at the hub (ADR-4880 O2).
+`require_full_act` then takes the agent's signature over the statement the receiver builds itself with the target `<org>/<name>` of its organization (`act_target`).
+It takes it only while `now < expires <= now + window` on the receiver's own clock with its own maximum of at most five minutes, and once per challenge, which the one who drew it or the receiver remembers until the statement ends (`signature_invalid` otherwise).
 `revoked_agents(states)` – superseded by a
 higher generation in any log, or removed other than with its user – are no credential readers, and an org whose user
 entry was signed by such an agent gives no consent – until the user confirms that org explicitly: `trust {subject}`
@@ -2693,6 +2703,12 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
   - Protection: release only by a signed entry of an admin or writer; wraps only to the root-certified keys of the current roster for a released workgroup, never `OK`/`CK`; support writes only prompts and the whiteboard under a `write` release; revocation rotates in the same batch;
     a role end makes the hub refuse the person at once and owes the rotation of the workgroups whose current epoch it held
   - Residual risk: what support read stays read; a hub that withholds a role end from clients and still serves the former person keeps it reading until the next rotation (as for decertified devices, hardening with KOR-55); support sees the org log's IDs and public keys
+- Attacker: Holder of the key of a revoked agent with full access, alone or together with an active hub, at a receiver that verifies an act itself (ADR-4880)
+  - Protection: at the hub the revocation works at once; the hub alone signs no act and states no kind of access; a receiver counts only the log of its own organization and, once it has verified the revocation, refuses a log that goes back or forks; each signature of the agent holds for one organization, act, target and content, once and within the receiver's own time
+  - Residual risk: such a receiver goes on accepting the agent until the log it verifies shows the revocation, which a client of the user writes after the hub revoked the agent, and for as long as an active hub keeps that log from it.
+    Whoever controls that log can also add the agent to it with the agent's own key while no log the receiver has verified shows its removal.
+    A copy of the user's identity key, held by an agent paired before ADR-082 or by one that registered or recovered an account without a passkey, stays able to sign in the user's name and to certify a new agent.
+    None of this has an end of its own short of the receiver's operator removing the user's key; accepted, because an end by time would refuse an agent nobody revoked (ADR-4749); the hub's own signed statement of a revocation is the planned follow-up for the first part (ADR-4880 O2)
 - Attacker: Community (`14-community.md`, ADR-069)
   - Protection: messages end-to-end encrypted under the community key, signed by the author; authors pinned on first sight
   - Residual risk: Not confidential: every user (and an active hub, which can obtain the key like a new user) reads them; an active hub serving other author keys can forge messages for readers who have not pinned that author yet

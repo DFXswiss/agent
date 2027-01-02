@@ -5,6 +5,7 @@ Amended by the [ADR-072 addendum 2026-12-12](072-session-context-resume.md#adden
 a checkpoint is complete when git holds the whole workspace (`git`), one with work git does not hold (`git_unsaved`) holds the switch (`workspace_incomplete`).
 The Context (its list of the checkpoint's work, the table "What a checkpoint carries" and the paragraph after it), §§1 and 4 and the Consequences below are marked where they describe the state before.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`) is the hub's `idle.session_s` and the checkpoint limit (`CONTEXT_WORKSPACE_MIB`) the hub's `context.workspace_mib`, sent in the device state's `decisions`.
+Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): §1: once no agent rests, no paused session moves with a VM and the hold reason `subagent` falls away ([addendum PR-5806](#addendum-pr-5806-2027-01-02-once-nothing-rests-a-switch-carries-nothing-over)).
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 32](../KONZEPT.md#k-idee-32), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
@@ -113,6 +114,7 @@ Otherwise it is **held**, with one entry per cause (`holds`, at most 16, session
   - Who holds: a child session on the VM that is not stopped or failed (`session_id`): it has its own workspace and no checkpoint, and it never moves (ADR-088).
     Since ADR-075 addendum 9 no new child is placed on an outdated VM while another VM can be had, so this hold ends without new ones taking its place
   - Ends when: its turn ends (an older guest), its parent stops it or ends, the task is closed or the runtime setting is reached
+  - Amended 2027-01-02 ([ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109)): this hold is replaced for the target design; a child is ended when its job is done, so none rests on an outdated VM
 - `reason`: `checkpoint_due`
   - Who holds: a paused session whose checkpoint is still due (`session_id`)
   - Ends when: it is taken
@@ -901,3 +903,24 @@ The addendum PR-5503 left four gaps.
 - The measured device state has resting children with sessions below them and the ended jobs of a long history.
   The plan test refuses a scan of `hub.child_jobs`.
 - Tests: `tests/platform/runner/subagents/test_vm_release.py` and `test_remote.py`, `tests/platform/runner/workvm/test_slots.py` and `test_records.py`, `tests/platform/hub/operations/test_remote_children_timing.py`.
+
+## Addendum PR-5806 (2027-01-02): once nothing rests, a switch carries nothing over
+
+### Finding
+This decision moves paused sessions to the new golden and names what holds a VM while a session on it cannot move.
+Most of its rules exist because agents rest: the hold reason `subagent`, the holds for a checkpoint that is due, missing or incomplete, the new VM that is made ready for paused sessions, and the later addenda on a resting child of a resting parent.
+Rule [E-109](../KONZEPT.md#e-109) ends that: an agent is ended when its job is done, and its conversation lies in an archive at the hub ([ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md)).
+
+### Decision
+This addendum records the target; the steps of ADR-5806 build it, and until then the text above describes the built state.
+
+1. The sentence of section 1 that a VM is ready "when every session on it that is not `stopped` or `failed` is a main session in state `suspended` whose checkpoint is complete" is replaced for the target design.
+   An outdated VM is ready once no live agent needs it, and it is then deleted after its uploads.
+2. The hold reason `subagent` falls away with step 6, and the holds that name a paused session fall away with step 8.
+   What still holds an outdated VM is a live agent, a running job or an upload the hub has not taken.
+3. Nothing is carried over a switch: a successor starts from the archive at the hub on a VM of the current golden.
+4. No new VM is made ready for sessions that might come back, and no VM is left stopped (step 10).
+
+### Consequences
+- The addenda PR-540, PR-4761, PR-5102, PR-5503 and PR-5608 on resting children hold for the built state and end with the steps that end the rest.
+- A switch of the golden is bounded by the running work of a VM and no longer by sessions that rest on it.

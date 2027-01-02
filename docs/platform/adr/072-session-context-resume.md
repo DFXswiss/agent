@@ -8,6 +8,9 @@ Once the task is closed and the hub holds its newest checkpoint, the runner remo
 A checkpoint the hub refused (quota, a hub without the route) stays the only copy: it holds the wipe, which fails loudly (`held_upload`) a day after the close and is retried, and is never deleted silently.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): §4 and §6: the checkpoint interval, the size limits and the restore wait are the hub's `context` (`interval_s`, `workspace_mib`, `transcript_mib`, `wait_s`); the size cap of the local cache stays a bound of the device - the device state's `decisions`, which the hub stores per device;
 the device holds no default of its own.
+Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): §§1, 4 and 6: every agent gets a final archive at the hub, a subagent included, and the archive is kept per conversation and no longer one per task.
+The fast path of an idle or suspended session on its own VM falls away, because no agent rests.
+§§1, 4 and 6 mark the three sentences this replaces, and they describe the built state until steps 4, 5 and 8 of ADR-5806 are merged.
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
@@ -55,6 +58,7 @@ restores the newest context checkpoint of the task into the new sandbox and star
 The transcript keeps every earlier turn; nothing is
 summarised.
 The `idle`/`suspended` fast path on the same VM is unchanged.
+(Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) this sentence is replaced for the target design: no agent rests on its VM, so there is no fast path, and every follow-up starts a successor from the archive at the hub.
 
 ### 2. Checkpoint content (context archive v1)
 A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/context/export`), members in this order:
@@ -146,6 +150,8 @@ becomes due again under a new object ID.
 the device once the hub holds its newest checkpoint; a refused one holds that wipe and is never deleted silently.)
 Subagent sessions are not checkpointed: they end
 with their parent, and the parent's transcript holds their reports (decisions/KOR-33).
+(Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) the sentence "Subagent sessions are not checkpointed: they end with their parent" is replaced for the target design.
+Every subagent gets a final archive at the hub before its device removes anything of it, and a child no longer ends with its parent.
 
 ### 5. Hub storage and API
 - Tables `hub.context_object` (object ID, task, session, org, wg, author device, epoch, chunk count, size, digest,
@@ -197,6 +203,8 @@ that limit - it stays local the same way, with the log line `upload_skipped`, so
 session at its first refusal; amended by ADR-776: after the task's close that copy holds the task's wipe, which fails
 loudly as `held_upload` a day after the close), uploads without a new
 chunk for 6 h are removed by a job.
+(Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) "default 1 complete checkpoint per task" is replaced for the target design by one complete archive per conversation.
+The archive of the main session and the archive of each child of a task then stand side by side; how long the archives of children stay is an open point of ADR-5806.
 Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`, ADR-111 addendum B): the chunks
 of a removed checkpoint that a newer complete checkpoint of its session supersedes are deleted without a copy; the last
 checkpoint of each session keeps its chunks in `hub.context_chunk_removed`, and every removed object its row in
