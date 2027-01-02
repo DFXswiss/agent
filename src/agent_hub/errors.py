@@ -192,8 +192,9 @@ def busy() -> HubError:
     again (the workflow of a status change, `agent_hub.workflows.status`; a pull request's auto-fix rows,
     `agent_hub.autofix.store.hold`; a log the start left out, `agent_hub.orgs.logs.LaterLogs`). So is an instruction to
     a subagent while the hub just ended one of the same parent (`agent_hub.sessions.finished.refuse_instruct`). Such a
-    request changed nothing. The one exception is a device's report of several jobs of which the hub cannot read the state of one: what
-    it says of the others is kept, and the whole report is sent again (`agent_hub.notices.coordinator.AGAIN`)."""
+    request changed nothing. The one exception is a device's report of several jobs of which the hub cannot read the
+    state of one: what it says of the others is kept, and the whole report is sent again
+    (`agent_hub.notices.coordinator.AGAIN`)."""
     return HubError("unavailable", headers={"Retry-After": "1"})
 
 

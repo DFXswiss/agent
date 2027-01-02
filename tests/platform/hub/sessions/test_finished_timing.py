@@ -317,7 +317,8 @@ def test_the_reads_of_the_end_of_finished_subagents_at_volume(hub_pool: Pool, se
         ending = {"parent": parent, "since": now}
         plan = _plan(connection, finished._ENDING, ending)
         assert "Seq Scan" not in plan, plan
-        figure(WORK, _slowest(partial(finished.refuse_instruct, connection, parent, now)), "the refusal of an instruction")
+        refuse = partial(finished.refuse_instruct, connection, parent, now)
+        figure(WORK, _slowest(refuse), "whether an instruction waits")
         notes = ((due.SESSION, batch[0], 1), (due.CHILDREN, parent, 1), (due.DEVICE, device, finished.BATCH))
         for kind, key, count in notes:
             named = {**cursor, "key": key}

@@ -7118,13 +7118,14 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   Finished is a child that rests (`idle` or `suspended`) and whose newest turn ended regularly at least 15 minutes ago, by the time the hub heard of that end.
   Nothing of it may be open:
   an operation of the child that is `accepted` or `executing` or ended within those 15 minutes (its runner wakes it with that end),
-  a job its device reported running in one of its work VMs, a child of its own that has not ended or ended within those 15 minutes, a continuation of a refused turn or a pause that cut its turn (ADR-4686),
+  a job or a browser running in one of its work VMs, as its own device or one the hub placed a VM of it on reports it, a child of its own that has not ended or ended within those 15 minutes, a continuation of a refused turn or a pause that cut its turn (ADR-4686),
   an instruction routed to it, an instruction of its parent that is open or succeeded within those 15 minutes, a ping of its turn end the hub wrote for its parent and that is undelivered, and a person's terminal tunnel to it.
   Its parent has neither ended nor is ending, and its device is online.
-  The end of each of these wakes that job, at once or for the end of the 15 minutes; a walk through the resting children every 30 seconds is only its safety net (KONZEPT E-105).
+  The end of each of these wakes that job, at once or for the end of the 15 minutes; a walk through the resting children every 30 seconds is its safety net (KONZEPT E-105) and finds the four ends that have no event (KONZEPT part D).
+  An instruction of the parent that reaches the hub while the device may not know of such an end yet is answered `503 unavailable`, and the runner registers it again (03-api.md §8.3); once it knows, it refuses an instruction to the ended child with `not_found`.
   The hub has no receipt of the ping the runner gives the parent on the device; the 15 minutes since the turn end stand for it.
   The child's rights profile makes no difference, and neither does having none.
-  Work a child did not save ends with it: the agent saves its work itself, by committing and pushing before its turn ends, because the hub stores no copies of code (KONZEPT E-67).
+  Work a child did not save ends with it: the agent saves its work itself, by committing and pushing before its turn ends, because the hub stores no copies of code (KONZEPT E-67; E-112 changes this for a later step, which is not built).
   A child ended so answers `get_subagent_result` as every stopped child does, and a further job of its parent goes to a new child that gets everything it needs in its instruction.
 - **Result.**
   `get_subagent_result {session_id, wait_seconds?}` answers the newest instruction: `working` (or a start

@@ -6,8 +6,8 @@ after the commit:
 - `operation_transition`: when the item ended the operation (`succeeded`, `failed`, `expired`; the base handler
   stored it with `finished_at` = this push's time - a repeated report of the current state changes nothing and
   signals nothing), the signal `operation.finished` (`operation_id`, `session_id`, `task_id`, `org_id`, `type`,
-  `state`). The base handler already writes the row, the transition, the audit row, the `operation` frame and the wake of the
-  task that waits for it, and releases the dedupe slot on `failed`/`expired`.
+  `state`). The base handler already writes the row, the transition, the audit row, the `operation` frame and the wake
+  of the task that waits for it, and releases the dedupe slot on `failed`/`expired`.
 - `session_transition`: when a child session (one with a parent) ended now (`stopped`/`failed`, `ended_at` = this
   push's time), the signal `subagent.finished` (`session_id` = the child, `parent_session_id`, `task_id`, `org_id`).
 - `child_prompt` (ADR-631 section 7): the routing, the acceptance and the refusal of an instruction of a child on

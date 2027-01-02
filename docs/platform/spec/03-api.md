@@ -9405,7 +9405,8 @@ main session is open, or the session is `stopping` with `device_short` and no pe
 sessions fails with `503 unavailable`, `detail.reason` `device_short` and `Retry-After` - nothing is stored (no
 `rejected` operation, the params event rolls back), the runner keeps the row and sends it again, and the bound of a
 cut (§4.6.5) never counts it.
-A `subagent.instruct` whose local check passed fails the same way, with `503 unavailable` and `Retry-After` but without a `detail`, while the hub ended a subagent of the session (`stopping` with `job_done`, §11) less than 60 seconds ago that has not reported `stopped`: its device may not know of the end yet and would hand the instruction to a guest that is stopped next (ADR-4700, amendment PR-5811, point 7).
+A `subagent.instruct` whose local check passed fails the same way, with `503 unavailable` and `Retry-After` but without a `detail`, while the hub ended a subagent of the session (`stopping` with `job_done`, §11) less than 60 seconds ago that has not reported `stopped`.
+Its device may not know of the end yet and would hand the instruction to a guest that is stopped next (ADR-4700, amendment PR-5811, point 7).
 Nothing is stored, and the runner sends the registration again.
 `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on
 another device with room (§4.6.2; `05-runner.md` §13), the requesting runner keeps a record of it instead of starting

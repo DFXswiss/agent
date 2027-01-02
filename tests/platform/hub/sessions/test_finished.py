@@ -171,7 +171,7 @@ def _placed(
     desk: Desk, session: str, target: Actor, at: datetime, *, table: str = "work_placement", ended: bool, scope: str
 ) -> None:
     """A work VM (or a test run) of the session the hub placed on `target`, which runs or `ended`."""
-    ticket = uuid7().hex[-16:]
+    ticket = uuid7().replace("-", "")[-16:]
     desk.execute(
         "INSERT INTO hub.work_start (session_id, caller, ticket, cpus, memory_mib, kind, created_at, expires_at,"
         " retry_at, closed_at, disk_mib) SELECT id, device_id, %s, 1, 2048, 'work', %s, %s, %s, %s, 15360"
@@ -292,9 +292,41 @@ def test_a_subagent_below_a_subagent_is_ended_and_a_main_session_never(desk: Des
     assert [_state(desk, each)[0] for each in (parent, child, below)] == ["idle", "idle", "stopping"]
 
 
+USED: dict[str, Callable[[Desk, str, datetime], None]] = {
+    "job in a work VM": lambda desk, child, ended: _sampled(
+        desk, child, desk.scene.device, ended + DELIVERY_BOUND, executing=True
+    ),
+    "open browser": lambda desk, child, ended: _sampled(
+        desk, child, desk.scene.device, ended + DELIVERY_BOUND, role="browser"
+    ),
+    "open browser on another device": lambda desk, child, ended: _placed(
+        desk, child, desk.scene.other_device, ended, ended=False, scope="browser"
+    ),
+    "terminal": lambda desk, child, ended: _tunnel(
+        desk, "terminal.connect", str(uuid7()), {"session_id": child, "access": "write"}, ended
+    ),
+}
+"""What a VM of the subagent is used for, written for its turn end."""
+UNUSED: dict[str, Callable[[Desk, str, datetime], None]] = {
+    "old sample of a work VM": lambda desk, child, ended: _sampled(
+        desk, child, desk.scene.device, ended, executing=True
+    ),
+    "idle work VM": lambda desk, child, ended: _sampled(desk, child, desk.scene.device, ended + DELIVERY_BOUND),
+    "closed browser": lambda desk, child, ended: _sampled(desk, child, desk.scene.device, ended, role="browser"),
+    "closed browser on another device": lambda desk, child, ended: _placed(
+        desk, child, desk.scene.other_device, ended, ended=True, scope="browser"
+    ),
+    "idle work VM on another device": lambda desk, child, ended: _placed(
+        desk, child, desk.scene.other_device, ended, ended=False, scope="session"
+    ),
+}
+"""The other side: a VM nobody uses any more."""
+
+
 @pytest.mark.parametrize(
     "case",
     [
+        *USED,
         "works",
         "never worked",
         "refused turn",
@@ -302,11 +334,7 @@ def test_a_subagent_below_a_subagent_is_ended_and_a_main_session_never(desk: Des
         "cut by a pause",
         "operation",
         "reported job",
-        "job in a work VM",
-        "open browser",
-        "open browser on another device",
         "undelivered ping",
-        "terminal",
         "parent ended",
         "parent ending",
         "offline",
@@ -336,20 +364,14 @@ def test_a_subagent_with_something_open_stays(desk: Desk, case: str) -> None:
         desk.execute(
             "INSERT INTO hub.child_jobs (id, session_id, reported_at) VALUES (%s, %s, %s)", str(uuid7()), child, ended
         )
-    elif case == "job in a work VM":
-        _sampled(desk, child, desk.scene.device, ended + DELIVERY_BOUND, executing=True)
-    elif case == "open browser":
-        _sampled(desk, child, desk.scene.device, ended + DELIVERY_BOUND, role="browser")
-    elif case == "open browser on another device":
-        _placed(desk, child, desk.scene.other_device, ended, ended=False, scope="browser")
+    elif case in USED:
+        USED[case](desk, child, ended)
     elif case == "undelivered ping":
         desk.execute(
             "INSERT INTO hub.session_ping (id, session_id, kind, ref, created_at, attempts, next_at)"
             " VALUES (%s, %s, 'subagent.finished', %s, %s, 1, %s)",
             *(str(uuid7()), parent, child, ended, ended + DELIVERY_BOUND + timedelta(hours=1)),
         )
-    elif case == "terminal":
-        _tunnel(desk, "terminal.connect", str(uuid7()), {"session_id": child, "access": "write"}, ended)
     elif case == "parent ended":
         _moved(desk, parent, "stopped", ended)
     elif case == "parent ending":
@@ -370,13 +392,9 @@ def test_a_subagent_with_something_open_stays(desk: Desk, case: str) -> None:
 @pytest.mark.parametrize(
     "case",
     [
+        *UNUSED,
         "ended operation",
         "ended job",
-        "old sample of a work VM",
-        "idle work VM",
-        "closed browser",
-        "closed browser on another device",
-        "idle work VM on another device",
         "delivered ping",
         "closed terminal",
         "terminal of an expired request",
@@ -398,16 +416,8 @@ def test_what_is_over_keeps_no_subagent(desk: Desk, case: str) -> None:
             "INSERT INTO hub.child_jobs (id, session_id, reported_at, ended_at) VALUES (%s, %s, %s, %s)",
             *(str(uuid7()), child, ended - MINUTE, ended),
         )
-    elif case == "old sample of a work VM":
-        _sampled(desk, child, desk.scene.device, ended, executing=True)
-    elif case == "idle work VM":
-        _sampled(desk, child, desk.scene.device, ended + DELIVERY_BOUND)
-    elif case == "closed browser":
-        _sampled(desk, child, desk.scene.device, ended, role="browser")
-    elif case == "closed browser on another device":
-        _placed(desk, child, desk.scene.other_device, ended, ended=True, scope="browser")
-    elif case == "idle work VM on another device":
-        _placed(desk, child, desk.scene.other_device, ended, ended=False, scope="session")
+    elif case in UNUSED:
+        UNUSED[case](desk, child, ended)
     elif case == "delivered ping":
         desk.execute(
             "INSERT INTO hub.session_ping (id, session_id, kind, ref, created_at, attempts, delivered_at)"
@@ -852,7 +862,7 @@ def test_a_lock_held_after_the_first_end_leaves_the_rest_to_a_pass_soon(
     parent, children = _several(desk, 2)
     events.after(2 * DELIVERY_BOUND.total_seconds())
     due.DUE.note((due.CHILDREN, UUID(parent)), desk.hub.clock())
-    taken = []
+    taken: list[bool] = []
 
     def once(connection: Any) -> None:
         if taken:
