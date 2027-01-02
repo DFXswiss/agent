@@ -32,7 +32,6 @@ from agent_runner.crypto.encoding import parse_json
 from agent_runner.login import unattended
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE
 from agent_runner.quota import need, program_account, program_quota, program_renewal, renewal
-from agent_runner.quota.own_logins import RETRY_S
 from agent_runner.quota.renewal import Outcome
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
@@ -1117,13 +1116,13 @@ def test_a_persons_further_record_is_renewed_like_an_organizations(store_dsn: st
 @pytest.mark.parametrize("primary", [True, False], ids=["primary", "further"])
 def test_a_record_with_a_mailbox_is_logged_in_again_by_the_platform(store_dsn: str, owner: str, primary: bool) -> None:
     """The first program's twin is `test_need.py`: the platform starts the login itself, one at a time; a check for
-    humans goes to the owner and is tried again only after its time; a new login clears it."""
+    humans goes to the owner and is never tried again; a person's login withdraws the need."""
 
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
         state = await attended(env, owner)
         refused = {"account_id": "acct-1", "kind": "oauth_login", "relogin": renewal.RELOGIN, "mailbox": MAILBOX}
         record = hub.add(refused, owner=owner, kind=KIND, primary=primary)
-        logins = Logins(unattended.HUMAN_CHECK, unattended.RENEWED)
+        logins = Logins(unattended.HUMAN_CHECK)
         logins.gate.clear()
         found = renewer(env, endpoint)
         elapsed = [0.0]
@@ -1131,6 +1130,7 @@ def test_a_record_with_a_mailbox_is_logged_in_again_by_the_platform(store_dsn: s
         await found.tick(state, NOW)  # starts the login
         await found.tick(state, NOW + 1)
         assert await needs(env, owner) == [(record, {"cause": "renewal_failed", "blocker": None})]
+        await logins.begun()
         assert logins.asked == [record]  # one at a time
         elapsed[0] = 500.0
         logins.gate.set()
@@ -1138,18 +1138,15 @@ def test_a_record_with_a_mailbox_is_logged_in_again_by_the_platform(store_dsn: s
         await found.tick(state, NOW + 501)
         assert (await needs(env, owner))[-1] == (record, {"cause": "renewal_failed", "blocker": "human_check"})
         assert f"own_login_failed id={record} blocker=human_check" in env.log()
-        again = NOW + 500 + RETRY_S[unattended.HUMAN_CHECK]  # its time counts from the end of the login
-        await found.tick(state, again - 1)
-        assert logins.asked == [record]
+        again = NOW + 30 * 86_400
         await found.tick(state, again)
-        assert logins.asked == [record, record]
-        await asyncio.wait([task for _version, task in found.logins.values()])
+        assert (logins.asked, found.logins) == ([record], {})
         fresh = org_login("again", again + renewal.RENEW_BEFORE_S + 90_000, mailbox=MAILBOX)
         hub.add(fresh, owner=owner, kind=KIND, primary=primary, version=2, record_id=record)
         found.listed.clear()
         await found.tick(state, again + 1)
         assert (await needs(env, owner))[-1] == (record, None)
-        assert (found.logins, found.failed, endpoint.seen) == ({}, {}, [])
+        assert (found.logins, endpoint.seen) == ({}, [])
 
     run_org(store_dsn, body)
 

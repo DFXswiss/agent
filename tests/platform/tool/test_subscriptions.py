@@ -190,7 +190,8 @@ def test_list_says_what_a_subscription_needs_never_not_readable(tool: Tool, hub:
     login = add(hub, account.id, sealed(hub, account, body(name="L")), reading(10.0))
     renewing = add(hub, account.id, sealed(hub, account, body(token=None, name="R")))
     needs = state_of(hub).needs
-    needs[check] = {"cause": "token_expired", "blocker": "human_check", "since": since}
+    ended = "2026-11-30T19:45:00.000Z"
+    needs[check] = {"cause": "token_expired", "blocker": "human_check", "since": since, "given_up_at": ended}
     needs[login] = {"cause": "token_expiring", "blocker": "mailbox_missing", "since": since}
     needs[renewing] = {"cause": "renewal_failed", "blocker": None, "since": since}
     entries = {item["id"]: item for item in tool.run("subscriptions", "list")[1]["subscriptions"]}
@@ -199,7 +200,9 @@ def test_list_says_what_a_subscription_needs_never_not_readable(tool: Tool, hub:
         login: ("login_needed", since),
         renewing: ("renewing", since),
     }
-    assert entries[check]["need"] == {"cause": "token_expired", "blocker": "human_check"}
+    # since when the platform makes no login of its own, only where it gave up
+    assert entries[check]["need"] == {"cause": "token_expired", "blocker": "human_check", "given_up_at": ended}
+    assert entries[login]["need"] == {"cause": "token_expiring", "blocker": "mailbox_missing"}
     assert entries[check]["next"] == f"agent-platform subscriptions login --id {check}"
     assert "next" not in entries[renewing]  # the platform is at work
     assert all(item["status"] != "not_readable" for item in entries.values())

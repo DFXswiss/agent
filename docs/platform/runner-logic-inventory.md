@@ -1120,7 +1120,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, retry-policy, choose
   - Where: `src/agent_runner/quota/own_logins.py` `OwnLogins` (`can_sign_in`, `start`, `ended`, `login_refused`, `blocker`, both programs); `src/agent_runner/quota/further.py` `FurtherPoller.attend`, `FurtherPoller.harvest`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.attend`; `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`
-  - Decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker; a login whose token the usage endpoint refuses counts as failed.
+  - Decides: logs a subscription in again without a person when it has a need and a mailbox, one login of the device at a time; never again after a check for humans, three times at most after another failure, and none at all while three records of the device wait behind a check; a login whose token the usage endpoint refuses counts as failed.
   - Package: WP-24
 - ID: MQ-51
   - Risk: high
@@ -3410,7 +3410,7 @@ covers that.
   - Where: `src/agent_runner/login/relay.py` `LoginOptions` (61), `LoginSession._complete` (202); `src/agent_runner/login/program_login.py` `ProgramLogin.start`, `ProgramLogin.finish`, `login_body` (the second agent program's device-code login, which takes `url_wait` and `code_margin` of `LoginOptions` and maps its outcome to `timeout`, `login_cli_failed`, `token_invalid`)
   - Decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
     No login container starts with less than 512 MiB free (`src/agent_runner/login/memory.py` `low`, `LAST_MIB`, a plain bound of the device's memory).
-    How many automatic logins run, and in which order, the hub decides (`agent_hub.requests.places`); the device reports them and waits for the answer (`src/agent_runner/login/slots.py` `place`).
+    How many automatic logins a person asked for run, and in which order, the hub decides (`agent_hub.requests.places`); the device reports them and waits for the answer (`src/agent_runner/login/slots.py` `place`).
   - Package: WP-25
 - ID: CR-22
   - Risk: low

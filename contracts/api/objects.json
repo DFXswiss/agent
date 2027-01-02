@@ -2997,7 +2997,7 @@
           "type": "string",
           "pattern": "^[a-z_]{1,32}:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?:[A-Za-z0-9_:-]{0,128}$",
           "maxLength": 200,
-          "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8); subscription.attention: <blocker>:<subscription record ID>:<cause> (SUB-NEED)"
+          "description": "agent.account_change: <action>:<acting agent ID or empty>:<target> (11-agent-access.md section 8); subscription.attention: <blocker>:<subscription record ID>:<cause> (SUB-NEED), several:<organization ID>:logins for several of an organization"
         },
         {
           "type": "string",
@@ -3763,6 +3763,19 @@
             "causes",
             "repo",
             "branch"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "subscription.attention about several subscriptions of an organization that need a person: the organization",
+          "properties": {
+            "several": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "several"
           ],
           "additionalProperties": false
         }
@@ -7106,7 +7119,7 @@
     },
     "subscription_need": {
       "type": "object",
-      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed; derived by the hub without a need of the measuring device: provider_refused - the provider refused a session's use of the record (401/403, a blocked limit of the hub, ADR-818 section 6) and a new version of the record ends it or, unless the block is confirmed, a reading or an answered request that shows its current version works after the block (ADR-818 section 6), since the time of that block; unreadable - the usage endpoint refused the reading and the measuring device named no need of its own (a 403 alone, so the subscription may still work, or an older device), since the first refusal (ADR-1892 section 6f); a need the device reported goes before both, also while the platform's own login runs or after it stopped at a check for humans; both with blocker manual); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something",
+      "description": "SUB-NEED (05-runner.md section 10.6a): cause - why the subscription is or soon will be not measurable (token_expiring: a token the platform cannot renew ends soon; token_expired; token_refused: the provider refuses a token that has not ended; renewal_failed; derived by the hub without a need of the measuring device: provider_refused - the provider refused a session's use of the record (401/403, a blocked limit of the hub, ADR-818 section 6) and a new version of the record ends it or, unless the block is confirmed, a reading or an answered request that shows its current version works after the block (ADR-818 section 6), since the time of that block; unreadable - the usage endpoint refused the reading and the measuring device named no need of its own (a 403 alone, so the subscription may still work, or an older device), since the first refusal (ADR-1892 section 6f); a need the device reported goes before both, also while the platform's own login runs or after it stopped at a check for humans; both with blocker manual); blocker - what stops the platform, so a person must act (mailbox_missing, human_check, login_failed, manual: the subscription's own way of logging in needs its owner), null while the platform logs it in again by itself; since - since when it needs something; given_up_at (contract change SUBSCRIPTION-GIVEN-UP) - when the platform's last own login of it ended, only once it makes none any more; absent while it still tries or made none, and from an older hub",
       "properties": {
         "cause": {
           "type": "string",
@@ -7136,6 +7149,9 @@
           ]
         },
         "since": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "given_up_at": {
           "$ref": "../common.json#/$defs/time"
         }
       },

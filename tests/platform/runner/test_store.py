@@ -785,6 +785,12 @@ TABLES = {
         "failed_version",
         "failed_blocker",
         "retry_at",
+        # 20270102113000_login_refusal_attempts: how often, when and for which stored login the platform logged it in
+        "failed_at",
+        "login_failures",
+        "worked_version",
+        "login_ts",
+        "login_hash",
     ],
     # 20261216230556_central_kept (ADR-538 section 4b point 3): a central executor's sealed copies and pre-check items
     "central_kept_copy": [

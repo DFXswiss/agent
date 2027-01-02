@@ -1624,6 +1624,9 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
      `/subscriptions/all?login=<id>` opens a login at once (one click from "Needs a decision" or from the
      notification `subscription.attention`, §6.2), also of a subscription that no list names ("The address of a
      subscription" below); every login starts a new check when the provider's one ran out.
+     A notification about several subscriptions of an organization opens `/subscriptions/orgs`; while `org_subscriptions` is off, it has no link.
+     Row and notification say why the platform does not log it in itself: it stopped at a check for humans, or its own logins failed (05-runner.md §11.7).
+     The row also says since when the platform gave its own logins up (`need.given_up_at`).
      The
      subscriptions that ask for a login or a check are counted in the number of the tile "Needs a decision" of the
      sub-page of the situations (§4.0; not in the sum of the open tasks, they are no task), where above the list of tasks

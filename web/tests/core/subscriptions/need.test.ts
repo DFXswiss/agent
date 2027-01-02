@@ -48,6 +48,14 @@ describe('the need of a subscription', () => {
       blocker: 'human_check',
       since: ms(AT),
     });
+    // since when the platform makes no login of its own any more; a time it cannot read never hides the need
+    const failed = { cause: 'token_expired', blocker: 'login_failed', since: AT };
+    expect(need({ ...failed, given_up_at: '2026-12-01T09:00:00.000Z' })).toEqual({
+      ...failed,
+      since: ms(AT),
+      givenUpAt: ms('2026-12-01T09:00:00.000Z'),
+    });
+    expect(need({ ...failed, given_up_at: 'soon' })).toEqual({ ...failed, since: ms(AT) });
     expect(need({ cause: 'token_refused', blocker: null, since: AT })).toMatchObject({ blocker: null });
     // the provider refused it (`401`/`403`): its owner logs it in again
     const refused = need({ cause: 'provider_refused', blocker: 'manual', since: AT });

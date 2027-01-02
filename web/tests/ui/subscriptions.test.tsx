@@ -1512,7 +1512,7 @@ describe('the page', () => {
     );
     // Beta's line says its status (what is to be done): not again in its facts
     expect(within(account(id(4))).getByTestId('subscriptions.need')).toHaveTextContent(
-      'Login needed – log in now · for 5 minthe provider does not show the quota · this subscription is logged in your own way',
+      'Login needed – log in now · for 5 minthe provider does not show the quota · a person has to log it in',
     );
     expect(within(account(id(4))).getByTestId('subscriptions.account.none')).toHaveTextContent('no data');
     expect(facts(id(4))).toEqual([
@@ -1853,7 +1853,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
       subscriptions: [
         item(1, {
           reading: measured({ unreadable: true }),
-          need: { cause: 'token_expired', blocker: 'human_check', since },
+          need: { cause: 'token_expired', blocker: 'human_check', since, given_up_at: iso(NOW - 12 * H) },
         }),
         item(2, {
           reading: measured(),
@@ -1925,6 +1925,9 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     openRowMenu(account(id(1)));
     expect(row(id(1)).getByTestId('subscriptions.row.login')).toHaveTextContent('Check now');
     expect(row(id(1)).getByTestId('subscriptions.need.status')).toHaveTextContent('Check needed');
+    // since when the platform makes no login of its own; one it did not give up says nothing of it
+    expect(row(id(1)).getByTestId('subscriptions.need.why')).toHaveTextContent(/ · given up 12 h ago$/);
+    expect(row(id(2)).getByTestId('subscriptions.need.why')).not.toHaveTextContent('given up');
     // the platform logs this one in again by itself: no action
     expect(row(id(4)).queryByTestId('subscriptions.row.actions.more')).toBeNull();
     expect(row(id(4)).queryByTestId('subscriptions.need.action')).toBeNull();
@@ -2528,7 +2531,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(within(need).getByTestId('subscriptions.need.status')).toHaveTextContent('Login needed');
     expect(within(need).getByTestId('subscriptions.need.action')).toHaveTextContent('log in now');
     expect(within(need).getByTestId('subscriptions.need.why')).toHaveTextContent(
-      /^the provider refused the subscription · this subscription is logged in your own way$/,
+      /^the provider refused the subscription · a person has to log it in$/,
     );
     fireEvent.click(within(need).getByTestId('subscriptions.need.action'));
     expect(await screen.findByTestId('subscriptions.login')).toHaveAttribute('data-key', id(1));
@@ -2547,7 +2550,7 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     openRowMenu(refused);
     expect(within(refused).getByTestId('subscriptions.row.login')).toHaveTextContent('Jetzt anmelden');
     expect(within(account(id(1))).getByTestId('subscriptions.need.why')).toHaveTextContent(
-      /^der Anbieter hat das Abo abgewiesen · dieses Abo meldest du auf deinem eigenen Weg an$/,
+      /^der Anbieter hat das Abo abgewiesen · eine Person muss es anmelden$/,
     );
   });
 });

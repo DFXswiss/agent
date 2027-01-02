@@ -7,7 +7,8 @@
     ["since", "timestamp with time zone"],
     ["fetched_at", "timestamp with time zone"],
     ["device_id", "uuid"],
-    ["record_version", "integer"]
+    ["record_version", "integer"],
+    ["given_up_at", "timestamp with time zone"]
   ],
   "indexes": [
     "(owner_id)",
@@ -18,7 +19,8 @@
     "columns": [
       "what a subscription needs before it can be measured again (SUB-NEED, migration 0052);",
       "the version a login that never completed was reported for (ADR-1892 section 6e, migration",
-      "20261227164000_subscription_owner_address)"
+      "20261227164000_subscription_owner_address); since when the platform no longer logs the record in by itself",
+      "(migration 20270102114000_subscription_need_given_up)"
     ],
     "indexes": [
       "SUB-NEED, migration 0052; the records the job `subscriptions.unfinished` looks at (ADR-1892 section 6e)"

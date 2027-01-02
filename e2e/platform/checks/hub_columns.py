@@ -409,7 +409,7 @@ subscription_quota: metrics | credential_id:uuid owner_id:uuid windows:json unre
 subscription_use: credentials | credential_id:uuid owner_id:uuid pool:flag orgs:json set_at:time
 subscription_account: credentials | credential_id:uuid owner_id:uuid account_ref:code seen_at:time source:code
 subscription_need: metrics | credential_id:uuid owner_id:uuid cause:code blocker:code since:time fetched_at:time
-  device_id:uuid record_version:number
+  device_id:uuid record_version:number given_up_at:time
 subscription_failure: metrics | credential_id:uuid owner_id:uuid cause:code failed_at:time
   device_id:uuid
 renewal_claim: credentials | credential_id:uuid device_id:uuid version:number claimed_at:time

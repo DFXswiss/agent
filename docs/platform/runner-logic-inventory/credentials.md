@@ -396,7 +396,7 @@
 - kind: threshold
 - decides: `url_wait` 30 s, `prompt_wait` 30 s, `token_wait` 60 s, `code_margin` 5 s, `page_timeout` 30 s, `mail_poll` 5 s, `mail_wait` 600 s, `mail_turn_hold` 11 s, `mail_from`, `verify_wait` 180 s, and the mapping of the program's outcome to `timeout`, `code_invalid`, `login_cli_failed`, `token_invalid`.
   No login container starts with less than 512 MiB free (`LAST_MIB`, a plain bound of the device's memory).
-  How many automatic logins run at once and in which order the others follow the hub decides (`agent_hub.requests.places`); the device reports them and its free memory.
+  How many automatic logins a person asked for run at once and in which order the others follow the hub decides (`agent_hub.requests.places`); the device reports them and its free memory.
 - inputs: code constants; the program found in the service `PATH`.
 - hub knows today: only the request's 15-minute lifetime.
 - two devices differ: with different releases a login times out on one device and succeeds on another; a device without the login program fails `login_cli_failed`.
@@ -423,7 +423,7 @@
 - names: `agent_runner.login.unattended:login`, `agent_runner.login.unattended:mailbox_of`, `agent_runner.login.unattended:_run`, `agent_runner.login.unattended:_refuse`
 - kind: choose, fallback, local-state
 - decides: mailbox and address of the re-login, that it needs `LOGIN_AUTOMATION` on this device, that a check for humans is given up at once, and the outcome class (`renewed`, `human_check`, `login_failed`, `mailbox_missing`).
-- inputs: the record body, the owner's mailbox record, `config.login_automation`; when it runs is decided by `quota.further.FurtherPoller` and `quota.program_renewal.ProgramRenewer` (another group).
+- inputs: the record body, the owner's mailbox record, `config.login_automation`; when it runs, and that it is given up after a check for humans or three failures, is decided by `quota.own_logins.OwnLogins` (MQ-50).
 - hub knows today: the outcome (a new record version; the blocker through the quota report).
 - two devices differ: the device elected to measure an owner may have the automation off; the subscription then never renews by itself.
 - verdict: moves

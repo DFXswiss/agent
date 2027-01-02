@@ -153,7 +153,7 @@ export function NeedLine({
         </span>
       </span>
       <span className="text-xs text-gray-700" data-testid="subscriptions.need.why">
-        {needText(need, foreign)}
+        {needText(need, now, foreign)}
       </span>
     </span>
   );

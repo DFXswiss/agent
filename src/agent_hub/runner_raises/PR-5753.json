@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner starts its own login of a subscription again every 6 hours after a check for humans and every hour after another failure, without an end"}

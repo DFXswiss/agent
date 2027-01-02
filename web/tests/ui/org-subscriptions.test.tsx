@@ -96,7 +96,7 @@ describe('the rows and the notices of an organization (ADR-1892)', () => {
     expect(within(row(A)).getByTestId('orgsubs.row.need')).toHaveAttribute('data-blocker', 'human_check');
     // the cause beside what stops the platform, as the owner's own list says it
     expect(within(row(A)).getByTestId('orgsubs.row.need')).toHaveTextContent(
-      /^the login has ended · the provider asks for a check for humans$/,
+      /^the login has ended · the provider asks for a check for humans, so the platform no longer logs it in by itself$/,
     );
     expect(within(row(A)).getByTestId('orgsubs.row.org')).toHaveAttribute('data-org', t.org);
     expect(within(row(B)).getByTestId('orgsubs.row.name')).toHaveTextContent(/^team@example\.com$/);

@@ -4758,8 +4758,9 @@ from the usage endpoint's answer (`quota/need.py`):
     A record logged out by its owner keeps what its login left, so it is never one.
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
-  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (`address_unknown` and
-  `login_incomplete`: its owner logs it in).
+  `human_check` (a check for humans ended the platform's own logins of this record, §11.7), `login_failed` (its last own login failed), `manual` (`address_unknown` and
+  `login_incomplete`: its owner logs it in; also a record the bound of the device holds back, §11.7).
+  Once the platform makes no own login of the record any more, `given_up_at` says since when (§11.7), only towards a hub whose state carries `subscriptions.given_up`.
   Every record of either provider is judged by the same rules, the primary one too (`quota.subscription`, `quota.further`, `quota.program_renewal`, `quota.own_logins`).
   Only towards a hub without `subscriptions.primary_renewal`, which takes no login of the platform for it, the primary Claude record is `manual`.
 
@@ -4809,6 +4810,7 @@ A waiting renewal counts as written only when the record at the hub holds both i
 It is never merged into another record that took its place, for both programs: it stays until the owner's list proves its own record gone.
 A document without windows ends no mark, for both programs.
 A failed own login is kept when it ends, not only with the next round; a write that fails is caught up by the next round.
+Until it is written, the store holds what was written before the login started: no further own login (§11.7).
 Its next try counts from the end of the failed one and is set once, so neither the next round nor a restart moves it.
 The blocker of the platform's last own login and the time of its next try stay through a restart as well.
 One rule for a `403`, for both programs and also after a restart: it keeps the need of a `401` for the same version, and it withdraws the need of another version.
@@ -5391,14 +5393,14 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   The login is through when the program ends by itself, whatever page is shown.
 - Progress `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
   `verified`, `authorized`; the last three, `mail_code_received` and the `reason` only for a root with `extended`.
-- **Places** (`login/slots.py`, rule E-76): each automatic login holds a browser of its own, so it waits for a place before its program starts.
+- **Places** (`login/slots.py`, rule E-76): each automatic login a person asked for holds a browser of its own, so it waits for a place before its program starts; the platform's own login of §11.7 asks for none.
   Any number may be asked for; the hub decides how many run and in which order the others follow.
-  The device reports every automatic sign-in it holds, its own renewals of §11.7 included, and its free memory (`login/memory.py`) with `POST /v1/device/sign-in-places`: at once when one comes or ends, and every 15 s while there are any.
+  The device reports each of these sign-ins it holds and its free memory (`login/memory.py`) with `POST /v1/device/sign-in-places`: at once when one comes or ends, and every 15 s while there are any.
   A list of more than 5,000 goes in several reports one after the other, in the order the contract names, and the hub counts over the whole list.
   The hub admits a login while 1 GiB is free for it and, when others run, 2 GiB beside it; one admitted less than 60 s ago counts with its whole 1 GiB, because the measurement does not show it yet.
   One the device still reports as not running never heard of its admission: it is decided again, with its memory and its full 15 minutes.
   A device that cannot measure its memory runs one at a time.
-  A login a person asked for comes before a renewal, among equals the older one.
+  A login a person asked for comes before a renewal, which only an older runner reports, among equals the older one.
   The wait does not count: the expiry of the request moves while it waits, and its 15 minutes begin with its place.
   The person sees since when the login waits and its place (`waits` of `GET /v1/device-requests/{id}`).
   A login that falls back to the person gives its place back first, and a `manual` one needs none.
@@ -5889,11 +5891,29 @@ The write is bound to the record's ID and the version the login began with: a re
 A ChatGPT record is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27).
 The primary record of either provider is logged in like a further one; its login is written on `PUT /v1/device/credentials/{owner}/{kind}` with `renewal: true` and the `address`, by which the hub tells it from a renewal, for a Claude record only towards a hub with `subscriptions.primary_renewal` (`quota.subscription`, ADR-1882 as amended on 2026-12-29).
 `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
-The poller tries again after 6 h (`human_check`)
-or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
-Each of these logins waits for a place like an automatic login of §11.3 (`login/slots.py`); the hub decides which of them run, and a login a person asked for comes first.
-Nobody asked for such a login, so its wait stands in the log (`runner.unattended waits_for_a_place place=… id=…`).
+**The platform's own logins are bounded** (`quota/own_logins.py` states the bounds, for every subscription of either provider):
+
+- After a check for humans (`human_check`) the platform never logs that record in by itself again, in no later round and after no restart.
+  The bound ends when the usage endpoint answers another login of the record with its windows: a person logged it in.
+  Another name of the record, a `403`, a logout and a renewal with the refresh token end nothing.
+  A record stored in its place is another one and starts without it, whatever its version by the time the device reads it: the device's cache tells the two by the generation of the record.
+  Where the cache learnt of no new generation, because it saw the new record only at a higher version than the former one, the bound ends as above.
+  The store of one device keeps this, and the count below: another device that measures the record later starts without them.
+- A login that fails otherwise (`login_failed`) is tried three times in a row, the second time after 1 h and the third after 6 h; then it waits for a person like the one above.
+  A restart of the daemon gives no new try.
+  That a login starts is stored before it does, as one after which no other follows; only its outcome permits the next one, and a login that cannot be stored so is not made.
+  So a login that the end of the daemon cuts off, or whose outcome could not be written before, is the last one: it may have met a check for humans.
+- Without a mailbox (`mailbox_missing`) no login is made; the platform looks again after 1 h and with every new version of the record.
+- While three records of a device wait behind a check for humans, the device starts no own login at all: each record that needs one is reported as `manual` at once, so its people hear of it without another try at the provider.
+  Nothing is stored of it, as it was not tried; the device looks at it again every 900 s, so it gets its own tries once the bound is over.
+  An own login that worked since the daemon's start lifts this bound of the device.
+- A login that a person starts is not bound by any of this, and neither is the renewal of a login that still works (§10.6a).
+
+The own logins of a device run one after the other, in the background, and end with the daemon.
+One that waited for its turn starts only while the device's cache still holds the very login it was to replace: of a record withdrawn, replaced or written again meanwhile, for example without its mailbox, nothing is used (`own_login_dropped id=…`).
+Such a login asks the hub for no place (§11.3): it starts as soon as its turn on the device comes, so no wait lies between the stored start and the login.
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.
+A login that the bound of the device holds back is logged as `own_login_not_tried id=…`.
 Logged:
 `runner.unattended started|renewed|failed id=… reason=…` - never a token, code, URL, address or password.
 

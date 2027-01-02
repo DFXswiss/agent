@@ -17,7 +17,7 @@ from agent_runner.credentials import cache, subscriptions
 from agent_runner.login import unattended
 from agent_runner.orgs.db import session
 from agent_runner.quota import addresses, need, refusals, unopened
-from agent_runner.quota.own_logins import RETRY_S
+from agent_runner.quota.own_logins import NEVER, RETRY_S
 from agent_runner.quota.renewal import RETRY_S as PAUSE_S
 from agent_runner.quota.subscription import POLL_S, SubscriptionPoller
 from agent_runner.sync.runtime import SyncRuntime
@@ -361,7 +361,10 @@ def test_a_need_whose_report_could_not_be_stored_is_reported_again(
 async def cancelled(scene: Scene, provider: Provider, elapsed: list[float]) -> float:
     """An own login that is cancelled 500 s after its start, the time of which is returned; no round took it yet."""
 
+    runs = asyncio.Event()
+
     async def endless(_context: Any, _item: Any) -> str:
+        runs.set()
         await asyncio.Event().wait()
         return unattended.RENEWED
 
@@ -373,7 +376,7 @@ async def cancelled(scene: Scene, provider: Provider, elapsed: list[float]) -> f
         if not poller.logins:
             started = at
             await scene.tick(at)
-    await asyncio.sleep(0)
+    await asyncio.wait_for(runs.wait(), 10)
     [(_version, task)] = poller.logins.values()
     elapsed[0] += 500
     task.cancel()
@@ -384,10 +387,9 @@ async def cancelled(scene: Scene, provider: Provider, elapsed: list[float]) -> f
 
 @OWN_LOGIN
 @pytest.mark.parametrize("lost", [0, 1, 2], ids=["kept", "first-write-lost", "two-writes-lost"])
-def test_the_next_own_login_counts_from_the_end_of_a_cancelled_one(
-    store_dsn: str, kind: str, owner: str, lost: int
-) -> None:
-    """The login is taken by a round only 100 s after its end or later, and the writes of it fail `lost` times."""
+def test_no_own_login_follows_a_cancelled_one(store_dsn: str, kind: str, owner: str, lost: int) -> None:
+    """Nobody knows whether it met a check for humans. The login is taken by a round only 100 s after its end or later,
+    and the writes of it fail `lost` times."""
 
     async def body(scene: Scene, provider: Provider) -> None:
         poller, elapsed, writes, keeps = own_logins(scene), [0.0], [0], refusals.own_login_failed
@@ -399,7 +401,6 @@ def test_the_next_own_login_counts_from_the_end_of_a_cancelled_one(
             await keeps(*args)
 
         end = await cancelled(scene, provider, elapsed)
-        retry_at = end + RETRY_S[unattended.LOGIN_FAILED]
         await settled(poller)
         elapsed[0] += 400
         with pytest.MonkeyPatch.context() as patch:
@@ -408,16 +409,17 @@ def test_the_next_own_login_counts_from_the_end_of_a_cancelled_one(
                 with contextlib.suppress(RuntimeError):  # what the first program's poller lets through
                     await scene.tick(end + 100 + PAUSE_S * failing)
         assert writes[0] == lost + 1
-        assert poller.failed[scene.id] == (1, unattended.LOGIN_FAILED, retry_at)
+        assert poller.failed[scene.id] == (1, unattended.LOGIN_FAILED, NEVER)
         assert (poller.logins, poller.broken) == ({}, {})
-        [(kept,)] = await scene.env.rows("SELECT retry_at FROM runner.login_refusal WHERE failed_version = 1")
-        assert kept.timestamp() == retry_at
+        [(at, retry_at)] = await scene.env.rows(
+            "SELECT failed_at, retry_at FROM runner.login_refusal WHERE failed_version = 1"
+        )
+        assert (at.timestamp(), retry_at.timestamp()) == (end, NEVER)
         scene.start()
         again = own_login(scene, [unattended.RENEWED])
-        await login_ticks(scene, retry_at - 61, 60)
+        for after in (*RETRY_S, 7 * 86_400):
+            await login_ticks(scene, end + after + 60, 60)
         assert again == []
-        await login_ticks(scene, retry_at)
-        assert again == [scene.id]
 
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})
 
@@ -435,6 +437,6 @@ def test_a_round_in_the_moment_an_own_login_is_cancelled_leaves_it_to_the_next_o
         assert (list(poller.logins), poller.failed) == ([scene.id], {})
         await settled(poller)
         await scene.tick(end + 100)
-        assert poller.failed[scene.id] == (1, unattended.LOGIN_FAILED, end + RETRY_S[unattended.LOGIN_FAILED])
+        assert poller.failed[scene.id] == (1, unattended.LOGIN_FAILED, NEVER)
 
     run(store_dsn, kind, owner, body, login={**login_of(kind, "0"), "mailbox": MAILBOX})

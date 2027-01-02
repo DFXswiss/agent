@@ -313,6 +313,8 @@
     "subscription-login.use.place": "state",
     "subscription-login.use.renewing": "error",
     "subscription-login.use.too-many": "error",
+    "subscriptions.blocker.human_check": "state",
+    "subscriptions.blocker.login_failed": "state",
     "subscriptions.empty": "empty",
     "subscriptions.failure.invalid_answer": "error",
     "subscriptions.failure.no_device": "error",

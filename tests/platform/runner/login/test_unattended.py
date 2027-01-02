@@ -30,7 +30,6 @@ from agent_runner.login.relay import LoginFailed, LoginOptions, LoginSession
 from agent_runner.login.sandbox import SandboxError
 from agent_runner.quota import after_login
 
-from ..credentials.kit import every_place
 from ..credentials.subscription_kit import SubscriptionHub
 from ..model.kit import ALICE, Env, model_env, store_record
 from ..settle import until
@@ -120,6 +119,13 @@ class World:
         self.reported: str | None = None
         """The address the program reports for its login; None: the one the automation signed in with."""
         self.job: Any = None
+        self.close_error: Exception | None = None
+
+    def ended(self) -> None:
+        """The program of the login was closed."""
+        self.closed += 1
+        if self.close_error is not None:
+            raise self.close_error
 
     def session(self, tmp_dir: Path, job_id: str, argv: tuple[str, ...], path: str, *, full: bool) -> Any:
         """A `LoginSession` whose program is replaced; it reads the login with its own `finish_full`."""
@@ -146,7 +152,7 @@ class World:
 
             def close(self) -> None:
                 super().close()
-                world.closed += 1
+                world.ended()
 
         return Session(tmp_dir, job_id, argv, path, full=full)
 
@@ -177,7 +183,7 @@ class World:
 
             def close(self) -> None:
                 super().close()
-                world.closed += 1
+                world.ended()
 
         return Program(tmp_dir, job_id, argv, path)
 
@@ -267,47 +273,46 @@ def test_a_subscription_with_its_own_mailbox_is_logged_in_again_by_the_platform(
 
 
 @both
-def test_every_login_of_a_device_waits_until_the_hub_gives_it_a_place(
+def test_no_own_login_waits_for_another_one_here(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:
-    """Each login holds a browser of its own, and how many run the hub decides: here one at a time. One that fails gives
-    its place back."""
-
-    def one(body: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        status, answer = every_place(body)
-        running = [item["id"] for item in body["sign_ins"] if item["running"]] or [body["sign_ins"][0]["id"]]
-        for place, item in enumerate((item for item in answer["places"] if item["id"] not in running), 1):
-            item.update(admitted=False, place=place)
-        return status, answer
+    """Nothing in the login itself holds it back: that the own logins of a device take turns is the rule of
+    `quota.own_logins`. One that fails touches no other one."""
 
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
-        env.hub.places = lambda body: one(body) if body["sign_ins"] else every_place(body)
         items = [record(hub, kind, mailbox=MAILBOX) for _ in range(3)]
         running: list[str] = []
-        most: list[int] = []
 
         async def pages(_kwargs: Any) -> str:
             running.append("login")
-            most.append(len(running))
-            # the first one runs until the two others wait: how soon they ask depends on the reads before
-            await until(lambda: env.log().count("waits_for_a_place place=") == 2, "the two others wait")
-            running.pop()
-            if len(most) == 1:
+            first = len(running) == 1
+            await until(lambda: len(running) == 3, "all three run")
+            if first:
                 raise AutomationFailed("unknown_page")
             return CODE
 
         world.pages = pages
         found = await asyncio.gather(*(unattended.login(env.context, item) for item in items))
         assert sorted(found) == sorted([unattended.LOGIN_FAILED, unattended.RENEWED, unattended.RENEWED])
-        assert most == [1, 1, 1]
         assert len(world.started) == world.closed == 3
-        assert {item["kind"] for report in env.hub.place_reports for item in report["sign_ins"]} == {"renewal"}
-        assert env.log().count("waits_for_a_place place=") == 2
-        # a hub that gives no place at all: nothing starts
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@both
+def test_an_own_login_starts_without_asking_the_hub_for_a_place(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    """Red before: the login waited for a place inside its stored start and the device's turn, so a restart during the
+    wait gave the record up, and a hub that refused the place cost one of its tries."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
         env.hub.places = lambda _body: (404, {"error": "not_found"})
-        assert await unattended.login(env.context, record(hub, kind, mailbox=MAILBOX)) == unattended.LOGIN_FAILED
-        assert len(world.started) == 3
-        assert "no_place code=not_found" in env.log()
+        item = record(hub, kind, mailbox=MAILBOX)
+        assert await unattended.login(env.context, item) == unattended.RENEWED
+        assert len(world.started) == 1
+        assert env.hub.place_reports == []
+        assert "_place" not in env.log()
 
     run(store_dsn, body, monkeypatch, tmp_path, kind)
 
@@ -347,6 +352,33 @@ def test_a_check_for_humans_is_never_answered_by_the_platform(
         assert hub.puts == []
         assert world.sandbox.closed
         assert world.closed == 1
+        assert f"runner.unattended failed id={item.id} reason=human_check" in env.log()
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@both
+@pytest.mark.parametrize("fails", ["page", "program"])
+def test_a_check_for_humans_stays_the_outcome_whatever_fails_after_it(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, fails: str
+) -> None:
+    """Another outcome would allow the platform another login."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        item = record(hub, kind, mailbox=MAILBOX)
+
+        async def challenge(kwargs: Any) -> str:
+            try:
+                await kwargs["human"](kwargs["sandbox"], parse('{"kind": "challenge"}'))
+            finally:
+                if fails == "page":
+                    raise AutomationFailed("page_unknown")
+            return CODE  # never reached
+
+        world.pages = challenge
+        if fails == "program":
+            world.close_error = OSError("the program did not end")
+        assert await unattended.login(env.context, item) == unattended.HUMAN_CHECK
         assert f"runner.unattended failed id={item.id} reason=human_check" in env.log()
 
     run(store_dsn, body, monkeypatch, tmp_path, kind)

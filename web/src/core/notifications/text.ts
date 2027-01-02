@@ -31,9 +31,10 @@
 // | `support.access` | "Support <Name> opened workgroup X in Y for the first time" (the person named from
 //   `GET /v1/orgs/{org}/support`) | `{person}` |
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" | `{change, user}` |
-// | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
-//   now" (no org, 2026-12-01); cause `address_unknown`: "A subscription is missing from your lists until its e-mail
-//   address is known – log it in now" (ADR-1892 section 6e) | `{blocker, subscription, cause}` |
+// | `subscription.attention` | "A subscription needs a login – log in now" (no org, 2026-12-01), with the reason why the
+//   platform does not log it in itself: a check for humans, or its own logins failed; cause `address_unknown`: "A
+//   subscription is missing from your lists until its e-mail address is known – log it in now" (ADR-1892 section 6e)
+//   | `{blocker, subscription, cause}`; several of an organization: "Several subscriptions …" | `{several}` |
 // | `monitor.alert` | "The monitor of task Y is degraded: …" / "… has reported no run for a while" / "… was paused: too
 //   many wake-ups …" / "… was paused: the daily cost cap …" / "… runs again" (ADR-940 section 7; without a known event:
 //   "The monitor of task Y reports") | `{event}` |
@@ -85,7 +86,7 @@ import type { StoreState } from '../store/store';
 import { isWorkKind, WORK_KINDS } from './work-kinds';
 import { boardPath } from '../whiteboards/location';
 import { approvalPath } from '../deploy/attention';
-import { DIRECT_MESSAGES, workManagementOn } from '../work/features';
+import { DIRECT_MESSAGES, ORG_SUBSCRIPTIONS_ROUTE, workManagementOn } from '../work/features';
 
 export interface Names {
   readonly org: string | null;
@@ -170,6 +171,9 @@ export function accessNoneUntil(row: Pick<NotificationRow, 'detail'>): number | 
   const at = Date.parse(detailText(row, 'until'));
   return Number.isFinite(at) ? at : null;
 }
+
+/** What a `subscription.attention` says per blocker of its detail: why the platform does not log it in itself. */
+const SUBSCRIPTION_TEXTS: Readonly<Record<string, string>> = { human_check: 'check', login_failed: 'failed' };
 
 /** The access kinds a switch names: those of `model_access` and `operator` (an operator subscription, ADR-081). */
 export const SWITCH_ACCESSES = ['subscription', 'operator', 'api_key', 'platform'];
@@ -314,8 +318,9 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
       // a record without an address is in no list: the sentence says why one is missing, its link opens the login
       if (detailText(row, 'cause') === 'address_unknown')
         return { key: 'notifications.text.subscription.address', params: {} };
-      const check = detailText(row, 'blocker') === 'human_check';
-      return { key: `notifications.text.subscription.${check ? 'check' : 'login'}`, params: {} };
+      if (detailText(row, 'several') !== '') return { key: 'notifications.text.subscription.several', params: {} };
+      const text = SUBSCRIPTION_TEXTS[detailText(row, 'blocker')] ?? 'login';
+      return { key: `notifications.text.subscription.${text}`, params: {} };
     }
     case 'model.switched': {
       const switched = switchedOf(row);
@@ -372,11 +377,14 @@ export function notificationOrg(row: NotificationRow, member = true): string | n
 
 /**
  * The hub feature (ADR-906 section 11) whose route a row's target is, null for a target of no feature: the
- * conversation of a `message.direct` (`messages`) is a route of `direct_messages`. While the hub has that feature off
- * the route does not exist, so the row is shown without a way there (a click only marks it read, `useOpen`).
+ * conversation of a `message.direct` (`messages`) is a route of `direct_messages`, the list of an organization's
+ * subscriptions one of `org_subscriptions`. While the hub has that feature off the route does not exist, so the row is
+ * shown without a way there (a click only marks it read, `useOpen`).
  */
 export function targetFeature(row: Pick<NotificationRow, 'target'>): string | null {
-  return row.target.kind === 'messages' ? DIRECT_MESSAGES : null;
+  const { kind, org } = row.target;
+  if (kind === 'subscriptions' && org !== undefined) return ORG_SUBSCRIPTIONS_ROUTE.feature;
+  return kind === 'messages' ? DIRECT_MESSAGES : null;
 }
 
 /**
@@ -391,6 +399,8 @@ export function notificationTarget(row: NotificationRow, member = true): string 
   const id = (name: 'org' | 'wg' | 'task' | 'subscription' | 'milestone') => encodeURIComponent(target[name]!);
   switch (target.kind) {
     case 'subscriptions':
+      // several of an organization: the list of those that wait for a person, each with its reason and since when
+      if (target.org !== undefined) return '/subscriptions/orgs';
       // one click opens the subscription's login (and with it a new check for humans) on the list of the subscriptions
       return target.subscription === undefined ? '/subscriptions' : `/subscriptions/all?login=${id('subscription')}`;
     case 'settings':

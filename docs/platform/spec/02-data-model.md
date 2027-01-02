@@ -2182,6 +2182,7 @@ The backup exports none of them: a restored hub projects its audit again.
     which adds it to the kinds the check admits), and `milestone.at_risk`,`milestone.overdue`,`milestone.reached`
     (ADR-1049, hub migration `20261212151830_milestones`)), `org_id` (NULL only for `agent.account_change`, `operator.request` (ADR-079) and `subscription.attention` (SUB-NEED, hub migration 0052)), `wg_id` NULL, `task_id` NULL, `ref` NULL, `created_at`, `read_at` NULL
   - Notes: no content of a task; `ref` is made of IDs and fixed words, and only for `branch.red` and `branch.green` also of the names of a repository and a branch, in plain text (ADR-4979)
+  - Partial index `notification_subscription_unread` on `recipient_id` and `ref` over the unread rows of the kind `subscription.attention` (hub migration `20270102114100_notification_subscription_unread`, built without a lock): a report of `quota.need` reads which of them a person has (`agent_hub.subscriptions.need`).
   - Kind `model.access_none`: admitted by hub migration `20261214221240_model_access_none` (2026-12-14), an organization-level row to an admin with the release of the organization's subscriptions as `ref` (NULL while nobody knows it).
   - Kind `deploy.attention`: admitted by hub migration `20261221150000_deploy_attention` (ADR-849 section 7), a row of the workgroup to a person asked to approve an open deploy request, once per request and person, with the `ref` `deploy:<target>:<request ID>`.
   - Kind `workgroup.merge_constraints`: admitted by hub migration `20261231123425_merge_constraints_notice` (ADR-1316 D-7), a row of the workgroup to an admin of the organization when the hub keeps no current merge constraints of the newest settings event,
@@ -4018,7 +4019,8 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `subscription_need`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`,`address_unknown`,`login_incomplete`,`unreadable`),
     `blocker` NULL CHECK in (`mailbox_missing`,`human_check`,`login_failed`,`manual`), `since`, `fetched_at` (`since <= fetched_at`), `device_id`,
-    `record_version` (the version the report names; always set with `login_incomplete`, and without a meaning beside any other cause: the previous hub code changes the cause of a row and leaves it);
+    `record_version` (the version the report names; always set with `login_incomplete`, and without a meaning beside any other cause: the previous hub code changes the cause of a row and leaves it),
+    `given_up_at` NULL (when the platform's last own login of the record ended, once it makes none any more; hub migration `20270102114000_subscription_need_given_up`);
     partial index `subscription_need_incomplete` on the rows with the cause `login_incomplete`
   - Notes: what a subscription (a further one or the primary record, of either agent program) needs before it can be measured again, as the measuring device reports it (`quota.need`, SUB-NEED, hub migration 0052, 05-runner.md §10.6a): `since` stays while the row exists, a newer reading without need removes it, it never expires; a new `blocker` notifies the owner (`subscription.attention`)
   - ADR-1892 §6e: a record with `login_incomplete` for its stored version is no subscription: it is in no list from the report on, notifies nobody, and the job `subscriptions.unfinished` removes the record once that version is 30 minutes old by the hub's time (`agent_hub.subscriptions.unfinished.LOGIN`).
@@ -5037,8 +5039,8 @@ wipe never changes the identity (legacy rule).
   - Columns: `id` uuid PK (the record), `owner_id`, `base_version`, `base_record` jsonb, `record` jsonb, `created_at`
   - Notes: the same for the further logins of the second program of an organization or a person, one row per record, so two renewals of one owner never overwrite each other (ciphertext only).
     The pending renewal of a primary record, of either program, stays in `credential_renewal` (runner migration `20261214101500_credential_renewal`, one row per owner and kind), so a rollback of the runner finds it, as long as the release rolled back brought no runner migration of its own (else `migration_unknown`, §6).
-- Table: `login_refusal` (ADR-1882, section "Built: the need of every login", runner migrations `20261227214605_login_refusal`, `20261228005000_login_refusal_times`)
-  - Columns: `id` uuid PK (the record), `renewed_version` NULL, `renewed_at` NULL, `refused_version` NULL, `refused_at` NULL (set exactly with `refused_version`), `failed_version`, `failed_blocker` and `retry_at` (all three NULL or none)
+- Table: `login_refusal` (ADR-1882, section "Built: the need of every login", runner migrations `20261227214605_login_refusal`, `20261228005000_login_refusal_times`, `20270102113000_login_refusal_attempts`)
+  - Columns: `id` uuid PK (the record), `renewed_version` NULL, `renewed_at` NULL, `refused_version` NULL, `refused_at` NULL (set exactly with `refused_version`), `failed_version`, `failed_blocker` and `retry_at` (all three NULL or none), `failed_at` NULL, `login_failures`, `worked_version` NULL, `login_ts` NULL, `login_hash` NULL
   - Notes: what a `401` of the usage endpoint already led to, for one version of a login of either program: the version the renewal after it writes, and the version whose `401` settled (`agent_runner.quota.refusals`).
     Both marks hold for 24 h; a `renewed_version` without `renewed_at` was noted by a release that does not know the time, and holds until a reading settles.
     Such a row is always from before the migration: a release that does not know `20261228005000_login_refusal_times` refuses to start on the migrated store (`migration_unknown`, §6), so there is no rollback on this store, and the comment on one in that migration file is wrong.
@@ -5052,10 +5054,18 @@ wipe never changes the identity (legacy rule).
     A document without windows, a `429` and a failed reading end nothing.
     The mark of a renewal that still waits for its write names a later version, so it stays; it goes when that renewal is given up.
     `failed_version`, `failed_blocker` and `retry_at` keep the platform's last failed own login (`human_check`, `login_failed`, `mailbox_missing`) and its next try through a restart (§11.7 of [05-runner.md](05-runner.md)).
-    They end with an own login that worked, and with windows or such a `403` of a newer version, not with those of the same version.
-    The row goes once it holds none of the three.
+    A `retry_at` in the year 3000 says that no further try follows; a `human_check` holds without regard to the time, so also in a row of an earlier release.
+    `failed_at` is the end of that login, and `login_failures` counts the own logins that failed in a row.
+    An own login that is under way is stored before it starts as `login_failed` with no further try; only its outcome replaces that, so a lost outcome never allows another own login.
+    `worked_version` is the version the last own login started for when it worked, until the endpoint takes its token; a refusal of that token counts as a failure of that login.
+    `login_ts` and `login_hash` name the login of `failed_version` or `worked_version`: the time its sealed record was signed, and the SHA-256 of its tokens, from which no token can be read.
+    Once the present generation of the record (`subscription_generation.began`) is later than `login_ts`, another login was stored in the place of that one, and nothing of the former holds, whatever its version.
+    `failed_version` and its fields end with an own login that worked, and with windows of a login with another `login_hash` that needs no login; a `403`, another name of the record and a logout end nothing.
+    A renewal the platform makes of the same login moves `login_hash` along, in the transaction that stores the renewal.
+    A row of an earlier release has neither field; the first start takes it to be of the login the record then holds.
+    The row goes once it holds no version.
     So the comment in `20261227214605_login_refusal` that a row goes with the next reading with windows is too short; an applied migration file is never edited.
-    The row of a deleted record stays, it holds only an ID, versions and a time.
+    The row of a deleted record stays, it holds only an ID, versions, times, a count, a blocker and that hash.
 - Table: `github_identity_cache`, `github_selection`, `github_default` (KOR-47)
   - Columns: identity records by ID (encrypted as at the hub, with owner and version); the GitHub identity of each session and its task; the defaults of the organizations and workgroups the device is assigned to
   - Notes: the last answer of the hub is kept, so a restart without the hub never acts with another account (ADR-078 §3)

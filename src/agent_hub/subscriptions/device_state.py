@@ -50,6 +50,8 @@ request (`PUT /v1/device/credentials/{owner}/claude_subscription` with `renewal:
 whatever the switches - so it is no level of `api`, which stays 6 while `multi_agent` is off.
 `read_copies: true` tells the runner that this hub takes the record a device measured (`quota.read_copy`,
 `agent_hub.subscriptions.outcomes.of_former`), on every hub since the field, whatever the switches.
+`given_up: true` tells it that this hub takes since when the platform no longer logs a record in by itself
+(`quota.need.given_up_at`, `agent_hub.subscriptions.need`), likewise.
 `admin_private: true` is named only while the switch `admin_private_accesses` is on (ADR-1907): then the runner and the
 central relay admit an order of a session of an admin's private organization on a subscription released for an
 organization its owner is an active admin of, through their own verified logs (`agent_runner.model.hosted.admin_orgs`);
@@ -152,6 +154,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "primary_renewal": True,
         "renewal_claims": True,
         "read_copies": True,
+        "given_up": True,
     }
     if request.config.features.enabled(ADMIN_PRIVATE_ACCESSES):
         # named only while the switch is on: while it is off the section is the former one (ADR-1907)

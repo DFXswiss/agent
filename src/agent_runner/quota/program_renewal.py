@@ -129,12 +129,14 @@ from agent_runner.credentials.subscriptions import Login
 from agent_runner.login import unattended
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE, TOKEN_RE
 from agent_runner.login.program_login import claims as claims_of
+from agent_runner.model import provision
 from agent_runner.orgs.db import session as store_session
 from agent_runner.quota import ahead, claims, need, program_account, reading, refusals, renewal, replaced
 from agent_runner.quota.further import owners
 from agent_runner.quota.own_logins import Ended, OwnLogins
 from agent_runner.quota.program_quota import here
 from agent_runner.quota.reader import ClientFactory, default_client
+from agent_runner.quota.renewal import Tokens
 from agent_runner.quota.subscription import POLL_S
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -263,9 +265,11 @@ async def _unfile(conn: Any, owner: str) -> None:
     await conn.execute(renewal.UNFILE_PRIMARY, (owner, KIND))
 
 
-async def _keep(context: Any, item: Pending, *, instead_of: int | None = None, moved: bool = False) -> None:
-    """Store the row of the record, in the table of its slot (module docstring, step 3); `instead_of` and `moved` as in
-    `quota.renewal._keep`."""
+async def _keep(
+    context: Any, item: Pending, *, instead_of: int | None = None, moved: bool = False, tokens: Tokens | None = None
+) -> None:
+    """Store the row of the record, in the table of its slot (module docstring, step 3); `instead_of`, `moved` and
+    `tokens` as in `quota.renewal._keep`."""
     values = (item.base_version, Jsonb(dict(item.base_record)), Jsonb(dict(item.record)))
     async with store_session(context.pool) as conn, conn.transaction():
         if item.slot.record is None:
@@ -286,6 +290,8 @@ async def _keep(context: Any, item: Pending, *, instead_of: int | None = None, m
             await _unfile(conn, item.slot.owner)
         if instead_of is not None:
             await refusals.moved(conn, item.id, instead_of, item.writes)
+        if tokens is not None:
+            await refusals.renewed_login(conn, item.id, *tokens)
 
 
 async def _drop(context: Any, item: Pending, reason: str, *, stands: int | None = None) -> None:
@@ -354,6 +360,13 @@ def _addressed(found: dict[str, Any], before: Mapping[str, Any]) -> dict[str, An
     return found
 
 
+def _facts(body: Mapping[str, Any], record: Mapping[str, Any]) -> need.Facts:
+    """`need.facts`; a login without an account is never read (`program_quota`), so no reading proves it."""
+    found = need.facts(body, record)
+    account = provision.owner_account(str(record["header"]["kind"]), body)
+    return found if account is not None else replace(found, login=None)
+
+
 def _record_id(record: Mapping[str, Any]) -> str:
     header = record.get("header")
     assert isinstance(header, Mapping)  # a record the cache verified
@@ -391,8 +404,10 @@ class ProgramRenewer(OwnLogins):
     logins: dict[str, tuple[int, asyncio.Task[Ended]]] = field(default_factory=dict)
     broken: dict[str, Ended] = field(default_factory=dict)
     failed: dict[str, tuple[int, str, float]] = field(default_factory=dict)
+    failures: dict[str, int] = field(default_factory=dict)
+    given_up: dict[str, float] = field(default_factory=dict)
     relogged: dict[str, int] = field(default_factory=dict)
-    restored: dict[str, bool] = field(default_factory=dict)
+    restored: dict[str, Login] = field(default_factory=dict)
     login: Any = unattended.login
     clock: Callable[[], float] = time.monotonic
     began: float = field(default_factory=time.monotonic)
@@ -500,6 +515,8 @@ class ProgramRenewer(OwnLogins):
             self.logins,
             self.broken,
             self.failed,
+            self.failures,
+            self.given_up,
             self.relogged,
             self.restored,
         )
@@ -589,7 +606,7 @@ class ProgramRenewer(OwnLogins):
         if known is None or known[0] != item.version:
             try:
                 async with subscriptions.opened(self.context, item) as body:
-                    known = (item.version, need.facts(body, item.record))
+                    known = (item.version, _facts(body, item.record))
             except cache.CredentialUnavailable:
                 self._replaced(item.id, item.version)
                 return  # perhaps a key not synced yet: read again at the next tick
@@ -676,7 +693,8 @@ class ProgramRenewer(OwnLogins):
         if need.cause(found, now, refused=refused) is None:
             return None
         mailbox = await self.can_sign_in(item, now)
-        return need.judge(found, now, refused=refused, mailbox=mailbox, failed=self.blocker(item))
+        failed, given_up = self.blocker(item), self.gave_up(item, now)
+        return need.judge(found, now, refused=refused, mailbox=mailbox, failed=failed, given_up=given_up)
 
     async def usage_settled(self, item: subscriptions.Subscription, now: float, refusal: int | None) -> renewal.Outcome:
         """A reading of the record's quota settled (`program_quota`; module docstring): `refusal` is the status the
@@ -702,16 +720,18 @@ class ProgramRenewer(OwnLogins):
             watch.waits(item.id, now)
             return renewal.Outcome.WAITS
         refused = refusal == 401 or (refusal == 403 and known.refused == item.version)
-        await refusals.settled(self.context, item.id, item.version, now, refused=refused)
+        if refusal is None:
+            self.relogged.pop(item.id, None)  # the endpoint took the token: the own login it may come from has worked
+        facts = self.facts.get(item.id)
+        found = facts[1] if facts is not None and facts[0] == item.version else None
+        await self.reading_settled(item.login, found, now, refused=refused, read=refusal is None)
         if refusal == 403 and not refused:
             self.unread[item.id] = need.UNREADABLE
             watch.mark(item.id, need.UNREADABLE, now, measured=False)
         else:
             self.unread.pop(item.id, None)
         self.readings[item.id] = (item.version, refused)
-        if refusal is None:
-            self.relogged.pop(item.id, None)  # the endpoint took the token: the own login it may come from has worked
-        else:
+        if refusal is not None:
             await self.login_refused(item, now, known.renewed)
         await self._guarded(Step(item.owner, "need"), now, self._report(item.owner, [item.id], now))
         return renewal.Outcome.SETTLED
@@ -816,7 +836,7 @@ class ProgramRenewer(OwnLogins):
             if slot.record is None:
                 self.primary[slot.owner] = _record_id(record)
             record_id = _record_id(record)
-            self.facts[record_id] = (version, need.facts(body, record))
+            self.facts[record_id] = (version, _facts(body, record))
             if slot.record is None:
                 self.items[record_id] = subscriptions.Subscription(record_id, slot.owner, True, version, record)
             expiry = renewal.expires(body)
@@ -859,8 +879,10 @@ class ProgramRenewer(OwnLogins):
                 if found is None:
                     return response.status_code, None
                 stored = Pending(slot, version, record, seal(found))
+                tokens = refusals.hash_of(body), refusals.hash_of(found)
                 found.clear()
-                await _keep(self.context, stored)  # store first: the row is the only copy of the new login
+                # store first: the row is the only copy of the new login
+                await _keep(self.context, stored, tokens=tokens)
                 return response.status_code, stored
 
         try:

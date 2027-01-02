@@ -97,6 +97,9 @@ export interface Need {
   readonly blocker: string | null;
   /** Unix ms since when the subscription needs something. */
   readonly since: number;
+  /** Unix ms when the platform's last own login of it ended; absent while it still tries, without one and from an
+   *  older hub. */
+  readonly givenUpAt?: number;
 }
 
 export const NEED_CAUSES = [
@@ -229,7 +232,8 @@ export function need(value: unknown): Need | null {
   const blocker = value.blocker === null ? null : typeof value.blocker === 'string' ? value.blocker : undefined;
   const since = time(value.since);
   if (blocker === undefined || (blocker !== null && !NEED_BLOCKERS.includes(blocker)) || since === null) return null;
-  return { cause: value.cause, blocker, since };
+  const givenUpAt = time(value.given_up_at);
+  return { cause: value.cause, blocker, since, ...(givenUpAt !== null && { givenUpAt }) };
 }
 
 /** Why the newest measurement of a subscription failed (`subscription_failure` of the contracts): the hub names it for

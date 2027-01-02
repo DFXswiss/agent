@@ -343,6 +343,8 @@
     "notifications.text.skills.failed": "content",
     "notifications.text.subscription.address": "content",
     "notifications.text.subscription.check": "content",
+    "notifications.text.subscription.failed": "content",
+    "notifications.text.subscription.several": "content",
     "notifications.text.support.access": "content",
     "notifications.text.support.people.joined": "content",
     "notifications.text.support.people.left": "content",

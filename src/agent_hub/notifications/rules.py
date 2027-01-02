@@ -70,7 +70,8 @@ branch. Rules:
   measured, or soon will not be, when the device that measures it reports a new blocker - only a person can go on (a
   check for humans, a login in the subscription's own way, a mailbox). An account-level row (no org), `ref` =
   `<blocker>:<record ID>:<cause>`, not again while the same one is unread; written inside the outbox push, sent after
-  its commit.
+  its commit. An admin gets one for several subscriptions of an organization that need a person at the same time, `ref`
+  = `several:<organization ID>:logins`.
 - `task.reply` (`notify_reply`, `closed_rule`, ADR-351): on a task assigned to another person than its owner, the
   answer and the follow-up question travel between the two: a new task-level whiteboard entry (inside the storing
   transaction; `ref` = the entry, nothing for an entry sent with `notify:true`, which notifies every reader already)

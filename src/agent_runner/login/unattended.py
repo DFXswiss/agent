@@ -31,8 +31,8 @@ it confirmed (`automation.confirm`), as an `automatic` `program.login` would:
 - any other failure (`LOGIN_AUTOMATION` off, no sandbox, a page that is not as expected, no mail in time, the program
   failed, the write refused) is `login_failed`; a missing mailbox is `mailbox_missing` before anything starts.
 
-Several records may be due at once, and each login holds a browser of its own, so each waits for a place like a login a
-person asked for (`login.slots`). Which of them run the hub decides, and there a renewal comes after those.
+The login starts at once and asks the hub for no place. How often the platform makes one, and that the own logins of a
+device run one after the other, `quota.own_logins` says.
 
 `login` answers `renewed` or the blocker. It logs `runner.unattended started|renewed|failed id=… reason=…`, never a
 token, code, URL, address or password. The temporary directory and the sandbox are removed on every path.
@@ -51,7 +51,7 @@ from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.subscriptions import Subscription
 from agent_runner.crypto.ids import uuid7
-from agent_runner.login import automation, slots
+from agent_runner.login import automation
 from agent_runner.login.automation import AutomationFailed, DeviceCode, Plan, mailbox_fields
 from agent_runner.login.pages import Page
 from agent_runner.login.program_login import ProgramLogin
@@ -72,6 +72,8 @@ class Job:
         self.context = context
         self.id = uuid7()
         self.user = owner
+        self.checked = False
+        """A check for humans was met."""
 
 
 def _line(context: Any, text: str) -> None:
@@ -103,8 +105,9 @@ async def mailbox_of(context: Any, item: Subscription) -> Plan | None:
     return Plan(mailbox, hint or address)
 
 
-async def _refuse(_sandbox: Sandbox, _page: Page) -> None:
+async def _refuse(job: Job, _sandbox: Sandbox, _page: Page) -> None:
     """A check for humans: only the owner passes it (module docstring)."""
+    job.checked = True
     raise AutomationFailed(HUMAN_CHECK)
 
 
@@ -154,7 +157,7 @@ async def _drive(
             sandbox=sandbox,
             opts=opts,
             progress=_quiet,
-            human=_refuse,
+            human=partial(_refuse, job),
             budget=opts.mail_wait,
             clock=time.time,
         )
@@ -212,13 +215,23 @@ LOGINS = {"claude": _first, "openai": _second}
 
 
 async def _run(context: Any, item: Subscription, plan: Plan) -> str:
-    """The login itself; `renewed` or the short reason of its failure."""
+    """The login itself; `renewed` or the short reason of its failure. A check for humans stays the reason whatever
+    fails after it, for example the end of the program: after it no other login follows (`quota.own_logins`)."""
     job = Job(context, item.owner)
-    sign_in = slots.SignIn(job.id, slots.RENEWAL, lambda text: _line(context, f"{text} id={item.id}"))
     try:
-        async with slots.place(context, sign_in):
-            _line(context, f"started id={item.id}")
-            await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
+        found = await _outcome(context, item, job, plan)
+    except Exception:
+        if not job.checked:
+            raise
+        return HUMAN_CHECK
+    return HUMAN_CHECK if job.checked and found != RENEWED else found
+
+
+async def _outcome(context: Any, item: Subscription, job: Job, plan: Plan) -> str:
+    """`_run` without the check for humans."""
+    _line(context, f"started id={item.id}")
+    try:
+        await LOGINS[BY_KIND[item.kind].family](context, item, job, plan)
     except AutomationFailed as failed:
         return failed.answer
     except LoginFailed as failed:

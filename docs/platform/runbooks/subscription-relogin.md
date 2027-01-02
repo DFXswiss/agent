@@ -32,6 +32,19 @@ that answers them moves.
 An active admin of the organization does this on "Organization subscriptions that need action" (`/subscriptions/orgs`; the red link "Subscriptions of your organizations need action" of "My subscriptions" leads there), one row at a time; each row names its organization.
 While the device's browser gets through, it needs no mailbox access and no password of the person.
 
+**When the platform stops its own logins.**
+The platform logs a subscription in by itself only a few times ([05-runner.md §11.7](../spec/05-runner.md#117-the-platforms-own-login-of-a-subscription-sub-need-2026-12-01)):
+
+- "the provider asks for a check for humans, so the platform no longer logs it in by itself" (`human_check`): it does not try again, however long you wait.
+- "a person has to log it in" (`manual`): stands at once at every further subscription that needs a login while three of them wait behind such a check, and the platform tries it again by itself once fewer wait.
+- "the automatic login failed, the platform tries it three times at most" (`login_failed`): the second try comes after 1 h, the third after 6 h; a login cut off by a restart of the measuring device is the last one.
+
+Each row says since when it waits, and "given up … ago" once the platform makes no login of its own for it any more; without these words it still tries.
+Every active admin gets a notification with the first subscription, and one for all of them when several need a login, which opens this page.
+A new reason takes the place of an unread notification about the one before it.
+Go through the rows with your own browser (step 3) when "Log in now" ends at the check again.
+After your login the platform renews the subscription as before, and its own logins start afresh.
+
 1. **Own mailbox first.**
    A row that says "no mailbox stored for an automatic login" (`mailbox_missing`) needs the subscription's own mailbox:
    **Own mailbox**, then the IMAP server, port (993), user name, password and the address of that mailbox, then

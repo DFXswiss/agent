@@ -590,7 +590,7 @@ describe('merge rules the hub does not hold (ADR-1316 D-7)', () => {
 });
 
 describe('subscriptions that need their owner (2026-12-01)', () => {
-  it('asks for a check for humans or a login', () => {
+  it('says why the platform does not log it in itself, and several of an organization lead to their list', () => {
     const row = (detail: Detail) =>
       notification('n1', { kind: 'subscription.attention', org_id: null, detail, target: { kind: 'subscriptions' } });
     expect(
@@ -599,7 +599,18 @@ describe('subscriptions that need their owner (2026-12-01)', () => {
       key: 'notifications.text.subscription.check',
       params: {},
     });
+    const failed = row({ blocker: 'login_failed', subscription: SUB, cause: 'x' });
+    expect(notificationMessage(failed, NAMES, FALLBACK).key).toBe('notifications.text.subscription.failed');
     expect(notificationMessage(row(null), NAMES, FALLBACK).key).toBe('notifications.text.subscription.login');
+    const several = { ...row({ several: ORG }), target: { kind: 'subscriptions', org: ORG } } as const;
+    expect(notificationMessage(several, NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.subscription.several',
+      params: {},
+    });
+    expect(notificationTarget(several)).toBe('/subscriptions/orgs');
+    // that page is a route of a feature: while it is off the row has no way there, one subscription's row has
+    expect(targetFeature(several)).toBe('org_subscriptions');
+    expect(targetFeature({ target: { kind: 'subscriptions', subscription: SUB } })).toBeNull();
   });
 
   it('says why a subscription without a known address is in no list, and leads to its login by its ID', () => {
