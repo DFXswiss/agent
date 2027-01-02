@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+import io
 from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
@@ -11,6 +12,7 @@ from typing import Any
 import pytest
 
 from agent_hub.credentials import records
+from agent_hub.errors import ERROR_STATUSES
 from agent_runner.central_models import records as central_records
 from agent_runner.crypto.ids import uuid7
 from agent_runner.orgs import audit
@@ -20,8 +22,10 @@ from agent_runner.requests.hints import HANDLERS as HINTS
 from agent_runner.requests.reconcile import STEPS
 from agent_runner.requests.service import Flow, RequestService, ResponseFormat, service_for
 from agent_runner.requests.tasks import TASKS
+from agent_runner.sync.codes import HUB_ERROR_CODES
+from agent_runner.sync.http import HubRefusal, HubTransportError
 
-from ..credentials.kit import WALL, Env, Stored, kit_env, pid, seal_request
+from ..credentials.kit import WALL, Env, Stored, kit_env, ms, pid, seal_request
 from ..reconcile.rig import CERT_SEQ, DEVICE, World, org_log
 from ..settle import settle as settle_tasks
 from ..settle import until
@@ -304,6 +308,89 @@ def test_follow_ups_reach_the_running_flow_of_their_root_and_others_are_refused(
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("lost", ["root", "follow_up", "hub"])
+def test_a_handler_does_nothing_lasting_once_the_hub_serves_the_request_no_more(store_dsn: str, lost: str) -> None:
+    """ADR-4880: the device fetched the request before the agent that signed it was revoked. The question directly
+    before the effect (`Flow.confirm`) ends the flow, for the root, for the follow-up and when no answer verifies."""
+    done: list[str] = []
+    started, revoked = asyncio.Event(), asyncio.Event()
+
+    async def handler(flow: Flow) -> None:
+        await flow.confirm()
+        done.append("served")
+        started.set()
+        follow = await flow.wait_follow_up(5)
+        assert follow is not None
+        await revoked.wait()
+        await flow.confirm(to=follow)
+        done.append("lasting")
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"claude.login": handler})
+        root = env.hub.add_request(seal_request("claude.login", {"mode": "manual"}))
+        await service.process(root)
+        await started.wait()
+        follow = env.hub.add_request(seal_request("claude.login", {"code": "abc"}, follows=root))
+        await service.process(follow)
+        if lost == "hub":
+            env.hub.tamper.append("bad_signature")
+        else:
+            del env.hub.stored_requests[root if lost == "root" else follow]
+        revoked.set()
+        await settle(service)
+        assert done == ["served"]
+        code = "hub_unreachable" if lost == "hub" else "not_found"
+        assert f"closed request_id={root} code={code}" in env.log()
+
+    run(store_dsn, body)
+
+
+def _confirmed(error: Exception) -> tuple[str, str]:
+    """The code `RequestService.confirm` closes with when its question ends with `error`, and the log."""
+
+    async def request(_method: str, _path: str) -> dict[str, Any]:
+        raise error
+
+    log = io.StringIO()
+    context: Any = SimpleNamespace(host=SimpleNamespace(clock=None, sleep=None), log=log)
+    sync: Any = SimpleNamespace(client=SimpleNamespace(request=request))
+    with pytest.raises(service_module.RequestClosed) as closed:
+        asyncio.run(RequestService(context, sync, {}).confirm("r1"))
+    return closed.value.code, log.getvalue()
+
+
+def test_every_answer_of_the_hub_to_the_question_before_an_act_is_decided() -> None:
+    """ADR-4880: every code of the hub with every status it may have. Only `403`, `404` and a revoked device key say
+    that the hub serves the request no more; everything else refuses nobody (`UNREACHABLE`), and its log line names
+    what came."""
+    assert set(ERROR_STATUSES) == HUB_ERROR_CODES  # no code is left out
+    refused = set()
+    for code, statuses in ERROR_STATUSES.items():
+        for status in statuses:
+            said, log = _confirmed(HubRefusal(status, code))
+            if said == service_module.UNREACHABLE:
+                assert log == f"runner.requests confirm_unanswered request_id=r1 status={status} code={code}\n"
+            else:
+                assert (said, log) == (code, "")
+                refused.add((status, code))
+    by_status = {(s, code) for code, found in ERROR_STATUSES.items() for s in found if s in (403, 404)}
+    assert refused == by_status | {(401, "key_revoked")}
+    assert {(404, "not_found"), (403, "forbidden")} <= refused
+    assert _confirmed(HubRefusal(500, "unavailable"))[0] == service_module.UNREACHABLE  # every `5xx`
+
+
+@pytest.mark.parametrize(
+    "reason", ["hub_unreachable", "response_invalid", "response_unsigned", "response_signature_invalid"]
+)
+def test_an_answer_that_is_lost_or_cannot_be_read_refuses_nobody(reason: str) -> None:
+    """ADR-4880: `response_invalid` is also what the client makes of a code nobody knows (`sync.http`)."""
+    said, log = _confirmed(HubTransportError(reason, status=403))
+    assert (said, log) == (
+        service_module.UNREACHABLE,
+        f"runner.requests confirm_unanswered request_id=r1 reason={reason}\n",
+    )
+
+
 def test_wait_follow_up_gives_none_when_nothing_arrives(store_dsn: str) -> None:
     async def handler(flow: Flow) -> None:
         assert await flow.wait_follow_up(0) is None
@@ -503,6 +590,37 @@ def test_a_flow_ends_with_timeout_when_its_request_expires(store_dsn: str) -> No
     run(store_dsn, body)
 
 
+def test_a_flow_lives_until_the_later_expiry_the_hub_names_and_never_shorter(store_dsn: str) -> None:
+    """05-runner.md section 11.3: while a login waits for a place, the hub moves the expiry of its request."""
+    kept: list[bool] = []
+
+    async def handler(flow: Flow) -> None:
+        before = flow.deadline
+        flow.lives_until(ms(WALL - 1))  # an earlier time never takes time away
+        assert flow.deadline == before
+        flow.lives_until(ms(WALL + 900))
+        assert 890 < flow.remaining() <= 900
+        await asyncio.sleep(0.6)  # past the first expiry
+        flow.lives_until(ms(WALL + 0.2))
+        assert flow.remaining() > 800
+        bound, flow.bound = flow.bound, None
+        flow.lives_until(ms(WALL + 1000))  # also where no time limit runs
+        assert flow.remaining() > 900
+        flow.bound = bound
+        kept.append(True)
+        await flow.respond({"step": "done"}, final=True)
+
+    async def body(env: Env) -> None:
+        service = make_service(env, {"github.connect": handler})
+        request_id = env.hub.add_request(seal_request("github.connect", {}, ts=WALL - 899.5))
+        await service.process(request_id)
+        await settle(service)
+        assert env.hub.bodies(request_id) == [{"step": "done"}]
+        assert kept == [True]
+
+    run(store_dsn, body)
+
+
 def test_a_hub_that_closed_the_request_ends_the_flow_failed(store_dsn: str) -> None:
     async def handler(flow: Flow) -> None:
         env_hub.stored_requests[flow.id].closed = True
@@ -571,10 +689,13 @@ def test_a_hub_that_stays_unreachable_ends_the_responses(store_dsn: str) -> None
     run(store_dsn, body)
 
 
-def test_a_request_active_before_a_restart_is_answered_device_shutdown(store_dsn: str) -> None:
+@pytest.mark.parametrize("age", [0, 3600])
+def test_a_request_active_before_a_restart_is_answered_device_shutdown(store_dsn: str, age: int) -> None:
+    """Also one that waited for a place longer than its first 15 minutes: the device took it in time."""
+
     async def body(env: Env) -> None:
         service = make_service(env, {"github.connect": two_steps})
-        request_id = env.hub.add_request(seal_request("github.connect", {}))
+        request_id = env.hub.add_request(seal_request("github.connect", {}, ts=WALL - age))
         async with env.pool.connection() as conn:
             await conn.execute(
                 "INSERT INTO runner.device_request (id, kind, user_id, state, last_seq) "

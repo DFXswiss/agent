@@ -74,8 +74,7 @@ def test_a_branch_of_a_pull_request_of_the_task_is_accepted_with_the_tag_the_hub
     answer = ops.register(found).json()
     assert answer == {"state": "accepted", "dispatch_pull": {"tag": LINKED}}
     assert ops.operation(operation)[:2] == ("accepted", None)
-    (audit,) = ops.audit(operation)
-    assert audit[:2] == ("operation.accepted", "ok")
+    assert ops.audit(operation) == []  # a plain acceptance: the one audit row comes with the operation's end
     # a repetition answers the decision again
     assert ops.register(found).json() == {**answer, "replayed": True}
 

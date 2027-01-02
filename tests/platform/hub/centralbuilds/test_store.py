@@ -634,6 +634,29 @@ def test_with_a_free_figure_on_every_build_device_the_freer_one_is_chosen_not_th
         connection.rollback()
 
 
+@pytest.mark.parametrize("delay", [{"reports_behind": 301.0}, {"prompts_waiting": 3}], ids=["reports", "prompts"])
+def test_a_device_whose_runner_is_delayed_takes_a_build_last(
+    desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.MonkeyPatch, delay: dict[str, Any]
+) -> None:
+    """A delayed device (`core.delayed`) comes after every other one whatever its score, and still takes the build
+    when it is the only one with room. The images and the measuring VMs take the same order (`store.ranked_device`)."""
+    second = _builder(desk)
+    room = Capacity(vm_memory_budget_mib=16384)
+    idle = Load(score=10, measured_at=desk.hub.clock())
+    late = Candidate(device_id=runner.id, online=True, capacity=room, load=idle, **delay)
+    busy = Candidate(device_id=second.id, online=True, capacity=room, load=replace(idle, score=80))
+    found: list[Candidate] = []
+    _listing(monkeypatch, found)
+    with desk.hub.pool.connection() as connection:
+        _fixed_task(connection)
+        view = store.RuleView(item())
+        found[:] = [late, busy]
+        assert store.device_for(connection, view, desk.hub.clock(), ONLINE_SECONDS) == second.id
+        found[:] = [late, replace(busy, online=False)]
+        assert store.device_for(connection, view, desk.hub.clock(), ONLINE_SECONDS) == runner.id
+        connection.rollback()
+
+
 FITTING = {
     "vm_memory_budget_mib": 65536,
     "memory_free_mib": 12000,

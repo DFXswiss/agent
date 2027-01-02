@@ -74,6 +74,10 @@
       "group": "agent"
     },
     {
+      "action": "agent.proof",
+      "group": "agent"
+    },
+    {
       "action": "agent.register",
       "group": "agent"
     },
@@ -2091,6 +2095,10 @@
     },
     {
       "action": "log.trust",
+      "group": "log"
+    },
+    {
+      "action": "log.agent_access",
       "group": "log"
     },
     {

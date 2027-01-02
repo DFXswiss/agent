@@ -359,6 +359,39 @@ class Estate:
                 " %s, 'confirmed', 'AAAA', %s, '{\"act\": \"merge\"}', '{\"ct\": \"AAAA\"}')",
                 (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
             ),
+            # two proofs of an agent's own key, one acted on and one voided, together every column filled (ADR-4880)
+            (
+                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge,"
+                " created_at, expires_at, signed_at, signature, acted_at)"
+                " VALUES (%s, %s, %s, 'deploy_approve', 'target-1', %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(32),
+                    secrets.token_bytes(32),
+                    now,
+                    now + timedelta(minutes=5),
+                    now,
+                    "A" * 86,
+                    now,
+                ),
+            ),
+            (
+                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge,"
+                " created_at, expires_at, voided_at)"
+                " VALUES (%s, %s, %s, 'deploy_approve', 'target-2', %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(32),
+                    secrets.token_bytes(32),
+                    now,
+                    now + timedelta(minutes=5),
+                    now,
+                ),
+            ),
             # the claim, a lead and a watched task of the writer's orchestrators, ended, every column filled
             (
                 "INSERT INTO hub.orchestrator_claim (user_id, holder_agent, holder_name, since, expires_at, way,"
@@ -706,9 +739,9 @@ class Estate:
             ),
             (
                 "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-                " github_id, updated_at, read_at) VALUES (%s, %s, %s, %s, 'check_run', 'platform-static', 'lint',"
-                " 'completed', 'success', 11, %s, %s)",
-                (new_id(), org, core_repo, "b" * 40, now, now),
+                " github_id, updated_at, read_at, counted_at, known_at, paired_at) VALUES (%s, %s, %s, %s,"
+                " 'check_run', 'platform-static', 'lint', 'completed', 'success', 11, %s, %s, %s, %s, %s)",
+                (new_id(), org, core_repo, "b" * 40, now, now, now, now, now),
             ),
             (
                 "INSERT INTO hub.core_review (id, org_id, repo_id, number, comment_id, run, head_sha, result, defects,"
@@ -833,6 +866,12 @@ class Estate:
                 "INSERT INTO hub.core_base_move (repo_id, name, org_id, moved, moved_at)"
                 " VALUES (%s, 'develop', %s, 3, %s)",
                 (core_repo, org, now),
+            ),
+            (
+                # the check results the pull readers wait for on a pull request of it (ADR-4716)
+                "INSERT INTO hub.core_pull_awaited (repo_id, number, org_id, head_sha, runs, unordered, at)"
+                """ VALUES (%s, 7, %s, %s, '[["CI", "Tests", 3, "failure", null, false]]', false, %s)""",
+                (core_repo, org, "b" * 40, now),
             ),
             (
                 "INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)"

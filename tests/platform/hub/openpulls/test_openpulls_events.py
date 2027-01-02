@@ -9,6 +9,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import datetime, timedelta
+from functools import partial
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
@@ -26,7 +27,7 @@ from agent_hub.coordinator import nextstore
 from agent_hub.coordinator import noted as coordinator_noted
 from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, OPEN_PULL_GUARD
-from agent_hub.jobs.turns import Turns
+from agent_hub.jobs.turns import HOLDING_MS, Turns, bound
 from agent_hub.merging import basetake
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls import jobs, noted, store, wakes
@@ -53,6 +54,7 @@ from tests.platform.hub.openpulls.test_wakes import (
     AGAIN,
     UNFINISHED,
     Scene,
+    _audited,
     _base_moved,
     _fails,
     _former_orders,
@@ -476,13 +478,8 @@ def test_a_task_at_work_costs_one_read(ops: Ops, monkeypatch: pytest.MonkeyPatch
     assert _due(scene) is None
 
 
-@pytest.mark.parametrize("event", [False, True], ids=["alone", "with an event"])
-def test_the_orders_of_former_tasks_are_taken_back_without_a_pause_while_the_task_works(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch, event: bool
-) -> None:
-    """Red before: the repetition was dropped because the task works, so each pass of the sweep took back one part, a
-    minute apart. Its next step is still nobody's to work out."""
-    monkeypatch.setattr(store, "FORMER_LIMIT", 2)
+def _at_work_behind_former_orders(ops: Ops) -> tuple[Scene, list[str]]:
+    """A pull request whose task works, with five orders of former tasks, and the sessions of those."""
     scene = _idle(ops)
     _shown(ops, scene, "draft")
     # as the hub stores it, with its workgroup and person: without the task the step says of no task that it works
@@ -491,9 +488,20 @@ def test_the_orders_of_former_tasks_are_taken_back_without_a_pause_while_the_tas
         " FROM hub.task t WHERE t.id = %s",
         scene.task,
     )
-    _former_orders(ops, scene, 5)
+    sessions = _former_orders(ops, scene, 5)
     _session(ops, scene.session, "working", scene.ended)
     noted.NOTED.take()  # the ends of the turns of the scene
+    return scene, sessions
+
+
+@pytest.mark.parametrize("event", [False, True], ids=["alone", "with an event"])
+def test_the_orders_of_former_tasks_are_taken_back_without_a_pause_while_the_task_works(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, event: bool
+) -> None:
+    """Red before: the repetition was dropped because the task works, so each pass of the sweep took back one part, a
+    minute apart. Its next step is still nobody's to work out."""
+    monkeypatch.setattr(store, "FORMER_LIMIT", 2)
+    scene, _sessions = _at_work_behind_former_orders(ops)
     asked: list[Any] = []
     monkeypatch.setattr(nextstore, "store_now", lambda _context, pulls: asked.append(pulls))
     at = scene.ended + LATER
@@ -508,6 +516,40 @@ def test_the_orders_of_former_tasks_are_taken_back_without_a_pause_while_the_tas
     assert _due(scene) is None
     assert _step(ops, at + noted.AGAIN) == {}
     assert asked == []
+
+
+@pytest.mark.parametrize("contention", ["one holder", "a queue"])
+def test_the_repetition_for_a_task_at_work_waits_briefly_however_often_it_is_refused(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, contention: str
+) -> None:
+    """ADR-4716 section 7: it is tried again between short waits until the lock is free, and then takes back each order
+    once. Red before: from its fifth try one statement waited 640 ms and longer for the audit lock."""
+    monkeypatch.setattr(store, "FORMER_LIMIT", 2)
+    scene, sessions = _at_work_behind_former_orders(ops)
+    at = scene.ended + LATER
+    assert _sweep(ops, at) == {"busy": 1}
+    waits: list[int] = []
+
+    def bounded(connection: Any, wait_ms: int) -> None:
+        waits.append(wait_ms)
+        bound(connection, wait_ms)
+
+    monkeypatch.setattr(jobs, "bound", bounded)
+    with held(ops.hub.pool) if contention == "one holder" else queued(ops.hub.config.database):
+        for _ in range(7):
+            at += noted.AGAIN
+            brief(partial(_step, ops, at))
+    assert max(waits) <= HOLDING_MS
+    if contention == "one holder":
+        assert waits == [80, 80, 160, 320, 320, 320, 320]
+        assert list(jobs.NOTED_LEFT.left()) == [_key(scene)]
+        assert _left_to_retire(ops) == 3
+    for _ in range(3):
+        at += noted.AGAIN
+        _step(ops, at)
+    assert _left_to_retire(ops) == 0
+    assert jobs.NOTED_LEFT.left() == {}
+    assert _audited(ops) == [("retired", session, True, True) for session in sessions]
 
 
 def _never(*_args: Any, **_named: Any) -> Any:
