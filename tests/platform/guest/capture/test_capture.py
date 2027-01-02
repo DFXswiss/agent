@@ -17,7 +17,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import hooks, sessions, tmux, transcript
+from agent_guest import hooks, sessions, shown, tmux, transcript
 from agent_guest.apisock import ApiClient, ApiSockError, token_sha256
 from agent_guest.config import GuestConfig
 from agent_guest.control import ControlContext, ControlService
@@ -291,6 +291,26 @@ def test_the_op_reports_a_written_file_at_once(
     ]
     outside = {"session_id": SID, "path": f"{base}/work/../escape.txt", "op": "write"}
     assert api_client.call("capture.file_written", outside) == {"reported": False}
+
+
+def test_the_op_takes_the_path_a_restored_sessions_program_names(
+    context: ControlContext, capture: Capture, base: Path, api_client: ApiClient
+) -> None:
+    """The program of a restored session names its workspace under the session its conversation comes from
+    (``agent_guest.shown``); the op reports the file in the session's own directory, and no other session's."""
+    root, other = "01a1ee56-5e00-7003-8f1b-340691d99fa0", "01a1ee56-5e00-7003-8f1b-340691d99fb0"
+    save(context, base, "working")
+    entry = capture.ensure_scanner(SID)
+    assert capture.scans.cancel(entry, timeout=30)
+    seen = f"{base.parent}/{root}/work"
+    (base / "work" / "a.txt").write_text("a\n")
+    before = {"session_id": SID, "path": f"{seen}/a.txt", "op": "write"}
+    assert api_client.call("capture.file_written", before) == {"reported": False}  # not restored: another directory
+    shown.write_root(str(base), root)
+    assert api_client.call("capture.file_written", before) == {"reported": True}
+    foreign = {"session_id": SID, "path": f"{base.parent}/{other}/work/a.txt", "op": "write"}
+    assert api_client.call("capture.file_written", foreign) == {"reported": False}
+    assert [(body["path"], body["op"]) for body in journal(context, "session.file")] == [("a.txt", "write")]
 
 
 @pytest.mark.parametrize(

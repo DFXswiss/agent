@@ -1036,19 +1036,28 @@ def test_the_history_of_develop_is_fetched_at_once(
     ["", "01234567-89ab-7cde-8f01-23456789abcd", "506.2 ms: SELECT a FROM b", '506.2 ms: SELECT a, "b" FROM c'],
     ids=["no reason", "a task", "an overrun", "a quoted overrun"],
 )
-def test_a_run_of_develop_is_found_in_an_entry_whatever_its_first_field_says(repository: Repository, why: str) -> None:
+@pytest.mark.parametrize("marked", ["with random characters", "with the mark alone"])
+def test_a_run_of_develop_is_found_in_an_entry_whatever_its_first_field_says(
+    repository: Repository, why: str, marked: str
+) -> None:
     """The line of an ignored row names its task or its overrun after the mark, quoted where that has a comma. Red on
     the old state with each of the three reasons: the search took the mark alone for the first field, so a branch that
-    only ignored such a row had the failure of develop counted as its own run."""
+    only ignored such a row had the failure of develop counted as its own run. The mark stands alone in an entry from
+    before the random characters, and has them behind it since."""
     file = repository.root / RESULTS
     repository.write(f"{RESULTS.removesuffix('.csv')}/README.md", "What these files are.\n")
     repository.commit()
     run = due.results.Run("2026-12-24T10:03:00Z", "1.000", "4", "fail", "2026-12-25T00:00:00Z")
     due.results.save(file, due.results.held(file) | {ONE: run}, NOW, {ONE: why})
-    [text] = due.results.entries.held(file).values()
+    [(entry, text)] = due.results.entries.held(file).items()
+    if marked == "with the mark alone":
+        text = re.sub(rf'^("?{entry[-12:-4]})[0-9a-f]*', r"\1", text)
+        (due.results.entries.folder(file) / entry).write_text(text, encoding="utf-8")
     [first, *_values, name] = next(csv.reader(io.StringIO(text), strict=True))
     assert (first.partition(" ")[2], name) == (why, ONE)
-    assert len(first.partition(" ")[0]) >= 64  # the mark with its random characters
+    # the mark with its random characters, or the 8 characters of the mark
+    assert (len(first.partition(" ")[0]) >= 64) is (marked == "with random characters")
+    assert first.partition(" ")[0] == entry[-12:-4] or marked == "with random characters"
     assert text.startswith('"') is ("," in why)
     develop = repository.commit()
     ask = functools.partial(due.git, repository.root)

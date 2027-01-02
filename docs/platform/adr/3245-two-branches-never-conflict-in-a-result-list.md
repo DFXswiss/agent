@@ -7,6 +7,7 @@ Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) 
 Amended on 2026-12-30 ([#4536](https://github.com/DFXswiss/agent/pull/4536)): a row that came back holds the run of the CSV file again when that is its value of production (points 3 and 6).
 Amended on 2027-01-02 ([#5718](https://github.com/DFXswiss/agent/pull/5718)): the first line of a new entry has random characters behind its mark, because git took a removed entry and a new one for one renamed file by the chance of its hash alone, and two branches then did conflict (points 4 and 5).
 Amended on 2027-01-02 ([#5797](https://github.com/DFXswiss/agent/pull/5797)): each line of a new entry has its own random characters, because all of them behind the mark of the first line made that field longer than a CSV reader takes once an entry had some hundred long lines (point 4).
+Amended on 2027-01-02 ([#5863](https://github.com/DFXswiss/agent/pull/5863)): all entries of one call have the time of the call in their names and marks in ascending order, because a later second for a later entry took a run of that second for an older one, and pieces of an entry that are the same count as one (points 1 and 4).
 The rows of one call are several entries where their lines are more than 65,536 bytes, because a large entry meets too many pieces of another file by chance (point 4).
 
 - [KONZEPT](../KONZEPT.md): [E-54](../KONZEPT.md#e-54), [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87)
@@ -34,6 +35,10 @@ The rows of one call are several entries where their lines are more than 65,536 
    The two CSV files stay as they are.
    Beside each lies a folder of its name without `.csv`, and whoever enters rows adds one file to it: `<time of the entry>-<mark>.csv`, one line per row, without a header; the mark is random (several such files where the lines are more than 65,536 bytes together, point 4).
    Nobody changes such a file, so git has nothing to merge.
+   All files of one call have the time of that call in their names, and their marks ascend in the order a reader takes the files in (amendment of 2027-01-02, [#5863](https://github.com/DFXswiss/agent/pull/5863)).
+   A reader takes the time of an entry from its name, so a later second for a later file of the call took a run the CSV file got within that second for an older one than the removal of its row, and the run was gone.
+   That held from the first day on for the two files of a call that brings one row back and takes another away, and since the large calls are several files for any of their later ones.
+   A call is named after every entry before it, at least one second later, so that of two calls in one second the second one decides.
 2. **The list is the file with its entries** (`scripts/list_entries.py`).
    The newest run of a row counts; of two with the same time the worse one stays.
    A run more than five minutes ahead of its own entry comes from a wrong clock and counts as none.
@@ -63,6 +68,9 @@ The rows of one call are several entries where their lines are more than 65,536 
    The chance itself grows with the entry: each of its pieces meets one of the pieces of a file of its size by their number in 107,927, and in a real repository git took one entry of 200 such rows with random characters in every line for a removed one of the same rows, two of two times.
    So the rows of one call are as many entries as it takes for the lines of each to be at most 65,536 bytes, a longer line alone, and an entry counts as apart only with room for the pieces it meets by chance: two, twice as many as a file of its size meets on average, and twenty times the root of that number.
    Fewer than one pair in 10^8 meets more, and 100 real merges of such entries against removed ones of the same rows gave no conflict.
+   Pieces of one entry that are the same count as one piece as large as all of them (amendment of 2027-01-02, [#5863](https://github.com/DFXswiss/agent/pull/5863)): git adds up the bytes of one hash.
+   Ten rows of 70 bytes whose first 64 bytes are the same were 640 of 700 bytes under one hash, so one chance of 108,000 was enough again, and a real merge of two such entries stopped; such an entry gets random characters now.
+   The further lines of a name of several lines have no mark: they count as what another entry can repeat and get no random characters.
    How large an entry becomes is bounded by that: its random characters are at most as many as its lines have bytes, twice that room and one piece a line.
    200 rows of 900 bytes are three entries, the largest of 151,776 bytes for 64,800 bytes of rows, with 1,216 characters in its longest field, and that room is 171 pieces, 10,944 bytes, there; no field grows with the number of lines.
    No line gets more than 512 pieces, a quarter of what a reader takes in one field: a line of more than about 25,000 bytes, which no list has, keeps those and may then be less than apart.
