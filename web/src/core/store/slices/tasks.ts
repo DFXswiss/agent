@@ -157,6 +157,9 @@ export interface SessionEntry {
   readonly transitions: readonly Transition[];
   /** Browser time at which a session that waited without an estimate got one (the countdown starts there). */
   readonly estimatedAt: number | null;
+  /** The row's VM is the one a frame marked `vm_corrected` named for its newest transition, in this connection of the
+   *  live channel (`forgetCorrections`). */
+  readonly vmCorrected?: boolean;
 }
 
 const PROGRESS = ['requested', 'vm_assigning', 'vm_ready', 'sandbox_ready', 'agent_starting', 'prompt_delivering'];
@@ -168,13 +171,15 @@ const PROGRESS = ['requested', 'vm_assigning', 'vm_ready', 'sandbox_ready', 'age
  * hub never takes a session's device away: the answer of `POST /v1/tasks` or of a follow-up names its new session
  * waiting, and the scheduler places it right after the answer, so its `session` frame may arrive first, ADR-2431
  * decision 9); a row without a VM after one with a VM (the hub never takes that away either: the queue's copy of a start
- * step names the VM without a new transition, and its frame may overtake the one of the step itself, ADR-048); a
- * start-up state before the stored start-up state.
+ * step names the VM without a new transition, and its frame may overtake the one of the step itself, ADR-048); a row in
+ * the same state with another VM than the corrected one, unless it is a correction itself (`corrected`, the frame's
+ * `vm_corrected`: the hub corrects a VM without a new transition too); a start-up state before the stored one.
  */
 export function staleSession(
   known: SessionEntry | undefined,
   row: SessionRow,
   transitions: readonly Transition[],
+  corrected = false,
 ): boolean {
   if (known === undefined) return false;
   const newest = known.transitions.at(-1)?.seq ?? 0;
@@ -184,6 +189,8 @@ export function staleSession(
   if (known.row.first_working_at !== null && row.first_working_at === null) return true;
   if (known.row.device_id !== null && row.device_id === null) return true;
   if (typeof known.row.vm_id === 'string' && row.vm_id === null) return true;
+  const same = own <= newest && row.state === known.row.state;
+  if (known.vmCorrected === true && !corrected && same && row.vm_id !== known.row.vm_id) return true;
   const before = PROGRESS.indexOf(known.row.state);
   const after = PROGRESS.indexOf(row.state);
   return after >= 0 && after < before;
@@ -455,18 +462,34 @@ export function listFailed(store: Store, wg: string, filter: string | null, code
 
 /**
  * Applies a session row and transitions (duplicates by `seq` are ignored, the order is by `seq`). `now` is the browser
- * time: a known session without an estimate that now has one records it as `estimatedAt`.
+ * time: a known session without an estimate that now has one records it as `estimatedAt`. `corrected`: the frame
+ * corrects the session's VM (`staleSession`).
  */
-export function putSession(store: Store, row: SessionRow, transitions: readonly Transition[], now: number): void {
+export function putSession(
+  store: Store,
+  row: SessionRow,
+  transitions: readonly Transition[],
+  now: number,
+  corrected = false,
+): void {
   store.update('tasks', (state) => {
     const known = state.sessions[row.session_id];
     const bySeq = new Map((known?.transitions ?? []).map((item) => [item.seq, item]));
     for (const item of transitions) if (!bySeq.has(item.seq)) bySeq.set(item.seq, item);
     const sorted = [...bySeq.values()].sort((a, b) => a.seq - b.seq);
-    const current = staleSession(known, row, transitions) ? known!.row : row;
+    const stale = staleSession(known, row, transitions, corrected);
+    const current = stale ? known!.row : row;
+    // the correction holds for the newest transition it came with; the next one names the session's VM itself
+    const newer = (sorted.at(-1)?.seq ?? 0) > (known?.transitions.at(-1)?.seq ?? 0);
+    const vmCorrected = (corrected && !stale) || (known?.vmCorrected === true && !newer);
     const estimated = known !== undefined && known.row.estimate_ms === null && current.estimate_ms !== null;
     const estimatedAt = known?.estimatedAt ?? (estimated ? now : null);
-    const entry: SessionEntry = { row: current, transitions: sorted, estimatedAt };
+    const entry: SessionEntry = {
+      row: current,
+      transitions: sorted,
+      estimatedAt,
+      ...(vmCorrected ? { vmCorrected } : {}),
+    };
     return { ...state, sessions: { ...state.sessions, [row.session_id]: entry } };
   });
 }
@@ -499,9 +522,26 @@ export function setHubOffset(store: Store, offsetMs: number): void {
   store.update('tasks', (state) => (state.hubOffsetMs === offsetMs ? state : { ...state, hubOffsetMs: offsetMs }));
 }
 
-/** The frames this slice applies (`core/net/frames.ts`): `hello` (clock offset), `task`, `session`. */
+/**
+ * Forgets which VMs were corrected (`SessionEntry.vmCorrected`). The mark only orders the frames of one connection: after
+ * `hello` and `resync` a further correction may have been among the row frames the hub never repeats (`connection.ts`),
+ * so the next row of the session, of a `GET` or of any frame, names its VM again.
+ */
+function forgetCorrections(store: Store): void {
+  store.update('tasks', (state) => {
+    const marked = Object.entries(state.sessions).filter(([, entry]) => entry.vmCorrected === true);
+    if (marked.length === 0) return state;
+    const plain = marked.map(([id, { row, transitions, estimatedAt }]) => [id, { row, transitions, estimatedAt }]);
+    return { ...state, sessions: { ...state.sessions, ...Object.fromEntries(plain) } };
+  });
+}
+
+/** The frames this slice applies (`core/net/frames.ts`): `hello` (clock offset, and as `resync` `forgetCorrections`),
+ *  `task`, `session`. */
 export const frames: Readonly<Record<string, (store: Store, data: unknown, now: number) => void>> = {
+  resync: forgetCorrections,
   hello: (store, data, now) => {
+    forgetCorrections(store);
     if (!isRecord(data) || !isText(data.hub_time)) return;
     const hubTime = Date.parse(data.hub_time);
     if (Number.isFinite(hubTime)) setHubOffset(store, hubTime - now);
@@ -511,7 +551,8 @@ export const frames: Readonly<Record<string, (store: Store, data: unknown, now: 
   },
   session: (store, data, now) => {
     if (!isRecord(data) || !isSessionRow(data.session)) return;
-    putSession(store, data.session, isTransition(data.transition) ? [data.transition] : [], now);
+    const transitions = isTransition(data.transition) ? [data.transition] : [];
+    putSession(store, data.session, transitions, now, data.vm_corrected === true);
     const id = data.session.session_id;
     store.update('tasks', (state) => ({
       ...state,

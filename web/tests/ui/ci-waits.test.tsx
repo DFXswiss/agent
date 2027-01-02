@@ -34,13 +34,13 @@ const PATHS = [
 
 /** The tab, or the page at `place`, over a hub that answers `waits` for what is asked of the list of waiting checks; the
  *  reads of the runs find none. */
-async function show(waits: (asked: URLSearchParams) => Json, place = '?tab=ci') {
+async function show(waits: (asked: URLSearchParams) => Json | Promise<Json>, place = '?tab=ci') {
   const t: TaskWorld = await taskWorld();
   putTasks(t.store, [taskRow(t)]);
   const none = { runs: [], next_before: null, total: 0, ...list([]) };
-  t.client.on(ROUTE, (_body, target) => {
+  t.client.on(ROUTE, async (_body, target) => {
     const asked = new URL(target, 'https://hub.example').searchParams;
-    return asked.get('limit') === '1' ? { ...none, ...waits(asked) } : none;
+    return asked.get('limit') === '1' ? { ...none, ...(await waits(asked)) } : none;
   });
   t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null, head: 0 }));
   mount(t, PATHS, `/o/${t.org}/t/${TASK}${place}`);
@@ -146,6 +146,17 @@ describe('the checks that wait for a device', () => {
     frame(t);
     expect(await screen.findByTestId('ci.empty')).toHaveTextContent('This run of the CI checks is not known');
     expect(entries()).toEqual([]);
+  });
+
+  it('leave the run of an address unjudged until they are read', async () => {
+    let settle: (found: Json) => void = () => undefined;
+    const held = new Promise<Json>((resolve) => (settle = resolve));
+    await show(() => held, `?tab=ci&run=${OTHER}`);
+    await waitFor(() => expect(screen.getByTestId('task.ci')).toHaveAttribute('data-status', 'ready'));
+    expect(screen.getByTestId('ci.loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('ci.empty')).toBeNull();
+    await act(async () => settle(list([])));
+    expect(await screen.findByTestId('ci.empty')).toBeInTheDocument();
   });
 
   it('say at the address of a run that their read failed, and read them again with the run', async () => {

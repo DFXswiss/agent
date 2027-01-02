@@ -6,6 +6,7 @@ For [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) it me
 It amends [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) point 8: an entry of a list that came back voids no review either.
 It amends [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md), [ADR-1276](1276-auto-merge-only-for-changes-that-alter-nothing-in-production.md),
 [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), [ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md) and [ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md) where they name the heads that keep their review records.
+Amended on 2027-01-02 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md#amendment-of-2027-01-02-every-clean-merge-keeps-the-reviews): where this decision gives a clean merge of the base branch a new review because the comparison proves nothing, it describes a defect of the hub and no rule.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no

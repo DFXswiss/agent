@@ -1,12 +1,15 @@
 # ADR-5806: An agent ends with its job and leaves nothing on the device
 
 Status: Accepted (2027-01-02), on the owner's decision of that day (rule [E-109](../KONZEPT.md#e-109)).
-This record decides the target and the order of the steps that reach it; it builds nothing, and each step after the first is a later pull request.
+This record decides the target and the order of the steps that reach it; the record itself builds nothing, and each step after the first is a later pull request.
+The section [The steps](#the-steps) names at each step what of it is built.
 It supersedes, for the target design, section 1 of [ADR-088](088-full-subagents-and-limits-as-settings.md) (a child lives until its main agent ends it).
 It amends [ADR-072](072-session-context-resume.md) (sections 1, 4 and 6) and [ADR-364](364-vms-on-demand-the-real-host-is-the-only-limit.md) (addendum 1, point 7).
 It amends the pauses of [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) (section 3 and its bounds), [ADR-062](062-prepaid-credit-and-usage-billing.md) (section 6) and [ADR-081](081-model-access-fallback-and-dfx-access-on-own-hardware.md) (section 4).
 It also amends [ADR-093](093-workgroup-vms-follow-the-golden.md) (section 1), [ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) (point 5) and [ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) (the time of the wipe).
 Each of them carries its amendment of 2027-01-02, and each keeps describing the built state until the step that changes it is merged.
+Amended by [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)) for the target design: section 3, "The work in the workspace": the platform stores the local files of a session centrally, so the work no longer depends on the agent committing and pushing, and open point 1 falls away.
+That passage, open point 1 and the consequence that work nobody committed and pushed is not carried by the platform describe the built state until steps 8 and 10 of ADR-5898 are merged.
 
 - [KONZEPT](../KONZEPT.md): [E-109](../KONZEPT.md#e-109), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-81](../KONZEPT.md#e-81), [E-100](../KONZEPT.md#e-100), [E-106](../KONZEPT.md#e-106)
 - Deviates from DESIGN.md: no
@@ -116,7 +119,9 @@ Each step is active in an environment once its state is deployed there.
 ## The steps
 
 This is the plan.
-Step 1 is this pull request; every further step is a later pull request of its own, in this order, and none of them is built yet.
+Step 1 is the pull request of this record, #5806; every further step follows in later pull requests, in this order.
+A step that is built, or a part of one, says so with its pull request; a step without such a sentence is not built yet.
+The first part of step 5 changes only how a conversation is restored and needs none of the steps before it, so it does not wait for them.
 Each step names what can be measured once it is deployed.
 
 1. **These rule texts.**
@@ -136,6 +141,8 @@ Each step names what can be measured once it is deployed.
    Measurable: every ended subagent has a complete final archive at the hub, or a reported reason why it has none.
 5. **A follow-up starts a successor from the archive.**
    Each conversation has a stable work directory, so that the prefix of the model's prompt cache survives a restore.
+   The first part is built with pull request #5841 ([ADR-072](072-session-context-resume.md), amendment of 2027-01-02, pull request #5841): a conversation restored from its archive keeps its work directory, for main sessions and subagents and every agent program.
+   The successor of an ended subagent is not built yet.
    Measurable: an instruction to an ended child is answered by a successor that continues the same conversation, and the cached share of its first turn shows what a restore costs.
 6. **Subagents end at the end of their turn.**
    Measurable: no subagent rests between two instructions, and the time from the end of a turn to the end of the child is the time the settling and the archive take.

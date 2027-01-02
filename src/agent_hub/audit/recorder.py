@@ -3,8 +3,8 @@
 The request pipeline runs every write request under `recording()`: `append_audit` notes `(seq, hash, result)` of every
 row it appends while the request is processed (also in worker threads: `asyncio.to_thread` and the thread pool copy
 the context, and the recording is shared). A handler that answers an idempotent repeat without changing anything calls
-`unchanged()`: the pipeline's generic row is then the audit of that request, not a defect; one that stored what a job
-audits later calls `deferred()`, and a success needs no row of the pipeline. A noted row may still be
+`unchanged()`: the pipeline's generic row is then the audit of that request, not a defect; one that stored what is
+audited later calls `deferred()`, and a success needs no row of the pipeline. A noted row may still be
 rolled back with the route's transaction, so `committed` asks the database which of them exist with the same hash: a
 later row that took a rolled-back `seq` has a different hash.
 """
@@ -64,7 +64,8 @@ def unrecorded() -> bool:
 
 def deferred() -> None:
     """The request being processed stored something whose audit row a job writes later (the events of the
-    kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`); nothing outside a request."""
+    kinds of `agent_hub.audit.eventbatch.BATCHED_KINDS`), or an accepted operation, whose audit row is the row of its
+    end (`agent_hub.operations.steps`); nothing outside a request."""
     found = RECORDER.get()
     if found is not None:
         found.deferred = True

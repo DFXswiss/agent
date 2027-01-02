@@ -694,11 +694,13 @@ Steps (each idempotent):
   They form the open range: the log names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`), and `runner.sync_state` keeps that position (`outbox_unproven`).
   The runner settles the range before it stops: its items go on alone, and an item written meanwhile gets a number behind the range.
   `sync.outbox.step_range` is the only place that decides the numbers: an item of the range keeps its own, or gets one behind the range when the hub proved that it has a foreign one there (`item_moved origin_seq=… to=…`; `outbox_aside` keeps the former numbers of all that moved, and behind the range they stand in the order of these).
-  The later items of the range whose order counts stay behind it, because one may need it or replace what it says: the end of an operation comes after its result event and after its `executing`, and the newest state of a session, an operation or a VM stays the last one the hub gets.
+  The later items of the range whose order counts and that the hub does not have yet stay behind it, because one may need it or replace what it says: the end of an operation comes after its result event and after its `executing`, and of these items the newest state of a session, an operation or a VM stays the last one.
+  A later item the hub has already keeps its number, so the moved one reaches the hub after it, a state as well as the first running time of a Mac.
   Up to the hub's position the hub compares each of them first, so none it has already goes again under another number, and one that is foreign follows by itself.
   That push holds a second item no hub can take, so nothing of it is ever stored: a hub restored to right before such an item names its position instead of taking the item before the one it has to follow, and the item moves as well.
   Those behind the hub's position the hub does not have: they move at once (`item_moved … others=…`), also when it is restored to before them later (`range_again … others=…`).
   The order of the kinds the hub adds up (`runtime`, `usage` and `run_usage`, `outbox.COUNTED`) does not count, since each names all it is charged by: they keep their numbers unless they are foreign themselves.
+  A `usage` item also replaces the context fill, the provider and the cost basis the hub shows for its session: after a foreign one moved these may be the older ones until the session's next item, which is accepted because every moved item risks being charged twice.
   The exception is the `runtime` of a Mac, whose first item starts a booking or its minimum time: with a foreign one move the later ones of Macs the hub does not have.
   Nothing behind the range is sent before one commit closes it, drops the position and sets the marker.
   The steps of a start that go ahead of the outbox (ADR-048) are the exception, `vm_assigning` and `vm_ready` as well as the later ones, so a start never waits for the range: they carry no running time, and the hub stores them under no number.
@@ -734,6 +736,20 @@ Steps (each idempotent):
   A runner from before the open range gives a new item a number inside it, so this behaviour raises the runner version (`runner_raises/PR-5531.json`, ADR-1299).
   Three cases stay as they are for every other repaired conflict, and the items are charged twice: after they were sent, a store loses also the commits from before the range was found, or a repair without an open range; or the hub is restored to before the range after its close, the items follow the restored position, and the store then loses that commit too.
   A fourth one is the running time of a Mac that moved because the hub was restored to before it: a push still under way under its former number that reaches the hub right when it expects that number is charged as well.
+  Two more come from an event that waits for its key or its seal, when the store has no range open:
+  - An event that cannot be sealed leaves its number to the items behind it (`scope_held`), and the store loses that commit after they were sent: sealed after all, the event goes under its old number, and the items behind it, which the hub has under lower ones, go under theirs.
+  - The store loses only the sealed bytes of an event the hub has: sealed anew they differ; without the key the event leaves its number to the items behind it, which then go under lower ones than the hub has them.
+  In both the hub's answer to each number decides what follows, for the event as well as for every item behind it:
+  - The receipt is gone: the item is `replayed` and not charged again, also when the hub has another item there and never got this one.
+    So an event whose wait was lost can get lost itself, and so can an item written later that gets a number the hub has given already; no line names it when the runner knows of no conflict.
+  - The receipt is there, and the hub has another body: that is a conflict, and when it is repaired like a lost tail, the item and all behind it get new numbers, and the running time among them that the hub has is charged twice.
+  - The hub does not have the number yet: it takes the item, which is charged twice when it is running time the hub has under another number.
+  With a range open in the store, an event of the range is settled as in the table, and no running time of the range moves because the event moves or waits.
+  Running time behind the range gets a lower number when an event, or an item that waits with it, leaves the numbers there.
+  When the store loses that commit and the one that closed the range after the items were sent, the hub is beyond the stored position: the range is closed at the hub's position, and all that has a number up to there at that moment counts as acknowledged.
+  Running time that has a number behind it then is still to be sent, under that number or a lower one it gets later, and is charged twice when the hub has it already.
+  The sealed bytes and the numbers are stored before anything is sent, so all of these need a power cut that takes confirmed commits.
+  The event itself is not stored twice: the hub knows it by its ID and refuses other bytes under that ID alone.
   An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
   A conflict of its first measurement alone is none of the item: mostly the hub has the combined item of a late push, and a foreign item there, which leaves the runtime uncharged, cannot be told from it once the receipt is gone.
   After a conflict of several items the last number of that push stands in `runner.sync_state` (`outbox_narrowed`) until the conflict is settled: up to it also a later process sends single items, and asks in the same way for a combined one written less than 30 minutes ago that is answered `replayed` by a hub beyond it.
@@ -745,6 +761,8 @@ Steps (each idempotent):
   When the process ends before that push and the receipt goes too, no later process knows of the conflict, and the item stays uncharged.
   When only the confirmation of the commit that divides an item is lost, the store says whether it happened: the item goes on as a divided one, or is asked for again.
   A power cut that takes the commit which wrote the other measurements, after items behind them were pushed, leaves no proof which of them the hub has: nothing follows, so those not pushed stay uncharged and none is charged twice.
+  The log names the item (`runtime_undivided`).
+  When the power cut takes the commit of the division as well, it names the item (`runtime_taken … as=first`) only while the hub has its receipt; after that the item is `replayed` without a name, unless the store still has an open range, a conflict of several items or a question (`outbox_unproven`, `outbox_narrowed`, `outbox_asked`) that covers it.
   `status:"rejected"` items are logged and skipped (HOT-44: `runner.sync
   item_rejected origin_seq=… item_kind=… error=<code>`, a `session_transition` also with `from=<the hub's state>
   to=<the reported state>`; `runner.alert session_transition_rejected|outbox_item_rejected …`; counted in
@@ -1708,6 +1726,9 @@ stays as it is, and a start of the workgroup restarts it (§3.3 step 4).
 
 ### 3.7 Work VM slots (ADR-059 addendum 4)
 
+> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): a work VM that has done its work is deleted completely, no idle work VM is stopped with a kept disk, and only a work VM its session expressly ordered kept stays, stored centrally and not on a device.
+> This section changes with the pull requests of steps 3, 5 and 6 of ADR-5898 and describes today's state until each of them is merged.
+
 Today's state that [ADR-2020](../adr/2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) removes: the slot accounts on macOS go (hard limit L6); every VM runs as the launcher's one account, and the boundary that replaces them is open decision O-2020-2.
 
 Work VMs (13-work-vm.md) run in slots, one macOS account with its own Lima home and pinned SSH port each (13 §6.1).
@@ -1768,6 +1789,7 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   600–2592000).
 - **Freed at once** when the task is closed (reconcile step `workvm`, `task_closed`) or the session ends (observer of
   `session.state`, `session_ended`; the task VM when no session of the task is active any more).
+- **Never kept stopped** ([ADR-5782](../adr/5782-a-work-vm-works-or-is-deleted.md), 13-work-vm.md §7): where the points below stop a work VM, the runner deletes it (reason of the stop), and a stopped VM that still exists is deleted by the next idle pass without the keep time.
 - **Freed when idle**: every minute the idle pass stops (`limactl stop`, `workvm.state` `stopped`, reason `idle`) a
   task or session VM with no tool call for `decisions.idle.workvm_s`, no running job (`workvm-job list`) and no call in
   progress.
@@ -2120,6 +2142,17 @@ Per session (created by `agent-guest-control`):
   owner session user, 0700; `work` is the workspace; `.claude.json` pre-seeded (onboarding done, trust for
   `work`).
   ACL `u:root` implicit; the control process reads the transcript as root.
+- **The shown session directory** (ADR-072 amendment of 2027-01-02, pull request #5841; `agent_guest/shown.py`).
+  A session created from a context archive sees its session directory under the ID of the session its conversation's paths come from, the root of the conversation, and a chain of restores keeps that one ID.
+  The directory on disk stays `/srv/sessions/<session_id>`; the root is recorded in the root-only file `conversation-root` of that directory.
+  In the properties below `…` is then `/srv/sessions/<root>`: `WorkingDirectory`, `HOME`, `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and the launcher's `--session-dir` and `--rw` paths name it, and the directory on disk is bound in under both names (`BindPaths=/srv/sessions/<id> /srv/sessions/<id>:/srv/sessions/<root>`).
+  Every read-only bind below the session directory (the second program's configuration, model catalog and protected names, the third program's settings, the terminal client's configuration) is made under both names, so neither name opens a path the other one protects.
+  The user, the unit name, the harness file and the token stay those of the session itself.
+  A session that was not restored, or whose archive names no session directory of this guest, is shown under its own ID and its unit is unchanged.
+  A path the session's program hands to the control process (PreToolUse input and the targets of the symlinks on its way, `file.changed`, `capture.file_written`) is mapped from the shown name to the directory on disk before any rule judges it; a path that is not mapped lies outside the session's directory and is refused.
+  The PreToolUse policy walks a path as the unit's mounts show it: where a path, a link target or a climb with `..` reaches the shown session directory, it goes on in the directory on disk, so nothing in the directory of the session that name belongs to takes part in a decision.
+  An absolute path below the session directory is in a journal record the one the session's program names, the shown one: the records of its tools hold the program's own text, and the record's session ID says whose directory it is.
+  The path of a PreToolUse decision (`session.hook`) is judged on disk and mapped back before it is journaled; a refused path outside the session directory is recorded as resolved; paths relative to the workspace (`session.file`) are the same under both names.
 - Harness file `/run/agent-guest/harness/<session_id>.md`, owner root, 0444 (directory 0711).
 - Session token: 32 random bytes b64u, generated by control, only its SHA-256 stored; given to the unit as env.
 - Transient unit `agent-session-<session_id>` started by `systemd-run --pty --unit=… --collect` inside the tmux
@@ -2229,9 +2262,13 @@ before (execute bits, empty directories, links inside it).
 A staged context lives in
 `/srv/sessions/.contexts/<id>` (root 0700, hidden from sessions by `TemporaryFileSystem=/srv/sessions`, removed
 after 6 h unused); the stage accepts only the files of the conversation named in `context.json`, does not parse
-transcript lines (integrity comes from the runner's AEAD, digest and signed manifest), and already replaces the old
-session directory and cwd key byte for byte with the new ones in the transcript files and names (entries are never
-filtered or reordered) and writes the transcript baseline.
+transcript lines (integrity comes from the runner's AEAD, digest and signed manifest), and writes the transcript baseline.
+The conversation keeps its paths (ADR-072 amendment of 2027-01-02, pull request #5841): a new sandbox is shown to its program under the session directory the archive's `cwd` names (§4.3), so the stage leaves those paths of the transcript as they are and records that session ID for the restore.
+The archived session's own directory, which a session that was itself restored can have in its transcript beside the shown one (§4.3), is replaced by the shown one: the next unit does not bind it.
+The byte rewrite of before remains for two cases, once, at the stage: a sandbox that already exists keeps the directory it is shown under, and an archive whose `cwd` is not `/srv/sessions/<uuid>/work` names no session directory of this guest.
+There the stage replaces the old session directory and cwd key byte for byte with those the program will name, in the transcript files and names (entries are never filtered or reordered).
+`context.json` `cwd` of an export is the work directory as the session's program names it, so the checkpoint of a restored session names the root's, and the conversation lies under that key.
+A staging whose record names another directory than an existing sandbox is shown under is `409 state_conflict` at the create and is discarded; the next stage is written for the sandbox as it is.
 The restore in `POST /v1/sessions` only moves the staged
 files into the sandbox - replacing those of a `suspended` session of the same ID - before `sandbox_ready`, hands
 everything to the session user (without following links) and starts `claude --resume <id>` (same conversation ID,
@@ -2384,7 +2421,7 @@ Evaluated in order; first match decides:
 7. Allow.
 
 Deny reasons are fixed English sentences (contract fixtures).
-Every deny: journal `session.hook` with path, hub
+Every deny: journal `session.hook` with path (as the program names it, §4.3), hub
 audit item `hook.denied` (session, tool name, rule number – never the path), metric counter.
 
 ### 5.4 UserPromptSubmit (prompt origin)
@@ -2944,6 +2981,9 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
 
 > Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): every agent gets a final archive at the hub, a subagent included, kept per conversation, and a device keeps no copy of it once the hub holds it.
 > This section changes with the pull requests of steps 4, 5, 8 and 10 of ADR-5806 and describes today's state until each of them is merged.
+>
+> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): the local files of a session are synchronized to the central store during the work, each once and with a reference for what git holds, and a restored session gets them back.
+> This section changes with the pull requests of steps 8, 9 and 10 of ADR-5898 and describes today's state until each of them is merged.
 
 - Area `agent_runner/contexts/`.
   A checkpoint of a main session is due when the guest reports `idle`, `suspended`,
@@ -5366,6 +5406,20 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   The login is through when the program ends by itself, whatever page is shown.
 - Progress `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
   `verified`, `authorized`; the last three, `mail_code_received` and the `reason` only for a root with `extended`.
+- **Places** (`login/slots.py`, rule E-76): each automatic login holds a browser of its own, so it waits for a place before its program starts.
+  Any number may be asked for; the hub decides how many run and in which order the others follow.
+  The device reports every automatic sign-in it holds, its own renewals of §11.7 included, and its free memory (`login/memory.py`) with `POST /v1/device/sign-in-places`: at once when one comes or ends, and every 15 s while there are any.
+  A list of more than 5,000 goes in several reports one after the other, in the order the contract names, and the hub counts over the whole list.
+  The hub admits a login while 1 GiB is free for it and, when others run, 2 GiB beside it; one admitted less than 60 s ago counts with its whole 1 GiB, because the measurement does not show it yet.
+  One the device still reports as not running never heard of its admission: it is decided again, with its memory and its full 15 minutes.
+  A device that cannot measure its memory runs one at a time.
+  A login a person asked for comes before a renewal, among equals the older one.
+  The wait does not count: the expiry of the request moves while it waits, and its 15 minutes begin with its place.
+  The person sees since when the login waits and its place (`waits` of `GET /v1/device-requests/{id}`).
+  A login that falls back to the person gives its place back first, and a `manual` one needs none.
+- The device decides nothing of it and has no number of its own.
+  While the hub cannot be reached the logins wait; a hub that refuses the report ends them with `upstream_error`.
+  One plain bound stays on the device: with less than 512 MiB free it starts no login container (`memory_low`), whatever it was told.
 
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
@@ -5484,7 +5538,7 @@ For a connection with `write` access the
 deliverer fetches, checks and opens them like the files of a prompt and imports them into
 `attachments/window-<follow-up id>/` of the workspace (`prompts.deliver.Deliverer.place_files`, the guest's
 `files/import`); the answer `{step:"files", paths}` names their paths in the session's sandbox
-(`/srv/sessions/<session>/work/...`).
+(`/srv/sessions/<session>/work/...`, the session's own directory, which its unit binds also when it is shown another name, §4.3; the stage of a later restore replaces it in the transcript).
 A reader's follow-up is `failed forbidden`, a malformed one, a file that does
 not verify or one the guest's import refuses `failed upstream_error`, a hub, VM or guest that cannot be reached
 `failed upstream_unreachable`, any other error of the device (its database, a key that does not open) `failed
@@ -5852,6 +5906,8 @@ The primary record of either provider is logged in like a further one; its login
 `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
+Each of these logins waits for a place like an automatic login of §11.3 (`login/slots.py`); the hub decides which of them run, and a login a person asked for comes first.
+Nobody asked for such a login, so its wait stands in the log (`runner.unattended waits_for_a_place place=… id=…`).
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.
 Logged:
 `runner.unattended started|renewed|failed id=… reason=…` - never a token, code, URL, address or password.
@@ -7217,6 +7273,7 @@ It enforces the effective profile three times:
   the child's profile against the ceiling without the computed profile and answers the child's own effective profile
   as `child_profile`, which the runner keeps for the child instead of its parent's. The runner decides this by the
   field, never by the profile's name (rule E-76).
+  The hub also marks every profile that may open or change a pull request, so such a session's `review` child reaches the hub's check (ADR-094 §1).
 - **Work VM and browser tools** (`workvm.call`): a tool whose type or right the profile does not allow is answered with
   the tool error `forbidden` before anything starts - by the contract's `tools` map (`contracts/ops/classes.json`):
   `workvm.request` for the work VM tools, `browser.open` for the browser tools that open and read a page, the right
@@ -7234,7 +7291,7 @@ carries `brief: "orchestrator_session"` the rules of the role `orchestrator` (§
 What a device applies beyond the types is the hub's decision (rule E-76): to a runner that announced `profile.tools`
 a profile of the section `agent_profiles` and of `child_profile` carries `withheld_tools`, `brief` and
 `children_at_hub` where the hub set them (`contracts/common.json#/$defs/device_agent_profile`; for the computed
-`task_orchestrator` only, so never for a child of the orchestrator session).
+`task_orchestrator` all three, for a profile that may open or change a pull request `children_at_hub` alone).
 The runner keeps them with the profile and sends `withheld_tools` and `brief` with `POST /v1/sessions` only to a
 guest with the change `ADR-1012-tools` (or a new VM); an older guest gets the profile without them and decides as its
 golden was built.
@@ -7249,7 +7306,7 @@ workgroup (03-api.md §6.1) and keeps only rows of the session's organization an
 form; an audit row's `detail` keeps only flat tokens and an untokenised `target_id` becomes null.
 Every call is a
 `platform.read` event and a `read.session.<tool>` audit item with `read_wg_id` and `triggered_by` (the hub counts
-identical reads within 300 s in one `audit.repeat` row instead of a row each, ADR-063 §3).
+identical reads within one hour, refused ones within 300 s, in one `audit.repeat` row instead of a row each, ADR-063 §3).
 The runner announces
 `platform.analysis` (`Agent-Features`), which the hub requires for analysis tasks.
 A session with the profile
