@@ -607,10 +607,14 @@ async def _plan(flow: Flow, wanted: Mapping[str, object], stored: Stored | None)
 async def _still_served(flow: Flow) -> None:
     """Ask the hub once more whether it still serves the request before the consents of an agent are used for a new
     account, which lasts (`Flow.confirm`, ADR-4880 section 8): `Failed("forbidden")` when it does not, for example
-    because the agent was revoked since the device fetched the request, or when the hub gives no answer."""
+    because the agent was revoked since the device fetched the request. Without an answer of the hub nothing is done
+    either, but that is `Failed("upstream_unreachable")`, never a refusal for want of a right."""
     try:
         await flow.confirm()
-    except RequestClosed:
+    except RequestClosed as closed:
+        if closed.unanswered:
+            _line(flow, "consents_refused reason=hub_unanswered")
+            raise Failed("upstream_unreachable") from None
         _line(flow, "consents_refused reason=closed")
         raise Failed("forbidden") from None
 

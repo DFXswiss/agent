@@ -68,7 +68,7 @@ class Flow:
         body: dict[str, Any],
         user: str = OPERATOR,
         requester: str | None = None,
-        closed: bool = False,
+        closed: str | None = None,
     ) -> None:
         self.id = "0192f3a4-0000-7000-8000-0000000000f1"
         self.user = user
@@ -84,10 +84,11 @@ class Flow:
         return full_agent_of(book_for(self.context), self.requester, self.user)
 
     async def confirm(self) -> None:
-        """The hub's answer whether it still serves the request (`closed`: it ended it, the agent is revoked)."""
+        """The hub's answer whether it still serves the request (`closed`: the code it ended it with, or the code of
+        a hub that gave no answer)."""
         self.asked += 1
-        if self.closed:
-            raise RequestClosed("gone")
+        if self.closed is not None:
+            raise RequestClosed(self.closed)
 
     async def respond(self, body: dict[str, Any], *, final: bool = False) -> None:
         assert SCHEMAS.errors("requests/process.profile.response.json", body) == [], body
@@ -305,13 +306,30 @@ def test_an_agent_the_hub_no_longer_serves_starts_no_capture(rig: Rig) -> None:
     capture = runner_returning(b"x")
 
     async def body(env: Env, _kit: Kit) -> None:
-        flow = Flow(env, {"target": "runner", "mode": "dump"}, requester=AGENT, closed=True)
+        flow = Flow(env, {"target": "runner", "mode": "dump"}, requester=AGENT, closed="key_revoked")
         await requests.capture(flow, runner=capture)
         assert flow.asked == 1
         assert flow.answers == [({"step": "failed", "code": "forbidden"}, True)]
         assert f"capture user={AGENT} person={OPERATOR} target=runner vm=- mode=dump flags=- result=closed" in log_of(
             env
         )
+
+    run(rig, body, world=home_world())
+    assert capture.calls == []
+
+
+@pytest.mark.parametrize("code", ["hub_unreachable", "unavailable", "rate_limited"])
+def test_a_hub_that_gives_no_answer_is_unreachable_and_no_refusal_for_want_of_a_right(rig: Rig, code: str) -> None:
+    """Without an answer of the hub there is no capture, but nobody was refused: the answer is
+    `upstream_unreachable`, never `forbidden`."""
+    capture = runner_returning(b"x")
+
+    async def body(env: Env, _kit: Kit) -> None:
+        flow = Flow(env, {"target": "runner", "mode": "dump"}, requester=AGENT, closed=code)
+        await requests.capture(flow, runner=capture)
+        assert flow.asked == 1
+        assert flow.answers == [({"step": "failed", "code": "upstream_unreachable"}, True)]
+        assert "mode=dump flags=- result=hub_unanswered" in log_of(env)
 
     run(rig, body, world=home_world())
     assert capture.calls == []

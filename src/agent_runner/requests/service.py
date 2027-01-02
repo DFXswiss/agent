@@ -204,6 +204,18 @@ class RequestClosed(Exception):
         self.code = code
         self.expected_seq = expected_seq
 
+    @property
+    def unanswered(self) -> bool:
+        """The hub gave no answer about the request - it could not be reached, or answered that it cannot serve
+        anybody right now (`UNANSWERED`) -, so nothing says that the requester may not: a handler answers this as
+        unreachable, never as a refusal for want of a right."""
+        return self.code in UNANSWERED
+
+
+UNANSWERED = frozenset({"hub_unreachable", "unavailable", "rate_limited", "backup_unhealthy"})
+"""The codes of `RequestClosed` that are no decision of the hub about the request: no connection or no verified answer
+(`RequestService.confirm`), and the hub's own `503` and `429` codes (`agent_hub.errors`)."""
+
 
 ORG_KINDS = frozenset({"claude.login", "mailbox.check", "program.login", "vnc.open"})
 """The kinds whose sealed body may name an organization as `owner` (ADR-1892): the login and the mailbox check of the

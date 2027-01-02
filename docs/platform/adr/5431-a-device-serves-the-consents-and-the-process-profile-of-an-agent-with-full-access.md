@@ -42,7 +42,9 @@ The device has to tell an agent with full access from the agent of a session, an
 
 - Right before the capture, and right before the consents are used for the plan of a login, the device asks the hub whether it still serves the request (`Flow.confirm`, ADR-4880 section 8).
 - The hub ends the open requests of a revoked agent, so an agent revoked after the device fetched the request is not served.
-  Without an answer of the hub nothing is done: the request ends `failed` `forbidden`.
+  Such a request ends `failed` `forbidden`.
+- Without an answer of the hub nothing is done either, but nobody was refused: the request ends `failed` `upstream_unreachable`.
+  That holds when the hub cannot be reached and when it answers that it serves nobody right now (`RequestClosed.unanswered`).
 - A request of the person itself needs no question and gets none.
 
 ### 3. Who gains nothing

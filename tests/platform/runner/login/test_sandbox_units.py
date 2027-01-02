@@ -1390,11 +1390,11 @@ def test_consents_count_from_the_person_and_the_persons_agent_with_full_access_a
     account = {"name": "Ada", "consents": ["terms", "age"]}
     asked: list[str] = []
 
-    def flow(user: str, owner: str = "alice", *, full: bool = False, closed: bool = False) -> Any:
+    def flow(user: str, owner: str = "alice", *, full: bool = False, closed: str | None = None) -> Any:
         async def confirm() -> None:
             asked.append(user)
-            if closed:
-                raise RequestClosed("key_revoked")
+            if closed is not None:
+                raise RequestClosed(closed)
 
         return SimpleNamespace(
             id="req-1",
@@ -1415,21 +1415,29 @@ def test_consents_count_from_the_person_and_the_persons_agent_with_full_access_a
             await requests._plan(flow("full-agent", owner="org", full=True), wanted, stored),
         ]
         with pytest.raises(requests.Failed) as refused:
-            await requests._plan(flow("revoked-agent", full=True, closed=True), wanted, stored)
-        return (*found, refused.value.code)
+            await requests._plan(flow("revoked-agent", full=True, closed="key_revoked"), wanted, stored)
+        unanswered = []
+        for code in ("hub_unreachable", "unavailable", "rate_limited"):
+            with pytest.raises(requests.Failed) as silent:
+                await requests._plan(flow("full-agent", full=True, closed=code), wanted, stored)
+            unanswered.append(silent.value.code)
+        return (*found, refused.value.code, unanswered)
 
-    by_agent, by_user, by_admin, by_full, by_full_admin, revoked = asyncio.run(main())
+    by_agent, by_user, by_admin, by_full, by_full_admin, revoked, unanswered = asyncio.run(main())
     assert by_agent.account == {"name": "Ada"}
     assert by_user.account == by_admin.account == account
     assert by_full.account == by_full_admin.account == account
     assert revoked == "forbidden"
+    # a hub that gives no answer refused nobody: the login fails as unreachable, never for want of a right
+    assert unanswered == ["upstream_unreachable"] * 3
     # only an agent's consents make the device ask the hub again, and the journal names the agent and its person
-    assert asked == ["full-agent", "full-agent", "revoked-agent"]
+    assert asked == ["full-agent", "full-agent", "revoked-agent", "full-agent", "full-agent", "full-agent"]
     assert lines == [
         "runner.login consents_ignored request_id=req-1\n",
         "runner.login consents_by_agent agent=full-agent person=alice request_id=req-1\n",
         "runner.login consents_by_agent agent=full-agent person=alice request_id=req-1\n",
         "runner.login consents_refused reason=closed request_id=req-1\n",
+        *["runner.login consents_refused reason=hub_unanswered request_id=req-1\n"] * 3,
     ]
 
 

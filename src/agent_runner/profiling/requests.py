@@ -6,7 +6,8 @@ user itself or by the user's agent with full access (ADR-4749 D11, ADR-5431): th
 user's private organization names the agent as an active agent of that user with the kind of access `full`, and no
 verified log shows it revoked (`requests.service.full_agent_of`). An agent of a session, an agent whose log proves no
 kind and the agent of another person cannot start a capture. Right before the capture of an agent's request the device
-asks the hub once more whether it still serves the request (`Flow.confirm`), so an agent revoked since is not served.
+asks the hub once more whether it still serves the request (`Flow.confirm`), so an agent revoked since is not served;
+without an answer of the hub there is no capture either, answered `upstream_unreachable`.
 Anyone else gets `failed` `forbidden` (log line `runner.profile refused`).
 
 What (`contracts/requests/process.profile.request.json`): `target` `control` or `server` of the running VM `vm` of
@@ -147,13 +148,16 @@ async def capture(flow: Any, *, runner: Capture = host.capture) -> None:
 
 async def _still_served(flow: Any) -> None:
     """Right before the capture of an agent's request the device asks the hub once more whether it still serves the
-    request (`Flow.confirm`, ADR-4880 section 8): no capture for an agent revoked since the device fetched it, and none
-    without an answer of the hub. The person's own request needs no question."""
+    request (`Flow.confirm`, ADR-4880 section 8): no capture for an agent revoked since the device fetched it
+    (`forbidden`), and none without an answer of the hub, which is `upstream_unreachable` and never a refusal for want
+    of a right. The person's own request needs no question."""
     if flow.requester == flow.user:
         return
     try:
         await flow.confirm()
-    except RequestClosed:
+    except RequestClosed as closed:
+        if closed.unanswered:
+            raise Refusal("upstream_unreachable", "hub_unanswered") from None
         raise Refusal("forbidden", "closed") from None
 
 

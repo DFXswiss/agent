@@ -11,7 +11,7 @@ from typing import Any, cast
 from agent_runner.crypto.log import verify
 from agent_runner.crypto.log.vectors import LogBuilder, pid, sig_pk
 from agent_runner.orgs.book import OrgBook
-from agent_runner.requests.service import Incoming, RequestService, full_agent_of, own_org
+from agent_runner.requests.service import Incoming, RequestClosed, RequestService, full_agent_of, own_org
 
 OLGA, ZOE = pid("olga"), pid("zoe")
 BOT, ZOE_BOT = pid("olga/bot"), pid("zoe/bot")
@@ -112,6 +112,15 @@ def test_without_exactly_one_private_organization_nothing_is_proven() -> None:
     alone.genesis("olga", default_wg=pid("team/wg"))
     alone.agent_add("olga", "olga/bot", "olga", 1, alongside=True, access="full")
     assert not full(Book().put(alone, "olga"))
+
+
+def test_a_hub_that_gave_no_answer_is_told_from_one_that_ended_the_request() -> None:
+    """`RequestClosed.unanswered`: no connection and the hub's own codes for serving nobody right now are no decision
+    about the request; every other code is the hub's refusal."""
+    for code in ("hub_unreachable", "unavailable", "rate_limited", "backup_unhealthy"):
+        assert RequestClosed(code).unanswered
+    for code in ("key_revoked", "not_found", "forbidden", "state_conflict"):
+        assert not RequestClosed(code).unanswered
 
 
 def _incoming(user: str, owner: str, agent_of: str | None) -> Incoming:
