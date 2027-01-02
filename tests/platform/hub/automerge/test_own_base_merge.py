@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from collections.abc import Iterator
 from typing import Any
 
@@ -498,11 +499,9 @@ def test_a_gate_rule_that_did_not_read_is_told_as_unread(
 
 
 @pytest.mark.parametrize("source", ["approval", "status"])
-def test_a_verdict_that_did_not_read_is_told_as_unread_unless_a_check_is_red(
-    checkpoints: Checkpoints, rules: Rules, source: str
-) -> None:
-    """Red on the old state (#5589): it was told as a red verdict. It hides neither a check that is red, nor the verdict
-    once that reads and is red."""
+def test_a_verdict_that_did_not_read_is_told_as_unread(checkpoints: Checkpoints, rules: Rules, source: str) -> None:
+    """Red on the old state (#5589): it was told as a red verdict, so the verdict was told no more once it read and was
+    red. The verdict holds the head, so a red check beside it is not told in its place."""
     moved(checkpoints, handed(checkpoints))
     guard = {"guard": "failure", "guard_source": source}
     rules.unread = {checks.GUARD_UNREAD}
@@ -511,7 +510,7 @@ def test_a_verdict_that_did_not_read_is_told_as_unread_unless_a_check_is_red(
     assert tells_held(checkpoints, seen, running=False, **guard) == [told(checks.UNREAD), None]
     red = ended()
     red.answers[LIGHT]["check_runs"].append(run_("lint", "failure", ident=13))
-    assert shows(checkpoints, red, running=False, **guard)[1] == [told("checks"), None]
+    assert shows(checkpoints, red, running=False, **guard)[1] == [None, None]
     rules.unread = set()
     seen = built(ended(), asked=False)
     assert checks.GUARD_UNREAD not in seen
@@ -548,19 +547,11 @@ def test_an_ignored_row_that_did_not_read_is_told_as_unread(checkpoints: Checkpo
 def test_a_rule_that_did_not_read_says_so_only_where_it_alone_holds_the_head(
     before: dict[str, Any], after: dict[str, Any]
 ) -> None:
-    """Once the time of the doubt is over it says so nowhere, and only where it would have is that time asked."""
-    facts, late, asked = dict(before), dict(before), list[bool]()
-    checks.add_unread(facts, lambda: False)
+    facts = dict(before)
+    checks.add_unread(facts)
     assert facts == {**before, **after}
     checks.add_failure(facts)
     assert not {checks.UNREAD, checks.REFUSED} & facts.keys()
-
-    def over() -> bool:
-        asked.append(True)
-        return True
-
-    checks.add_unread(late, over)
-    assert (late, bool(asked)) == (before, bool(after))
 
 
 def half_read(lost: str, *found: dict[str, Any]) -> Any:
@@ -665,17 +656,21 @@ DEFINITE: dict[str, dict[str, Any]] = {
     "no workflow on the base": {"TREE": MISSING},
     "empty listing": {"TREE": []},
     "listing out of form": {"TREE": [{"name": "check.yml"}]},
-    "no comparison": {"COMPARED": MISSING},
-    "another comparison": {"files": 2},
     "a run without a suite": {"suite": None},
     "a run with a malformed suite": {"suite": "9"},
-    "no jobs": {"JOBS": MISSING},
-    "jobs cut": {"JOBS": {"total_count": 2, "jobs": [JOB]}},
     "another app, no workflow runs": {"skip": ELSEWHERE, "RUNS": LOST},
     "another app, no merge commit": {"skip": ELSEWHERE, "MERGED": LOST},
 }  # fmt: skip
-"""Answers no later build can change at this head and base (`hubfacts._place`): of none the base deleted the workflow.
-This reader keeps no time, so an answer that proves nothing has settled."""
+"""Answers no later build can change at this head and base (`hubfacts._place`): of none the base deleted the
+workflow."""
+OPEN: dict[str, dict[str, Any]] = {
+    **{name: {name: LOST} for name in AT},
+    "no comparison": {"COMPARED": MISSING},
+    "another comparison": {"files": 2},
+    "no jobs": {"JOBS": MISSING},
+    "jobs cut": {"JOBS": {"total_count": 2, "jobs": [JOB]}},
+}
+"""Answers that prove nothing, so a later build asks again."""
 
 
 @pytest.mark.parametrize("name", DEFINITE)
@@ -687,12 +682,12 @@ def test_a_skipped_check_no_build_can_ever_leave_out_is_told_after_an_unread_lis
     assert found == [(True, told(checks.UNREAD), None), (False, told("checks"), None), (False, None, None)]
 
 
-@pytest.mark.parametrize("name", AT)
+@pytest.mark.parametrize("name", OPEN)
 def test_a_skipped_check_a_later_read_can_leave_out_stays_unread_until_then(
     checkpoints: Checkpoints, rules: Rules, name: str
 ) -> None:
     """The read fails and then works: nothing was told as a failure, and the head is no longer held."""
-    found = list(reports(checkpoints, rules, REQUIRED_ONLY, judged(**{name: LOST})))
+    found = list(reports(checkpoints, rules, REQUIRED_ONLY, judged(**OPEN[name])))
     assert found == [(True, told(checks.UNREAD), None), (True, None, None), (True, None, None)]
     assert built(judged(), asked=False)["checks"] == "success"
 
@@ -905,25 +900,30 @@ TURNS: dict[str, dict[str, Any]] = {
 @pytest.mark.parametrize(
     ("turns", "tells", "key"),
     [
-        (["unread"] * 3, ["checks_unread", None, None], "checks_unread"),
-        (["unread, running", "unread"], ["checks_unread", None], "checks_unread"),
-        (["unread", "red", "unread", "red"], ["checks_unread", "checks", None, None], "checks"),
+        (["unread"] * 3, ["checks_unread", None, None], "checks_unread__{}00"),
+        (["unread, running", "unread"], ["checks_unread", None], "checks_unread__{}00"),
+        (["unread", "red", "unread", "red"], ["checks_unread", "checks", None, None], "checks__{}00"),
         (["red", "unread", "red"], ["checks", None, None], "checks"),
-        (["unread", "unread guard"], ["checks_unread", None], "checks_unread"),
-        (["unread guard", "red guard", "unread guard"], ["checks_unread", "guard", None], "guard"),
-        (["red guard", "unread"], ["guard", None], "guard"),
-        (["unread guard", "refused guard", "red guard"], ["checks_unread", "guard", None], "guard"),
-        (["refused guard", "unread", "red"], ["guard", None, "checks"], "checks"),
+        (["unread", "unread guard"], ["checks_unread", None], "checks_unread__{}00"),
+        (["unread guard", "red guard", "unread guard"], ["checks_unread", "guard", None], "guard__{}00"),
+        (["red guard", "unread"], ["guard", None], "guard__{}00"),
+        (["unread guard", "refused guard", "red guard"], ["checks_unread", "guard", None], "guard__{}00"),
+        (["refused guard", "unread", "red"], ["guard", None, "checks"], "checks__{}00"),
         # the key names the last reason alone: another one in between does not bring the unread notice back
-        (["unread", "migrations", "unread"], ["checks_unread", "migrations", None], "migrations_checks_unread"),
-        (["red", "migrations", "unread"], ["checks", "migrations", None], "migrations_checks_unread"),
-        (["unread", "migrations", "red"], ["checks_unread", "migrations", "checks"], "checks"),
+        (["unread", "migrations", "unread"], ["checks_unread", "migrations", None], "migrations__{}00"),
+        (["red", "migrations"], ["checks", "migrations"], "migrations_checks_unread"),
+        (["red", "migrations", "unread"], ["checks", "migrations", None], "migrations__{}00"),
+        (["unread", "migrations", "red"], ["checks_unread", "migrations", "checks"], "checks__{}00"),
         # red before (#5589): migrations and a verdict that did not read were told as red and used up that notice
-        (["unread migrations"] * 2 + ["migrations"], ["checks_unread", None, "migrations"], "migrations_checks_unread"),
+        (["unread migrations"] * 2 + ["migrations"], ["checks_unread", None, "migrations"], "migrations__{}00"),
         (["migrations", "unread migrations", "migrations"], ["migrations", None, None], "migrations"),
-        (["unread migrations", "red"], ["checks_unread", "checks"], "checks"),
-        (["unread verdict of the guard", "red guard"], ["checks_unread", "guard"], "guard"),
-        (["unread verdict of the guard", "red behind the unread guard"], ["checks_unread", "checks"], "checks"),
+        (["unread migrations", "red"], ["checks_unread", "checks"], "checks__{}00"),
+        (["unread verdict of the guard", "red guard"], ["checks_unread", "guard"], "guard__{}00"),
+        (
+            ["unread verdict of the guard", "red behind the unread guard"],
+            ["checks_unread", None],
+            "checks_unread__{}00",
+        ),
     ],
 )
 def test_an_unread_head_is_told_once_and_takes_no_notice_from_a_failure(
@@ -931,7 +931,8 @@ def test_an_unread_head_is_told_once_and_takes_no_notice_from_a_failure(
 ) -> None:
     """At one head, two reports after each build. Red on the old state (#5397): what did not read was told nothing, and
     with it a red verdict of the gate that has a reason of its own. A runner without a text for `checks_unread` is told
-    the reason the link shows, as before, under the key of the unread notice: the failure is told there as well."""
+    the reason the link shows, as before, under the key of the unread notice: the failure is told there as well. The key
+    keeps the time something first did not read (`{}`; `test_unread_states.py` asks what it does)."""
     announce(checkpoints, *([] if older else [CHECKS_UNREAD]))
     moved(checkpoints, handed(checkpoints))
     for turn, reason in zip(turns, tells, strict=True):
@@ -941,7 +942,7 @@ def test_an_unread_head_is_told_once_and_takes_no_notice_from_a_failure(
         assert {(answer["state"], answer["reason"]) for answer in answers} == {("waiting", shown)}
         named = shown if older and reason == checks.UNREAD else reason
         assert [answer["tell"] for answer in answers] == [None if named is None else told(named), None], turn
-    assert state_of(checkpoints)[6] == f"{hub_key(NEW_HEAD)} {key}"
+    assert re.sub("__[0-9a-f]{8}", "__{}", state_of(checkpoints)[6]) == f"{hub_key(NEW_HEAD)} {key}"
 
 
 @pytest.mark.parametrize(

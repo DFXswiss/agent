@@ -359,9 +359,23 @@ STAYS: dict[str, Change] = {
 }
 
 
-PASSES = {"the tree does not read", "the tip does not read", "the comparison does not read"}
-"""Those of `STAYS` a later read can still decide; GitHub answered every other one, and that answer stands here: this
-reader keeps no time, so an answer that proves nothing has lasted (`hubfacts.AppRead.lasted`)."""
+PASSES = {
+    "the tree does not read",
+    "the tip does not read",
+    "the comparison does not read",
+    "the pull request adds it in another form",
+    "the pull request renames it in another form",
+    "an entry of the files out of form",
+    "a file named twice",
+    "the comparison lacks a file",
+    "the comparison names a file more",
+    "the comparison adds other lines",
+    "the comparison deletes other lines",
+    "the comparison is not found",
+    "the comparison names no files",
+    "the comparison is no object",
+}
+"""Those of `STAYS` a later read can still decide: one that failed, and a comparison that proves nothing."""
 
 
 def known(facts: dict[str, Any], *, red: bool) -> None:
@@ -423,31 +437,21 @@ def test_a_definite_answer_of_the_default_branch_decides_beside_an_unread_listin
 
 @pytest.mark.parametrize("name", ["comparison", "jobs"])
 @pytest.mark.parametrize("kind", ["404", "it proves nothing"])
-def test_an_answer_that_goes_on_proving_nothing_is_told_as_a_failure(app: Rules, name: str, kind: str) -> None:
-    """GitHub may lag behind a push, so the first such answer proves nothing yet; one that is the same after
-    `DEFINITION_SETTLES_S` has settled. The next build asks again all the same, so a proof still releases the head. A
-    read that failed before starts no time. Red before (#5589): the head stayed unread for ever."""
+def test_an_answer_that_goes_on_proving_nothing_stays_unread_until_a_proof(app: Rules, name: str, kind: str) -> None:
+    """However long it does: every build asks again, so a proof still releases the head, and the notice alone ends the
+    doubt (`store.UNREAD_LASTS_S`)."""
     read, kept = head(GONE), KeptAnswers()
     path = compare_at() if name == "comparison" else jobs_at(1100)
     whole = read.answers[path]
     short = {"files": [FILES[0]]} if name == "comparison" else {**whole, "total_count": 2}
     lasting = GitHubAppError("not_found", 404) if kind == "404" else short
-    settles = timedelta(seconds=hubfacts.DEFINITION_SETTLES_S)
-    turns = [
-        (GitHubAppError("unavailable", 502), 0 * settles, False),
-        (lasting, 1 * settles, False),
-        (lasting, 1.5 * settles, False),
-        (GitHubAppError("unavailable", 502), 2 * settles, False),
-        (lasting, 2 * settles, True),
-        (lasting, 9 * settles, True),
-    ]
-    for answer, after, red in turns:
+    for hours, answer in enumerate((GitHubAppError("unavailable", 502), lasting, lasting)):
         read.answers[path] = answer
-        facts, faults = one_pass(read, kept, NOW + after)
-        known(facts, red=red)
+        facts, faults = one_pass(read, kept, NOW + timedelta(hours=hours))
+        known(facts, red=False)
         assert hubfacts.UNFIT in faults
     read.answers[path] = whole
-    assert one_pass(read, kept, NOW + 9 * settles)[0]["checks"] == "success"
+    assert one_pass(read, kept, NOW + timedelta(hours=3))[0]["checks"] == "success"
 
 
 @pytest.mark.parametrize("more", [0, 1])
@@ -1055,8 +1059,7 @@ JOBS_UNREAD = {
     "it does not read",
     "it is not found",
 }
-"""Those of `NO_JOBS` that say nothing of the check run, which the first of them leaves open; every other one names
-something else in its place."""
+"""Those of `NO_JOBS` that say nothing of the check run; every other one names something else in its place."""
 FULL = {"total_count": 101, "jobs": [job(at, 1100) for at in range(1, 101)]}
 """A whole page of skipped jobs of a run with one more, which no build reads."""
 
@@ -1091,12 +1094,12 @@ def test_each_attempt_of_a_run_is_asked_once_however_often_the_lists_name_it() -
 @pytest.mark.parametrize("name", sorted(NO_JOBS.keys() - {"another check run", "no job"}))
 def test_the_jobs_of_one_run_never_hide_the_unproven_list_of_another(name: str) -> None:
     """Two workflow runs of one suite. Red before: the valid list of the first named every check run, so what the
-    second one's answer did not say was lost. Only a list that did not read can still prove the job (`OPEN`)."""
+    second one's answer did not say was lost. Only a list that says nothing can still prove the job (`OPEN`)."""
     read, run = head(), workflow(GONE, 9)
     read.answers[jobs_at(1100)] = NO_JOBS[name]
     for flows in ((run, {**run, "id": 1100}), ({**run, "id": 1100}, run)):
         found = left_of(read, *flows)
-        assert (found.deleted, found.unsure) == (frozenset(), frozenset({9} if name == "it does not read" else ()))
+        assert (found.deleted, found.unsure) == (frozenset(), frozenset({9} if name in JOBS_UNREAD else ()))
     read.answers[jobs_at(1100)] = jobs_of(job(12, 1100))
     assert left_out(read, run, {**run, "id": 1100}) == frozenset({9})
 

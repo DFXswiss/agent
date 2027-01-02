@@ -43,8 +43,8 @@ its base branch:
   and `summary_both` (every required summary block is there; Ready alone asks it).
 - `gate` (piece 5, `agent_runner.github.checks_rule`, `review_rule`, the merge gate of `merge._decide`):
   `async def light_passes(read, repo: str, number: int, head: str, *, named: bool = False, judged: str | None = None,
-  proven: set[str] | None = None) -> bool` (`proven` gets a light check of the head that failed, that only a workflow
-  without a job fails the rule, or that the rule did not read;
+  proven: set[str] | None = None) -> bool` (`proven` gets a light check of the head that failed, or that the
+  rule did not read;
   `named` only for a repository of `hubfacts.NAMED_LIGHT`, which must require a light workflow, ADR-2869;
   `judged` only where the organization's merge rule selects the control check of that workflow path for the
   repository, which the hub judges itself, ADR-3826) and

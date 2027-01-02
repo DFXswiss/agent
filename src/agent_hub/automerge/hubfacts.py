@@ -93,12 +93,12 @@ the device's rules (`agent_hub.automerge.rules`, each with a parity test against
   as one that counts (`_configured`); a default branch that is not the base must not list it either. Whatever is
   unknown keeps the run a check of the head, and so does a path or an ID out of GitHub's form (`_is_path`,
   `_WORKFLOW_FILE_RE`, `_github_id`, `ODD_SUITE`); a comparison or a list of jobs that proves nothing is asked again by
-  the next build (`UNFIT`). What the task is told of a run that stays a check, `_place` says alone, with the table of
-  all causes, and for how long at most as unread, `Doubt`. The end of the build reads those tips again, and where one
-  is another commit or does not read, or where the repository has another default branch now, the build is `Moved`
-  (`_still`): the head stays held until the next build, which judges the new state. The workflow runs are read for a
-  head with a skipped check run whatever the lifecycle names. A push to the base makes the kept facts due like every
-  change of it ("Due"), so a held pull request needs no push of its own.
+  the next build (`UNFIT`). Whether a run that stays a check is a failure or unread, `_place` says alone, with the
+  table of all causes. The end of the build reads those tips again, and where one is another commit
+  or does not read, or where the repository has another default branch now, the build is `Moved` (`_still`): the head
+  stays held until the next build, which judges the new state. The workflow runs are read for a head with a skipped
+  check run whatever the lifecycle names. A push to the base makes the kept facts due like every change of it ("Due"),
+  so a held pull request needs no push of its own.
 - **Light checks the platform runs** (ADR-3826, amendment of 2026-12-28): a head of a repository of
   `coordinator.light.PLATFORM` needs the aggregate status of the CI controller (`light.STATUS`, `agent/ci`) on the head
   itself, whatever its lifecycle requires. It counts only from the controller's account (`light.controller`) and only
@@ -623,10 +623,6 @@ read, a `404` among them, or does not fit the pull request (`_changed_at`): it m
 or counted the files. So it is with a list of jobs that does not prove each check run of a skipped run to be one of them
 (`_jobs_alone`). The head is held, the answer is not kept, and the build is not remembered, so GitHub is asked again
 (`PASSING`) and not only once the facts were renewed for an hour (`unchanged.WHOLE_S`)."""
-DOUBTED = "checks_doubted"
-"""The fault of a build that tells the task of a check it could not decide on as unread, although the time of that doubt
-runs (`Doubt`): such a build is not remembered, so the facts are not renewed past the end of that time without a build
-(`unchanged.WHOLE_S`). It brings no build forward (`PASSING`)."""
 PASSING = frozenset({"timeout", "unreachable", "unavailable", DISAGREED, UNREAD, UNPROVEN, UNFIT})
 """The failures of a read that say nothing about the pull request and pass by themselves. Facts built over one may carry
 a failing value nobody can change (`checks` `failure`, no merge method), so they are built once more at the waits of
@@ -635,14 +631,9 @@ more until an event or the ordinary rebuild, so a lasting cause makes no loop of
 
 
 DEFINITION_SETTLES_S = 30
-"""How long a first `404` of one of `SETTLING` at a commit is no missing file yet (`AppRead._defines`), and how long an
-answer that proves nothing about a skipped run is none the task is told of (`AppRead.lasted`). GitHub's lag
+"""How long a first `404` of one of `SETTLING` at a commit is no missing file yet (`AppRead._defines`). GitHub's lag
 after a push is a matter of seconds, and the last wait of `told.AGAIN_S` ends after it, so the build that asks again
 comes by itself, without an event."""
-UNREAD_LASTS_S = 600
-"""How long a check a build could not decide on is told as unread (`Doubt`): two ordinary rebuilds (`REBUILD_S`), so
-one failed read, or one outage of GitHub of a few minutes, tells nobody of a red check. The first build after it is due
-within `REBUILD_UNMERGEABLE_S`."""
 SETTLING = frozenset({gate.PATH, guard_config.CONFIG_PATH, WORKFLOWS_DIR.rstrip("/")})
 """What the builds read at the tip of a branch that was just pushed: the definition of the checks (`_definition_file`),
 and for the skipped runs of deleted workflows the trusted configuration and the listing of the workflows
@@ -959,38 +950,6 @@ class AppRead:
         with _SETTLED_LOCK:
             if self.settled_cache is not None:
                 self.settled_cache.drop((f"one:{path}", query))
-
-    def lasted(self, path: str, query: tuple[tuple[str, str], ...] = ()) -> bool:
-        """Whether GitHub's answer of `path`, which proves nothing, has settled (`_standing`): a build met such an
-        answer `DEFINITION_SETTLES_S` ago or earlier, as with the second `404` of `_defines` (`_first`)."""
-        first = self._first((f"unfit:{path}", query))
-        return first is None or self.clock() >= first + timedelta(seconds=DEFINITION_SETTLES_S)
-
-    def _first(self, key: tuple[str, tuple[tuple[str, str], ...]]) -> datetime | None:
-        """When a build first met `key`, now for the first time; None for a read that keeps nothing. The time is kept in
-        `SETTLED`; without it, as after a restart of the process, it begins again."""
-        cache, now = self.settled_cache, self.clock()
-        if cache is None:
-            return None
-        with _SETTLED_LOCK:
-            first = cache.get(key)
-            if first is None:
-                cache.keep(key, (now.isoformat(), None, ""), 1, SETTLED_MAX, SETTLED_MAX_BYTES)
-                return now
-            cache.move_to_end(key)
-        return datetime.fromisoformat(first[0])
-
-    def doubted(self, head: str) -> bool:
-        """Whether a build first told a check of `head` as unread `UNREAD_LASTS_S` ago or earlier (`Doubt`); never for a
-        read that keeps no time."""
-        first = self._first((f"doubt:{head}", ()))
-        return first is not None and self.clock() >= first + timedelta(seconds=UNREAD_LASTS_S)
-
-    def decided(self, head: str) -> None:
-        """Forget the time of `doubted`: a build decided on every check of `head`."""
-        with _SETTLED_LOCK:
-            if self.settled_cache is not None:
-                self.settled_cache.drop((f"doubt:{head}", ()))
 
     def _held(self, path: str, query: tuple[tuple[str, str], ...]) -> Any:
         """The hub's own answer of a read of the pull request this context builds (`HELD`), None for any other read;
@@ -1317,41 +1276,6 @@ class AppRead:
             return base64.b64decode(content).decode("utf-8")
         except (binascii.Error, ValueError):
             raise GitHubAppError("invalid_answer") from None
-
-
-class Doubt:
-    """The time bound of `checks.UNREAD` for one head. A build may hold back a failure because something it could not
-    read might still show that it is none: a failed check may be of an ignored workflow, a skipped one of a workflow the
-    base deleted. The task then hears once that the checks did not read, and a failure that stays in doubt for ever
-    would never be told. So for `UNREAD_LASTS_S` after the first such build the task is told of it as unread; after that
-    every doubt counts as a failure (`over`), which was the whole judgement before a build named its doubts. This holds
-    whatever the reason of the doubt is, also one no rule here knows. It is for the notice alone: `checks` is `failure`
-    with and without it.
-    The time is that of the head, not of its merge commit: a base that moves gives the head a new one each time, and
-    with it the time would begin again and again. It ends with the first build that decides on every check (`settle`).
-    `of` names what is doubted where it is not the build that judges (`ignores`)."""
-
-    def __init__(self, read: Any, repo: str, head: str, of: str = "checks") -> None:
-        self.read = read
-        self.head = f"{repo.lower()}@{head.lower()}:{of}"
-        self.asked = False
-
-    def over(self) -> bool:
-        """Whether the time has passed; asked only for a failure this build would otherwise hold back. A read of another
-        form, a test's, keeps no time, so its doubt never ends."""
-        self.asked = True
-        doubted = getattr(self.read, "doubted", None)
-        if doubted is not None and doubted(self.head):
-            return True
-        _fault(DOUBTED)
-        return False
-
-    def settle(self, facts: Mapping[str, Any]) -> None:
-        """Forget the time where the build held nothing back and its `facts` name nothing unread. A build that read too
-        little to doubt anything decides nothing, so the time goes on over it."""
-        decided = getattr(self.read, "decided", None)
-        if decided is not None and not self.asked and facts.get(checks.UNREAD) is not True:
-            decided(self.head)
 
 
 # ---------------------------------------------------------------------------------------------- read beside each other
@@ -2006,9 +1930,9 @@ def _place(gone: Mapping[int, frozenset[str]], said: Collection[Said]) -> tuple[
     or more, out of form; configuration refused                it
     Tip of the base or of the default branch unread            yes                    unread
     Comparison or jobs: 5xx or no answer                       yes                    unread
-    Any of the four: another 4xx, or no answer in GitHub's     yes, until it settled  unread, then failure
-    form, one over the size limit among them                   (`AppRead.lasted`)
-    Comparison or jobs: `404`, not the files or jobs GitHub    yes, until it settled  unread, then failure
+    Any of the four: another 4xx, or no answer in GitHub's     yes                    unread
+    form, one over the size limit among them
+    Comparison or jobs: `404`, not the files or jobs GitHub    yes                    unread
     counts, out of form
     Pull request or comparison with `COMPARE_FILES` files or   no                     failure
     more
@@ -2024,12 +1948,12 @@ def _place(gone: Mapping[int, frozenset[str]], said: Collection[Said]) -> tuple[
     the check run
     =========================================================  =====================  ================================
 
-    Every `unread` of this table ends with `Doubt`: a read that may still succeed but never does, such as a commit with
-    more statuses than one page or more workflow runs than the build asks for, is a failure as well from then on.
+    What is unread stays so for as long as it is: a read that may still succeed but never does, such as a commit with
+    more statuses than one page or more workflow runs than the build asks for, is told as a failure by the notice alone,
+    once its time has passed (`agent_hub.automerge.store.UNREAD_LASTS_S`).
     A skipped run of a required check fails whatever its workflow is, and while the workflow runs did not read and the
-    lifecycle ignores workflows, one that may be of any of them is unread until then whatever else is known
-    (`checks.counting`). An answer that proves nothing is asked again by every build, also once it settled (`UNFIT`),
-    and a proof then still leaves the run out."""
+    lifecycle ignores workflows, one that may be of any of them is unread whatever else is known (`checks.counting`). An
+    answer that proves nothing is asked again by every build (`UNFIT`), and a proof then still leaves the run out."""
     named = frozenset[str]().union(*(one for one in said if not isinstance(one, str)))
     rest = frozenset(suite for suite, paths in gone.items() if NEVER not in said and paths.isdisjoint(named))
     return (frozenset(), rest) if OPEN in said else (rest, frozenset())
@@ -2068,8 +1992,8 @@ async def _changed_at(read: Any, repo: str, tip: str, head: str, pull: Mapping[s
     very same answer, and one that lacks the workflow the pull request adds would make it look deleted.
     GitHub's list of the pull request names no commit of the base, so a base that moved can give it another merge base
     with the same figures. Kept in `SETTLED`: one request for each head and commit of the base. An answer that proves
-    nothing is not kept and notes `UNFIT`, so each later build asks once more; it is `OPEN` until it settled
-    (`_standing`), and `NEVER` at once with a full page (`COMPARE_FILES`), as of a pull request with that many files."""
+    nothing is not kept and notes `UNFIT`, so each later build asks once more (`OPEN`), but for a full page
+    (`COMPARE_FILES`), as of a pull request with that many files: `NEVER`."""
     path = f"/repos/{repo}/compare/{tip}...{head}"
     files: Any = None
     try:
@@ -2083,7 +2007,7 @@ async def _changed_at(read: Any, repo: str, tip: str, head: str, pull: Mapping[s
     if found is not None:
         return frozenset(paths_of(found) or ())
     _unfit(read, path)
-    return NEVER if isinstance(files, list) and len(files) >= COMPARE_FILES else _standing(read, path)
+    return NEVER if isinstance(files, list) and len(files) >= COMPARE_FILES else OPEN
 
 
 def _unfit(read: Any, path: str, query: tuple[tuple[str, str], ...] = ()) -> None:
@@ -2094,22 +2018,13 @@ def _unfit(read: Any, path: str, query: tuple[tuple[str, str], ...] = ()) -> Non
         unsettle(path, query)
 
 
-def _standing(read: Any, path: str, query: tuple[tuple[str, str], ...] = ()) -> str:
-    """What GitHub's answer of `path` that proves nothing says: `OPEN` while GitHub may lag behind a push, `NEVER` once
-    it lasted (`AppRead.lasted`). A read of another form, a test's, keeps no time, so its answer has."""
-    lasted = getattr(read, "lasted", None)
-    return NEVER if lasted is None or lasted(path, query) else OPEN
-
-
 def _unread_at(read: Any, error: GitHubAppError, path: str, query: tuple[tuple[str, str], ...]) -> str:
-    """What the failed read of the file or directory `path` at a commit says of the skipped runs (`_place`): `OPEN` for
-    a failure that passes by itself (`PASSING`). Any other one - a refusal, a file that is no text, an answer over the
-    size limit - may be what GitHub says of this commit every time, so it counts like an answer that proves nothing
-    (`_unfit`, `_standing`)."""
-    if error.code in PASSING:
-        return OPEN
-    _unfit(read, path, query)
-    return _standing(read, path, query)
+    """What the failed read of the file or directory `path` at a commit says of the skipped runs (`_place`): `OPEN`. One
+    that does not pass by itself (`PASSING`) - a refusal, a file that is no text, an answer over the size limit - is an
+    answer that proves nothing (`_unfit`)."""
+    if error.code not in PASSING:
+        _unfit(read, path, query)
+    return OPEN
 
 
 async def _configured_at(
@@ -2267,10 +2182,9 @@ def _jobs_path(repo: str, run: Mapping[str, Any]) -> str:
 
 async def _jobs_of(read: Any, repo: str, run: Mapping[str, Any]) -> set[int] | str:
     """GitHub's IDs of the jobs of the skipped workflow run `run`, each the ID of its check run. `OPEN` where the list
-    does not read for a reason that passes (`PASSING`), and until that answer settled (`_standing`) where GitHub does
-    not find or refuses it, it is no list, is not whole by GitHub's `total_count` (`_all_given`) or has an entry without
-    an ID, an address or an end. `NEVER` where it names one that is no skipped job of exactly this attempt, and where a
-    full page is not whole (one page is read, and no canceller has more jobs).
+    does not read, is none, is not whole by GitHub's `total_count` (`_all_given`) or has an entry without an ID, an
+    address or an end. `NEVER` where it names one that is no skipped job of exactly this attempt, and where a full page
+    is not whole (one page is read, and no canceller has more jobs).
     GitHub lists a check run a workflow wrote with its token there as well, as a job of the run whose suite it was added
     to. Only the address GitHub gives it (`html_url`) tells the two apart: a job's names the workflow run and the job,
     a written one's only the check run (`/runs/{id}`), whatever `details_url` its writer set; `html_url` is no
@@ -2281,18 +2195,16 @@ async def _jobs_of(read: Any, repo: str, run: Mapping[str, Any]) -> set[int] | s
         answer = _obj(await read.get(path, query))
     except GitHubAppError as error:
         _swallow(error)
-        if error.code in PASSING:
-            return OPEN
     jobs = answer.get("jobs")
     listed: list[Any] = jobs if isinstance(jobs, list) else []
     whole = isinstance(jobs, list) and _all_given(listed, [answer.get("total_count")])
     if not whole:
-        return NEVER if len(listed) >= PAGE else _standing(read, path, _query(query))
+        return NEVER if len(listed) >= PAGE else OPEN
     found: set[int] = set()
     for job in map(_obj, listed):
         ident, shown = _github_id(job.get("id")), job.get("html_url")
         if ident is None or not isinstance(shown, str) or job.get("status") != "completed":
-            return _standing(read, path, _query(query))
+            return OPEN
         address = f"https://github.com/{repo}/actions/runs/{run['id']}/job/{ident}"
         named = _github_id(job.get("run_id")), _github_id(job.get("run_attempt")), shown.lower()
         if named != (run["id"], run["attempt"], address.lower()) or job.get("conclusion") != "skipped":
@@ -2860,10 +2772,11 @@ class Known:
     def every(self) -> list[dict[str, Any]]:
         return [*self.own, *self.others]
 
-    def failing(self, *, doubt: bool) -> list[dict[str, Any]]:
-        """Those that may prove a failure: with `doubt` none without a job (`checks.without_job`), since one of the
-        merge commit may have checked what it did not."""
-        return [run for run in self.own if not (doubt and checks.without_job(run))]
+    @property
+    def failing(self) -> list[dict[str, Any]]:
+        """Those that may prove a failure: none without a job (`checks.without_job`), since one of the merge commit may
+        have checked what it did not."""
+        return [run for run in self.own if not checks.without_job(run)]
 
     def settled(self, config: Mapping[str, Any]) -> frozenset[int]:
         """The check suites that are of no workflow the lifecycle of `config` ignores (`checks.counting`)."""
@@ -2900,26 +2813,22 @@ async def _runs_of(
 
 def _part_red(
     lists: tuple[list[dict[str, Any]], list[dict[str, Any]]], config: Mapping[str, Any], base_ref: str,
-    pull: Mapping[str, Any], *, verdicts: frozenset[str], owes: bool, doubt: bool,
+    pull: Mapping[str, Any], *, verdicts: frozenset[str], owes: bool,
 ) -> bool:  # fmt: skip
     """Whether the checks of one commit are red on their own, where those of the other one did not read and so nobody
     asked for the workflow runs: a check `red_checks` counts unless its workflow may be an ignored one
     (`checks.counting`), one that ended without `success` (`checks.workflow_red`: of a required check, and of any other
     one only where it can be of no workflow the lifecycle ignores, a skipped one only where no later build can prove it
     to be of a workflow the base deleted, `_place`), or the status of the rows of the heavy runs where no run's verdict
-    on them is owed (`owes`; else that status only shows the verdict). Without `doubt` each of these counts that may be
-    a failure (`Doubt`)."""
+    on them is owed (`owes`; else that status only shows the verdict)."""
     runs, statuses = lists
     workflows, names = checks.required_lifecycle(config, base_ref, _labels(pull))
     ignored = None if _obj(config.get("lifecycle")).get("ignored_workflows") else frozenset[int]()
     unsure = _place(_may_be_deleted(config, [], runs, ignored=frozenset()), [_known(pull, []), OPEN])[1]
-    ended = checks.workflow_red(
-        workflows, names, None, runs, verdicts=verdicts, ignored=ignored, unsure=unsure if doubt else frozenset()
-    )
-    counted = checks.counting(runs, names, ignored=ignored) if doubt else runs
+    ended = checks.workflow_red(workflows, names, None, runs, verdicts=verdicts, ignored=ignored, unsure=unsure)
     return (
         ended[checks.WORKFLOW_RED]
-        or checks.red_checks(counted, checks.without_rows(statuses), verdicts)
+        or checks.red_checks(checks.counting(runs, names, ignored=ignored), checks.without_rows(statuses), verdicts)
         or (not owes and checks.rows_of(statuses) == "failure")
     )
 
@@ -2927,19 +2836,18 @@ def _part_red(
 def _ended_red(
     both: tuple[list[dict[str, Any]], list[dict[str, Any]]], config: Mapping[str, Any],
     lifecycle: tuple[tuple[str, ...], tuple[str, ...]], runs: list[dict[str, Any]] | None, *, known: Known,
-    left: LeftOut, verdicts: frozenset[str], doubt: bool,
+    left: LeftOut, verdicts: frozenset[str],
 ) -> tuple[bool, dict[str, bool]]:  # fmt: skip
     """Whether a check of the lists `both` or a required workflow of `lifecycle` is red, and the fact
-    `checks.WORKFLOW_RED`. `known` are the workflow runs of the head that read where `runs`, all of them, did not. With
-    `doubt` only what is a failure whatever did not read (`checks.counting`, `LeftOut.unsure`), without it all that may
-    be one (`Doubt`)."""
+    `checks.WORKFLOW_RED`: only what is a failure whatever did not read (`checks.counting`, `LeftOut.unsure`). `known`
+    are the workflow runs of the head that read where `runs`, all of them, did not."""
     workflows, names = lifecycle
     settled = known.settled(config)
     ended = checks.workflow_red(
-        workflows, names, known.failing(doubt=doubt) if runs is None else runs, both[0], verdicts=verdicts,
-        ignored=left.ignored, unsure=left.unsure if doubt else frozenset(), settled=settled,
+        workflows, names, known.failing if runs is None else runs, both[0], verdicts=verdicts,
+        ignored=left.ignored, unsure=left.unsure, settled=settled,
     )  # fmt: skip
-    counted = checks.counting(both[0], names, ignored=left.ignored, settled=settled) if doubt else both[0]
+    counted = checks.counting(both[0], names, ignored=left.ignored, settled=settled)
     return ended[checks.WORKFLOW_RED] or checks.red_checks(counted, both[1], verdicts), ended
 
 
@@ -2958,35 +2866,30 @@ def _told_ends(
     parts: Sequence[tuple[list[dict[str, Any]], list[dict[str, Any]]] | None], config: Mapping[str, Any],
     lifecycle: tuple[tuple[str, ...], tuple[str, ...]], runs: list[dict[str, Any]] | None, *, base_ref: str,
     pull: Mapping[str, Any], known: Known, left: LeftOut, verdicts: frozenset[str], owes: bool, rows: str,
-    unread: bool, doubt: Doubt,
+    unread: bool,
 ) -> dict[str, bool]:  # fmt: skip
     """What the task is told of the ended checks: `checks.WORKFLOW_RED` where all lists (`both`) did read, and
-    `checks.UNREAD` while something did not (`unread`, `_undecided`) and nothing that did is red, of what may be red
-    only until its `doubt` is over. Without `both` the lists of the head or of the merge commit alone, or the check runs
-    of one without its statuses, are judged (`parts`)."""
-
-    def judged(*, doubting: bool) -> tuple[bool, dict[str, bool]]:
-        if both is None:
-            named: dict[str, Any] = {"verdicts": verdicts, "owes": owes, "doubt": doubting}
-            return any(_part_red(one, config, base_ref, pull, **named) for one in parts if one is not None), {}
-        red, ended = _ended_red(
-            both, config, lifecycle, runs, known=known, left=left, verdicts=verdicts, doubt=doubting
-        )
-        return red or rows == "failure", ended
-
+    `checks.UNREAD` while something did not (`unread`, `_undecided`) and nothing that did is red. Without `both` the
+    lists of the head or of the merge commit alone, or the check runs of one without its statuses, are judged
+    (`parts`)."""
+    if both is None:
+        ended = dict[str, bool]()
+        judged = (one for one in parts if one is not None)
+        red = any(_part_red(one, config, base_ref, pull, verdicts=verdicts, owes=owes) for one in judged)
+    else:
+        red, ended = _ended_red(both, config, lifecycle, runs, known=known, left=left, verdicts=verdicts)
+        red = red or rows == "failure"
     # a failure found after this takes `checks.UNREAD` away again (`checks.add_failure`, `checks.add_proven`)
-    red, ended = judged(doubting=True)
     if red or not (unread or _undecided(both, left, verdicts)):
         return ended
-    may_be_red, all_ended = judged(doubting=False)
-    return all_ended if may_be_red and doubt.over() else {**ended, checks.UNREAD: True}
+    return {**ended, checks.UNREAD: True}
 
 
 async def _check_facts(
     read: Any, rules: Mapping[str, Any], repo: str, number: int, *, pull: Mapping[str, Any],
     config: Mapping[str, Any], head: str, base_ref: str, default: str, verdicts: frozenset[str], triage: bool = False,
     files: list[dict[str, Any]] | None, notice: database_notice.Judged | None = None, tip: str | None = None,
-    definition: str | None = None, verified_rows: bool = False, doubt: Doubt,
+    definition: str | None = None, verified_rows: bool = False,
 ) -> tuple[dict[str, Any], Checked]:  # fmt: skip
     """`checks`, `light_missing`, `mergeable` (`_mergeable`), `red_checks`, `migrations` (the hub's own judgement of
     the changed `files`, `rules.migrations.state`), what the lifecycle still waits for by name
@@ -2999,7 +2902,7 @@ async def _check_facts(
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
     `checks.WORKFLOW_RED`, whether something really ended red, where the lists of checks read, and `checks.UNREAD`
-    (`_told_ends`, with its `doubt`), and `checks.RUNNING` while a check has no result; with `triage`
+    (`_told_ends`), and `checks.RUNNING` while a check has no result; with `triage`
     (module docstring, "Triage") also `triage`, the view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
@@ -3108,7 +3011,7 @@ async def _check_facts(
         **alone,
         **_told_ends(
             both, (head_lists, merge_lists, (known, [])), config, (workflows, names), runs, base_ref=base_ref,
-            pull=pull, known=known_runs, left=left, verdicts=verdicts, owes=owes, rows=rows, unread=unread, doubt=doubt,
+            pull=pull, known=known_runs, left=left, verdicts=verdicts, owes=owes, rows=rows, unread=unread,
         ),
         **(
             checks.ignored_checks(left.named, left.deleted, runs=both[0], statuses=both[1], verdicts=verdicts)
@@ -3327,7 +3230,7 @@ def _head_release(pull: Mapping[str, Any], repo: str) -> bool:
 
 async def _gate_holds(
     rules: Mapping[str, Any], read: Any, repo: str, number: int, head: str, *, facts: dict[str, Any],
-    judged: bool = False, proven: set[str], doubt: Doubt,
+    judged: bool = False, proven: set[str],
 ) -> None:  # fmt: skip
     """`checks` - and `checks` of the fact `triage` where the build wrote it - are `failure` where auto-merge's gate
     rules hold the head (`build`), also while a check of it runs: `checks.RUNNING` tells such a head from one nothing
@@ -3338,8 +3241,7 @@ async def _gate_holds(
     before. `proven` holds what the guard's reading proved (`rules.policy.guard_of`) and gets what the light-check rule
     does; where checks did not read, both decide what the task is told (`checks.add_proven`) and nothing else. It also
     says which of the two rules did not read: where only such a one holds the head, the task is told as of checks that
-    did not read (`checks.add_unread`). Once the `doubt` is over, both that and a light workflow without a job beside a
-    list that did not read (`gate.LIGHT_IDLE`) are told as a failure."""
+    did not read (`checks.add_unread`)."""
     login = MERGE_GATE.get(repo.lower())
     if login is None:
         # a repository the hub does not gate (`MERGE_GATE`): the gate holds nothing, as on a device without `merge_gate`
@@ -3354,10 +3256,8 @@ async def _gate_holds(
     )
     refused = not passes and checks.GATE_UNREAD not in proven, not light and checks.LIGHT_UNREAD not in proven
     if not (passes and light) and not any(refused):
-        checks.add_unread(facts, doubt.over)
-    idle = gate.LIGHT_IDLE in proven and facts.get(checks.UNREAD) is True
-    checks.add_proven(facts, {*proven, gate.LIGHT_FAILED} if idle and doubt.over() else proven)
-    doubt.settle(facts)  # no later rule of the build doubts a check
+        checks.add_unread(facts)
+    checks.add_proven(facts, proven)
     alone = facts.get(checks.LIGHT_ALONE)
     if not (passes and light):
         facts["checks"] = "failure"
@@ -3856,7 +3756,7 @@ async def build(
     # Ready rule then refuses `review_unreadable`, as develop's device rule did (WP-29b, Review 2 of #1939)
     facts[REVIEW2_MODEL_READ] = model_read
     # `proven`: what the rules of the gate prove beside lists that did not read, for the notice alone (`_gate_holds`)
-    verdicts, proven, doubt = rules["policy"].own_verdicts(base_ref), set[str](), Doubt(read, repo, head)
+    verdicts, proven = rules["policy"].own_verdicts(base_ref), set[str]()
     facts["guard"], guard_source = await rules["policy"].guard_of(read, repo, head, base_ref, proven=proven)
     # the definition of the aggregate at the tip of the base branch, as the controller stamps it: not at `base.sha`,
     # which does not follow the branch, and never by the base's name (ADR-3826)
@@ -3865,13 +3765,12 @@ async def build(
     found, checked = await _check_facts(
         read, rules, repo, number, pull=pull, config=config, head=head, base_ref=base_ref, default=default,
         verdicts=verdicts, triage=triage, files=files, tip=tip, definition=definition, verified_rows=verified_rows,
-        doubt=doubt,
         # the control check the hub judges itself, from the text and the files of this very build (ADR-3826)
         notice=database_notice.judge(noticing, base_ref=base_ref, body=pull.get("body"), files=judged_files),
     )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
     facts.update(found, **({checks.GUARD_UNREAD: True} if checks.GUARD_UNREAD in proven else {}))
-    await _gate_holds(rules, read, repo, number, head, facts=facts, judged=bool(noticing), proven=proven, doubt=doubt)
+    await _gate_holds(rules, read, repo, number, head, facts=facts, judged=bool(noticing), proven=proven)
     # only named for a fallback, `finding_classes`, `records_decide` or a known tip of the base, so a guard of another
     # form (a test's) is asked as before; the review rules bind as the base has them now, not at `base.sha` (#4601)
     guarded = await rules["guard"].guarded(

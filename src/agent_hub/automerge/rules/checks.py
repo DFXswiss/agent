@@ -10,7 +10,7 @@ workflow run `{path, status, conclusion, order, suite}` (`order` = `(created_at,
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from datetime import datetime
 from typing import Any
 
@@ -429,13 +429,12 @@ read cannot change: one of its own (`rules.policy.refuses_itself`), or any one w
 (`add_unread`). The task is told `guard`, not `UNREAD`."""
 
 
-def add_unread(facts: dict[str, Any], over: Callable[[], bool]) -> None:
+def add_unread(facts: dict[str, Any]) -> None:
     """Write that a gate rule or an ignored row did not read into `facts` (the hub's own, no copy), before the caller
     makes `checks` `failure` for it. `UNREAD` only where nothing else does: not beside another failure, and not while a
-    check still runs (`RUNNING`), for which the gate holds the head anyway; the task waits for that in silence. Nor once
-    the time of that doubt is `over` (`hubfacts.Doubt`), which is asked only then: the head is told as `checks`. A red
+    check still runs (`RUNNING`), for which the gate holds the head anyway; the task waits for that in silence. A red
     verdict of the gate that did read stays what the task is told (`REFUSED`)."""
-    if facts["checks"] == "failure" or facts.get(RUNNING) is True or over():
+    if facts["checks"] == "failure" or facts.get(RUNNING) is True:
         return
     facts[UNREAD] = True
     if facts.get("guard") == "failure" and facts.get(GUARD_UNREAD) is not True:
