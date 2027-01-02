@@ -707,7 +707,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: org:member
   - Request → Response:
     →
-    `{default:{model_access,model_id|null},models:[{model_id,label,provider_family?,retires|null,context_window,max_output|null,price_per_mtok|null,available,state:available|quota_used_up|dfx_setting|not_preferred|no_access|not_offered,until|null,selectable,access:[{kind:subscription|operator|api_key|platform,available,reason:not_offered|no_access|quota_used_up|not_preferred|dfx_setting|null,until|null}]}],withheld:[{model_id,label,reason:verified_organizations_only|retired}]}`:
+    `{default:{model_access,model_id|null},models:[{model_id,label,provider_family?,retires|null,context_window,max_output|null,price_per_mtok|null,available,state:available|quota_used_up|dfx_setting|not_preferred|no_access|not_offered,until|null,selectable,access:[{kind:subscription|operator|api_key|platform,available,reason:not_offered|no_access|quota_used_up|not_preferred|dfx_setting|null,until|null}]}],withheld:[{model_id,label,reason:verified_organizations_only|retired}],computed_at|null}`:
     the models one may choose for a task of the organization, one source for the web client and the agent tool (KONZEPT E-65, ADR-641 §4):
     the caller's default (`settings`), every model of the catalog in catalog order (while the feature `multi_agent` is on, each with its `provider_family`, `claude` or `openrouter`, followed by the models of the further programs' families `openai` and `google` from the hub's table `agent_hub.agents.programs.FAMILY_MODELS` with their family,
     `label`, `retires`, `max_output` and `price_per_mtok` those of the model catalog like for every other model, for a model the catalog does not name its ID as the label and null for the others; as its accesses a model of the family `openai` names the caller's own `api_key` and `subscription` records under `CK` (the owner decision of 2026-12-14)
@@ -725,13 +725,24 @@ The platform never writes an allowed-signers list: the line of a retired approva
     Its entry `platform` still carries `not_preferred` or `dfx_setting`, and the model also names `unpinned:{state,until|null,selectable}`, the result for a task without a pinned combination, which walks its owner's settings; a client shows that one for such a task.
     For the owner of an admin's private organization, while the switch `admin_private_accesses` is on, the organization's pool also holds the subscriptions and the operator's pool of the organizations its owner is an active admin of that a device of the private organization can serve, as the decision places its sessions (ADR-1907).
     The pool counts only subscriptions the hub's verdict verifies, for both agent programs (ADR-641 §4).
-    Built from the catalog and the readings of `GET /v1/orgs/{org}/quotas`; read log `read.org.models`
+    Built from the catalog and the readings of `GET /v1/orgs/{org}/quotas`; read log `read.org.models`.
+    The request computes none of it (KONZEPT E-101, ADR-5092): the jobs `models.lists_named` and `models.lists` compute the list of every organization for each of its active human members and store it in `hub.org_model_list`, and the request reads that row after the check of the right.
+    `computed_at` is the time of that computation.
+    A row is computed again when a write that changes it is committed (KONZEPT E-105): a change of the caller's settings or records of model access, an entry of the organization's log, a reading or a limit of an access the row read, a device of the organization that goes online or offline, connects anew or changes its state, a DFX key issued or revoked.
+    A record or its use, a new epoch of an owner's key, an entry of the platform log, a central certificate and a change of a platform device compute every row.
+    It is computed again at the earliest time it names, an `until` or the day a model is retired, for which the job's loop waits.
+    ADR-5092 (decision 13) holds the table of every input with its event.
+    Every 60 s the rows older than that are computed as a safety net, which logs a change no event named.
+    A row older than five minutes is not answered: the answer then holds the caller's stored `default`, no model, no withheld model and `computed_at` null, as for a caller the job has not computed yet.
+    A row that is the caller's first, says something else than the one before or follows one too old to be answered goes out as the frame `org_models` to the caller's open pages (§5, [KONZEPT E-105](../KONZEPT.md#e-105)), which read the list again.
+    `PUT /v1/tasks/{task}/model` and `POST /v1/tasks` decide from the data itself, never from the stored list.
 - Endpoint: `GET /v1/platform/log`
   - Right: user
   - Request → Response: `?after=` → platform log entries
 - Endpoint: `POST /v1/platform/log`
   - Right: entry signed by the platform root (operator CLI `agent-hub platform …`; no session needed)
-  - Request → Response: `{expected_seq,entries[]}` → `{head}`; types of `04-crypto.md` §4.8 incl. `device_decertify` (hub then refuses the device, sets `decertified`, marks affected scopes `rotation_pending`, sends `decertified` hint; a device a platform operator retired stays `removed`: the projections of `device_certify` and `device_decertify` leave a retired device as it is, ADR-1006)
+  - Request → Response: `{expected_seq,entries[]}` → `{head}`; types of `04-crypto.md` §4.8 incl. `device_decertify` (hub then refuses the device, sets `decertified`, marks affected scopes `rotation_pending`, sends `decertified` hint; a device a platform operator retired stays `removed`: the projections of `device_certify` and `device_decertify` leave a retired device as it is, ADR-1006);
+    at most 1 000 entries and among them at most 250 `device_certify`, else `400 request_invalid` (the operator CLI sends more certifications in several requests)
 - Endpoint: `GET /v1/platform/enrollments`
   - Right: root-signed request (§1)
   - Request → Response: `?after=&limit=` (optional) → pending platform device enrollments with verified `inv_sig` (for `certify-pending`) and the platform log: without paging the whole log from its start when it has at most 10 000 entries, else `400 request_invalid` `{paging_required:true}` (an old CLI must not extend a cut log);
@@ -6785,6 +6796,10 @@ A refused client waits the
 - Frame: `device_waiting`
   - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
     Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again
+- Frame: `org_models`
+  - Data: `{org_id, computed_at}`: the hub stored the model list of the organization anew for the person (`GET /v1/orgs/{org}/models`, ADR-5092), to the user channel of that person alone, after the commit of the job that stored it (`models.lists_named`, `models.lists`).
+    Sent for the person's first list of the organization, for one that says something else than the one before and for one that takes the place of a list too old to be answered; a list computed again with the same content sends none.
+    Content-free: the client reads the list again, and after a reconnect it reads it again as well
 - Frame: `resync`
   - Data: `{reason}` – client MUST re-pull with its cursors (sent after a buffer overflow or hub restart)
 

@@ -1380,6 +1380,11 @@ EXCLUDED: Mapping[str, str] = {
         "the name of each model of the catalog (migration 20261229060700_model_name), derived from the configuration:"
         " the job models.names fills it before a restored hub serves"
     ),
+    "org_model_list": (
+        "the model list of an organization for each of its members (ADR-5092, migration"
+        " 20270101113202_org_model_list), derived from the model catalog, the settings, the records of model access,"
+        " their readings and limits: a restored hub holds none and its job models.lists computes them"
+    ),
     "task_figure": (
         "the consumption figures of each task in one row (ADR-477, migration 20261229023000_task_figures), derived from"
         " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"
