@@ -12,11 +12,16 @@ One call is one connection:
 
 1. `ssh` starts on a pseudo terminal of `--rows` x `--cols` (`Capture`); tmux draws the pane into it.
 2. Once the screen stood still for `SETTLE_S`, the keys are typed, when the call names some: the text of `--type` (`-`
-   reads it from standard input), then the keys of `--key` in their order (`KEYS`).
-3. Once the screen stood still again, or after `--seconds` at the latest, the client detaches (`Ctrl-b d`) and the
-   connection ends.
-4. The answer holds the screen as the pane showed it last: `screen`, one string per row, trailing blanks cut (`Screen`,
-   a renderer of the control sequences tmux writes to `xterm-256color`; colours and attributes are dropped).
+   reads it from standard input), then the keys of `--key` in their order (`KEYS`). A pane that keeps drawing gets
+   them after `KEYS_LATEST_S`, or after half of `--seconds` when that is sooner, so a key such as `escape` or `ctrl-c`
+   reaches a program that never stands still.
+3. Once the screen stood still again, or after `--seconds` at the latest, whatever the pane draws, the client
+   detaches (`Ctrl-b d`) and the connection ends; an `ssh` that is still there `END_S` later is ended.
+4. The answer holds the screen as the pane showed it when the client left: `screen`, one string per row, trailing
+   blanks cut (`Screen`, a renderer of the control sequences tmux writes to `xterm-256color`; colours and attributes
+   are dropped). What the leaving client writes after the detach is no part of it.
+
+A suspended or resuming session is attached to as `window open` does: the device wakes it for the connection.
 
 Nothing of the screen is stored, logged or sent anywhere: it exists in this process until the answer is printed on
 standard output, which the caller asked for (KONZEPT E-46). The text to type is an argument or standard input of this
@@ -54,6 +59,8 @@ ROWS_RANGE, COLS_RANGE = (5, 200), (20, 400)
 SECONDS, SECONDS_RANGE = 20, (2, 120)
 SETTLE_S = 1.0
 """How long the screen must stand still before the keys are typed or the client detaches."""
+KEYS_LATEST_S = 5.0
+"""A pane that never stands still gets the keys after this long, or after half of `--seconds` when that is sooner."""
 END_S = 3.0
 """How long `ssh` may take to end after the detach before it is ended."""
 TYPE_MAX = 4096
@@ -72,8 +79,9 @@ KEYS: dict[str, bytes] = {
     "ctrl-o": b"\x0f",
 }
 """The keys `--key` names, as a terminal sends them."""
-PANE_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle"})
-"""Session states in which the agent's pane exists (`agent_platform.window.PANE_STATES`)."""
+PANE_STATES = frozenset({"agent_starting", "prompt_delivering", "working", "idle", "suspended", "resuming"})
+"""Session states the command attaches in, those of `window open` (`agent_platform.window.PANE_STATES`): the pane is
+there, or the device wakes a paused session for it."""
 OUTCOMES = {0: "attached", terminal.GONE: "gone", terminal.FAILED: "failed"}
 RELATIVE: dict[str, tuple[int, int]] = {"A": (-1, 0), "B": (1, 0), "e": (1, 0), "C": (0, 1), "a": (0, 1), "D": (0, -1)}
 """The control sequences that move the cursor by a count: rows down and columns right per step."""
@@ -322,6 +330,7 @@ class Capture:
         started = last = self.clock()
         drawn = detached = False
         left = 0.0
+        keys_by = max(self.settle, min(self.seconds / 2, KEYS_LATEST_S))
         while True:
             try:
                 ready, _, _ = select.select([self.master], [], [], 0.05)
@@ -335,9 +344,10 @@ class Capture:
                     return
                 if not data:
                     return
-                self.screen.feed(data)
-                drawn, last = True, now
-                continue
+                if not detached:  # what comes after the detach is the client leaving, not the pane
+                    self.screen.feed(data)
+                    drawn, last = True, now
+            # the bounds below count by the clock alone: a pane that never stops drawing meets them as a still one does
             if detached:
                 if now - left >= END_S:  # `ssh` outlived the detach: it is ended, and the screen stays as it was
                     with contextlib.suppress(OSError):
@@ -345,14 +355,15 @@ class Capture:
                     return
                 continue
             late = now - started >= self.seconds
-            if not late and not (drawn and now - last >= self.settle):
-                continue
+            still = drawn and now - last >= self.settle
             if self.keys and not self.typed and not late:
-                self._write(self.keys)
-                self.typed, last = True, now
+                if still or (drawn and now - started >= keys_by):
+                    self._write(self.keys)
+                    self.typed, last = True, now
                 continue
-            self._write(DETACH)
-            detached, left = True, now
+            if still or late:
+                self._write(DETACH)
+                detached, left = True, now
 
     def _write(self, data: bytes) -> None:
         with contextlib.suppress(OSError):
@@ -398,8 +409,9 @@ def window_screen(
     capture: Callable[..., Any] = Capture,
 ) -> dict[str, Any]:
     """One look at the pane of the task's main session, or of its session `session`, and the keys typed into it
-    (module docstring). `opened` says what happened: `attached` with the `screen`, `waiting` while the session has no
-    pane (its `state`), `ended`, `outdated` for a device without the terminal, `gone` or `failed` as the forced command
+    (module docstring). `opened` says what happened: `attached` with the `screen`, `waiting` while the session has
+    neither a pane nor a pause the device ends for the connection (its `state`),
+    `ended`, `outdated` for a device without the terminal, `gone` or `failed` as the forced command
     answers, `lost` with `why` when the connection broke."""
     if not is_uuid7(task) or (session is not None and not is_uuid7(session)):
         raise PlatformError("invalid_argument")

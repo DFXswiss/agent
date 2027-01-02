@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import relay, sessions, tasks, terminal, windowscreen
+from agent_platform import relay, sessions, tasks, terminal, window, windowscreen
 from agent_platform.errors import PlatformError
 from agent_platform.windowscreen import Capture, Screen, keys_of, window_screen
 from agent_runner.crypto.ids import uuid7
@@ -29,12 +29,29 @@ while True:
         sys.exit(9)
     typed += data
     if typed.endswith(b"\x02d"):
+        os.write(1, b"\x1b[?1049l\r\n[detached (from session agent)]\r\n")
         sys.exit(int(sys.argv[1]))
     if sys.argv[2] == "write":
         os.write(1, data.replace(b"\r", b"\r\n[sent]"))
 """
-"""The pane of a session as the forced command shows it: a screen, the keys of a writer echoed, and the exit status of
-`agent_guest.attach` after a detach."""
+"""The pane of a session as the forced command shows it: a screen, the keys of a writer echoed, and after a detach the
+client leaving its alternate screen and the exit status of `agent_guest.attach`."""
+
+BUSY = r"""
+import os, select, sys, tty
+tty.setraw(0)
+os.write(1, b"\x1b[?1049h\x1b[2J")
+typed, count = b"", 0
+while True:
+    count += 1
+    os.write(1, b"\x1b[1;1Hframe %d\x1b[2;1Hkeys %s" % (count, typed.hex().encode()))
+    if select.select([0], [], [], 0.02)[0]:
+        typed += os.read(0, 64)
+        if typed.endswith(b"\x02d"):
+            os.write(1, b"\x1b[?1049l\r\n[detached (from session agent)]\r\n")
+            sys.exit(0)
+"""
+"""A pane that never stands still: a program that redraws all the time and shows the keys it got."""
 
 
 class World:
@@ -131,10 +148,21 @@ def test_nobody_but_who_may_read_the_task_gets_a_screen(world: World) -> None:
     assert ("window",) in relay.SESSION_REFUSED
 
 
+def test_a_paused_session_is_attached_to_as_window_open_does(world: World) -> None:
+    """The command attaches in the states `window open` attaches in: the device wakes a suspended or resuming session
+    for the connection, so the agent reaches a paused session as its person does."""
+    assert windowscreen.PANE_STATES == window.PANE_STATES
+    for state in ("suspended", "resuming"):
+        world.row["state"] = state
+        found = world.screen(rows=5, cols=20)
+        assert (found["opened"], found["screen"]) == ("attached", ["$ claude", "", ">", "", ""])
+    assert world.attached == [(world.session, world.device)] * 2
+
+
 def test_a_session_without_a_pane_is_named_and_nothing_is_attached(world: World) -> None:
-    world.row["state"] = "suspended"
+    world.row["state"] = "starting"
     assert world.screen()["opened"] == "waiting"
-    assert world.screen()["state"] == "suspended"
+    assert world.screen()["state"] == "starting"
     world.row.update(state="idle", running=False)
     assert world.screen(session=world.session)["opened"] == "ended"
     world.row["running"] = True
@@ -220,3 +248,22 @@ def test_a_connection_that_never_draws_or_never_ends_is_ended() -> None:
     capture = Capture(deaf, screen=Screen(2, 10), seconds=5, settle=0.2)
     assert capture.wait(timeout=30) != 0
     assert capture.screen.lines()[0] == "up"
+    # the same bounds hold for an `ssh` that never stops writing and never reads
+    writes = "import time\nwhile True:\n    print('up', end='\\r', flush=True)\n    time.sleep(0.01)"
+    loud = [sys.executable, "-c", writes]
+    capture = Capture(loud, screen=Screen(2, 10), seconds=2, settle=0.2)
+    assert capture.wait(timeout=30) != 0
+    assert capture.screen.lines()[0] == "up"
+
+
+def test_the_keys_reach_a_pane_that_keeps_drawing_and_the_bound_ends_the_call() -> None:
+    """A pane that never stands still gets the keys all the same, `escape` and `ctrl-c` among them, and is left after
+    `seconds`: the client detaches by the clock, whatever the pane draws. The screen is the pane's as the client left
+    it, not what the client writes while it leaves its alternate screen."""
+    keys = keys_of(None, ["escape", "ctrl-c"])
+    capture = Capture([sys.executable, "-c", BUSY], screen=Screen(3, 30), keys=keys, seconds=3, settle=0.2)
+    assert capture.wait(timeout=30) == 0  # the pane took the detach: nothing had to be ended
+    frame, typed, rest = capture.screen.lines()
+    assert capture.typed
+    assert frame.startswith("frame ")
+    assert (typed, rest) == ("keys 1b03", "")

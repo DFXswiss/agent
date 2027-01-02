@@ -97,6 +97,8 @@ This section amends [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-m
   What was missing is a form an agent can use: `window open` needs a terminal of the computer.
 - `agent-platform window screen <task> [--session] [--type TEXT|-] [--key KEY]` is that connection with `ssh` on a pseudo terminal of the command.
   It waits until the pane is drawn and stands still, types what the call names, waits again, detaches and answers the rows of the pane as text.
+  A pane that never stands still gets the keys after five seconds, or after half of `--seconds` when that is sooner, and the client detaches after `--seconds` whatever the pane draws.
+  The rows are those of the pane when the client left, and a suspended or resuming session is attached to as `window open` does: the device wakes it for the connection.
 - No part of the hub, the device or the guest changes, and no right is added: a reader sees the screen and a reader's tmux client takes no keys; who may not read the task gets no connection.
   The agent of a session has no command of the group `window` (`relay.SESSION_REFUSED`), and a revoked agent is refused at the signature of its first request.
 - The screen is never stored or logged (KONZEPT E-46): it exists in the command until it is printed on standard output, which the caller asked for.
