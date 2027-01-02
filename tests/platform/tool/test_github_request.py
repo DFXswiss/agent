@@ -33,7 +33,7 @@ def fast_polls(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.fixture
 def executor(hub: HubFake, account: User, tool: Tool) -> str:
     """A device of the person that announced the feature."""
-    device = assign_device(tool, hub, account)
+    _org, _wg, device = assign_device(tool, hub, account)
     relay(hub).features[device] = [KIND]
     return device
 
@@ -103,9 +103,7 @@ def test_bytes_go_into_a_file_or_come_as_base64(
 
 
 def test_a_refusal_of_github_is_shown_and_named(tool: Tool, hub: HubFake, account: User, executor: str) -> None:
-    relay(hub).script[KIND] = [
-        done(b'{"message":"Not Found"}', status=404, outcome="act_no_access", content_type=JSON)
-    ]
+    relay(hub).script[KIND] = [done(b'{"message":"Not Found"}', status=404, outcome="act_no_access", content_type=JSON)]
     code, out = tool.run("github", "request", "POST", CANCEL)
     assert (code, out["ok"], out["error"], out["status"]) == (1, False, "not_done", 404)
     assert out["body"] == {"message": "Not Found"}

@@ -5207,6 +5207,15 @@ Then it writes the act within 60 seconds, a merge with the head pinned and a dra
 A lost answer is never followed by a second write.
 It answers `done` with the outcome, which it also posts beside the sealed response: `done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid` or `act_unclear`.
 
+`github.request` (`agent_runner.github.general_request`, [ADR-5867](../adr/5867-an-agent-with-full-access-sends-github-any-request-its-person-may.md)) sends one request to GitHub's REST API for an agent with full access, through its person's own connected account.
+Only a central executor carries it out; any other device answers `failed` `forbidden` before it reads anything.
+It proves the agent's access in its own verified logs before anything else and again after the hub's permission, and it never takes the hub's word for it.
+`agent_runner.github.general_rules` reads the path: one with two readings, one that names GraphQL and a write that does not name its branch end `act_invalid` with the `reason`.
+A merge, Ready, an approval and every write onto `main`, `master` or `staging` end with `redirect` to the act that does it.
+It opens the person's `github` record as `github.person_act` does, asks the hub for the one permission and sends once within 120 seconds.
+It never follows a redirect and never repeats a request.
+GitHub's answer goes back in parts of 160 KiB, sealed to the agent; the logs of the device name only the request's ID, the outcome and the status.
+
 `credential.check` with the kind `github` (`agent_runner.github.account_check`, [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) proves whose GitHub account a person connected.
 Only a central executor carries it out; any other device answers `failed` `forbidden`.
 It opens the person's `github` record, never a GitHub App's record or the operator's account, sends one `GET /user` with that token and hands the number GitHub names and the signature of that record to the hub (`POST /v1/device/requests/{id}/github-account`).

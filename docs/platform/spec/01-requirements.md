@@ -1900,7 +1900,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Ref: [E-102](../KONZEPT.md#e-102)
   - Rule (short): Everything the owner can do directly on github.com is also technically possible through agent.dfx.swiss, the bypass of a check as an administrator included; the platform is never stricter than GitHub for carrying out merges and comparable actions.
   - Status: built
-  - Where: [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md): `agent_hub.personacts`, `agent_runner.github.person_act`; `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act")
+  - Where: [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md): `agent_hub.personacts`, `agent_runner.github.person_act`; [ADR-5867](../adr/5867-an-agent-with-full-access-sends-github-any-request-its-person-may.md): `agent_hub.githubrequests`, `agent_runner.github.general_request`; `CONTRIBUTING.md` ("Priority 1 owner rules", "A person's own act")
 - ID: E-103
   - Ref: [E-103](../KONZEPT.md#e-103)
   - Rule (short): The platform alone decides who reaches a repository: only what an admin of the organization assigned to a workgroup is reachable, an empty list means nothing, the hub decides for every GitHub identity, path by path with the packages, new repositories are for admins only, members can ask for access, and the rollout restores today's state.

@@ -11,7 +11,8 @@ executor each check by themselves that the agent has full access; the tool decid
   with `not_done`.
 - **No blind repeat.** The executor sends a request at most once. When its answer was lost, the outcome is
   `act_unclear`; the command never sends the request again by itself.
-- **Later.** `--wait 0` returns the request's ID at once, and `--request <id>` reads the answer of a request sent before.
+- **Later.** `--wait 0` returns the request's ID at once, and `--request <id>` reads the answer of a request sent
+  before.
 - **An act with its own way** (`redirect`): a merge, Ready, an approval and a write onto a production branch. Nothing
   was sent; `redirect` names the act and what the request says about it, `next` the command that does it.
 """

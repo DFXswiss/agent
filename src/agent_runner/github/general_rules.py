@@ -38,9 +38,7 @@ READS = frozenset({"GET", "HEAD"})
 PRODUCTION = frozenset({"main", "master", "staging"})
 """The branches a merge goes into by its own way only (the hub's `records.outside_merge.RELEASE_BASES`; a test keeps
 both equal)."""
-JUDGED = frozenset(
-    {"pulls", "merges", "merge-upstream", "contents", "git", "branches", "code-scanning", "deployments"}
-)
+JUDGED = frozenset({"pulls", "merges", "merge-upstream", "contents", "git", "branches", "code-scanning", "deployments"})
 """The first segment below a repository of the routes `redirect` judges by their body: a write there has no query."""
 TARGET_RE = re.compile(r"/[!-~]{0,2047}")
 """A path with its query: printable ASCII without spaces, as it stands in a URL."""

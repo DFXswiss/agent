@@ -746,7 +746,8 @@ Requests from a user to one device (GitHub connect, Claude login, credential and
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
 A person's own act on GitHub, `github.person_act` of ADR-3726 and ADR-3819, is such a request as well: it goes to a central executor only, and today only the person's own identity signs it, which is a defect to be opened for the person's agent with full access ([ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, C1).
-When an agent asks for the act, the person's browser seals and signs it for the act its confirmation shows, and the hub keeps the envelope with that confirmation until the agent repeats its request.
+A request of an agent with full access to GitHub, `github.request` of ADR-5867, is one too: it goes to a central executor only and is signed by the agent's own identity, and the executor proves the access in its own verified logs (`require_full_agent`).
+When an agent asks for an act of its person, the person's browser seals and signs it for the act its confirmation shows, and the hub keeps the envelope with that confirmation until the agent repeats its request.
 Responses use the same format, encrypted to the user
 identity X25519 key and signed by the device, with the exact header key set
 `{"v","id","user","device","kind","in_reply_to","seq","final","ts","enc_alg"}` (`seq` starting at 1, `final`
@@ -2533,6 +2534,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: routing of device requests
 - Data: Device request kind `github.person_act` (ADR-3726): who asked for which act, the repository, pull request, base and head, run or workflow and branch, the conditions the person passed over, the GitHub account and the role GitHub gives it, when, and the outcome; the request's body and the answer are HPKE end to end, and the account's token never reaches the hub
   - Purpose: judging the act and its conditions, the one permission to write, audit `pr.person_act`
+- Data: Device request kind `github.request` (ADR-5867): which agent asked for which person, when, the method and the path without its query, and the outcome; the query, the body and GitHub's answer are HPKE end to end, and the account's token never reaches the hub
+  - Purpose: the one permission to send, audit `github.request`, the person's notice
 - Data: The run a session's `github.rerun` names (ADR-3800, `rerun_target` of the registration), of any repository: the repository, the run's ID, the event, the branch and the workflow file, and whether the run is of a pull request of the task or of a fork; the hub decides on them and stores none of them
   - Purpose: deciding whether the session may re-run the run (check H4d)
 - Data: The release branches of an organization (ADR-3800, amendment of 2026-12-29, `hub.org_release_branches`): at most 10 names of branches, no repository, with the admin who set them and when; the audit row `org.release_branches` names them before and after

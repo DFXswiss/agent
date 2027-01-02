@@ -825,9 +825,7 @@ class GitHubClient:
         self.gate.budget(resource).spend(*quota.CALLER.get(), lane=lane)
         return status, answered, raw
 
-    async def _send(
-        self, request: httpx.Request, limit: int, *, cut: bool = False
-    ) -> tuple[int, httpx.Headers, bytes]:
+    async def _send(self, request: httpx.Request, limit: int, *, cut: bool = False) -> tuple[int, httpx.Headers, bytes]:
         """The answer of one request; a body above `limit` is `invalid_response`, or ends there with `cut` (then it is
         longer than `limit`)."""
         try:

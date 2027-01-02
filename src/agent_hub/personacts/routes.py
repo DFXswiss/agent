@@ -20,10 +20,10 @@
   no name comes between what they read.
 - `POST /v1/device/requests/{id}/person-act` (`device_addressed`): `store.ask`, by a central executor before its write.
 - `POST /v1/device/requests/{id}/github-account` (`device_addressed`): `rights.prove`, by a central executor that asked
-  GitHub whose token the person's own record holds, for a `credential.check` of the kind `github` or before the write
-  of a `github.person_act` or the request of a `github.request` (`store.PROVES`). It writes that account with the record and its audit row in one commit, and
-  refuses a record that is not the person's present one; the job `personacts.pulls` reads what the person named lately
-  with it.
+  GitHub whose token the person's own record holds, for a `credential.check` of the kind `github` or before the write of
+  a `github.person_act` or the request of a `github.request` (`store.PROVES`). It writes that account with the record
+  and its audit row in one commit, and refuses a record that is not the person's present one; the job `personacts.pulls`
+  reads what the person named lately with it.
 
 A release of DFXswiss/agent is approved with `POST /v1/workgroups/{wg}/release-approvals` instead (`release`). No route
 waits for GitHub: each reads and writes the hub's own tables only (ADR-1191).
