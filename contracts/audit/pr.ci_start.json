@@ -68,7 +68,7 @@
       "enum": [
         true
       ],
-      "description": "only with requested and refused: the member has no write rights in the workgroup and asked for the start by the role of an admin of the organization (ADR-4463)"
+      "description": "only with requested and refused: only the role of an admin of the organization let the member ask: without write rights in the workgroup, or in the workgroup the admin named for a pull request outside the core repositories whose creating session the hub does not know, also where the admin writes there (ADR-4463)"
     }
   },
   "required": [

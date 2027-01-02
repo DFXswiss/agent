@@ -55,6 +55,7 @@ from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _settings
 from tests.platform.hub.models.test_pinned import _desk, _obeying
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.renewed_connections import renewed
 
 BOUND = maximum.DEFAULT_SECONDS
 """ADR-1191 section 1: every call within the maximum, each single one."""
@@ -173,12 +174,7 @@ def _new_connections(keys: Keys) -> None:
     the scene opens them cold): the catalog caches know the tables of `hub`, and of all statements only the
     registration's reads are prepared (`agent_hub.operations.rehearsal`)."""
     pool = keys.hub.pool
-    held = [pool.getconn() for _ in range(int(pool.get_stats().get("pool_size", 1)))]
-    for connection in held:
-        connection.close()
-        pool.putconn(connection)
-    pool.wait()
-    opened = [pool.getconn() for _ in held]
+    opened = renewed(pool)
     for connection in opened:
         configure_warm(connection)
     for connection in opened:
