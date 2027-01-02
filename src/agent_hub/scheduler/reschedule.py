@@ -4,8 +4,8 @@ workgroup connects or reports capacity"; ADR-075).
 A waiting session is a session in state `requested` without a device whose task is not closed and whose `not_before`
 (an attempt held back after repeated refusals, ADR-075 section 7) has passed. `reschedule(context, wg_ids)` loads the
 scheduler's inputs for each waiting session, by the urgency of its task first and then the oldest first (`ORDER`,
-ADR-2928) across workgroups, with the
-task's chosen device and VM (`hub.task.placement_*`), booking every placement on the chosen candidate (a pending
+ADR-2928), the workgroups of one urgency in turn so that none stands behind the whole queue of another (`in_turn`),
+with the task's chosen device and VM (`hub.task.placement_*`), booking every placement on the chosen candidate (a pending
 session there; a new VM it needs takes RAM, CPU and disk), so a device that comes back with room for one
 does not get every waiting session - that is room. The order balances the occupancy (ADR-1452): each session's
 transaction reads every candidate's work units again after the placement lock (`load.refreshed`), so the sessions
@@ -81,7 +81,8 @@ from __future__ import annotations
 
 import logging
 import time
-from collections.abc import Callable, Iterable
+from collections import Counter
+from collections.abc import Callable, Generator, Iterable, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
@@ -141,7 +142,10 @@ ORDER = (
 """The order in which `reschedule` places the waiting sessions (ADR-2928): the most urgent task first
 (`hub.task.urgency`, `agent_hub.urgency.rule.URGENCIES`), then the oldest session. It sorts the waiting sessions the
 statement read anyway - through the partial index `session_waiting_ordinary` or `session_waiting_first`, each task by
-its primary key - and reads no further row, so it needs no index of its own (ADR-1191)."""
+its primary key - and reads no further row, so it needs no index of its own (ADR-1191). Within one urgency the
+workgroups take turns (`in_turn`)."""
+type Row = tuple[UUID, UUID, UUID, bool, str]
+"""One waiting session as `steps` reads it: session, task, workgroup, whether it has a parent, and its task's urgency."""
 
 
 def wgs_sql(where: str) -> str:
@@ -193,30 +197,60 @@ Turn = Callable[[Any, TaskRow, SessionRow, datetime, Effects], int]
 the effects; the number of sessions it placed (0 or 1)."""
 
 
+def in_turn(waiting: Sequence[Row]) -> list[Row]:
+    """The waiting sessions in the order of `ORDER`, the workgroups of one urgency in turn: the first of each
+    workgroup, then the second of each, so none stands behind the whole queue of another workgroup."""
+    ranks: dict[str, int] = {}
+    seen: Counter[tuple[str, UUID]] = Counter()
+    keyed: list[tuple[int, int, Row]] = []
+    for row in waiting:
+        _session, _task, wg, _of_parent, urgency = row
+        keyed.append((ranks.setdefault(urgency, len(ranks)), seen[urgency, wg], row))
+        seen[urgency, wg] += 1
+    return [row for _rank, _number, row in sorted(keyed, key=lambda item: item[:2])]
+
+
 def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
-    """Place the waiting sessions of the workgroups (module docstring); the number of sessions placed. With the switch
-    `child_anywhere` off no call reads a first child among the waiting sessions (`FIRSTS_OUT`): the job ends those
-    apart (`end_leftovers`), so neither the statements nor the rows examined here grow with their number. No request
-    calls it, with the switch on or off (ADR-2431, module docstring): only the signal thread and the job do."""
+    """Place the waiting sessions of the workgroups (`steps`) in one go; the number of sessions placed. No request calls
+    it, with the switch `child_anywhere` on or off (ADR-2431, module docstring): only the signal thread and the job
+    do."""
+    found = steps(context, wg_ids)
+    while True:
+        try:
+            pause = next(found)
+        except StopIteration as ended:
+            return int(ended.value)
+        if pause:
+            time.sleep(pause)
+
+
+def steps(context: Any, wg_ids: Iterable[UUID]) -> Generator[float, None, int]:
+    """Place the waiting sessions of the workgroups (module docstring) one turn at a time; the number of sessions placed.
+    It stops after every turn and names the seconds to wait before the next one (0, or the pause before a further
+    round). It holds no lock and no connection then, so the caller may give another pass its turn
+    (`agent_hub.scheduler.signals`). With the switch `child_anywhere` off no call reads a first child among the waiting
+    sessions (`FIRSTS_OUT`): the job ends those apart (`end_leftovers`), so neither the statements nor the rows examined
+    here grow with their number."""
     groups = sorted(set(wg_ids))
     if not groups:
         return 0
     anywhere = load.child_anywhere()
     with transaction(context.pool) as connection:
-        waiting = connection.execute(
-            "SELECT s.id, s.task_id, s.wg_id, s.parent_session_id IS NOT NULL"
+        rows = connection.execute(
+            "SELECT s.id, s.task_id, s.wg_id, s.parent_session_id IS NOT NULL, t.urgency"
             + _WAITING_FROM
             + ("" if anywhere else FIRSTS_OUT)
             + " AND s.wg_id = ANY(%s::uuid[])"
             + ORDER,
             (context.clock(), groups),
         ).fetchall()
+    waiting = [row[:4] for row in in_turn(cast(list[Row], rows))]
     online_seconds = context.config.device_online_seconds
     placed = 0
     held: dict[UUID, str] = {}
     for number in range(ROUNDS):
         if number:
-            time.sleep(ROUND_PAUSE_SECONDS)
+            yield ROUND_PAUSE_SECONDS
         held = {}
         for session_id, task_id, wg, of_parent in waiting:
             read, main = anywhere and bool(of_parent), not of_parent
@@ -233,6 +267,7 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 # any other error of this one session: rolled back, logged with its traceback and left out of the
                 # further rounds of this pass (it is not `held`), so the sessions behind it are placed now
                 LOG.exception("reschedule.failed session=%s task=%s", session_id, task_id)
+            yield 0.0
         waiting = [row for row in waiting if row[0] in held]
         if not waiting:
             break

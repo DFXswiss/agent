@@ -2138,6 +2138,7 @@ def test_placement_requests_while_the_signal_worker_is_blocked_keep_one_entry_pe
         release.wait(timeout=30)
 
     monkeypatch.setattr(scheduler_signals, "run", blocked)
+    monkeypatch.setattr(scheduler_signals, "started", blocked)
     scheduler_signals.on_workgroup(wg)
     assert started.wait(timeout=30)  # the worker runs the pass of the task's workgroup and does not end it
     browser = ops.scene.writer.browser

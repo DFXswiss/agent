@@ -2404,6 +2404,7 @@ The device state no longer sends `vm_new_allowed` (absent = a new VM is
 allowed; the runner reads an older hub's value past).
 The hub re-runs the scheduler also after a placement change.
 Every pass takes the waiting sessions of its workgroups, main sessions and subagents alike, by the urgency of their task first (`hub.task.urgency`, `agent_hub.urgency.rule.URGENCIES`), then the oldest first (`reschedule.ORDER`, ADR-2928).
+Within one urgency the workgroups take turns, one session each, so no workgroup stands behind the whole queue of another (`reschedule.in_turn`, [ADR-2964](../adr/2964-a-placement-never-waits-for-the-audit-lock.md)).
 A subagent that waits keeps the reason of the last judgment in its `state_reason`, and its parent's device lists it (`remote_children[].reason`); while no pass could judge it for a minute, because another transaction held a lock, it names none, never a device without room (`reschedule.JUDGED_FOR`).
 **Placements after the answer (ADR-2431):** no request places a number of sessions itself.
 `PUT /v1/tasks/{task}/placement`, the attempts after a stored model credential (ADR-079 §4) and the sessions `POST /v1/device/pr-watch` starts for conflict notices create their new sessions waiting, or leave the waiting ones as they are, and the scheduler's worker places every waiting session of the workgroup right after the answer, by the rule of the re-scheduling above.

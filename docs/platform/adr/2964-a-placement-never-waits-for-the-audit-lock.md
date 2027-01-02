@@ -101,3 +101,16 @@ So no wait for the audit lock stands in front of a placement.
 A placed CI check moves from the first kind of section 1 to the third: its decision (`agent_hub.ciplace.jobs.step`) appends no audit row, so it takes the placement lock alone (`occupancy.lock_alone`) and then its row with `SKIP LOCKED`.
 Until then the job tried the audit lock, and on 2026-12-31 the checks of the hub's own queue waited an hour while devices had room.
 A step that gets no lock is no judgement of the devices any more: the check run names the reason a check waits for (spec 16 §18.1c).
+
+## Amendment (2027-01-02, #5918): the workgroups take turns
+
+The third thread of section 6 finished the pass of one workgroup before it began the next, so a start stood behind the whole queue of another workgroup.
+It now places one waiting session and then gives the next workgroup its turn (`agent_hub.scheduler.signals`).
+A start waits there for at most one session of each other workgroup, and the pause between two rounds of a pass holds up no other pass.
+
+A pass over several workgroups, after a device's signal or by the job, still takes the most urgent tasks first.
+Within one urgency the workgroups take turns as well (`reschedule.in_turn`), and each keeps its own order by age.
+When room is scarce, it is therefore shared between the workgroups instead of going to the oldest sessions of one of them.
+
+Not chosen: a thread per workgroup.
+The placement lock orders all placements anyway, so more threads would only wait for it, each with a connection of the pool.

@@ -25,8 +25,8 @@ and send nothing before one is bound - the job's sweep places those sessions at 
 the work on a background thread (the emitter may run on the event loop or in a request); failures there are logged.
 `wait` drains the queues (tests, shutdown).
 
-There are four such threads, each with its own queue (`_Lane`, ADR-2964). `_STARTING` and `_PLACING` run only `run`,
-the placement of waiting sessions, which waits for no audit lock (`agent_hub.scheduler.reschedule`, "Locks"):
+There are four such threads, each with its own queue (`_Lane`, ADR-2964). `_STARTING` and `_PLACING` run only
+`started` and `run`, the placement of waiting sessions, which waits for no audit lock (`agent_hub.scheduler.reschedule`, "Locks"):
 `_STARTING` for the workgroups a request left a session for (`on_workgroup`), `_PLACING` for the signals of devices and
 logs. Every device of the platform signals its capacity again and again, and each of those passes goes through all
 waiting sessions of the device's workgroups, so a start somebody asked for just now does not stand behind them (#4724).
@@ -42,15 +42,20 @@ emitter adds one entry `(work, restriction, parameters)` to the lane's `pending`
 pending is not added again - and schedules the one drain on the worker when none is scheduled, so a request's part is
 constant whatever the backlog. The drain takes the oldest entry off before it runs it, so a signal that comes while the
 pass for the same entry runs is pending again and gives one more pass; the drain ends, under the lock, only when nothing
-is pending.
+is pending and no pass is left.
+
+On `_STARTING` the workgroups take turns (#5918): a pass (`started`) gives the thread back after every session, and the
+drain goes round the workgroups whose passes are under way, a new one behind them. So a start waits for at most one
+session of each other workgroup, never for a whole queue. The pause of a pass before its next round holds up no other.
 """
 
 from __future__ import annotations
 
 import logging
 import threading
+import time
 from collections import OrderedDict
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from functools import partial
@@ -62,9 +67,10 @@ from agent_hub.db.pool import transaction
 from agent_hub.failover.sweep import sweep as failover_sweep
 from agent_hub.http import timing
 from agent_hub.scheduler.core import RETRY_SIGNAL, WAITING_SIGNAL
-from agent_hub.scheduler.reschedule import BY_DEVICE, BY_ORG, BY_WG, reschedule, waiting_wgs
+from agent_hub.scheduler.reschedule import BY_DEVICE, BY_ORG, BY_WG, reschedule, steps, waiting_wgs
 
-type Work = Callable[[str, tuple[Any, ...]], None]
+type Work = Callable[[str, tuple[Any, ...]], Iterator[float] | None]
+"""The work of an entry: done when it returns, or a pass in steps, each naming the seconds to wait before the next."""
 type Entry = tuple[Work, str, tuple[Any, ...]]
 
 LOG = logging.getLogger("agent_hub.scheduler")
@@ -124,16 +130,61 @@ def _queue(work: Work, where: str, params: tuple[Any, ...], *, lane: _Lane = _PL
             lane.drain["drain"] = lane.worker.submit(timing.owned("signal", "scheduler", partial(_drained, lane)))
 
 
+def started(where: str, params: tuple[Any, ...]) -> Iterator[float]:
+    """`run` in steps, one waiting session each (`reschedule.steps`), so the drain can give another workgroup its turn
+    in between."""
+    context = _context.get("hub")
+    if context is None or context.pool.closed:
+        return
+    try:
+        with transaction(context.pool) as connection:
+            wgs = waiting_wgs(connection, context.clock(), where, params)
+        yield from steps(context, wgs)
+    except Exception:
+        LOG.error("waiting sessions could not be re-scheduled", exc_info=True)
+
+
+@dataclass(frozen=True)
+class _Pass:
+    """A pass under way: its further steps, and when the next one is due (`time.monotonic`)."""
+
+    steps: Iterator[float]
+    due: float
+
+
+def _next(passes: Mapping[Entry, _Pass | None], now: float) -> tuple[Entry, float]:
+    """The first entry of the round that is due (None: not begun, due at once), else the one due soonest; with the
+    seconds until then."""
+    waits = {entry: 0.0 if found is None else max(found.due - now, 0.0) for entry, found in passes.items()}
+    entry = min(waits, key=waits.__getitem__)
+    return entry, waits[entry]
+
+
 def _drained(lane: _Lane) -> None:
-    """On the lane's worker: the pending work, oldest first, each taken off before it runs, until nothing is pending."""
+    """On the lane's worker: the pending work, oldest first, each taken off before it runs, until nothing is pending.
+    Work in steps goes behind the others after each step (module docstring)."""
+    passes: dict[Entry, _Pass | None] = {}
     while True:
         with _lock:
-            if not lane.pending:
+            for entry in lane.pending:
+                passes.setdefault(entry, None)
+            if not passes:
                 del lane.drain["drain"]
                 return
-            (work, where, params), _ = lane.pending.popitem(last=False)
+            entry, pause = _next(passes, time.monotonic())
+            if not pause:
+                found = passes.pop(entry)
+                if found is None:
+                    del lane.pending[entry]
+        if pause:
+            time.sleep(pause)  # only pauses are left; a new entry waits for this one at most (`ROUND_PAUSE_SECONDS`)
+            continue
+        work, where, params = entry
         try:
-            work(where, params)
+            further = work(where, params) if found is None else found.steps
+            wait = None if further is None else next(further, None)
+            if further is not None and wait is not None:
+                passes[entry] = _Pass(further, time.monotonic() + wait)
         except Exception:
             LOG.error("scheduler.signal_failed work=%s", getattr(work, "__name__", work), exc_info=True)
 
@@ -175,7 +226,7 @@ def on_workgroup(wg_id: UUID) -> None:
     `sessions.waiting`, which such a request records (`core.after_answer`: `PUT /v1/tasks/{task}/placement`, the
     attempts after a model credential, the starts of `POST /v1/device/pr-watch`), as does an automatic attempt whose
     time is now (`agent_hub.sessions.recovery`), so the pass runs after the commit."""
-    _queue(run, BY_WG, (wg_id,), lane=_STARTING)
+    _queue(started, BY_WG, (wg_id,), lane=_STARTING)
 
 
 def on_waiting(_name: str, ids: Mapping[str, Any]) -> None:
