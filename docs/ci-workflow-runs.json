@@ -1,0 +1,116 @@
+{
+ "release": {
+  "develop": "staging",
+  "staging": "main"
+ },
+ "reading": {
+  "read_at": "2027-01-02",
+  "basis": "the means of up to 100 successful runs per workflow on GitHub, on staging and main of one to three; the run IDs were not recorded"
+ },
+ "rows": [
+  {
+   "name": "platform-pr-check",
+   "files": [
+    "platform-pr-check.yml"
+   ],
+   "cells": {
+    "PR": {
+     "mean": "5.1"
+    },
+    "develop": {
+     "mean": "4.1"
+    },
+    "staging": {
+     "mean": "5.5"
+    },
+    "main": {
+     "runs": []
+    }
+   }
+  },
+  {
+   "name": "platform-static",
+   "files": [
+    "platform-static.yml"
+   ],
+   "cells": {
+    "PR": {
+     "mean": "0.6"
+    },
+    "develop": {
+     "mean": "0.3"
+    },
+    "staging": {
+     "mean": "0.6"
+    },
+    "main": {
+     "mean": "1.1"
+    }
+   }
+  },
+  {
+   "name": "Auto release PR",
+   "files": [
+    "auto-release-pr.yaml"
+   ],
+   "cells": {
+    "develop": {
+     "mean": "1.1"
+    },
+    "staging": {
+     "mean": "1.4"
+    }
+   }
+  },
+  {
+   "name": "CI after Review 1",
+   "files": [
+    "ci-after-review-1.yml"
+   ],
+   "cells": {
+    "PR": {
+     "mean": "0.4"
+    }
+   }
+  },
+  {
+   "name": "Release source branch",
+   "files": [
+    "platform-release-source.yml"
+   ],
+   "note": "release PR only",
+   "release": true,
+   "cells": {
+    "staging": {
+     "mean": "0.6"
+    },
+    "main": {
+     "mean": "1.4"
+    }
+   }
+  },
+  {
+   "name": "Release gate",
+   "files": [
+    "platform-release-gate.yml"
+   ],
+   "note": "release PR into main only",
+   "release": true,
+   "cells": {
+    "main": {
+     "mean": "0.9"
+    }
+   }
+  }
+ ],
+ "others": [
+  "platform-heavy-results-check.yml",
+  "agent-core-dev.yaml",
+  "agent-core-prd.yaml",
+  "ci-cancel.yml",
+  "ci-cancel-nothing.yml",
+  "ci-cancel-platform-static.yml",
+  "ci-cancel-platform-pr-check.yml",
+  "agent/static"
+ ]
+}
