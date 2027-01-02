@@ -1721,6 +1721,58 @@ def test_a_refusal_read_while_the_answer_is_not_stored_yet_releases_the_jobs(
     _run(store_dsn, body)
 
 
+@pytest.mark.parametrize("kept", [False, True], ids=["read after the commit", "stored by the commit"])
+def test_a_refusal_stays_when_only_the_reply_to_the_commit_of_the_answer_was_lost(
+    store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, kept: bool
+) -> None:
+    """The guest answers the second registration `id_conflict`, and storing that is committed, but the runner gets an
+    error in place of the reply. The refusal of the first registration, whose attempt is bound again by then, marks the
+    row, or the lost commit had stored it. Red before: storing the answer once more cleared that refusal, so the second
+    job waited for `PENDING_S` of rest instead of going at once."""
+    _named(monkeypatch, True)
+    query = "SELECT notice_attempt::text, refused_at IS NOT NULL FROM runner.platform_prompt WHERE prompt_id = %s"
+
+    async def body(pool: AsyncConnectionPool[Any]) -> None:
+        env = Shut(pool, answers=False)
+        late = _jobs(LATE, prompt=LATE)
+        hub([_jobs(KEY, LATE), _jobs(KEY), *[late] * 2], [{"state": "open"}, TAKEN])
+        await _idle(pool)
+        ctx = _context()
+        opened = env.transaction
+        lost: list[bool] = []
+
+        @asynccontextmanager
+        async def transaction() -> AsyncIterator[AsyncConnection[Any]]:
+            async with opened() as conn:
+                yield conn
+            if delivery.memory(ctx).unstored and not lost:  # it stored the guest's answer
+                lost.append(True)
+                raise OperationalError("no reply to the commit")
+
+        monkeypatch.setattr(env, "transaction", transaction)
+        rig(Locking(env))
+        assert await delivery.run_once(ctx) == 1
+        first = env.attempts[0]
+        env.shuts = kept  # then the answer is stored only after the refusal was read
+        assert await delivery.run_once(ctx) == 1
+        assert lost == ([] if kept else [True])
+        await _refusal(pool, ctx, first)
+        env.reopen()
+        if kept:
+            assert await delivery.run_once(ctx) == 1
+        async with pool.connection() as conn:
+            assert await (await conn.execute(query, (PROMPT,))).fetchone() == (first, True)
+        assert (len(lost), len(delivery.memory(ctx).unstored), len(env.prompts)) == (1, 1, 1)
+        env.answers = True
+        assert await delivery.run_once(ctx) == 1
+        assert [prompt for _session, prompt, _text in env.prompts] == [PROMPT, LATE]
+        assert (delivery.memory(ctx).unstored, acting.RETRIES) == ({}, {})
+        async with pool.connection() as conn:
+            assert await (await conn.execute(query, (PROMPT,))).fetchone() == (first, True)
+
+    _run(store_dsn, body)
+
+
 @pytest.mark.parametrize("again", [False, True], ids=["rolled back", "read again"])
 @pytest.mark.parametrize("savepoint", [True, False], ids=["savepoint", "transaction"])
 def test_a_refusal_whose_storing_was_rolled_back_counts_only_once_it_is_read_again(

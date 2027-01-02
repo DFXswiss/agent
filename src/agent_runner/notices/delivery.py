@@ -679,16 +679,20 @@ _LOCK = "SELECT xmin::text FROM runner.platform_prompt WHERE prompt_id = %s AND 
 primary key), and answers the version of the row, which tells whether that refusal was stored (`acting.RETRIES`)."""
 _BACK = (
     "UPDATE runner.platform_prompt SET notice_covers = CASE WHEN accepted_at IS NOT NULL AND notice_attempts IS NULL"
-    " THEN notice_covers ELSE %s::uuid[] END, notice_attempt = %s::uuid,"
-    " notice_attempts = CASE WHEN notice_attempts IS NOT NULL THEN %s::jsonb END,"
-    " refused_at = CASE WHEN %s AND accepted_at IS NULL THEN COALESCE(refused_at, now()) END"
-    " WHERE prompt_id = %s AND session_id = %s"
+    " THEN notice_covers ELSE %(covers)s::uuid[] END, notice_attempt = %(attempt)s::uuid,"
+    " notice_attempts = CASE WHEN notice_attempts IS NOT NULL THEN %(attempts)s::jsonb END,"
+    " refused_at = CASE WHEN %(refused)s AND accepted_at IS NULL THEN COALESCE(refused_at, now())"
+    " WHEN notice_attempt IS NOT DISTINCT FROM %(attempt)s::uuid THEN refused_at END"
+    " WHERE prompt_id = %(prompt)s AND session_id = %(session)s"
 )
 """The guest refused the registration: the attempt before it is bound again, with its refusal where that still counts,
 or the registration's own one without any, also without one that marked the row while none was bound (`_keeping`,
-`HOLDS`; the primary key). What the refused registration named leaves `notice_attempts` again. An acceptance read
-meanwhile that named its registration told what the prompt holds and ended that list (`acting._MATCHED`), which this
-answer does not change."""
+`HOLDS`; the primary key). What the refused registration named leaves `notice_attempts` again. While that
+attempt is bound already, a refusal the row carries stays: the answer was stored before and only the reply to its
+commit was lost, and the journal may have read that refusal since (Review 2 of #5599). Where none is bound before and
+after, as for a guest that names none, this holds in a first run too, and releases no job: the list is empty, or the
+refusal counts anyway. An acceptance read meanwhile that named its registration told what the prompt holds and ended
+the list of attempts (`acting._MATCHED`), which this answer does not change."""
 _KEEP = "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[] WHERE prompt_id = %s AND session_id = %s"
 """The jobs the prompt holds (`_keeping`; the primary key), also when its acceptance was stored before the guest's
 answer to the registration."""
@@ -1045,8 +1049,10 @@ async def _store_answers(context: Any) -> None:
                 retry = RETRIES.get(prompt)
                 read = retry is not None and retry.bound == attempt and row is not None and row[0] in retry.refused
                 late = read and not refused
-                values = (answer.covers, attempt, Jsonb(answer.attempts), refused or late, prompt, session)
-                await conn.execute(_BACK, values)
+                counts = refused or late
+                values = {"covers": answer.covers, "attempt": attempt, "refused": counts, "prompt": prompt}
+                attempts = Jsonb(answer.attempts)
+                await conn.execute(_BACK, {**values, "attempts": attempts, "session": session})
         del kept.unstored[prompt, session]
         RETRIES.pop(prompt, None)
         if late:

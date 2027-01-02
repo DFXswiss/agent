@@ -32,7 +32,7 @@ from agent_hub.pulls.covered import created, delivery, reader, repos, store
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
-from tests.platform.hub.pulls.covered.support import HOME, ORG, World
+from tests.platform.hub.pulls.covered.support import HOME, ORG, World, fact
 from tests.platform.hub.pulls.covered.test_covered_reader import ready
 from tests.platform.hub.pulls.github_double import FakeRepo, GitHub
 from tests.platform.hub.quiet import quiet
@@ -296,6 +296,60 @@ def writer_holds(full: World) -> dict[str, list[float]]:
     return holds
 
 
+NEW = 20
+"""The repositories an installation reaches anew in `beside_a_pass`."""
+FREE_ROWS = (
+    "SELECT count(*) FROM (SELECT c.id FROM hub.covered_repo c WHERE c.full_name LIKE 'second-org/app-%%'"
+    " FOR NO KEY UPDATE SKIP LOCKED) free"
+)
+"""How many rows of the repositories of the scene no other transaction holds."""
+
+
+def beside_a_pass(full: World, monkeypatch: pytest.MonkeyPatch, kept: Callable[[str, str, int], None]) -> None:
+    """Registrations beside a pass of the job `pulls.covered_repos` at this size (Review 2 of #5442, to-do
+    01a2d40d-5ea0-71b7-a2e6-7aef4a94a589): an installation reaches `NEW` repositories the hub has no row of, and
+    GitHub's list says something new of every other one, so the pass adds `NEW` rows and changes `REPOS`. It is
+    stopped while it holds the rows it changes, all of them, and a release pull request is registered in each new
+    repository, on a connection of its own. The pass added the rows of the new names in transactions of their own
+    before, so the request waits for nothing. Red before: the pass added them in the transaction in which it holds the
+    others, and the first registration waited for its end, here until the lock timeout. The statements of the pass
+    itself are no part of the measured work: they are recorded apart."""
+    names = [f"second-org/new-{number}" for number in range(NEW)]
+    asked, figures, look = full.clock.advance(1), timing.TIMINGS, repos._others
+    full.facts = {f"second-org/app-{number}": fact(github_id=1000 + number, asked_at=asked) for number in range(REPOS)}
+    full.reach(HOME, *(f"second-org/app-{number}" for number in range(REPOS)), *names)
+    stopped, resume = threading.Event(), threading.Event()
+
+    def stopping(*given: Any) -> Any:
+        found = look(*given)
+        stopped.set()
+        assert resume.wait(60)
+        return found
+
+    monkeypatch.setattr(repos, "_others", stopping)
+    monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
+    thread = threading.Thread(target=full.pass_)
+    thread.start()
+    try:
+        assert stopped.wait(60)
+        with full.writer.transaction(force_rollback=True):
+            held = REPOS - full.one(FREE_ROWS)[0]
+        monkeypatch.setattr(timing, "TIMINGS", figures)
+        for name in names:
+            kept("beside a pass of the job that learned of its repository", name, 1)
+    finally:
+        monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
+        resume.set()
+        thread.join(120)
+        monkeypatch.setattr(repos, "_others", look)
+        monkeypatch.setattr(timing, "TIMINGS", figures)
+    assert not thread.is_alive()
+    assert held == REPOS  # the pass held the row of every repository it changed while the requests were answered
+    assert full.one("SELECT count(*) FROM hub.covered_repo WHERE github_id >= 1000") == (REPOS,)
+    new = "SELECT count(*) FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id"
+    assert full.one(new + " WHERE p.platform AND c.full_name LIKE 'second-org/new-%%'") == (NEW,)
+
+
 def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
     full: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -307,7 +361,9 @@ def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
     repository back (`created.REVIVED`) is among them. A call that waited for the held row ends at its lock timeout.
     A pull request whose row a delivery wrote already gets `platform` in that row, the one lock of a row that exists;
     how long another writer's transaction holds such a row is measured with it (`writer_holds`), and so is a
-    registration that begins together with the reader's full read of the same pull request (`beside_full_reads`)."""
+    registration that begins together with the reader's full read of the same pull request (`beside_full_reads`).
+    The registrations in repositories a pass of the job `pulls.covered_repos` learned of a moment ago, while that
+    pass still holds the rows of all others, are the last kind (`beside_a_pass`)."""
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     monkeypatch.setattr(core_store, "review2_model", lambda repo, base: None)
@@ -336,10 +392,12 @@ def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
     with full.pool.connection() as connection:
         for _call in range(3):
             assert connection.execute(created.REVIVED, created.revived_by(now, ORG)).fetchall() == []
+    holds = writer_holds(full)
+    beside_a_pass(full, monkeypatch, kept)  # last: every repository is another one by GitHub's ID afterwards
     for kind, found in calls.items():
         measured("covered.release_kept", max(found), f"the slowest of {len(found)} registrations in {kind}")
     measured("covered.release_kept", max(reads), f"the longest of {len(reads)} full reads the reader wrote")
-    for kind, found in writer_holds(full).items():
+    for kind, found in holds.items():
         measured("covered.release_kept", max(found), f"the longest of {len(found)} write transactions of {kind}")
     for item in figures.snapshot().statements:
         measured("covered.release_kept", item.largest, "statement " + " ".join(item.shape.text.split())[:90])
