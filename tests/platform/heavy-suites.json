@@ -2843,6 +2843,12 @@
       "tests/platform/guest_linux/capture/test_capture_linux.py",
       "tests/platform/atk/test_evidence.py"
     ],
+    "src/agent_guest/shown.py": [
+      "tests/platform/guest/test_shown.py",
+      "tests/platform/guest/capture/test_capture.py",
+      "tests/platform/guest/sessions/test_codex_contexts.py",
+      "tests/platform/guest_linux/test_contexts_linux.py"
+    ],
     "src/agent_guest/ticker.py": [
       "tests/platform/guest/test_ticker.py",
       "tests/platform/guest/capture/test_reconcile.py",

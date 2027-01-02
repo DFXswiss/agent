@@ -36,7 +36,9 @@ sample (`SAMPLED_SQL`): the target claims a check before its VM exists (below, "
 VM only from the device's next report after the claim, and until then the claim keeps its room (Review 1 pass 4,
 defect 1). The caller's own device is one candidate like every other: no device is preferred.
 
-**Order** (ADR-1452): the smallest occupancy once it takes the check (the placed checks count, `occupancy.counts`),
+**Order** (ADR-1452): a device whose runner is delayed after every other one (`core.delayed`: prompts wait too long
+there, or its reports run behind; it still takes the check when no other device has room), then the smallest
+occupancy once it takes the check (the placed checks count, `occupancy.counts`),
 then the lowest load score - or, while every device with room has a stored free figure, the highest figure (ADR-2020
 D-2020-15, ML-22, owner decision E-71: one free figure, the disk included, that placement goes by; `core.free_ordered`,
 `core.free_key`, as `agent_hub.operations.placement` and `agent_hub.centralbuilds.store.device_for` order) -, then the
@@ -407,6 +409,7 @@ def judge(
 
     def key(item: Any) -> tuple[Any, ...]:
         return (
+            core.delayed(item),
             occupancy.after(item.occupancy, weights[item.device_id]),
             core.free_key(item, LOAD_UNKNOWN_SCORE if item.load is None else item.load.score, by_free=by_free),
             occupancy.turn(turns, round_, item.device_id),

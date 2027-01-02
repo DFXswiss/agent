@@ -83,9 +83,10 @@ GUARDS = "guards"
 whose two lists read the history these guards fetch."""
 PIECES = ("1/2", "2/2")
 """The pieces of `platform` that share the other listed tests (`dealt`), each a job of platform-pr-check."""
-HISTORY_TESTS = ("tests/platform/test_runner_raises_guard.py",)
+HISTORY_TESTS = ("tests/platform/test_ci_workflows.py", "tests/platform/test_runner_raises_guard.py")
 """The listed tests that read develop's history of this checkout. The jobs of `PIECES` check out one commit and fetch
-nothing, so these run with the guards, which fetch it; in GitHub Actions the test fails where the history is missing."""
+nothing, so these run with the guards, which fetch it; where it is missing in GitHub Actions, the test of the runner
+raises fails, and that of the recorded starts holds a change for errors develop already has."""
 UI_TESTS = ("tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx")
 """A fixed pair. Both tests import the shared router and harness, so any web change can affect either one."""
 RAISE_GUARD = ("scripts/runner_raises.py",)
