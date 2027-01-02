@@ -683,6 +683,7 @@ Steps (each idempotent):
   Only when such a hub is restored in just the last of these requests may a late push make the runner give a charged item another number.
   Where requests keep failing in between, 12 in a row may never come: after 24 answers about the item (`push.TRIES`) three agreeing answers in a row are enough, however long each takes.
   After 48 answers without a decision the conflict is fatal (`conflict_fatal reason=unsettled`).
+  This stop keeps `outbox_asked` and `outbox_narrowed`: once an operator cleared the marker, the runner asks again from the beginning and still knows of the conflict, so a receipt deleted meanwhile stops the outbox as `unproven`.
   While the answers agree and only the hub's position is missing, the runner goes on asking and the outbox does not stop.
   Three conflicts are a foreign item, and the conflict is handled like any other, when the hub's position comes within 10 s of the start of the last push or that many answers in a row agreed; else the runner goes on asking (`position_late origin_seq=…`).
   A conflict between two `replayed` proves that the receipt is there and the hub has the body that was `replayed`: the item counts as acknowledged and nothing follows (`runtime_taken origin_seq=… as=first|combined`).

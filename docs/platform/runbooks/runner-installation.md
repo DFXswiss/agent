@@ -399,6 +399,7 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     With `unproven`, compare the item's time span with the charges of the hub before the marker is cleared: after that the hub answers the item `replayed` and charges nothing of it.
     Another `runtime` item behind it whose receipt is gone as well can set the marker again; compare and clear that one in the same way.
     With `unsettled`, repair the connection to the hub first: once the marker is cleared, the runner asks again from the beginning.
+    When the hub deleted its receipt meanwhile, the marker comes back as `unproven`; go on as named there.
   - Action: find the cause (store restored from an old backup? two devices with one identity?); then `agent-runner doctor --clear sync_fatal` and restart the daemon
 - Marker / symptom: log `runner.alert outbox_conflict_recovered pushed=P hub=L lost=N`, audit `runner.alert` `outbox_conflict_recovered`
   - Meaning: self-repair after a power cut: the store had lost its last `N` commits (the hub has them), the first push after the start met `origin_seq_conflict`, the hub's position confirmed a short lost tail; the runner moved its unsent items behind the hub's position and pushes on

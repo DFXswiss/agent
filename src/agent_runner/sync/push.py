@@ -98,8 +98,9 @@ Answer handling:
   without end; only when such a hub is restored in just the last of these requests may a late push make the runner
   give a charged item another number. Where requests keep
   failing in between, `PATIENCE` is never reached: after `TRIES` answers about the item three in a row are enough, and
-  after twice as many without a decision the conflict is fatal (`unsettled`). While the answers agree and only the
-  hub's position is missing, the runner goes on asking and the outbox does not stop. Three
+  after twice as many without a decision the conflict is fatal (`unsettled`); the store keeps the question, so once an
+  operator cleared the marker the runner asks again and still knows of the conflict. While the answers agree and only
+  the hub's position is missing, the runner goes on asking and the outbox does not stop. Three
   conflicts: the hub has a foreign item there, and the conflict is one like any other; the hub's position, which the
   repair needs, must come as soon after the last of them, or after as many answers in a row as above, of which it is
   then the last (`position_late`: the runner asks on). A conflict between
@@ -125,7 +126,8 @@ Answer handling:
 - The number of the item that is asked for is stored (`outbox.ASKED`) with whether it met a conflict, so a later process
   asks for it as well, from the beginning. When that write fails, or the one of a conflict of several items, it goes
   with the next batch, before anything else is sent (`_questions`). It holds while the item is the first one
-  after `pushed_origin_seq`; a restored hub that no longer has the item and a fatal condition end it. When the process
+  after `pushed_origin_seq`; a restored hub that no longer has the item and a fatal condition other than `unsettled`
+  end it. When the process
   ends before that next batch and the receipt goes too, no later process knows of the conflict, and the item stays
   uncharged.
 - When a power cut takes the commit that wrote the other measurements after some item behind them was pushed, the
@@ -238,7 +240,8 @@ OTHER = {FIRST: COMBINED, COMBINED: FIRST}
 PATIENCE = 12
 """After so many agreeing answers in a row, without a failed request or a pause above `SERIES_S`, the time the answers
 take no longer counts, so a hub that needs more than half of `SERIES_S` for each does not hold the outbox back for
-good. The first answer that took longer than `SERIES_S` starts the count anew (`_held`)."""
+good. An answer that comes more than `SERIES_S` after the one before starts the count anew, until one request alone took
+that long or so many answers came that late (`_held`)."""
 TRIES = 24
 """After so many answers about one item, three that agree in a row are enough instead of `PATIENCE`: requests keep
 failing in between. After twice as many without a decision the conflict is fatal."""
@@ -622,17 +625,21 @@ class Pusher:
         async with self.pool.connection() as conn:
             return await outbox.due(conn)
 
-    async def _fail(self, code: str, unproven: int | None = None) -> SyncFatal:
-        """Stop until an operator clears the marker. That settles every question; for the item `unproven` the store
-        says so, or a conflict of several items would make it suspected again: `replayed` is its acknowledgement."""
+    async def _fail(self, code: str, left: tuple[int, str] | None = None) -> SyncFatal:
+        """Stop until an operator clears the marker. That settles every question but the one `left`, an item asked for
+        and what the store says of it: with `UNMET` `replayed` is its acknowledgement then, also after a conflict of
+        several items; with any other word its conflict is still open, and so is that of several items."""
+        narrowed = self._narrowed if left is not None and left[1] != outbox.UNMET else None
         self.fatal = code
         async with self.pool.connection() as conn:
             if self._acked is not None:
                 await outbox.acknowledge(conn, self._acked)
             await outbox.set_state(conn, outbox.FATAL, code)
             await outbox.forget_questions(conn)
-            if unproven is not None:
-                await outbox.set_asked(conn, unproven, outbox.UNMET)
+            if left is not None:
+                await outbox.set_asked(conn, *left)
+            if narrowed is not None:
+                await outbox.set_narrowed(conn, narrowed)
         # the store is read again once the marker is cleared, also for the flush when this process ends
         self._acked = self._asked = self._narrowed = None
         self._asked_read, self._unsaved = False, False
@@ -731,7 +738,7 @@ class Pusher:
             if answer == MAYBE:
                 return self._taken(origin_seq, body)
         if self._given >= 2 * TRIES:
-            raise await self._stop("unsettled")
+            raise await self._stop("unsettled", (origin_seq, self._met))
         self.line(f"runtime_asked origin_seq={origin_seq} question={self._question}")
         return PushOutcome(more=True)
 
@@ -813,12 +820,12 @@ class Pusher:
         """The hub deleted the receipt of the item before it said which one it is (module docstring)."""
         if self._met == outbox.UNMET:
             return self._taken(origin_seq, UNPROVEN)
-        raise await self._stop(UNPROVEN, origin_seq)
+        raise await self._stop(UNPROVEN, (origin_seq, outbox.UNMET))
 
-    async def _stop(self, reason: str, unproven: int | None = None) -> SyncFatal:
-        """A conflict nothing settles: the outbox stops for an operator."""
+    async def _stop(self, reason: str, left: tuple[int, str] | None = None) -> SyncFatal:
+        """A conflict nothing settles: the outbox stops for an operator (`_fail`)."""
         self.line(f"conflict_fatal reason={reason}")
-        return await self._fail(CONFLICT, unproven)
+        return await self._fail(CONFLICT, left)
 
     async def _young(self, origin_seq: int) -> bool:
         """Whether the hub, had it taken the item, should still have its receipt (`RECEIPT_S`)."""

@@ -793,6 +793,52 @@ def test_the_asking_ends_while_answers_keep_getting_lost(harness: Harness, every
     run(body)
 
 
+@pytest.mark.parametrize("age", [0, 4000], ids=["young", "old"])
+@pytest.mark.parametrize("pruned", [False, True], ids=["receipt-there", "receipt-deleted"])
+@pytest.mark.parametrize("behind", [0, 1], ids=["alone", "with-another"])
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-process", "restarted"])
+def test_an_unsettled_conflict_is_still_known_once_an_operator_clears_it(
+    harness: Harness, *, restarted: bool, behind: int, pruned: bool, age: int
+) -> None:
+    """The finding of Review 1 of #5531: every second answer got lost until the outbox stopped. Once the marker is
+    cleared the runner asks again. A receipt deleted meanwhile does not make `replayed` the acknowledgement."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            sent = await behind_two_lost(env)
+            for _ in range(behind):
+                await env.enqueue("metrics", METRICS)
+            charged = book(env)
+            route = env.hub.route
+            answers_take(env, 6.0)
+            env.hub.tamper = ["", LOST] * 60
+            with contextlib.suppress(SyncFatal):
+                for _ in range(110):
+                    with contextlib.suppress(HubTransportError):
+                        await env.sync.pusher.push_once()
+            await stopped(env, "unsettled")
+            env.hub.tamper.clear()
+            env.hub.route = route  # type: ignore[method-assign]
+            await written_ago(env, age)
+            if pruned:
+                env.hub.prune()
+            async with env.pool.connection() as conn:
+                await outbox.clear_fatal(conn)
+            if restarted:
+                restart(env)
+            if pruned:
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+                assert charged() == []
+                await stopped(env)
+            else:
+                await env.sync.pusher.drain()
+                assert charged() == expected(sent)
+                assert (await state(env))[1] is None
+
+    run(body)
+
+
 @pytest.mark.parametrize(("seconds", "pause"), [(9.95, 0.1), (8.0, 3.0), (6.0, 5.0)], ids=["9.95-s", "8-s", "6-s"])
 def test_answers_that_always_come_late_decide_in_the_end(harness: Harness, seconds: float, pause: float) -> None:
     """No request takes 10 s, but with the runner's own time each answer comes more than 10 s after the one before."""
