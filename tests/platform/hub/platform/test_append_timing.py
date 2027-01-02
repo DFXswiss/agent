@@ -6,12 +6,17 @@ Volume: a log that already holds `STORED` invitations, as many as the volume dat
 of `MAX_LOG_ENTRIES` entries of each kind, which makes the log longer with every case:
 
 - user and device invitations;
-- certifications of as many enrolled devices, the most one request body holds (`CERTIFIED`), and their ends, each
-  device assigned to an organization it joined by itself and to a workgroup of it, so that every end owes a rotation;
+- certifications of as many enrolled devices, in batches of the most one request may hold (`MAX_CERTIFICATIONS`), and
+  their ends in one, each device assigned to an organization it joined by itself and to a workgroup of it, so that every
+  end owes a rotation;
 - platform access given to as many organizations and taken again, so that each of them owes a rotation;
 - the switch `open_platform_access` turned on and off in turn;
-- certifications of users, and the role `support` for each of them;
-- at the end certifications of as many new devices again, on a log of more than ten thousand entries.
+- certifications of users, and the role `support` for each of them and taken again, while each of the organizations has
+  a release to support;
+- at the end, on a log of more than ten thousand entries, the longest batch: as many certifications as it may hold, of
+  devices whose enrollment the hub did not store, and ends of such devices up to `MAX_LOG_ENTRIES`.
+
+On each device that ends a main session works whose owner's agent is an orchestrator, so each end revokes one.
 
 Each call is measured by the hub itself, from the request to the last byte of its answer: its line `hub.request`
 (`agent_hub.http.timing`). Beside it the test prints the statements of each call by their shape, with their number and
@@ -33,17 +38,37 @@ from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.device.features import LOG_ADMIT, LOG_POLICY, LOG_SUPPORT
 from agent_hub.http import maximum, timing
 from agent_hub.platform.routes import MAX_LOG_ENTRIES
+from agent_hub.platform.rules import MAX_CERTIFICATIONS
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase, HubHarness, uuid7
-from tests.platform.hub.platform.conftest import Platform, new_org, new_user
+from tests.platform.hub.platform.conftest import (
+    CAPACITY,
+    FORMER_CAPACITY,
+    Enrolled,
+    Platform,
+    new_org,
+    new_user,
+    orchestrators,
+    released,
+)
 from tests.platform.hub.quiet import quiet
 
 ROUTE = "/v1/platform/log"
 STORED = 1000
 VOLUME_BATCH = 500
-CERTIFIED = 1000
-"""The certifications of one batch."""
-SEEDED = ("hub.platform_entry", "hub.invite", "hub.audit", "hub.device", "hub.org", "hub.org_device", "hub.wg_device")
+SEEDED = (
+    "hub.platform_entry",
+    "hub.invite",
+    "hub.audit",
+    "hub.device",
+    "hub.org",
+    "hub.org_device",
+    "hub.wg_device",
+    "hub.support_release",
+    "hub.task",
+    "hub.session",
+    "hub.agent",
+)
 LINE = re.compile(
     rf"hub\.request method=POST route={ROUTE} .*status=200 ms=([0-9.]+) .*statements=(\d+) db_ms=([0-9.]+)"
 )
@@ -160,21 +185,33 @@ def test_every_batch_the_contract_allows_is_appended_within_the_maximum(
     quiet(migrated_db, *SEEDED)
     calls.send(f"{MAX_LOG_ENTRIES} user invitations", invitations(plat, MAX_LOG_ENTRIES))
 
-    def certify(when: str) -> list[str]:
-        """Invite and certify `CERTIFIED` new devices; their IDs."""
+    def enrolled(when: str, *, store: bool) -> list[Enrolled]:
+        """Invite and enroll `MAX_LOG_ENTRIES` new devices."""
         codes = [invite_codes.invite_secrets(invite_codes.generate_code()) for _ in range(MAX_LOG_ENTRIES)]
         calls.send(
             f"{MAX_LOG_ENTRIES} device invitations, {when}",
             [plat.body("device_invite", invite_id=c.invite_id, pk_inv=c.pk_inv, expires=plat.expires()) for c in codes],
         )
-        enrolled = [plat.enroll(code) for code in codes[:CERTIFIED]]
-        quiet(migrated_db, *SEEDED)
-        bodies = [plat.body("device_certify", **found.certify_fields()) for found in enrolled]
-        calls.send(f"{CERTIFIED} certifications, {when}", bodies)
-        return [found.device_id for found in enrolled]
+        # a device the hub does not know has announced no feature, so its entry has the form every reader takes
+        capacity = CAPACITY if store else FORMER_CAPACITY
+        return [plat.enroll(code, store=store, capacity=capacity) for code in codes]
 
-    devices = certify("first")
-    joined(hub, orgs[:CERTIFIED], devices)
+    def certifications(found: Sequence[Enrolled]) -> list[Body]:
+        return [plat.body("device_certify", **device.certify_fields()) for device in found]
+
+    def certify(found: Sequence[Enrolled], when: str) -> list[str]:
+        """Certify the devices in the largest batches the hub takes; their IDs."""
+        quiet(migrated_db, *SEEDED)
+        for start in range(0, len(found), MAX_CERTIFICATIONS):
+            batch = certifications(found[start : start + MAX_CERTIFICATIONS])
+            calls.send(f"{len(batch)} certifications from {start}, {when}", batch)
+        return [device.device_id for device in found]
+
+    def ends(devices: Sequence[str]) -> list[Body]:
+        return [plat.body("device_decertify", device=device) for device in devices]
+
+    devices = certify(enrolled("first", store=True), "first")
+    joined(hub, orgs, devices)
     quiet(migrated_db, *SEEDED)
 
     def access(granted: bool) -> list[Body]:
@@ -189,10 +226,27 @@ def test_every_batch_the_contract_allows_is_appended_within_the_maximum(
     people = [str(new_user(hub)) for _ in range(MAX_LOG_ENTRIES)]
     pub = {name: b64u_encode(secrets.token_bytes(32)) for name in ("kem", "sig")}
     calls.send(f"{len(people)} user certifications", [plat.body("user_certify", user=user, pub=pub) for user in people])
-    calls.send(
-        f"{len(people)} support grants", [plat.body("role_grant", subject=user, role="support") for user in people]
-    )
-    calls.send(f"{CERTIFIED} decertifications", [plat.body("device_decertify", device=device) for device in devices])
-    certify("last")  # the slowest batch on the longest log: the answer the list of the response times takes
+    released(hub, orgs)
+    orchestrators(hub, orgs, devices)
+    quiet(migrated_db, *SEEDED)
+    for kind in ("role_grant", "role_revoke"):
+        calls.send(
+            f"{len(people)} support changes {kind}, {len(orgs)} organizations with a release",
+            [plat.body(kind, subject=user, role="support") for user in people],
+        )
+    due = "SELECT cardinality(joined_ids), cardinality(left_ids), cardinality(org_ids) FROM hub.support_people_due"
+    every = MAX_LOG_ENTRIES
+    assert sorted(plat.query(due)) == [(0, every, every), (every, 0, every)]
+    calls.send(f"{len(devices)} decertifications, an orchestrator on each device", ends(devices))
+    assert plat.query("SELECT state, count(*) FROM hub.agent GROUP BY state") == [("revoked", len(devices))]
+    late = enrolled("last", store=False)
+    others = certify(late[MAX_CERTIFICATIONS:], "last")
+    fresh = [new_org(hub) for _ in others]
+    joined(hub, fresh, others)
+    orchestrators(hub, fresh, others)
+    quiet(migrated_db, *SEEDED)
+    # the longest batch on the longest log: the answer the list of the response times takes
+    mixed = [*certifications(late[:MAX_CERTIFICATIONS]), *ends(others)]
+    calls.send(f"{MAX_CERTIFICATIONS} certifications and {len(others)} decertifications", mixed)
     over = {name: f"{took * 1000:.1f} ms" for name, took in calls.took.items() if took >= maximum.DEFAULT_SECONDS}
     assert not over, over

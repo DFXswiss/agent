@@ -433,10 +433,16 @@ def _ms(moment: datetime) -> int:
     return (moment - EPOCH) // timedelta(milliseconds=1)
 
 
+EARLIEST = _ms(datetime.min.replace(tzinfo=UTC))
+"""The earliest time a `datetime` holds (Unix ms), the start of a step of every length: no step starts before it."""
+
+
 def kept_from(length: int, moment: datetime) -> datetime:
-    """The oldest step of `length` kept at `moment`: `KEPT` steps up to the one that holds it."""
+    """The oldest step of `length` kept at `moment`: `KEPT` steps up to the one that holds it. A reading's time is a
+    device's word and may be so early that no `datetime` holds that step: then it is the step at `EARLIEST`, no cutoff,
+    and the length keeps every step."""
     size = length * 1000
-    return _time((_ms(moment) // size - KEPT[length] + 1) * size)
+    return _time(max((_ms(moment) // size - KEPT[length] + 1) * size, EARLIEST))
 
 
 def _expired(moment: datetime) -> dict[str, list[Any]]:

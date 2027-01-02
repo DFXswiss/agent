@@ -397,6 +397,27 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["step", "reason", "repair_id", "attempt"],
     },
+    "browser_operate.close": {
+        "properties": {
+            "reason": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "client_left",
+                        "device_left",
+                        "record_invalid",
+                        "record_too_large",
+                        "expired",
+                        "key_ended",
+                    ],
+                }
+            ],
+            "seconds": [{"type": "integer", "minimum": 0}],
+            "bytes": [{"type": "integer", "minimum": 0}],
+        },
+        "required": ["reason", "seconds", "bytes"],
+    },
+    "browser_operate.connect": {"properties": {}, "required": []},
     "build_rule.put": {
         "properties": {
             "result": [{"type": "string", "enum": ["stored"]}],
@@ -854,6 +875,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -883,6 +905,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -912,6 +935,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -941,6 +965,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -970,6 +995,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "program.login",
                         "github.release_review",
                         "github.person_act",
+                        "browser.operate",
                         "github.pull_status",
                     ],
                 }
@@ -3823,6 +3849,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
             "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+            "basis": [{"type": "string", "enum": ["org_admin", "repo_admin"]}],
             "role": [{"type": "string", "enum": ["admin"]}],
             "role_read_at": [
                 {
@@ -3831,7 +3858,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
                         ":[0-5][0-9]\\.[0-9]{3}Z$"
                     ),
-                }
+                },
+                {"type": "null"},
             ],
             "agent_id": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
@@ -3968,6 +3996,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.mailbox": {"properties": {}, "required": []},
     "read.me.agents": {"properties": {}, "required": []},
     "read.me.approval_passkeys": {"properties": {}, "required": []},
+    "read.me.attention.organizations": {"properties": {}, "required": []},
     "read.me.attention.summary": {"properties": {}, "required": []},
     "read.me.audit": {"properties": {}, "required": []},
     "read.me.bundles.recovery": {"properties": {}, "required": []},
@@ -5716,7 +5745,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "task.mode_off": {
         "properties": {
             "mode": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,31}$"}],
-            "reason": [{"type": "string", "enum": ["person", "session", "chooser_left"]}],
+            "reason": [{"type": "string", "enum": ["person", "session", "chooser_left", "hub_leads_off"]}],
             "chosen_by": [
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
             ],

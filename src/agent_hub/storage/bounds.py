@@ -467,6 +467,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per model the catalog ever named: its name (20261229060700_model_name)",
         ),
+        "org_model_list": (
+            "latest",
+            "one row per organization and person who ever was its member: the newest model list the person may choose"
+            " from there (ADR-5092, 20270101113202_org_model_list)",
+        ),
         "task_figure": (
             "latest",
             "one row per task: the figures a task list is ordered by (ADR-477, 20261229023000_task_figures)",
@@ -508,6 +513,26 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "retention",
             "one per change that moves a stored total; the job workgroups.list_totals counts and deletes them every 2 s"
             " (KONZEPT E-101, 20261229204500_list_totals)",
+        ),
+        "attention_org_total": (
+            "latest",
+            "one row per person, organization and situation: its newest number (KONZEPT E-101,"
+            " 20270102011540_attention_org_total)",
+        ),
+        "attention_org_due": (
+            "retention",
+            "one per change that moves such a number; the job attention.organizations counts and deletes them right"
+            " after its commit (KONZEPT E-101, 20270102011540_attention_org_total)",
+        ),
+        "pr_task_part": (
+            "latest",
+            "one row per pull request of a workgroup and task that took part: its newest time (KONZEPT E-101,"
+            " 20270102011538_pr_task_part)",
+        ),
+        "pr_part_total": (
+            "latest",
+            "one row per pull request of a workgroup: the number of these tasks (KONZEPT E-101,"
+            " 20270102011538_pr_task_part)",
         ),
         "release_total": (
             "latest",
@@ -743,6 +768,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the first accesses still to be told: the job support.tell_access removes a row with its last notification,"
             " within seconds (ADR-096 section 5, 20261227101518_support_access_due)",
         ),
+        "support_people_due": (
+            "retention",
+            "the organizations still to be told of a change of the support roster: the job support.tell_people removes"
+            " a row with its last organization, within seconds (ADR-096 section 5, 20270102014000_support_people_due)",
+        ),
         "scope_epoch": ("entity", "one per key epoch of a scope"),
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
         "task": ("entity", "one per task"),
@@ -778,6 +808,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "core_repo": ("entity", "one per core repository of docs/a38.md and organization, an unlisted one kept (E-66)"),
         "installation_reach": ("entity", "one per organization with an installation of the hub (ADR-1316 D-2)"),
         "core_branch": ("entity", "one per listed branch of a core repository, an unlisted one kept (E-66)"),
+        "core_base_move": ("entity", "one per branch of a core repository that ever moved, its newest move (ADR-3826)"),
         "core_branch_place": ("entity", "one per branch name of a core repository pushed or deleted, kept (HOT-33)"),
         "core_branch_head": ("record", "one per head of a listed branch the hub saw, kept (E-66, ADR-4679)"),
         "core_branch_red": ("record", "one per red phase of a listed branch, at most one open (E-66, ADR-4679)"),

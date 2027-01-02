@@ -26,7 +26,8 @@ const part = (value: unknown) => btoa(JSON.stringify(value)).replace(/=+$/, '');
 /** A login's token that names the address of its account, and one that names none. */
 const TOKEN = `${part({})}.${part({ [PROFILE_CLAIM]: { email: EMAIL } })}.x`;
 const NAMELESS = 'test-program-login-not-real-0003';
-const EXPIRY = '2026-12-31T12:00:00.000Z';
+/** Far ahead: the page compares it with the real clock, so a near date would expire. */
+const EXPIRY = '2099-12-31T12:00:00.000Z';
 const KINDS = ['openai_api_key', 'openai_subscription'] as const;
 
 /** The world's hub with the routes of the second program's records, as it has them for every other kind. */

@@ -1155,7 +1155,9 @@ def test_a_hand_over_and_a_confirmation_lock_the_copies_in_one_order(
                 assert probe.execute(free, (higher,)).fetchone() == (1,)
         assert confirmed.result(timeout=30).status_code == 200
     assert [row[4] for row in stored(desk)] == ["written", "written"]
-    puts = desk.world.rows("SELECT detail ->> 'executors' FROM hub.audit WHERE action = 'renewal_handover.put'")
+    puts = desk.world.rows(
+        "SELECT detail ->> 'executors' FROM hub.audit WHERE action = 'renewal_handover.put' ORDER BY seq"
+    )
     assert puts == [("2",), ("1",)]  # the copies stored, then the copy that got its kind
     assert len(desk.audit("renewal_handover.confirm")) == 1
 

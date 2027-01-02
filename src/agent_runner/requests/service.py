@@ -125,6 +125,7 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
     "terminal.attach": "window",
     "github.release_review": "text",
     "github.person_act": "",
+    "browser.operate": "",
     "telegram.message": "",
 }
 """The body field (or fields) that name the slot of a root of the kind (module docstring point 3); a
@@ -132,7 +133,8 @@ SLOTS: dict[str, str | tuple[str, ...]] = {
 `terminal.attach` the window on the person's computer, so several windows run side by side and a reconnect of one
 window replaces its former connection (ADR-544); a `github.release_review` the release text, so the reviews of two
 releases never replace each other (ADR-1821); a `github.person_act` (no field) is a slot of its own, since a running
-one may have been written and its result must arrive, and the hub refuses the write of one it ended (ADR-3726); a
+one may have been written and its result must arrive, and the hub refuses the write of one it ended (ADR-3726); so is a
+`browser.operate`, whose steps wait for each other at the browser and never end one another (ADR-5285); a
 `telegram.message` (no field) is a slot of its own as well, so one message never replaces another (ADR-5556)."""
 
 
@@ -214,10 +216,12 @@ class RequestClosed(Exception):
         return self.code in UNANSWERED
 
 
-UNANSWERED = frozenset({"hub_unreachable", "unavailable", "rate_limited", "backup_unhealthy"})
-"""The codes of `RequestClosed` that are no decision of the hub about the request: no connection or no verified answer
-(`RequestService.confirm`), and the hub's own `503` and `429` codes (`agent_hub.errors`)."""
-
+UNREACHABLE = "hub_unreachable"
+"""The code of `RequestClosed` when the hub gave no answer that says anything about the request: nobody refused it."""
+UNANSWERED = frozenset({UNREACHABLE, "unavailable", "rate_limited", "backup_unhealthy"})
+"""The codes of `RequestClosed` that are no decision of the hub about the request: `UNREACHABLE`, which
+`RequestService.confirm` raises for every answer that says nothing about the right, and the hub's own `503` and `429`
+codes (`agent_hub.errors`) where another caller raises them."""
 
 ORG_KINDS = frozenset({"claude.login", "mailbox.check", "program.login", "vnc.open"})
 """The kinds whose sealed body may name an organization as `owner` (ADR-1892): the login and the mailbox check of the
@@ -354,9 +358,10 @@ class Flow:
     async def confirm(self, *, to: FollowUp | None = None) -> None:
         """Ask the hub once more whether it still serves this request - and the follow-up `to` -, directly before the
         handler does something on this device that lasts (ADR-4880): `RequestClosed` when it does not, for example
-        because the agent that signed the request was revoked since the device fetched it, or when the hub cannot be
-        reached. A handler whose effect is a write at the hub needs no question: the hub decides in that write
-        (`agent_hub.requests.store.authorizes_write`, `asked_write`)."""
+        because the agent that signed the request was revoked since the device fetched it, or with the code
+        `UNREACHABLE` when the hub gave no answer to that (`RequestService.confirm`): then nothing is done either, but
+        nobody refused, and the handler says so. A handler whose effect is a write at the hub needs no question: the
+        hub decides in that write (`agent_hub.requests.store.authorizes_write`, `asked_write`)."""
         for request_id in (self.id, *(() if to is None else (to.request.id,))):
             await self.service.confirm(request_id)
 
@@ -917,13 +922,26 @@ class RequestService:
 
     async def confirm(self, request_id: str) -> None:
         """The hub still serves the request to this device (`Flow.confirm`), else `RequestClosed`; one question without
-        a repeat: without an answer nothing is done."""
+        a repeat: without an answer nothing is done.
+
+        The code is the hub's own only where the hub says that it serves the request no more, judged as elsewhere in
+        the runner: `403` and `404` (`queries.device_api`; `not_found` also for a revoked agent), and `key_revoked`,
+        the device itself (`assignments.tasks.probe`). Everything else says nothing about the right and is
+        `UNREACHABLE`: `429` and every `5xx` (as `github.hubpull`, `vaultuse.item`), no answer or one that does not
+        verify or cannot be read (also a code outside `HUB_ERROR_CODES`, `sync.http`), and every other refusal, such
+        as a clock that is off (`time_skew`). The log line names what came."""
+        from agent_runner.assignments.teardown import KEY_REVOKED  # noqa: PLC0415 - it reads areas that import this one
+
         try:
             await self.sync.client.request("GET", f"/v1/device/requests/{request_id}")
+            return
         except HubRefusal as refusal:
-            raise RequestClosed(refusal.code) from None
-        except HubTransportError:
-            raise RequestClosed("hub_unreachable") from None
+            if refusal.status in (403, 404) or refusal.code == KEY_REVOKED:
+                raise RequestClosed(refusal.code) from None
+            self.line(f"confirm_unanswered request_id={request_id} status={refusal.status} code={refusal.code}")
+        except HubTransportError as error:
+            self.line(f"confirm_unanswered request_id={request_id} {error.describe()}")
+        raise RequestClosed(UNREACHABLE)
 
     async def send(
         self,

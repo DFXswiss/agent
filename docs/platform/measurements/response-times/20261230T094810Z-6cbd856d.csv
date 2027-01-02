@@ -1,4 +1,0 @@
-6cbd856d,2026-12-30T09:45:46.236Z,1.6,,GET /v1/device/ci-starts
-6cbd856d,2026-12-30T09:47:06.832Z,1.9,,GET /v1/workgroups/{wg}/ci-starts
-6cbd856d,2026-12-30T09:46:30.243Z,2.0,,POST /v1/device/ci-starts/{start}
-6cbd856d,2026-12-30T09:47:45.392Z,2.1,,POST /v1/workgroups/{wg}/ci-starts

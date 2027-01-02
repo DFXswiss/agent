@@ -1,10 +1,11 @@
-<!-- when: before you change a repository: draft, branch, stacking, commits, texts, forks -->
+<!-- when: before you change a repository or seek the cause of a red run: draft, stacking, commits, texts, forks -->
 <!-- for: op:github.push -->
 # Pull requests
 
 ## Open the draft first
 
-In this order, before you write the first file:
+In this order, before you write the first file, and in DFXswiss/agent also before you only run a test run, look for the
+cause of a red one or enter a result row (the run, the cause, the repair and the row all belong to that pull request):
 
 1. `github.checkout` of the base and `github.create_branch` from its current head.
 2. `github.commit` with `allow_empty: true`, then `github.push`.

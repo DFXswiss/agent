@@ -53,6 +53,7 @@ KINDS = (
     "mac.restore",
     "process.profile",
     "terminal.attach",
+    "browser.operate",
     "telegram.link",
     "telegram.message",
     "model.check",

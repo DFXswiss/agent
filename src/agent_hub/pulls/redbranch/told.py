@@ -17,11 +17,15 @@ from datetime import datetime
 from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
+from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import wake
 
 JOB = "pulls.red_branches"
 """The job `announce` wakes."""
+LISTS = "pulls.lists"
+"""The signal in the hub process after the commit of a list of `develop` (`announce`): a row in it may be what a task
+waits for (`agent_hub.tasks.repair_starts`, ADR-5456)."""
 MARGIN = 0.1
 """Seconds a reminder wakes the job after its time, so that the pass does not come just before it."""
 HEADS: LiteralString = (
@@ -84,31 +88,35 @@ class Told:
 
 TOLD = Told()
 """The set of the hub process."""
-_RELAY: list[Callable[[Iterable[UUID]], object] | None] = [None]
+_RELAY: list[Callable[..., object] | None] = [None]
 
 
-def relay(to: Callable[[Iterable[UUID]], object] | None) -> None:
+def relay(to: Callable[..., object] | None) -> None:
     """In a process without the job `JOB` - the mirror process (`agent_hub.mirror.link`, ADR-4716) - `announce` tells
-    `to`, which reaches the hub; None: this process's own set again."""
+    `to`, called like it, which reaches the hub; None: this process's own set again."""
     _RELAY[0] = to
 
 
-def announce(repos: Iterable[UUID]) -> None:
-    """A listed branch of each of `repos` changed; without one nothing is woken."""
+def announce(repos: Iterable[UUID], *, lists: bool = False) -> None:
+    """A listed branch of each of `repos` changed; without one nothing is woken. `lists`: a list of its `develop` was
+    stored anew, or the repository came to the listed ones with the lists it had (`LISTS`)."""
     found = set(repos)
     if not found:
         return
     if (to := _RELAY[0]) is not None:
-        to(found)
+        to(found, lists=lists)
         return
     TOLD.tell(found)
     wake(JOB)
+    if lists:
+        signals.emit(LISTS)
 
 
 def again() -> None:
     """Announcements of another process may have been lost: the job judges every branch at once."""
     TOLD.lose()
     wake(JOB)
+    signals.emit(LISTS)
 
 
 class Commit(NamedTuple):

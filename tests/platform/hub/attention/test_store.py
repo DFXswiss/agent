@@ -26,7 +26,7 @@ from agent_hub.attention import jobs, standstill, store
 from agent_hub.attention import signals as attention_signals
 from agent_hub.attention.derive import Attention, derive
 from agent_hub.features import PULL_SUPERVISION, Switches
-from agent_hub.http.timing import TimedCursor
+from agent_hub.http.timing import TimedConnection, TimedCursor
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
@@ -39,6 +39,8 @@ from tests.platform.hub.attention.support import Situation, attention_frames
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.orgs.support import new_id
 
+REFRESH_WAITS = 5
+"""The most waits of a refresh that changes its records, fewer than the statements it sends."""
 OWN_LINKS = re.compile(
     r"Subquery Scan on (\w+) .*(?:\n +Filter: .*)?\n +->  Limit .*"
     r"\n +->  Index Scan.* using pr_link_task_ended on .*\n +Index Cond: \(task_id = t\.id\)"
@@ -120,7 +122,7 @@ def test_a_question_needs_a_decision_until_the_next_prompt(
     situation.prompt(task)  # the answer, in the transaction that stores the prompt
     answered = situation.record(task)
     assert answered is not None
-    assert (answered.kind, answered.seq, answered.ref_id) == (("done", "idle"), 4, None)
+    assert (answered.kind, answered.seq, answered.ref_id) == (("pending", "device"), 4, None)  # not taken yet
     assert len(occasions) == 1
 
 
@@ -179,7 +181,7 @@ def test_a_question_stays_open_through_the_turns_the_platform_starts(
     assert situation.record(task) == again
     assert [item["reason"] for item in occasions] == ["question", "approval"]  # once per question
     situation.prompt(task)  # the person's answer ends both
-    assert situation.kind(task) == ("done", "idle")
+    assert situation.kind(task) == ("pending", "device")
 
 
 def test_a_turn_a_person_typed_into_the_pane_answers_the_question(situation: Situation) -> None:
@@ -489,6 +491,57 @@ def test_a_refresh_of_closed_tasks_reads_only_what_their_records_need(situation:
         changed = store.refresh_all(connection, ids, situation.hub.clock(), Effects(), closed=True)
     assert UUID(task) not in changed  # nothing of the closed task's record changed
     assert situation.record(task) == before
+
+
+def test_a_refresh_waits_a_few_times_whatever_it_reads(situation: Situation, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The refresh runs under the audit lock, which every writer of the hub waits for: outside a pipeline each of its
+    statements is a wait of its own. Every statement goes out in pipeline mode, and a task that goes idle, which reads
+    the most, waits for its rows, for the reads that follow them, for the written record and at the pipeline's end
+    (`TimedConnection._timed_wait`), several tasks as often as one. In the caller's pipeline it opens none, and the
+    caller's goes on."""
+    watched: list[Any] = []
+    waits: list[Any] = []
+    sent: list[bool] = []
+    wait, execute = TimedConnection._timed_wait, TimedCursor.execute
+
+    def waited(connection: Any, *args: Any, **kwargs: Any) -> Any:
+        if connection in watched:
+            waits.append(connection)
+        return wait(connection, *args, **kwargs)
+
+    def executed(cursor: TimedCursor, query: Any, *args: Any, **kwargs: Any) -> TimedCursor:
+        if cursor.connection in watched:
+            sent.append(bool(cursor.connection.pgconn.pipeline_status))
+        return execute(cursor, query, *args, **kwargs)
+
+    def idle() -> str:
+        task, session = situation.working()
+        situation.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
+        situation.desk.execute("UPDATE hub.task SET state = 'idle' WHERE id = %s", task)
+        return task
+
+    one, several, within = [idle()], [idle() for _ in range(4)], [idle()]
+    monkeypatch.setattr(TimedConnection, "_timed_wait", waited)
+    monkeypatch.setattr(TimedCursor, "execute", executed)
+    found = []
+    for tasks in (one, several):
+        waits.clear()
+        sent.clear()
+        with situation.hub.pool.connection() as connection, connection.transaction():
+            watched.append(connection)
+            changed = store.refresh_all(connection, tasks, situation.hub.clock(), Effects())
+            watched.clear()
+            assert changed == {UUID(task) for task in tasks}
+            assert not connection.pgconn.pipeline_status
+        assert len(sent) > REFRESH_WAITS, sent
+        assert all(sent), sent
+        found.append(len(waits))
+    assert 0 < found[0] == found[1] <= REFRESH_WAITS
+    with situation.hub.pool.connection() as connection, connection.transaction(), connection.pipeline():
+        assert store.refresh_all(connection, within, situation.hub.clock(), Effects()) == {UUID(within[0])}
+        assert connection.pgconn.pipeline_status
+    for task in (*one, *several, *within):
+        assert situation.kind(task) == ("done", "idle")
 
 
 def test_an_unknown_task_has_no_record(situation: Situation) -> None:

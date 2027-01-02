@@ -93,6 +93,7 @@ The kinds of the runner's registry (`<area>/requests.py:HANDLERS`).
 | `process.profile` | `profiling/requests.py` | execution:support |
 | `terminal.attach` | `terminal/requests.py` | execution:session |
 | `vnc.open` | `vnc/requests.py` | execution:session |
+| `browser.operate` | `workvm/requests.py` | execution:session |
 
 ## Reconcile steps
 

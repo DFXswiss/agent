@@ -387,6 +387,7 @@ platform_policy: logs | name:code on:flag seq:number
 platform_role: logs | user_id:uuid role:code granted_seq:number revoked_seq:number
 support_access: support | wg_id:uuid user_id:uuid granted_seq:number first_at:time
 support_access_due: support | id:uuid org_id:uuid user_id:uuid wg_ids:uuids at:time
+support_people_due: support | id:uuid joined_ids:uuids left_ids:uuids org_ids:uuids at:time
 support_person: support | user_id:uuid active:flag name:operator changed_at:time
 support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number granted_at:time
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time
@@ -519,6 +520,8 @@ task_follow: tasks | task_id:uuid org_id:uuid wg_id:uuid topic_id:uuid requested
 task_mode: modes | task_id:uuid mode:code version:number state:code chosen_by:uuid way:code op_id:uuid
   origin_task:uuid changed_at:time changed_by:uuid reason:code driver_state:json settings_sealed:json@ciphertext
   wg_id:uuid
+attention_org_total: attention | person_id:uuid of:code org_id:uuid tasks:number others:number
+attention_org_due: attention | id:number person_id:uuid org_id:uuid closed_wg:uuid
 task_attention: attention | task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid category:code reason:code
   ref_kind:code ref_id:uuid since:time seq:number subagents_total:number subagents_active:number updated_at:time
   wait_until:time asked_since:time need:code
@@ -682,6 +685,7 @@ ci_wait: cichecks | source_id:uuid wg_id:uuid cpus:number asked_at:time
 context_start_failure: contexts | session_id:uuid task_id:uuid object_id:uuid failed_at:time
 coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:uuids since:time until:time
   asked_by:uuid asked_at:time state:code attempts:number computed_at:time figures:json
+core_base_move: corepulls | repo_id:uuid name:clear org_id:uuid moved:number moved_at:time
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
   light_since:time delivered_pushes:number
@@ -690,6 +694,7 @@ core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sh
 core_branch_notice: corepulls | red_id:uuid side:code org_id:uuid at:time ref:clear told:uuids state:code
   attempts:number tried_at:time place:number free_at:time
 core_branch_place: corepulls | repo_id:uuid name:clear org_id:uuid present:flag at:time pushed_at:time
+  pushed_from:time pushed_until:time deleted_from:time deleted_until:time judged_at:time
 core_branch_red: corepulls | id:uuid org_id:uuid branch_id:uuid since:time head_sha:code checks:clear ended_at:time
   green_sha:code checks_total:number
 core_branch_red_cause: corepulls | id:uuid org_id:uuid red_id:uuid kind:code reason:code since:time ended_at:time
@@ -775,9 +780,10 @@ core_pull_open_snapshot: corepulls | id:uuid org_id:uuid slot:time at:time repos
   complete:flag unattributed:number older_24h:number older_3d:number older_7d:number
 core_pull_order: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code task_id:uuid kind:code
   session_id:uuid ordered_at:time delivered_at:time delivered_by:uuid review2_model:code
-  refused:codes next_step:code silent_since:time retired_at:time
+  refused:codes next_step:code silent_since:time retired_at:time retired_session:uuid
 core_pull_wait: corepulls | pull_id:uuid org_id:uuid head_sha:code awaited:code since:time outdated_since:time
-core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number
+  offered_seconds:number
+core_pull_overview: corepulls | org_id:uuid repos:codes set_by:uuid set_at:time size:number unsettled:json
 core_pull_revert: corepulls | id:uuid org_id:uuid repo_id:uuid number:number by_number:number found_at:time
 core_pull_stage: corepulls | id:uuid org_id:uuid repo_id:uuid number:number branch:clear state:code via:code
   reached_at:time reason:code release_number:number merge_sha:code carrier_sha:code branch_sha:code checked_at:time
@@ -960,7 +966,8 @@ ops_item: metrics | key:code kind:code ref:code name:host state:code colour:code
 hub_start: metrics | id:uuid kind:code at:time version:code commit_sha:code clean:flag oom_kill:number
 hub_wait: metrics | slot:number minute:time kind:code subject:code holder:clear holder_state:clear place:clear
   samples:number waiting:number waited_seconds:number held_seconds:number seen_at:time
-installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time
+installation_reach: corepulls | org_id:uuid repos:codes read_at:time failed_at:time read_only:codes
+  writable:codes writes_at:time
 issue_type: issuetypes | id:uuid org_id:uuid level:code icon:code color:code created_by:uuid created_at:time
   archived_at:time
 launcher_order: operations | id:uuid device_id:uuid kind:code spec:clear boot:bytes state:code created_at:time
@@ -1011,7 +1018,7 @@ merge_request: corepulls | id:uuid org_id:uuid wg_id:uuid repo:code number:numbe
   state:code reason:code cancel_requested:flag attempts:number lease_until:time merge_sha:code created_at:time
   updated_at:time ended_at:time claim_id:uuid enqueued_at:time looked_at:time blockers:clear person_act:uuid
   owner_exempt:flag unconfirmed_at:time waits_for:uuid facts_since:time base_since:time
-  review2_follows:flag
+  review2_follows:flag written_at:time
 merge_review: corepulls | wg_id:uuid epoch:number tag:code seq:number at:time review1:code review2:code
 metric_latest: metrics | entity_kind:code entity_id:code ts:time device_id:uuid session_id:uuid state:code
   mem_used_bytes:number guest_mem_available_bytes:number mem_reserve_bytes:number load1:number
@@ -1101,6 +1108,8 @@ pr_link_outcome_compare: contexts | wg_id:uuid epoch:number tag:code task_id:uui
 pr_link_outcome_compare_cycle: contexts | job:code started_at:time completed_at:time
 pr_link_outcome_compare_day: contexts | day:time kind:code changes:number
 pr_link_outcome_report_day: contexts | day:time kind:code items:number
+pr_task_part: contexts | wg_id:uuid epoch:number tag:code task_id:uuid at:time
+pr_part_total: contexts | wg_id:uuid epoch:number tag:code tasks:number
 pr_link_state: contexts | wg_id:uuid epoch:number tag:code state:code reason:code counted:flag person_id:uuid
   opened_at:time age_hours:number kept:code untold:flag auto:code rank:number obligated:flag stale:flag repo_id:uuid
   number:number shown:clear opened_known:flag task_id:uuid watcher_id:uuid
@@ -1218,6 +1227,7 @@ session_figure_delta: metrics | id:number session_id:uuid requests:number input_
 task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:number core_ms:number
   memory_peak_bytes:number runtime_ms:number equivalent_micro_usd:number
 model_name: tasks | model_id:word label:clear
+org_model_list: tasks | org_id:uuid user_id:uuid listed:json due_at:time computed_at:time access_keys:json
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes

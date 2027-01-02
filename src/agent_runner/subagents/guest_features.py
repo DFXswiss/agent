@@ -684,6 +684,9 @@ TREE_MODES = Change("CONTEXT-TREE-MODES")
 """The guest change that takes the `executable` files of each of those `trees` and counts a changed execute bit or file
 type as unsaved (ADR-4681 section 8). An older guest compares contents only and refuses the field, so it gets none, and
 its clean workspace is no proof for the session's rest (`contexts.checkpoint`)."""
+MODE_BITS = Change("CONTEXT-MODE-BITS")
+"""The guest change that takes the executable files of a tree as `executable_bits`, one bit per path in code point
+order, so the length of the paths adds nothing to the modes. A guest with `TREE_MODES` alone gets them by name."""
 BOT_SUFFIX = "[bot]"
 
 READABLE = Change("READABLE-GITHUB-ANSWERS")

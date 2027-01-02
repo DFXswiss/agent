@@ -73,7 +73,7 @@ from tests.platform.hub.capacity.test_work_start_disk import MINI_FULL, ROOMY, s
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.device.support import CAPACITY
 from tests.platform.hub.models.candidate_support import pin as _pin
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, stored_models
 from tests.platform.hub.models.test_access import T0, _decide, _further, _private_org, _session, _task
 from tests.platform.hub.models.test_access_candidates_timing import HUB_LINE, _restart
 from tests.platform.hub.models.test_admin_private_access import _holds_key, _program_record
@@ -393,6 +393,7 @@ def _selected(
     record = str(order.key)
     body = {**usage_body(session, requests=1, input_tokens=10), "subscription_id": record}
     pushed: list[tuple[str, str | None]] = []
+    _ok(stored_models(keys.hub, writer, private))  # the row the job `models.lists` keeps, which the request reads
     requests = {
         "GET /v1/orgs/{org}/models (private organization)": lambda: _ok(
             writer.browser.get(f"/v1/orgs/{private}/models")
@@ -1074,6 +1075,7 @@ def test_the_second_programs_decision_of_the_private_organization_answers_within
     # each of them found the session's device holding the key of every organization whose record it asked for
     assert released == [1] * TRIES + [ADMIN_ORGS] * TRIES, released
     writer = keys.bill.scene.writer
+    _ok(stored_models(keys.hub, writer, private))  # the row the job `models.lists` keeps, which the request reads
     picker = _hub_each(lambda: _ok(writer.browser.get(f"/v1/orgs/{private}/models")), caplog, line=ANY_LINE)
     print(
         "".join(

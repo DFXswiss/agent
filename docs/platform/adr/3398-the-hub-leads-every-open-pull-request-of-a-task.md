@@ -50,8 +50,9 @@ There is no feature switch of its own: the rules hold while the hub leads a pull
 | Case | Who watches it |
 |---|---|
 | The head adds nothing to its base | ADR-1517's guard, every hour, until the first push with a change |
-| The task is closed | ADR-1517's guard, which opens it again and starts a session |
-| A person switched the mode off, or chose the mode `monitor` | ADR-1517's guard |
+| The task is closed | ADR-1517's guard, which opens it again and starts a session, also while the mode is on (ADR-1417, "The way back") |
+| The mode went off (a person, the hub with the setting `hub_leads`), or the task chose the mode `monitor` | ADR-1517's guard; after the switch-off of `coordinator` at once |
+| One of the two cases above, while another open task in the mode has the pull request | The hub, which leads it for that task (ADR-1417, "The way back") |
 | A review of a release runs in the task | The bound of that run, then as every task |
 | The task only pushed to the pull request or adopted it | ADR-1517's guard |
 | The repository is not coordinated or not listed | The repeated hand-back (point 2) |

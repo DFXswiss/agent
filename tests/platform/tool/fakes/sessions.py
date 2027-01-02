@@ -137,6 +137,15 @@ def _subscriptions(found: Sessions, session: str, row: Json) -> Json:
     return {} if served is None else {"subscriptions": served}
 
 
+def _conflict(hub: HubFake, request: Request, row: Json) -> str | None:
+    """Why a close with `unprompted` is refused (ADR-5285): another owner, or a prompt of the task."""
+    heads = [item["event"]["header"] for item in hub.events.get(row["wg_id"], [])]
+    if row["owner_id"] != request.user:
+        return "owner"
+    prompted = any(head["kind"] == "prompt" and head.get("task") == row["task_id"] for head in heads)
+    return "started" if prompted else None
+
+
 def install(hub: HubFake) -> None:
     found = state_of(hub)
 
@@ -147,9 +156,11 @@ def install(hub: HubFake) -> None:
         refused = _right(hub, request, stored["task"]["wg_id"], write=True)
         if refused is not None:
             return refused
-        if body != {}:
+        if body not in ({}, {"unprompted": True}):
             return 400, {"error": "request_invalid"}
         row = stored["task"]
+        if body and (conflict := _conflict(hub, request, row)):
+            return 409, {"error": "conflict", "detail": {"reason": conflict}}
         if row["state"] != "closed":
             row |= {"state": "closed", "state_reason": None, "closed_at": now_ms_text()}
             for session in found.rows.values():

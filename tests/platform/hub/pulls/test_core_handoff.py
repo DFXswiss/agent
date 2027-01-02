@@ -9,6 +9,7 @@ import threading
 import time
 from collections.abc import Mapping
 from datetime import UTC, datetime, timedelta
+from itertools import permutations
 from types import MappingProxyType
 from typing import Any
 from uuid import UUID
@@ -22,7 +23,7 @@ from agent_doubles.github.repos import CheckRun, CommitStatus, Pull, Repo
 from agent_hub.automerge import review_columns
 from agent_hub.coordinator import light
 from agent_hub.dfx_app import display
-from agent_hub.pulls import derive, device_pull, graphql, handoff, leftovers, sync, told
+from agent_hub.pulls import derive, device_pull, graphql, handoff, leftovers, moves, sync, told
 from agent_hub.pulls import store as pull_store
 from agent_hub.pulls.core_repos import CoreRepo
 from agent_hub.pulls.graphql import Branch, Check
@@ -218,6 +219,24 @@ def test_a_new_base_makes_the_merge_state_not_current(writer: Connection) -> Non
     hand(writer, "pull_request", gh.pull_request(double(), pull(base="main"), "edited", 1100), 2)
     found = row(writer)
     assert (found["base"], found["mergeable_current"], found["counted"]) == ("main", False, False)
+
+
+def test_a_reopening_makes_the_merge_state_not_current(writer: Connection) -> None:
+    """Review 2 of #4721, finding 2: a push outdates the open pull requests into its branch, so nothing says whether the
+    base of a closed one moved meanwhile. A delivery that leaves it closed changes nothing of its merge state."""
+    listed(writer)
+    opened(writer)
+    writer.execute("UPDATE hub.core_pull SET mergeable = 'clean', mergeable_current = true")
+    closed = pull(state="closed", closed=1200)
+    hand(writer, "pull_request", gh.pull_request(double(), closed, "closed", 1200), 2)
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1250), 3)
+    assert row(writer, columns="state, mergeable_current") == {"state": "closed", "mergeable_current": True}
+    hand(writer, "pull_request", gh.pull_request(double(), pull(), "reopened", 1300), 4)
+    assert row(writer, columns="state, mergeable, mergeable_current") == {
+        "state": "open",
+        "mergeable": "clean",
+        "mergeable_current": False,
+    }
 
 
 def test_the_same_head_and_base_keep_the_merge_state_and_the_ci(writer: Connection) -> None:
@@ -2308,7 +2327,72 @@ def test_a_push_writes_the_pull_requests_into_its_base_in_the_same_few_statement
     assert row(writer, 12)["changed_at"] == (outdated if platform else pushed)
     # not current before: what the push does to it is the outdating alone, if any
     later = row(writer, 19)["changed_at"]
-    assert later == outdated if platform or base != "develop" else later < pushed
+    assert later == outdated if platform else later < pushed
+
+
+UPDATED = "SELECT pg_catalog.pg_stat_get_xact_tuples_updated('hub.core_pull'::regclass)"
+"""How many rows of pull requests the session wrote that the statistics do not hold yet, a row written twice counted
+twice: what a transaction wrote is the difference between two counts inside it."""
+
+
+def updated(writer: Connection) -> int:
+    found = writer.execute(UPDATED).fetchone()
+    assert found is not None
+    return int(found[0])
+
+
+@pytest.mark.parametrize("platform", [True, False], ids=["the platform runs the light checks", "GitHub runs them"])
+def test_a_push_writes_each_pull_request_into_its_base_once(
+    writer: Connection, monkeypatch: pytest.MonkeyPatch, *, platform: bool
+) -> None:
+    """Each write of a row runs the triggers of the table and keeps its history, while a device's report or the close of
+    a task waits for it. Red before: the merge state and the time of the change were two writes of every row."""
+    monkeypatch.setattr(light, "platform_runs", lambda repo: platform)
+    listed(writer)
+    for seq, number in enumerate(range(12, 17), start=1):
+        opened(writer, number, seq=seq)
+    writer.execute(READY, ([12, 13, 14],))
+    payload = gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100)
+    pushed = FIXED_NOW + timedelta(seconds=60)
+    with writer.transaction():
+        before = updated(writer)
+        handoff.hand_off(writer, "push", payload, 9, pushed)
+        assert updated(writer) - before == (5 if platform else 3)
+    moved = pushed + timedelta(microseconds=1) if platform else pushed
+    assert [row(writer, number)["changed_at"] for number in (12, 13, 14)] == [moved] * 3
+    assert [row(writer, number)["changed_at"] for number in (15, 16)] == [moved if platform else FIXED_NOW] * 2
+
+
+def test_a_later_time_of_its_own_stays_beside_another_change_and_an_earlier_one_does_not(writer: Connection) -> None:
+    """The trigger `hub.core_pull_changed()`. Red before hub migration `20270101031900_core_pull_own_change`: a change
+    of another column put `read_at` in place of the time the writer named."""
+    listed(writer)
+    opened(writer)
+    change = "UPDATE hub.core_pull SET mergeable_current = %s, changed_at = %s WHERE number = 12"
+    later = FIXED_NOW + timedelta(seconds=60)
+    writer.execute(change, (True, later))
+    assert row(writer, columns="mergeable_current, changed_at") == {"mergeable_current": True, "changed_at": later}
+    writer.execute(change, (False, FIXED_NOW - timedelta(seconds=60)))
+    assert row(writer, columns="mergeable_current, changed_at") == {"mergeable_current": False, "changed_at": later}
+    # a writer that names no time: the change is as new as its read
+    read = later + timedelta(seconds=60)
+    writer.execute("UPDATE hub.core_pull SET title = 'Another title', read_at = %s WHERE number = 12", (read,))
+    assert row(writer)["changed_at"] == read
+
+
+def test_a_stored_hold_alone_moves_no_time_and_stays_after_a_later_read(writer: Connection) -> None:
+    """`hub.core_pull_changed()` keeps the four derived columns of hub migration `20261231145500_core_pull_merge_state`
+    out of its comparison. Red while `20270101031900_core_pull_own_change`, which runs later, replaced the function
+    without them: the hold moved `changed_at` to the later `read_at`, and `core_pull_merge_state` then took the hold
+    back."""
+    listed(writer)
+    opened(writer)
+    read = FIXED_NOW + timedelta(seconds=60)
+    writer.execute("UPDATE hub.core_pull SET read_at = %s WHERE number = 12", (read,))
+    assert row(writer, columns="read_at, changed_at") == {"read_at": read, "changed_at": FIXED_NOW}
+    hold = {"kind": "same_policy", "found": {"code": "policy_changed", "values": {}}}
+    writer.execute("UPDATE hub.core_pull SET decision_hold = %s WHERE number = 12", (Jsonb(hold),))
+    assert row(writer, columns="decision_hold, changed_at") == {"decision_hold": hold, "changed_at": FIXED_NOW}
 
 
 def test_a_push_to_the_base_keeps_the_marks_of_the_last_read_and_no_bound_takes_it_for_fresh(
@@ -2390,10 +2474,34 @@ def test_a_push_to_an_unlisted_base_outdates_its_pull_requests_as_one_to_a_liste
     assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=60)
     assert row(writer, 13, "mergeable_current, changed_at") == {"mergeable_current": True, "changed_at": FIXED_NOW}
     assert writer.execute("SELECT count(*) FROM hub.core_branch WHERE name = 'release/next'").fetchone() == (0,)
-    # the merge state is not current any more: only the outdating itself is left to do. It tells a read under way of the
-    # push in every repository, since the hub keeps no row of the branch that could (Review 2 of #4601)
+    # the merge state is not current any more: only the outdating itself is left to do, where the platform runs the
+    # light checks. What tells a read under way of the push is the number of the move, of any branch (`moves.move`)
+    marks = [moves.newest(writer, repo)]
     hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP_NEXT, FAR, 1200), 4, at=120)
-    assert row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)
+    assert (row(writer)["changed_at"] >= FIXED_NOW + timedelta(seconds=120)) is platform
+    marks.append(moves.newest(writer, repo))
+    assert marks == [1, 2]
+    assert moves.since(writer, repo, ["develop", "release/next"], 1) == {"release/next"}
+
+
+def test_a_push_is_numbered_once_also_while_its_repository_is_not_listed(writer: Connection) -> None:
+    """A read that began before the repository left the list may write after it came back (follow-up of #5195): only the
+    number tells it of the push in between. Nothing else of the pull requests is written for it, a tag moves no branch,
+    and a repository the hub never listed has no row to number."""
+    repo = listed(writer)
+    opened(writer, base="release/next")
+    hand(writer, "push", gh.push(double(), "refs/heads/develop", DEVELOP, DEVELOP_NEXT, 1100), 2)
+    assert moves.newest(writer, repo) == 1
+    writer.execute("UPDATE hub.core_repo SET unlisted_at = %s", (FIXED_NOW,))
+    before = row(writer)
+    assert hand(writer, "push", gh.push(double(), "refs/heads/release/next", DEVELOP, FAR, 1200), 3, at=60) == []
+    assert row(writer) == before
+    assert moves.newest(writer, repo) == 2
+    assert moves.since(writer, repo, ["develop", "release/next"], 1) == {"release/next"}
+    hand(writer, "push", gh.push(double(), "refs/tags/v1", "0" * 40, FAR, 1300), 4)
+    hand(writer, "push", gh.push(double("Other"), "refs/heads/develop", DEVELOP, FAR, 1400), 5)
+    assert moves.newest(writer, repo) == 2
+    assert writer.execute("SELECT count(DISTINCT repo_id) FROM hub.core_base_move").fetchone() == (1,)
 
 
 def test_a_check_keeps_the_marks_of_the_last_read(writer: Connection) -> None:
@@ -2508,8 +2616,7 @@ def test_the_chain_of_a_branch_starts_anew_with_every_push_that_does_not_follow_
 def test_every_delivered_push_of_a_listed_branch_counts_whatever_it_changed(writer: Connection) -> None:
     """Follow-up of #4838: `delivered_pushes` counts each push the hand-off takes for a listed branch, also one that
     leaves the kept head and the chain as they were - the plain push forward to the kept head again after a push forced
-    back to an ancestor that was never delivered - so a read of the branches that began before it sees the move
-    (`store.write_branch`). A check of the branch counts nothing."""
+    back to an ancestor that was never delivered. A check of the branch counts nothing."""
     listed(writer)
 
     def delivered() -> Any:
@@ -2791,9 +2898,11 @@ def test_a_push_says_where_its_branch_is_whatever_else_fails(
 
 def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: Connection) -> None:
     """`hub.core_branch_place` (HOT-33 addendum of 2026-12-31): also of a branch that is not listed, in the order GitHub
-    made the pushes in, whatever order they are delivered in."""
+    made the pushes in, whatever order they are delivered in. One without GitHub's time can have happened until the hub
+    received it: a push then proves the branch once GitHub made it after every deletion."""
     listed(writer)
     gone = "0" * 40
+    start = int(FIXED_NOW.timestamp())
 
     def moved(name: str, after: str, seconds: int, pushed: int | None = None) -> None:
         payload = gh.push(double(), f"refs/heads/{name}", HEAD, after, 1000)
@@ -2805,29 +2914,46 @@ def test_a_push_and_a_deletion_of_every_branch_say_whether_it_is_there(writer: C
         rows = writer.execute("SELECT name, present, at FROM hub.core_branch_place").fetchall()
         return {name: (present, int((when - FIXED_NOW).total_seconds())) for name, present, when in rows}
 
-    moved("work", NEW_HEAD, 1, 5000)
+    moved("work", NEW_HEAD, 1, start)
     moved("develop", DEVELOP_NEXT, 2)
     assert places() == {"work": (True, 1), "develop": (True, 2)}
-    moved("work", gone, 3, 5100)
+    moved("work", gone, 3, start + 2)
     assert places()["work"] == (False, 3)
-    moved("work", NEW_HEAD, 4, 5050)  # a push from before the deletion, delivered after it
-    assert places()["work"] == (False, 3)
+    moved("work", NEW_HEAD, 4, start + 1)  # a push from before the deletion, delivered after it
+    assert places()["work"] == (False, 4)
     moved("work", NEW_HEAD, 5)  # no time of GitHub: nothing says which of the two was later
     assert places()["work"] == (None, 5)
-    moved("work", NEW_HEAD, 6, 5100)  # nor in the second of the deletion
+    moved("work", NEW_HEAD, 6, start + 2)  # nor in the second of the deletion
     assert places()["work"] == (None, 6)
-    moved("work", gone, 7, 5200)
-    assert places()["work"] == (False, 7)
+    moved("work", NEW_HEAD, 7, start + 3)  # the other push had no time, but this one is later than the deletion
+    assert places()["work"] == (True, 7)
+    moved("work", gone, 8, start + 6)
+    assert places()["work"] == (False, 8)
     hand(writer, "push", gh.push(double(), "refs/tags/v1", HEAD, NEW_HEAD, 1000))
     hand(writer, "push", gh.push(double("Other"), "refs/heads/elsewhere", HEAD, NEW_HEAD, 1000))
     assert set(places()) == {"work", "develop"}
 
 
-@pytest.mark.parametrize("pushed", [5000, None], ids=["in the same second", "without GitHub's time"])
-def test_a_deletion_delivered_late_does_not_erase_a_branch_made_again(writer: Connection, pushed: int | None) -> None:
+def test_the_deletion_of_every_branch_an_operation_can_write_is_kept(writer: Connection) -> None:
+    """Review 2 of #4995: an operation counts the characters of a name, and so does its place. A name that is longer
+    or that the database cannot hold is left out, and the delivery is taken all the same."""
+    listed(writer)
+    longest = "\u00e4" * handoff.BRANCH_MAX
+    for name in (longest, longest + "x", "a\x00b"):
+        for after, pushed in ((NEW_HEAD, 5000), ("0" * 40, 5100)):
+            payload = gh.push(double(), f"refs/heads/{name}", HEAD, after, 1000)
+            hand(writer, "push", {**payload, "repository": {**payload["repository"], "pushed_at": pushed}})
+    assert writer.execute("SELECT name, present FROM hub.core_branch_place").fetchall() == [(longest, False)]
+    assert failures(writer) == []
+
+
+@pytest.mark.parametrize("timed", [True, False], ids=["in the same second", "without GitHub's time"])
+def test_a_deletion_delivered_late_does_not_erase_a_branch_made_again(writer: Connection, timed: bool) -> None:
     """Review 2 of #4995: the branch was deleted and made again at once, and its deletion is delivered last. Nothing
     proves the order, so the place is not known; the same twice and the next second are."""
     listed(writer)
+    start = int(FIXED_NOW.timestamp())
+    pushed = start if timed else None
 
     def moved(before: str, after: str, seconds: int, at: int | None) -> bool | None:
         payload = gh.push(double(), "refs/heads/work", before, after, 1000)
@@ -2844,7 +2970,115 @@ def test_a_deletion_delivered_late_does_not_erase_a_branch_made_again(writer: Co
     assert moved(gone, NEW_HEAD, 2, pushed) is True  # a second hook's copy
     assert moved(HEAD, gone, 3, pushed) is None
     assert moved(HEAD, gone, 4, pushed) is None
-    if pushed is None:  # a delivery that names a time does not prove the order with one that named none
-        assert moved(HEAD, gone, 5, 5000) is None
-    assert moved(HEAD, gone, 6, 4999) is None
-    assert moved(NEW_HEAD, gone, 7, 5001) is False
+    assert moved(HEAD, gone, 5, start - 1) is None
+    if pushed is None:  # every push was received by 2, so a deletion GitHub made after that is the later one
+        assert moved(HEAD, gone, 6, start + 2) is None
+        assert moved(HEAD, gone, 7, start + 3) is False
+    assert moved(NEW_HEAD, gone, 7, start + 5) is False
+
+
+@pytest.mark.parametrize("late", [False, True], ids=["the deletion is the later one", "the push names its time last"])
+def test_an_order_nobody_knows_keeps_the_latest_time_it_can_have(writer: Connection, late: bool) -> None:
+    """Review 2 of #5185: a deletion without GitHub's time can have been made until its delivery, whichever of the two
+    is delivered first. A write of a task from before that proves nothing (`device_writer.READ`)."""
+    listed(writer)
+    start = int(FIXED_NOW.timestamp())
+    pushed = gh.push(double(), "refs/heads/work", HEAD, NEW_HEAD, 1000)
+    deleted = gh.push(double(), "refs/heads/work", HEAD, "0" * 40, 1000)
+    untimed = {name: value for name, value in deleted["repository"].items() if name != "pushed_at"}
+    first = ({**pushed, "repository": {**pushed["repository"], "pushed_at": start + 10}}, 30 if late else 10)
+    second = ({**deleted, "repository": untimed}, 20)
+    for payload, seconds in sorted((first, second), key=lambda item: item[1]):
+        hand(writer, "push", payload, at=seconds)
+    row = writer.execute("SELECT present, pushed_at FROM hub.core_branch_place").fetchone()
+    assert row == (None, FIXED_NOW + timedelta(seconds=20))
+
+
+SECOND = FIXED_NOW.replace(microsecond=0)
+"""GitHub names its times in whole seconds, so the seconds of these tests count from one."""
+BOUNDS = "present, pushed_from, pushed_until, deleted_from, deleted_until"
+Delivery = tuple[bool, int | None, int]
+"""A push (True) or a deletion of the branch `work`, GitHub's time of it or None, and when the hub received it."""
+
+
+def delivered(writer: Connection, delivery: Delivery, *, relayed: int | None = None, branch: str = "work") -> None:
+    there, pushed, seconds = delivery
+    payload = gh.push(double(), f"refs/heads/{branch}", HEAD, NEW_HEAD if there else "0" * 40, 1000)
+    repo = {name: value for name, value in payload["repository"].items() if name != "pushed_at"}
+    if pushed is not None:
+        repo["pushed_at"] = int(SECOND.timestamp()) + pushed
+    now = SECOND + timedelta(seconds=seconds if relayed is None else relayed)
+    received = None if relayed is None else SECOND + timedelta(seconds=seconds)
+    handoff.hand_off_safely(writer, "push", {**payload, "repository": repo}, 1, now, received=received)
+
+
+def bounds(writer: Connection, branch: str = "work") -> tuple[Any, ...]:
+    """Whether the branch is there, and the four bounds in seconds."""
+    found = writer.execute(f"SELECT {BOUNDS} FROM hub.core_branch_place WHERE name = %s", (branch,)).fetchone()
+    assert found is not None
+    return (found[0], *(None if when is None else int((when - SECOND).total_seconds()) for when in found[1:]))
+
+
+@pytest.mark.parametrize(
+    ("deliveries", "expected"),
+    [
+        # an untimed push beside a proven deletion, and the later push that proves the branch again
+        (((False, 10, 10), (True, None, 20)), (None, None, 20, 10, 10)),
+        (((False, 10, 10), (True, None, 20), (True, 15, 15)), (True, 15, 20, 10, 10)),
+        # an untimed deletion, and the push GitHub made after the hub had received it
+        (((True, 5, 5), (False, None, 10)), (None, 5, 5, None, 10)),
+        (((True, 5, 5), (False, None, 10), (True, 20, 20)), (True, 20, 20, None, 10)),
+        (((True, 5, 5), (False, None, 10), (True, 10, 11)), (None, 10, 10, None, 10)),
+        # the same second, a second hook's copy, and the deletion after it
+        (((True, 7, 7), (False, 7, 8), (False, 7, 9)), (None, 7, 7, 7, 7)),
+        (((True, 7, 7), (False, 7, 8), (False, 9, 9), (True, None, 8)), (False, 7, 8, 9, 9)),
+        (((False, None, 4), (False, 9, 9)), (False, None, None, 9, 9)),
+    ],
+)
+def test_the_place_of_a_branch_is_the_same_in_whatever_order_its_deliveries_come(
+    writer: Connection, deliveries: tuple[Delivery, ...], expected: tuple[Any, ...]
+) -> None:
+    """Review 2 of #5282: what one delivery proved, no other one takes away, and none counts for more by its order."""
+    listed(writer)
+    for number, order in enumerate(permutations(deliveries)):
+        for delivery in order:
+            delivered(writer, delivery, branch=f"work-{number}")
+        assert bounds(writer, f"work-{number}") == expected
+
+
+def test_a_delivery_without_githubs_time_counts_from_when_the_hub_received_it(writer: Connection) -> None:
+    """Review 2 of #5282: pushed at 10, deleted and received at 12, made again by a task at 15, and relayed at 20. With
+    the time of the relay the write of 15 would count as older than the deletion."""
+    listed(writer)
+    delivered(writer, (True, 10, 10))
+    delivered(writer, (False, None, 12), relayed=20)
+    assert bounds(writer) == (None, 10, 10, None, 12)
+
+
+@pytest.mark.parametrize(
+    ("kept", "pushed", "delivery", "expected"),
+    [
+        (None, 10, (True, 15, 30), (None, 15, 20, None, 20)),
+        (None, 10, (True, 21, 30), (True, 21, 21, None, 20)),
+        (None, 10, (False, 21, 30), (False, None, 20, 21, 21)),
+        (True, 10, (False, 11, 30), (False, 10, 10, 11, 11)),
+        (True, None, (False, 15, 30), (None, None, 20, 15, 15)),
+        (False, 10, (True, 11, 30), (True, 11, 11, 10, 10)),
+        (False, None, (True, 15, 30), (None, 15, 15, None, 20)),
+    ],
+)
+def test_the_first_delivery_after_a_hub_of_before_the_bounds_takes_them_from_its_row(
+    writer: Connection, kept: bool | None, pushed: int | None, delivery: Delivery, expected: tuple[Any, ...]
+) -> None:
+    """A hub of before writes `present`, `at` and `pushed_at` alone, also over a row that had bounds (a release in
+    steps): they are taken from it, never from what the row had before."""
+    listed(writer)
+    delivered(writer, (False, 1, 1))
+    delivered(writer, (True, None, 2))
+    when = None if pushed is None else SECOND + timedelta(seconds=pushed)
+    writer.execute(
+        "UPDATE hub.core_branch_place SET present = %s, at = %s, pushed_at = %s",
+        (kept, SECOND + timedelta(seconds=20), when),
+    )
+    delivered(writer, delivery)
+    assert bounds(writer) == expected

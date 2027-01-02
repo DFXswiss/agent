@@ -877,6 +877,8 @@ POST /v1/me/approval-passkeys/register/finish,3.7,2026-12-26T10:17:01.040Z,,500,
 
 DELETE /v1/me/approval-passkeys/{credential_id},2.5,2026-12-26T09:30:39.085Z,,500,
 
+GET /v1/me/attention/organizations,0,0,,500,
+
 GET /v1/me/attention/summary,2.7,2026-12-27T07:14:56.498Z,,500,
 
 GET /v1/me/audit,1.5,2026-12-27T09:11:32.942Z,,500,
@@ -1777,11 +1779,17 @@ GET /{rest:path},1.1,2026-12-26T10:21:09.638Z,,500,
 
 WORK alerts.evaluate,0,0,,500,
 
+WORK attention.about_to_close,0,0,,500,
+
+WORK attention.inputs,0,0,,500,
+
 WORK centralbuilds.at_volume,0,0,,500,
 
 WORK consumption.task_figures,0,0,,500,
 
 WORK contexts.link_states,0,0,,500,
+
+WORK contexts.link_states_tied,0,0,,500,
 
 WORK contexts.link_writes_beside_fill,0,0,,500,
 
@@ -1793,6 +1801,8 @@ WORK coordinator.carry_due,0,0,,500,
 
 WORK coordinator.next_steps,0,0,,500,
 
+WORK coordinator.next_steps_note,0,0,,500,
+
 WORK coordinator.next_steps_page,0,0,,500,
 
 WORK coordinator.saved_settings,0,0,,500,
@@ -1800,6 +1810,8 @@ WORK coordinator.saved_settings,0,0,,500,
 WORK coordinator.scope_due,0,0,,500,
 
 WORK coordinator.standstill,0,0,,500,
+
+WORK core_heads.routes_beside_holders,0,0,,500,
 
 WORK covered.release_kept,0,0,,500,
 
@@ -1830,6 +1842,8 @@ WORK measuring.conflicts,0,0,,500,
 WORK measuring.pending,0,0,,500,
 
 WORK measuring.refreshed,0,0,,500,
+
+WORK measuring.told,0,0,,500,
 
 WORK merge_owners.answer,0,0,,500,
 
@@ -1885,6 +1899,12 @@ WORK merge_releases.store,0,0,,500,
 
 WORK merge_releases.unlinked_reviewed,0,0,,500,
 
+WORK models.access_queue,0,0,,500,
+
+WORK models.lists,0,0,,500,
+
+WORK models.lists_named,0,0,,500,
+
 WORK models.refused_logins,0,0,,500,
 
 WORK models.unserved_child,0,0,,500,
@@ -1923,6 +1943,8 @@ WORK pr_outcomes.statement_at_volume,0,0,,500,
 
 WORK pulls.course,0,0,,500,
 
+WORK pulls.linked_tied,0,0,,500,
+
 WORK pulls.lives,0,0,,500,
 
 WORK pulls.open_history,0,0,,500,
@@ -1939,17 +1961,23 @@ WORK review_carry.statements,0,0,,500,
 
 WORK run_placements.beside_audit_lock,0,0,,500,
 
+WORK sessions.start_waits,0,0,,500,
+
 WORK step_wake.attention,0,0,,500,
 
 WORK step_wake.missed,0,0,,500,
 
 WORK store.executed,0,0,,500,
 
+WORK stream.heartbeat,0,0,,500,
+
 WORK subscriptions.overview,0,0,,500,
 
 WORK tasks.counts_backlog,0,0,,500,
 
 WORK taskstate.device_tasks,0,0,,500,
+
+WORK taskstate.first_pass,0,0,,500,
 
 WORK taskstate.lagging,0,0,,500,
 

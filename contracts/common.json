@@ -939,7 +939,7 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
           },
           "uniqueItems": true,
-          "maxItems": 80
+          "maxItems": 88
         },
         "missing": {
           "type": "array",
@@ -948,7 +948,7 @@
             "pattern": "^[a-z0-9][a-z0-9._-]{0,31}$"
           },
           "uniqueItems": true,
-          "maxItems": 160
+          "maxItems": 176
         }
       },
       "required": [
@@ -1553,7 +1553,8 @@
         "model.login",
         "program.login",
         "github.release_review",
-        "github.person_act"
+        "github.person_act",
+        "browser.operate"
       ]
     },
     "release_review_outcome": {
@@ -1602,6 +1603,7 @@
         "program.login",
         "github.release_review",
         "github.person_act",
+        "browser.operate",
         "github.pull_status"
       ]
     },

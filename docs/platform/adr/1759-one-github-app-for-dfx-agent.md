@@ -218,6 +218,7 @@ The App stays the organization's, and the provider goes on serving one organizat
   The two come back apart (corrected on 2026-12-31, #4828): the text needs one new read of the list of the open pull requests, which names the open pull request of the branch again, and no new commit; the read of that single pull request gives nothing back.
   The branch needs the heads read anew, a new tree and a new commit that GitHub verified, so a commit from before the recovery never reaches it.
   Amended on 2027-01-01 (#4828): when GitHub answers one of the two writes with `401`, the provider asks the record once more after it has the new token, and repeats the write only when the refresh is still pending.
+  Amended on 2027-01-02 (#5483): the provider asks the record right before each send of the two writes, the first and the repeated one, always after it has the token for that send.
   For every operation the key of the token alone says which repository a client reaches, on each request and when the token is renewed; the name a client carries decides nothing.
 
 ### 4. Protected ref updates

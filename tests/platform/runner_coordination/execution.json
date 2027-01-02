@@ -41,6 +41,7 @@
     "ws": "execution:support"
   },
   "requests": {
+    "browser.operate": "execution:session",
     "claude.login": "credential",
     "credential.check": "credential",
     "github.connect": "credential",

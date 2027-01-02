@@ -1,5 +1,5 @@
 -- 20270102014348_telegram_inbox: the sealed messages of the linked Telegram account for an agent with full access, and the request kind telegram.message (ADR-5556)
--- requires: 20261228123000_person_acts
+-- requires: 20270101185200_browser_operate
 -- requires: 20261210092540_row_history
 --
 -- `telegram_inbox` holds one row per incoming message of a person's linked Telegram account and per agent with full
@@ -21,7 +21,8 @@ ALTER TABLE hub.device_request DROP CONSTRAINT device_request_kind_check;
 ALTER TABLE hub.device_request ADD CONSTRAINT device_request_kind_check
   CHECK (kind IN ('github.connect', 'claude.login', 'credential.check', 'mailbox.check', 'github.pull_status',
     'vnc.open', 'mac.restore', 'process.profile', 'terminal.attach', 'telegram.link', 'model.check', 'model.login',
-    'program.login', 'github.release_review', 'github.person_act', 'telegram.message'));
+    'program.login', 'github.release_review', 'github.person_act', 'browser.operate',
+    'telegram.message'));
 
 CREATE TABLE hub.telegram_inbox (
   seq        bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,

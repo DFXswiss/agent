@@ -31,6 +31,13 @@ of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, bo
   `browser.close` and a `browser.open` with a `url` fail with it, so the session and the person never act at the same
   time. The end of the session, of its task or of the credit still closes the browser.
 
+- **a person's tool operates it** (`browser.operate`, ADR-5285, `workvm.requests`): the same calls with the same checks,
+  locks, moves and records. They differ in three points: the files of a step are an `Exchange` with the tool instead of
+  the workspace, an action without an open browser fails instead of opening one (`open_for` opens it, recorded
+  `implicit` like every browser session without an operation), and the answer also names a check for humans and when the
+  browser closes without a further call. A vault secret is typed sealed to the helper's key (`key`, the argument
+  `secret`): this process hands on only the ciphertext, and the record holds `MASK`.
+
 Calls of one session are serialised (one browser, one page); the teardowns do not wait for a running call.
 Log lines `runner.browser opened|restarted|closed|lost ...`.
 """
@@ -43,7 +50,8 @@ import json
 import secrets
 import tarfile
 import time
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections import Counter
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -106,8 +114,12 @@ PERSON_ERROR = (
     "A person has taken over the screen of this browser, so the action did not run. Wait and try again: the browser "
     "stays open until the person is done."
 )
+NO_BROWSER = "The session has no open browser. Open one first."
+NO_SECRETS = "The browser of this sandbox is too old to take a vault item. Close it and open a new one."
 BLANK = "about:blank"
 MASK = "••••"
+HANDED = "file"
+"""The name a file of the helper has on its way to a person's tool (`Browsers._hand_over`)."""
 CALL_TIMEOUT = 27.0
 PROBE_TIMEOUT = 10.0
 START_PROBE_TIMEOUT = 45.0
@@ -137,6 +149,16 @@ class BrowserSettings:
     """`decisions.idle.browser_s`: idle time of a browser session opened without its own."""
     search_url: str = ""
     """`decisions.browser.search_url`: the template of `browser_navigate {query}` (`{q}`); empty = off."""
+
+
+@dataclass
+class Exchange:
+    """The files of one step of a person's tool (module docstring), in a scratch directory of the task: `sent` are the
+    files of an upload in the order of its `paths`, `brought` the file a download or a screenshot made."""
+
+    scratch: Path
+    sent: Sequence[Path] = ()
+    brought: Path | None = None
 
 
 class _Failed(Exception):
@@ -198,7 +220,7 @@ def describe(tool: str, arguments: Mapping[str, Any]) -> tuple[str, str | None, 
     if tool == "browser_download":
         return action, target or arguments.get("url"), None
     texts = {
-        "browser_type": arguments.get("text"),
+        "browser_type": MASK if "secret" in arguments else arguments.get("text"),
         "browser_select": ", ".join(arguments.get("values", [])),
         "browser_press": arguments.get("key"),
         "browser_scroll": arguments.get("dy"),
@@ -222,6 +244,8 @@ class Browsers:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     persons: dict[str, int] = field(default_factory=dict)
     """The sessions whose browser's screen a person has now, with the number of connections (`person`)."""
+    arriving: Counter[str] = field(default_factory=Counter)
+    """Per session the steps of a person's tool that arrive or run now (`receiving`)."""
 
     @property
     def db(self) -> Any:
@@ -267,6 +291,18 @@ class Browsers:
                     del self.persons[session_id]
                 self._prune(session_id)
 
+    @contextlib.contextmanager
+    def receiving(self, session_id: str) -> Iterator[None]:
+        """A step of a person's tool arrives with its files and runs; the idle pass leaves the session's browser open
+        meanwhile, and the step itself starts the idle time again."""
+        self.arriving[session_id] += 1
+        try:
+            yield
+        finally:
+            self.arriving[session_id] -= 1
+            if not self.arriving[session_id]:
+                del self.arriving[session_id]
+
     # -- executors ---------------------------------------------------------------------------------------------
 
     async def open(self, ctx: OperationContext) -> dict[str, Any]:
@@ -274,10 +310,33 @@ class Browsers:
         (`for_operation`: a cut sets it aside only while that start waits), and the navigation to `url` that reached
         the browser VM counts as an effect of the task (`moving.watch`, ADR-631 section 6 step 2)."""
         with for_operation(ctx.operation.id):
-            return await self._open(ctx)
+            opened, _page = await self._open(ctx.env, ctx.context, ctx.session, ctx.params, ctx.operation.id)
+        return opened
 
-    async def _open(self, ctx: OperationContext) -> dict[str, Any]:
-        session, params = ctx.session, ctx.params
+    async def open_for(
+        self, context: Any, session: LocalSession, params: Mapping[str, Any], exchange: Exchange
+    ) -> dict[str, Any]:
+        """`open` for a person's tool (module docstring): with the answer of the page that is open then, like that of an
+        action (`call`), so a page that did not load and a check for humans are told at once."""
+        opened, page = await self._open(None, context, session, params, None, exchange=exchange)
+        return {**page, **opened}
+
+    def _closes_at(self, idle_seconds: int) -> str:
+        """When the browser session closes without a further call."""
+        return _iso(self.now() + timedelta(seconds=idle_seconds))
+
+    async def _open(
+        self,
+        env: Any,
+        context: Any,
+        session: LocalSession,
+        params: Mapping[str, Any],
+        operation_id: str | None,
+        *,
+        exchange: Exchange | None = None,
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """The result of `browser.open` and the answer of the page: of the navigation to `url`, for a person's tool
+        (`exchange`) without one of a snapshot, else empty."""
         begun = self.clock()
         idle = int(params.get("idle_seconds", self.settings.idle_seconds))
         async with self._lock(session.id):
@@ -285,7 +344,7 @@ class Browsers:
             created = row is None
             notices: list[str] = []
             if row is None:
-                row, vm = await self._create(session, operation_id=ctx.operation.id, idle_seconds=idle)
+                row, vm = await self._create(session, operation_id=operation_id, idle_seconds=idle, wait=True)
             else:
                 if "url" in params and session.id in self.persons:
                     raise OperationFailed("upstream_error", message=PERSON_ERROR)
@@ -295,30 +354,35 @@ class Browsers:
                 vm, restarted = await self._ensure(session, row, wait=True)
                 notices = [RESTART_NOTICE] if restarted else []
             ready_ms = int((self.clock() - begun) * 1000)
+            page: dict[str, Any] = {}
             url, title = row.url, ""
-            if "url" in params:
-                moves = moving.moves_of(ctx.context)
+            if "url" in params or exchange is not None:
+                tool, arguments = "browser_snapshot", {}
+                if "url" in params:
+                    tool, arguments = "browser_navigate", {"url": params["url"]}
+                moves = moving.moves_of(context)
                 with moving.watch() as found:
                     try:
-                        answer = await self._act(
-                            ctx.env,
+                        page = await self._act(
+                            env,
                             session,
                             row,
                             vm,
-                            tool="browser_navigate",
-                            arguments={"url": params["url"], "snapshot": False},
+                            tool=tool,
+                            arguments=arguments if exchange is not None else {**arguments, "snapshot": False},
                             begun=self.clock(),
                             notices=notices,
                             restarted=False,
                             moves=moves,
+                            exchange=exchange,
                         )
                     except _Moved:  # its session leaves: the navigation never went out (ADR-631 section 6)
                         raise OperationFailed("device_short", message=WITHDRAWN) from None
                     finally:  # also a navigation that failed after it reached the browser VM
-                        if moving.effect_of("browser_navigate", bool(found)):
+                        if moving.effect_of(tool, bool(found)):
                             moves.effect(session.task_id)
-                url, title = str(answer["url"]), str(answer["title"])
-        return {
+                url, title = str(page["url"]), str(page["title"])
+        opened = {
             "browser_id": row.browser_id,
             "created": created,
             "state": "open",
@@ -328,10 +392,14 @@ class Browsers:
             "url": url,
             "title": title,
         }
+        return opened, page
 
     async def close(self, ctx: OperationContext) -> dict[str, Any]:
-        """The `browser.close` executor: closes the open browser session, else names how the last one ended."""
-        session = ctx.session
+        """The `browser.close` executor (`close_for`)."""
+        return await self.close_for(ctx.session)
+
+    async def close_for(self, session: LocalSession) -> dict[str, Any]:
+        """Close the session's open browser session, else name how the last one ended."""
         async with self._lock(session.id):
             row = await rows.open_of(self.db, session.id)
             if row is not None and session.id in self.persons:
@@ -347,23 +415,55 @@ class Browsers:
 
     # -- tool calls --------------------------------------------------------------------------------------------
 
-    async def call(self, env: Any, session: LocalSession, tool: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        """The answer of one browser tool call (raises `CallFailed` for a tool error)."""
+    async def key(self, session: LocalSession) -> str:
+        """The public key of the session's browser helper, which a vault secret is sealed to (module docstring): no
+        action of the page, so the record holds none."""
+        async with self._lock(session.id):
+            row = await rows.open_of(self.db, session.id)
+            if row is None:
+                raise CallFailed("not_found", NO_BROWSER)
+            try:
+                vm, restarted = await self._ensure(session, row, wait=True)
+            except OperationFailed as failed:
+                message = failed.message or failed.code
+                raise CallFailed("unavailable", f"The browser VM could not be started again: {message}") from None
+            if restarted:  # the page the secret was meant for is gone: told here, since the next step finds the browser
+                raise CallFailed("unavailable", RESTARTED_ERROR)
+            answer = await self._run(row, vm, "browser_key", {"snapshot": False})
+        if answer.ok and answer.result is not None:
+            return answer.result
+        outdated = (answer.error or "").startswith("Unknown tool")
+        raise CallFailed("unavailable", NO_SECRETS if outdated else answer.error or FAILED_ERROR)
+
+    async def call(
+        self,
+        env: Any,
+        session: LocalSession,
+        tool: str,
+        arguments: Mapping[str, Any],
+        exchange: Exchange | None = None,
+    ) -> dict[str, Any]:
+        """The answer of one browser tool call (raises `CallFailed` for a tool error); `exchange`: a step of a
+        person's tool (module docstring)."""
         begun = self.clock()
         async with self._lock(session.id):
             row = await rows.open_of(self.db, session.id)
             notices: list[str] = []
             restarted = False
+            if row is None and exchange is not None:
+                raise CallFailed("not_found", NO_BROWSER)
             if row is None:
                 try:
-                    row, vm = await self._create(session, operation_id=None, idle_seconds=self.settings.idle_seconds)
+                    row, vm = await self._create(
+                        session, operation_id=None, idle_seconds=self.settings.idle_seconds, wait=False
+                    )
                 except OperationFailed as failed:
                     message = failed.message or failed.code
                     raise CallFailed("unavailable", f"No browser could be opened: {message}") from None
                 notices.append(IMPLICIT_NOTICE)
             else:
                 try:
-                    vm, restarted = await self._ensure(session, row, wait=False)
+                    vm, restarted = await self._ensure(session, row, wait=exchange is not None)
                 except OperationFailed as failed:
                     message = failed.message or failed.code
                     raise CallFailed("unavailable", f"The browser VM could not be started again: {message}") from None
@@ -372,7 +472,7 @@ class Browsers:
             try:
                 return await self._act(
                     env, session, row, vm, tool=tool, arguments=arguments, begun=begun, notices=notices,
-                    restarted=restarted, moves=moving.moves_of(getattr(env, "context", None)),
+                    restarted=restarted, moves=moving.moves_of(getattr(env, "context", None)), exchange=exchange,
                 )  # fmt: skip
             except _Moved:  # its session leaves: the action never went out (ADR-631 section 6)
                 raise CallFailed("unavailable", moving.MOVING) from None
@@ -390,6 +490,7 @@ class Browsers:
         notices: Sequence[str],
         restarted: bool,
         moves: moving.Moves,
+        exchange: Exchange | None = None,
     ) -> dict[str, Any]:
         """One action in the browser VM. Only a decided move refuses it with `_Moved`: the leaving mark of its session
         (`moves.leaving`, set by a release or a cut before its stop commits) - checked after the last `await` before
@@ -412,8 +513,9 @@ class Browsers:
                 try:
                     moving.reached()  # the action goes to the browser VM: it counts for a cut (ADR-631 section 6)
                     answer, file = await self._perform(
-                        env, session, row, vm, seq, tool=tool, arguments=arguments, restarted=restarted
-                    )
+                        env, session, row, vm, seq,
+                        tool=tool, arguments=arguments, restarted=restarted, exchange=exchange,
+                    )  # fmt: skip
                 finally:
                     moves.act_ended(session.task_id)
         except BaseException as error:  # the used seq still gets its entry: the record has no gaps
@@ -428,7 +530,13 @@ class Browsers:
         notice = await self._finish(
             row, seq, tool=tool, arguments=arguments, answer=answer, notices=notices, begun=begun
         )
+        operated = {} if exchange is None else {
+            "human_check": answer.human_check,
+            "idle_seconds": row.idle_seconds,
+            "closes_at": self._closes_at(row.idle_seconds),
+        }  # fmt: skip
         return {
+            **operated,
             "browser_id": row.browser_id,
             "seq": seq,
             "ok": answer.ok,
@@ -454,8 +562,9 @@ class Browsers:
         tool: str,
         arguments: Mapping[str, Any],
         restarted: bool,
+        exchange: Exchange | None,
     ) -> tuple[Answer, dict[str, Any] | None]:
-        """The helper's answer of one action and the file it brought into the workspace."""
+        """The helper's answer of one action and the file it brought into the workspace (or the `exchange`)."""
         request = dict(arguments)
         file: dict[str, Any] | None = None
         try:
@@ -464,12 +573,15 @@ class Browsers:
             if restarted and not (tool == "browser_navigate" and "url" in request):
                 raise _Failed(RESTARTED_ERROR)
             if tool == "browser_upload":
-                request["files"] = await self._upload(env, vm, session, list(request.pop("paths")))
+                request["files"] = await self._upload(env, vm, session, list(request.pop("paths")), exchange)
             request.pop("path", None)
             answer = await self._run(row, vm, tool, request)
             if answer.ok and answer.file is not None and tool in FILE_TOOLS:
-                target = str(arguments.get("path") or self._default_path(tool, row, seq, answer.file))
-                file, error = await self._bring(env, vm, session, answer.file, target)
+                if exchange is not None:
+                    file, error = await self._hand_over(vm, answer.file, exchange)
+                else:
+                    target = str(arguments.get("path") or self._default_path(tool, row, seq, answer.file))
+                    file, error = await self._bring(env, vm, session, answer.file, target)
                 if error is not None:
                     answer = replace(answer, ok=False, error=error)
         except _Failed as failed:
@@ -542,42 +654,64 @@ class Browsers:
             return None, "The file could not be brought into the workspace."
         return {"path": target, "name": found.name, "bytes": found.bytes}, None
 
-    async def _upload(self, env: Any, vm: WorkVm, session: LocalSession, paths: Sequence[str]) -> list[str]:
-        """Copy workspace files into the VM (`UPLOADS/<random>/<n>/<name>`); their VM paths in the given order."""
+    async def _hand_over(self, vm: WorkVm, found: File, exchange: Exchange) -> tuple[dict[str, Any] | None, str | None]:
+        """Bring the helper's file into the `exchange`: `(file, None)` or `(None, error)`. Its name is told to the
+        tool only: no command line carries it."""
+        packed, brought = exchange.scratch / "brought.tar", exchange.scratch / "brought"
+        try:
+            await self.workvms.pack_file(vm, found.path, HANDED, packed)
+            size = await bulkio.run(sync.unpack_single, packed, HANDED, brought)
+        except RunnerError:
+            return None, "The file could not be brought out of the browser VM."
+        exchange.brought = brought
+        return {"name": found.name, "bytes": size}, None
+
+    async def _upload(
+        self, env: Any, vm: WorkVm, session: LocalSession, paths: Sequence[str], exchange: Exchange | None
+    ) -> list[str]:
+        """Copy the files - of the workspace, or those the person's tool sent - into the VM
+        (`UPLOADS/<random>/<n>/<name>`); their VM paths in the given order."""
         destination = f"{UPLOADS}/{secrets.token_hex(8)}"
-        groups: dict[str, list[tuple[int, str]]] = {}
-        for index, path in enumerate(paths):
-            directory, _, name = path.rpartition("/")
-            groups.setdefault(directory or ".", []).append((index, name))
         files = [f"{destination}/{index}/{path.rpartition('/')[2]}" for index, path in enumerate(paths)]
         async with bulkio.scratch_dir(self.workvms.deps.scratch, session.task_id) as scratch:
             packed = Path(scratch) / "upload.tar"
-            total = 0
-            with (
-                sealfile.open_write(packed) as sink,
-                tarfile.open(fileobj=sink, mode="w", format=tarfile.PAX_FORMAT) as out,
-            ):
-                for number, (directory, wanted) in enumerate(groups.items()):
-                    exported = Path(scratch) / f"export-{number}.tar"
-                    try:
-                        await export_directory(env, session, directory, exported)
-                        manifest = sync.read_export(exported).manifest
-                    except CallFailed as failed:
-                        raise _Failed(f"The files could not be read from the workspace: {failed.message}") from None
-                    except RunnerError:
-                        raise _Failed("The files could not be read from the workspace.") from None
-                    for index, name in wanted:
-                        if name not in manifest:
-                            raise _Failed(f"There is no file {paths[index]} in the workspace.")
-                        total += manifest[name].size
-                    if total > UPLOAD_BYTES:
-                        raise _Failed("The files are larger than the browser accepts (100 MiB).")
-                    _copy(exported, out, wanted)
+            if exchange is None:
+                await self._pack_workspace(env, session, paths, packed)
+            else:
+                await bulkio.run(_pack_sent, exchange.sent, paths, packed)
             shell = self.workvms.deps.shell_for(vm)
             copied = await shell(upload_argv(destination), stdin=packed, timeout=SYNC_TIMEOUT, limit=4096)
         if copied.returncode != 0:
             raise _Failed("The files could not be copied into the browser VM.")
         return files
+
+    async def _pack_workspace(self, env: Any, session: LocalSession, paths: Sequence[str], packed: Path) -> None:
+        """Write the workspace files `paths` to the upload tar `packed` as `<n>/<name>`."""
+        groups: dict[str, list[tuple[int, str]]] = {}
+        for index, path in enumerate(paths):
+            directory, _, name = path.rpartition("/")
+            groups.setdefault(directory or ".", []).append((index, name))
+        total = 0
+        with (
+            sealfile.open_write(packed) as sink,
+            tarfile.open(fileobj=sink, mode="w", format=tarfile.PAX_FORMAT) as out,
+        ):
+            for number, (directory, wanted) in enumerate(groups.items()):
+                exported = packed.parent / f"export-{number}.tar"
+                try:
+                    await export_directory(env, session, directory, exported)
+                    manifest = sync.read_export(exported).manifest
+                except CallFailed as failed:
+                    raise _Failed(f"The files could not be read from the workspace: {failed.message}") from None
+                except RunnerError:
+                    raise _Failed("The files could not be read from the workspace.") from None
+                for index, name in wanted:
+                    if name not in manifest:
+                        raise _Failed(f"There is no file {paths[index]} in the workspace.")
+                    total += manifest[name].size
+                if total > UPLOAD_BYTES:
+                    raise _Failed("The files are larger than the browser accepts (100 MiB).")
+                _copy(exported, out, wanted)
 
     async def _action_event(
         self,
@@ -616,12 +750,11 @@ class Browsers:
     # -- browser sessions and their VMs ------------------------------------------------------------------------
 
     async def _create(
-        self, session: LocalSession, *, operation_id: str | None, idle_seconds: int
+        self, session: LocalSession, *, operation_id: str | None, idle_seconds: int, wait: bool
     ) -> tuple[BrowserRow, WorkVm]:
         """A new browser session with a running browser (`browser.state` `starting`, then `open`). Opened inside a tool
-        call (no `operation_id`), it does not wait for the volume of the slot homes: the guest waits less than that."""
+        call (`wait` False), it does not wait for the volume of the slot homes: the guest waits less than that."""
         begun = self.clock()
-        wait = operation_id is not None
         await self.workvms.check_start(session, cpus=self.workvms.cores_for(BROWSER_SCOPE, BROWSER_CPUS), wait=wait)
         opened = self.now()
         draft = BrowserRow(
@@ -794,14 +927,15 @@ class Browsers:
 
     async def idle_pass(self) -> list[str]:
         """Browser sessions without a call for their `idle_seconds` close (`browser_idle`); a session whose call
-        runs now or whose screen a person has is skipped, and one whose VM may not end now (`_endable`) waits for a
-        later round. Then browser VMs no open browser session refers to go (`sweep`)."""
+        runs now, whose files arrive or whose screen a person has is skipped, and one whose VM may not end now
+        (`_endable`) waits for a later round. Then browser VMs no open browser session refers to go (`sweep`)."""
         now, endable = self.now(), await self._endable()
         closed = await self._close_all(
             "browser_idle",
             lambda row: (
                 endable(row.workvm_id)
                 and row.session_id not in self.persons
+                and row.session_id not in self.arriving
                 and now - row.last_call_at >= timedelta(seconds=row.idle_seconds)
             ),
             wait=False,
@@ -889,6 +1023,17 @@ def _copy(exported: Path, out: tarfile.TarFile, wanted: Sequence[tuple[int, str]
                 info = tarfile.TarInfo(f"{index}/{member.name}")
                 info.size, info.mode, info.mtime = len(data), 0o644, int(time.time())
                 out.addfile(info, _bytes(data))
+
+
+def _pack_sent(sent: Sequence[Path], paths: Sequence[str], packed: Path) -> None:
+    """Write the files a person's tool sent for the names `paths` to the upload tar `packed` as `<n>/<name>` (their
+    size was bounded when they came, `workvm.requests`)."""
+    with sealfile.open_write(packed) as sink, tarfile.open(fileobj=sink, mode="w", format=tarfile.PAX_FORMAT) as out:
+        for index, (file, path) in enumerate(zip(sent, paths, strict=True)):
+            info = tarfile.TarInfo(f"{index}/{path.rpartition('/')[2]}")
+            info.size, info.mode, info.mtime = sealfile.plain_size(file), 0o644, int(time.time())
+            with sealfile.open_read(file) as source:
+                out.addfile(info, source)
 
 
 def _bytes(data: bytes) -> Any:

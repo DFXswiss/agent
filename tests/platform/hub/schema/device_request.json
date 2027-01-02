@@ -13,7 +13,7 @@
     ["credential_id", "uuid"]
   ],
   "closed": [
-    ["kind", ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open", "mac.restore", "process.profile", "terminal.attach", "telegram.link", "model.check", "model.login", "program.login", "github.release_review", "github.person_act", "telegram.message"]],
+    ["kind", ["github.connect", "claude.login", "credential.check", "mailbox.check", "github.pull_status", "vnc.open", "mac.restore", "process.profile", "terminal.attach", "telegram.link", "model.check", "model.login", "program.login", "github.release_review", "github.person_act", "browser.operate", "telegram.message"]],
     ["state", ["pending", "delivered", "answered", "failed", "expired"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],

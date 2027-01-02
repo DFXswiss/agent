@@ -100,6 +100,20 @@ async def requested_child(conn: AsyncConnection[Any], parent_id: str, child_id: 
     return await cur.fetchone() is not None
 
 
+async def below(conn: AsyncConnection[Any], session_id: str) -> list[LocalSession]:
+    """The sessions of this device at any depth below `session_id` that neither ended nor are ending: the end of
+    `session_id` ends them one after the other (`parents_ended`)."""
+    cursor = conn.cursor(row_factory=dict_row)
+    await cursor.execute(
+        "WITH RECURSIVE below AS (SELECT id FROM runner.session WHERE parent_id = %s"
+        " UNION SELECT s.id FROM runner.session s JOIN below b ON s.parent_id = b.id)"
+        f" SELECT {COLUMNS} FROM runner.session WHERE id IN (SELECT id FROM below) AND state <> ALL(%s)"
+        " ORDER BY created_at, id",
+        (session_id, sorted(FINAL | {"stopping"})),
+    )
+    return [LocalSession(**row) for row in await cursor.fetchall()]
+
+
 async def parents_ended(conn: AsyncConnection[Any], children: list[str]) -> set[str]:
     """Those of `children` whose parent session ended (`stopped`/`failed`, ADR-088 section 1: they end with it)."""
     cur = await conn.execute(
