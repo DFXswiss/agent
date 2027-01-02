@@ -9,7 +9,6 @@ from datetime import timedelta
 
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.outbox.support import Outbox, new_vm
-from tests.platform.hub.tasks.support import hints
 
 
 def _vm_of(outbox: Outbox, session: str) -> str | None:
@@ -162,6 +161,11 @@ def _named(outbox: Outbox, session: str) -> str | None:
     return None if rows[0][0] is None else str(rows[0][0])
 
 
+def _woken(published: MemoryPublisher) -> list[str]:
+    """The devices told to read their device state now."""
+    return [str(item.audience.id) for item in published.items() if item.frame == "reconcile"]
+
+
 def test_the_name_follows_the_vm_an_older_runner_took_and_the_deletion_of_it(
     outbox: Outbox, published: MemoryPublisher
 ) -> None:
@@ -176,13 +180,13 @@ def test_the_name_follows_the_vm_an_older_runner_took_and_the_deletion_of_it(
     outbox.ok(outbox.vm(3, vm, "deleted"))
     following = _named(outbox, session)
     assert following not in (None, vm)
-    assert [frame["type"] for frame in hints(published, outbox.device, "reconcile")] == ["reconcile"]
+    assert _woken(published) == [outbox.scene.device.id]
     outbox.ok(outbox.transition(4, session, "suspended", "vm_lost", vm_id=vm))
     assert (_vm_of(outbox, session), _named(outbox, session)) == (vm, following)
     # a deleted VM nobody is named for wakes nobody
     published.clear()
     outbox.ok(outbox.vm(5, new_vm(), "deleted"))
-    assert hints(published, outbox.device, "reconcile") == []
+    assert _woken(published) == []
 
 
 def test_the_name_follows_a_switched_vm_to_its_successor(outbox: Outbox) -> None:

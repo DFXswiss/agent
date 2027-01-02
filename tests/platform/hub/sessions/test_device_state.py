@@ -63,6 +63,11 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             "model_consent": False,
             # the size of the workgroup's session VM in packages (13-work-vm.md section 2)
             "vm_cpus": 4,
+            # the VM the hub names (rule E-110): a new one, which the device makes under this ID
+            "vm": {
+                "id": desk.rows("SELECT named_vm_id FROM hub.session WHERE id = %s", session)[0][0],
+                "create": {"cpus": 4, "memory_mib": 8192, "disk_gib": 60, "image": "session"},
+            },
             # the class of the device: the RAM and disk per core of a new VM (owner decision of 2026-12-14)
             "vm_class": "M6",
             # the program the task is pinned to (ADR-1027 owner decision 6): the runner names it to the guest
