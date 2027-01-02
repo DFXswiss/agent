@@ -543,9 +543,9 @@ def _unchecked(connection: Any, row: Any, now: datetime, took: dict[str, list[fl
     found, ms = _timed(partial(connection.execute, outside_read.TOLD, told_rows_due))
     assert [one[0] for one in found.fetchall()] == [row[0]]
     took.setdefault("told rows", []).append(ms)
-    numbers = {"org": row[1], "repo": row[3], "numbers": list(range(1, holds.NUMBERS_MAX + 1))}
+    numbers = {"org": row[1], "repo": row[3], "numbers": list(range(row[4], row[4] + holds.NUMBERS_MAX))}
     found, ms = _timed(partial(connection.execute, outside_order.KNOWN, numbers))
-    assert found.fetchall()
+    assert (row[4],) in found.fetchall()
     took.setdefault("earlier ones known", []).append(ms)
     names = partial(outside_checks.named, connection, [row[1]], str(row[3]), str(row[5]))
     told_rows, ms = _timed(names)
