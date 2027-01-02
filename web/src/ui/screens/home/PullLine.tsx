@@ -176,7 +176,8 @@ export function PullLine({
   // the hub stored a change of the workgroup's links: the task's list is read again for it
   useEffect(() => {
     if (!load) return undefined;
-    const read = () => loadLinks(app.tasks, org, task.wg_id, task.task_id, false, { again: true });
+    const read = (signal: AbortSignal) =>
+      loadLinks(app.tasks, org, task.wg_id, task.task_id, false, { again: true, signal });
     return watchQuery(app.store, task.wg_id, read, true);
   }, [app, org, task.wg_id, task.task_id, load]);
   if (!load || links.length === 0) return null;
