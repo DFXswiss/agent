@@ -1443,6 +1443,7 @@ first.
 ```sh
 agent-platform pr list --wg <wg_id>                    # the open ones with the hub's state, at once; or --task, --org; --all
 agent-platform pr list --wg <wg_id> --by-person        # the open ones older than 24 h per responsible person, as the platform counts them; or --org
+agent-platform pr list --org <org_id> --open --age 24h --no-release   # the rows behind the page's counts, also without a task; --person <user_id>|none, --repo, --not-repo <owner>/<name>; or --wg
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
 agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
@@ -1845,6 +1846,20 @@ The responsible person of a pull request is the person set for its link, else th
 configuration) and from an older hub, which sends no breakdown.
 `--by-person` reads no link and no state, so `--task`, `--all`, `--unknown`, `--obligations`, `--fresh`, `--no-status` and `--wait`
 are refused with it (`invalid_argument`, `reason: by_person`).
+It counts the pull requests linked to tasks of each workgroup, so its numbers can differ from those of the page "Pull Requests".
+
+`pr list --open` answers in one call the rows behind the counts of the page "Pull Requests", from the hub's stored rows and never from GitHub.
+It takes `--org`, or `--wg` for the pull requests whose responsible task lies in that workgroup.
+`--age 24h|3d|7d` keeps those open for longer, `--person <user_id>|me|none|all` those of one responsible person, of nobody or of everybody (the default).
+`--repo` and `--not-repo` keep only, or leave out, a repository the page counts; repeat them for up to 20 each.
+`--no-release` leaves out the release pull requests.
+Each of `pulls` has `repo`, `number`, `title`, `url`, `author`, `base`, `draft`, `created_at`, `age` (the largest of `24h`, `3d` and `7d` it is older than), `person` (`{id, name}` or null) and `task` (`{id, number, state, url}` or null; `task_hidden` says that it lies in a workgroup you do not read).
+What holds it stands in `state`, `blockers` and `merge_hold`, who acts next in `next`, and the next step in `work`.
+`state_known: false` with `unknown_reason` (`not_read_yet`, `read_failed`, `read_throttled`) says that the hub does not know how it stands at GitHub now, so its state is the last stored one.
+The command reads pages of 50 (`page_size`) until the end; `count` is the number of rows.
+`total` is the hub's stored count for the same filters, null for several repositories, for `--not-repo` and for other combinations it stores no count of.
+`uncounted` is the number of repositories without a current count, whose pull requests are missing.
+The filters are refused without `--open` (`reason: open_only`), and the options of the other lists with it (`reason: open`).
 
 `pr who` answers "who made this pull request" in one read across every workgroup your user reads, without `--wg`:
 `creator` is the task whose session created it (or `adopted` it) with its number, title, state, the creating session

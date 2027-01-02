@@ -253,6 +253,9 @@ Amended 2026-12-26: on the page each of the two lists has at most ten entries, a
 - Who acts next is the responsible person, else the author for a pull request without a responsible task the reader reads, also for a waiting one without any check; "the checks run" for a waiting one whose checks still run, or whose checks passed while GitHub computes its merge state; "merge" for a ready one; "a person merges" for a release pull request.
 - The responsible task and person follow the rule of section 6 and name only a task of a workgroup the reader reads; a task of another workgroup shows as such, without its number or person.
 - The filters are the hub's: repository, state, age (older than 24 hours, 7 days or 30 days; with the switch of section 11 the age filter at the top instead) and the responsible person of the filter at the top of the page.
+  Since 2027-01-02 the read also takes several repositories and leaves named ones out, so the rows behind any count come from one read (contracts/changes/PULLS-OPEN-ROWS.md, #5852).
+  Each row then carries its address, the state of its task and the reason where the hub does not know how the pull request stands at GitHub.
+  It is this route and no second one, because the figures and these rows are stored by one job in one transaction; another source could differ from them.
 - While no person is chosen there, the list also filters the pull requests without a responsible task ("No task").
 - The orders are newest, oldest, last change and state; each list has "Load more" and "Load all" over pages of 50.
 - The total of each list is counted in the same statement as its page, so the figure and the rows agree; the web client counts nothing.

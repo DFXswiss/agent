@@ -1,8 +1,8 @@
 """Every open pull request of the overview repositories answers within the maximum (KONZEPT E-87, ADR-1191 section 6;
 ADR-1516 section 10, contracts/changes/PULLS-EVERY-OPEN.md): `GET /v1/orgs/{org}/pulls/open-all` as the one page "Pull
-Requests" reads it, at a production-like volume - 7 repositories of the setting with 50 open pull requests each (350:
+Requests" reads it, at a production-like volume - 10 repositories of the setting with 50 open pull requests each (500:
 every state, drafts, release pull requests, linked to tasks of three persons, by their title or to no task) and 2,000
-ended ones each (14,000 of closed history), beside 3,000 closed tasks of the persons. Every run of the review columns is
+ended ones each (20,000 of closed history), beside 3,000 closed tasks of the persons. Every run of the review columns is
 held only by review rows of the source the switch `records_decide` does not count (`SOURCES`), and the test runs with
 the switch on and off: each row of a page takes both lookups of `agent_hub.pulls.review_source.hidden` per run. Every
 repository has a merge rule for the pull requests of admins on `develop`, so the pass of the job looks up the rule and
@@ -11,7 +11,8 @@ the creation of each pull request into it (`agent_hub.automerge.mergerules.FACT`
 Measured, `ROUNDS` times each: every page of the feature list in each of the four orders (the "Load all" of the page),
 the release list, both kinds in one, a workgroup's, the short pages of 10 rows of a preview, each state, each next
 actor, each age of the page's age filter (`24h`, `3d`, `7d`) alone and with each person in the workgroup and `none`,
-each person in the workgroup and `none`, and each repository - every single request
+each person in the workgroup and `none`, each repository, and some repositories kept or left out with both kinds, an
+age and a person over every workgroup (what `pr list --open` asks for) - every single request
 through the hub app as a member's signed request, from the client's call to its answer. Every request and every
 statement of the route the hub records (`agent_hub.http.timing`) must hold the bound, and so must every statement of a
 pass of the job that stores the field `work` (`agent_hub.coordinator.nextstore`), every answer of which changed; the
@@ -46,7 +47,7 @@ from tests.platform.hub.measured import measured
 from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.quiet import quiet
 
-REPOS, OPEN, ENDED, HISTORY = 7, 50, 2000, 3000
+REPOS, OPEN, ENDED, HISTORY = 10, 50, 2000, 3000
 ROUNDS = 3
 BOUND_MS = maximum.of_ms("GET /v1/orgs/{org}/pulls/open-all")
 ROUTE = "GET /v1/orgs/{org}/pulls/open-all"
@@ -207,7 +208,7 @@ SETTING = [f"example-org/repo-{r}" for r in range(1, REPOS + 1)]
 
 def seed(desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool) -> dict[str, str]:
     """The volume of the module docstring with the review rows of the source `records_decide` does not count while it
-    is `records` (`SOURCES`), and the setting of its 7 repositories; the three persons by name."""
+    is `records` (`SOURCES`), and the setting of its 10 repositories; the three persons by name."""
     scene = desk.scene
     titled = "abcdef01-0000-7000-8000-000000000001"
     people = {"reader": str(scene.reader.id), "writer": str(scene.writer.id), "admin": str(scene.admin.id)}
@@ -241,8 +242,8 @@ def stored(desk: Desk) -> int:
     return pass_(desk.hub.app.state.hub)
 
 
-Pages = tuple[list[dict[str, Any]], int, list[float]]
-"""One list read to its end: its rows, its total and the time of each request in ms."""
+Pages = tuple[list[dict[str, Any]], int | None, list[float]]
+"""One list read to its end: its rows, its total (None where the hub stores none) and the time of each request in ms."""
 
 
 FORMER = {"former": "true"}
@@ -416,6 +417,10 @@ def lists(people: dict[str, str], wg: str) -> list[dict[str, str]]:
     queries += [{"age": age, **whose} for age in every.PAGE_AGES for whose in persons]
     queries += persons
     queries += [{"repo": repo} for repo in SETTING]
+    # repositories kept and left out (contracts/changes/PULLS-OPEN-ROWS.md), as `pr list --open` asks for them
+    some = ({"not_repo": SETTING[0]}, {"not_repo": ",".join(SETTING[:-1])}, {"repo": ",".join(SETTING[:3])})
+    for whose in ({}, {"age": "24h"}, *({"age": "24h", "person": person} for person in (*people.values(), "none"))):
+        queries += [{"kind": kind, **whose, **repos} for kind in ("all", "feature") for repos in some]
     return queries
 
 
@@ -434,7 +439,8 @@ def test_every_request_of_every_open_pull_request_stays_below_the_maximum(
     whole, total, _took = pages({})
     release, release_total, _took = pages({"kind": "release"})
     assert (len(whole), total, len(release), release_total) == (total, REPOS * (OPEN - 2), release_total, REPOS * 2)
-    assert scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()["total"] == total + release_total
+    counts = scene.reader.browser.get(f"/v1/orgs/{scene.org}/pulls/open-counts").json()
+    assert counts["total"] == len(whole) + len(release)
     # the rows of the source that does not count authorize nothing: every run shows as no review, so no pull request
     # waits with both reviews or is ready to merge
     assert {row["state"] for row in whole} == {"draft", "conflict", "red", "review_missing"}
@@ -445,7 +451,8 @@ def test_every_request_of_every_open_pull_request_stays_below_the_maximum(
     assert {(row["work"]["by"] or {}).get("kind") for row in whole} >= {"test_run", "session", None}
     for query in queries:
         rows, found, _took = pages(query)
-        assert len(rows) == found, query
+        # the hub stores no figure for a choice of repositories (`every.Filter.figure`)
+        assert found == (None if "not_repo" in query or "," in query.get("repo", "") else len(rows)), query
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     asked = [(query, pages(query)[2]) for _ in range(ROUNDS) for query in queries]

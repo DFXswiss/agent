@@ -19,6 +19,11 @@
             "pattern": "^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$"
           },
           "number": { "type": "integer", "minimum": 1 },
+          "url": {
+            "description": "contracts/changes/PULLS-OPEN-ROWS.md: the address of the pull request at GitHub; sent by every hub since that change",
+            "type": "string",
+            "pattern": "^https://github\\.com/[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}/pull/[1-9][0-9]*$"
+          },
           "title": { "type": "string" },
           "author": { "type": "string" },
           "draft": { "type": "boolean" },
@@ -52,6 +57,10 @@
             }
           },
           "merge_hold": { "$ref": "../common.json#/$defs/merge_hold" },
+          "unknown_reason": {
+            "description": "contracts/changes/PULLS-OPEN-ROWS.md: why the hub does not know how the pull request stands at GitHub now - never read, the newest read failed, or GitHub's rate limit holds the read - so state and blockers are the last stored ones; null while it knows. Sent by every hub since that change.",
+            "enum": ["not_read_yet", "read_failed", "read_throttled", null]
+          },
           "task": {
             "anyOf": [
               {
@@ -60,7 +69,8 @@
                   "id": { "$ref": "../common.json#/$defs/uuid" },
                   "number": {
                     "anyOf": [{ "type": "integer", "minimum": 1 }, { "type": "null" }]
-                  }
+                  },
+                  "state": { "$ref": "../common.json#/$defs/task_state" }
                 },
                 "required": ["id", "number"],
                 "additionalProperties": false
