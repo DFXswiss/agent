@@ -2898,7 +2898,8 @@ The backup exports none of them: a restored hub projects its audit again.
     Two runs the answer leaves out that both stood apart until the read took their ends from the mirror count beside each other as well, unless the newer one came after the reader asked.
     A read therefore marks each run it counts with the time it asked (`counted_at`, the newest), also one a delivery brought since.
     It marks each run of its answer, and each it leaves out that had its row when it asked, as known (`known_at`, the first; both migration `20270101163500_core_check_counted_at`).
-    A run that stands apart gets neither mark; a delivery about the same run keeps both, and another run that takes the row loses them.
+    A run that stands apart gets both marks only where the answer names another run of its name beside it: then it has a place of its own, and neither of the two supersedes the other once its end proves it.
+    A delivery about the same run and its end from the mirror keep both marks, also in the row it moves to when its App is proven, but not under another name; another run that takes the row loses them.
     `read_at` alone says how new the state of a run is, so a run that was counted does not look newer for it.
     Two limits stay until the next read: of two runs of a name without a known workflow only the newer has a row, so an earlier read written last shows the result of that one alone.
     And a run without a known workflow that no read has known, as one that stood apart before, looks new where its row was written after the reader asked, so it supersedes the older one the answer names.

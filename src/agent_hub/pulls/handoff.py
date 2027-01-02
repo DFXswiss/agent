@@ -754,7 +754,7 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
     the trigger of a check's row locks the pull requests of its head (`agent_hub.pulls.locks`)."""
     lock_head(connection, repo.id, check.head_sha)
     locks.lock_heads(connection, repo.id)
-    moved, known = False, ""
+    moved, known, marks = False, "", (None, None)
     if check.kind != "status":
         held = _held(connection, repo, check)
         if held is None:
@@ -770,6 +770,7 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
             stay = (named or stay)[:1]
             gone = [item for item in held if item[0] not in stay]
             if gone:
+                marks = connection.execute(MARKS, ([row_id for row_id, _, _ in gone], check.name)).fetchone()
                 _release(connection, repo, check, gone, now, back=check.apart)
                 moved = True
         if stay:
@@ -781,20 +782,36 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
             return True
         if check.apart and not held and _settled(connection, repo, check):
             return False
-    return _store(connection, repo, check, _suite_workflow(connection, repo, check) or known, now) or moved
+    return _store(connection, repo, check, _suite_workflow(connection, repo, check) or known, now, marks=marks) or moved
 
 
-def _store(connection: Any, repo: Repo, check: Check, workflow: str, now: datetime) -> bool:
-    """Write `check` as a new row of `workflow` or over the one of its name there; False where that one is newer."""
+MARKS = "SELECT max(counted_at), min(known_at) FROM hub.core_check WHERE id = ANY(%s) AND name = %s"
+"""The marks of the reads that counted and knew a run (`agent_hub.pulls.store._marks`), from the rows it leaves under
+its name: they say nothing of its place under another one."""
+
+
+def _store(
+    connection: Any,
+    repo: Repo,
+    check: Check,
+    workflow: str,
+    now: datetime,
+    *,
+    marks: tuple[datetime | None, datetime | None] = (None, None),
+) -> bool:
+    """Write `check` as a new row of `workflow`, with the `marks` it had, or over the one of its name there; False where
+    that one is newer."""
     row = connection.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-        " github_id, started_at, completed_at, updated_at, read_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " github_id, started_at, completed_at, updated_at, read_at, counted_at, known_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
         " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
         " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at,"
-        " counted_at = CASE WHEN hub.core_check.github_id = EXCLUDED.github_id THEN hub.core_check.counted_at END,"
-        " known_at = CASE WHEN hub.core_check.github_id = EXCLUDED.github_id THEN hub.core_check.known_at END"
+        " counted_at = GREATEST(EXCLUDED.counted_at,"
+        " CASE WHEN hub.core_check.github_id = EXCLUDED.github_id THEN hub.core_check.counted_at END),"
+        " known_at = LEAST(EXCLUDED.known_at,"
+        " CASE WHEN hub.core_check.github_id = EXCLUDED.github_id THEN hub.core_check.known_at END)"
         " WHERE CASE WHEN EXCLUDED.kind = 'check_run' AND hub.core_check.github_id IS NOT NULL"
         " THEN hub.core_check.github_id <= EXCLUDED.github_id"
         " ELSE hub.core_check.updated_at IS NULL OR EXCLUDED.updated_at IS NULL"
@@ -814,6 +831,7 @@ def _store(connection: Any, repo: Repo, check: Check, workflow: str, now: dateti
             check.completed_at,
             check.updated_at,
             now,
+            *marks,
         ),
     ).fetchone()
     return row is not None

@@ -231,18 +231,20 @@ def own_displays(connection: Any, repo_id: UUID, head_sha: str, runs: Collection
 
 PROVE = (
     "INSERT INTO hub.core_check AS c (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-    " github_id, started_at, completed_at, updated_at, read_at)"
+    " github_id, started_at, completed_at, updated_at, read_at, counted_at, known_at)"
     " SELECT %(id)s, k.org_id, k.repo_id, k.head_sha, k.kind, %(workflow)s, k.name, k.status, k.conclusion,"
-    " k.github_id, k.started_at, k.completed_at, k.updated_at, k.read_at FROM hub.core_check k WHERE k.id = %(row)s"
+    " k.github_id, k.started_at, k.completed_at, k.updated_at, k.read_at, k.counted_at, k.known_at"
+    " FROM hub.core_check k WHERE k.id = %(row)s"
     " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
     " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
     " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at,"
-    " counted_at = CASE WHEN c.github_id = EXCLUDED.github_id THEN c.counted_at END,"
-    " known_at = CASE WHEN c.github_id = EXCLUDED.github_id THEN c.known_at END"
+    " counted_at = GREATEST(EXCLUDED.counted_at, CASE WHEN c.github_id = EXCLUDED.github_id THEN c.counted_at END),"
+    " known_at = LEAST(EXCLUDED.known_at, CASE WHEN c.github_id = EXCLUDED.github_id THEN c.known_at END)"
     " WHERE c.github_id IS NULL OR c.github_id <= EXCLUDED.github_id"
 )
 """Copy the row of a run that stands apart to where a proven run stands: the workflow of its suite's row, else '', and
-not over a newer run of the name (as `agent_hub.pulls.handoff.write_check` stores one)."""
+not over a newer run of the name (as `agent_hub.pulls.handoff.write_check` stores one). It keeps the marks of the reads
+that named it beside another run of its name (`agent_hub.pulls.store._paired`)."""
 
 
 def end_apart(

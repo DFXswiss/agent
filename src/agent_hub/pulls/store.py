@@ -49,6 +49,7 @@ count for nothing. Which rows count is written once, in `agent_hub.pulls.review_
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -421,9 +422,10 @@ def _write_checks(
     }
     _take_out(connection, gone)
     # no older run of the answer takes the row of a later one or of a displaced one that did not pass
-    changed, beside, taken = (
+    changed, beside, lone, taken = (
         bool(ended or gone),
         apart - keys.keys(),
+        apart - _paired([check for check in answered if check.github_id not in displays]),
         {
             (row[2], row[3])
             for row, _ in unnamed
@@ -461,8 +463,8 @@ def _write_checks(
                 read_at,
                 *_marks(
                     held.get(ident),
-                    counted=now if run and ident not in outrun | apart else None,
-                    known=now if run and ident not in apart else None,
+                    counted=now if run and ident not in outrun | lone else None,
+                    known=now if run and ident not in lone else None,
                 ),
             ),
         )
@@ -544,6 +546,14 @@ def _marks(
         max((at for at in (before[0], counted) if at is not None), default=None),
         min((at for at in (before[1], known) if at is not None), default=None),
     )
+
+
+def _paired(answered: Sequence[Check]) -> set[int]:
+    """The runs that one answer named beside another one of their name. Each of them had a place of its own in GitHub's
+    list, so the read marks also one that stands apart: once its end proves it, neither supersedes the other in a read
+    that asked earlier. Of one that the answer names alone nothing says so."""
+    times = Counter(check.name for check in answered)
+    return {check.github_id for check in answered if times[check.name] > 1}
 
 
 def _beside(older: Any | None, newer: Any | None, since: datetime) -> bool:
