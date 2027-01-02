@@ -14,8 +14,7 @@ and their plans. The registration asks for these plans (`KEEP_PLANS`): one plan 
 - It reads only: one read-only transaction with a bound on each statement and on the wait for a lock.
 - It never keeps a connection from opening: after a failure the statements are planned in the requests, as before, and
   one line names the error by its class and SQLSTATE alone, because a message can hold a value.
-- A transaction that rolls back undoes it for its connection (`psycopg` then drops every prepared statement); the
-  requests plan for themselves there until psycopg prepares the statements again.
+- A transaction that rolls back leaves them (`agent_hub.db.statements`).
 - Only the reads whose planning is a measurable part of the request are here. `test_registration_rehearsal.py` fails
   when a request sends one of these texts with other types, which would plan it anew, and when it no longer sends one
   of them - but for the reads of `access.rehearse`, which the test leaves out of this second check, because most of

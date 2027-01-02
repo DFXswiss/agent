@@ -218,10 +218,11 @@ async def handed_over_rows(conn: AsyncConnection[Any], session_ids: list[str] | 
 async def forget(conn: AsyncConnection[Any], session_id: str) -> None:
     """Delete the row of an ended session together with a checkpoint still due for it (it must never be taken) and with
     a terminal noted as open from before the pairing: its end would ask for a checkpoint (`contexts.rest`). What was
-    known of the workspace before that terminal holds no more. A request that was `dropped` is forgotten as well, so it
-    is not made again (`contexts.store.mark_unanswered`)."""
+    known of the workspace before that terminal holds no more. A checkpoint still under way answers nothing either (the
+    next `due_seq`): it may have read the files before the person or the orchestrator changed them. A request that was
+    `dropped` is forgotten as well, so it is not made again (`contexts.store.mark_unanswered`)."""
     await conn.execute(
-        "UPDATE runner.context_session SET due_at = NULL, terminal_open = false,"
+        "UPDATE runner.context_session SET due_at = NULL, due_seq = due_seq + 1, terminal_open = false,"
         " checkpoint_state = NULLIF(checkpoint_state, 'dropped'),"
         " workspace_state = CASE WHEN NOT terminal_open THEN workspace_state END,"
         " rest_reported = CASE WHEN NOT terminal_open THEN rest_reported END"

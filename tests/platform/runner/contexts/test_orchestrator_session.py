@@ -184,3 +184,37 @@ def test_a_terminal_from_before_the_pairing_leads_to_no_checkpoint(rig: Rig, *, 
         assert await due_rows(ck) == []
 
     run(rig, body)
+
+
+@pytest.mark.parametrize("seen_gone", [False, True])
+def test_a_checkpoint_from_before_the_terminal_answers_nothing_after_the_pairing(rig: Rig, *, seen_gone: bool) -> None:
+    """Red before: a checkpoint read the files, a person changed them in a terminal, and the session became the
+    orchestrator. The checkpoint's late `git` counted, so the hub could close the task and lose those changes. It ends
+    after the row was deleted, or (`seen_gone`) after the runner saw the terminal gone and before that."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="idle", at=AT)
+        [due] = await due_rows(ck)  # its export reads the files now
+        assert await terminal.hold(env.context, sid) == 1
+        await make_orchestrator(env, sid, ck.contexts.now())
+
+        async def forget() -> None:
+            async with env.pool.connection() as conn:
+                await orchestrator_store.forget(conn, sid)
+
+        if seen_gone:
+            assert await rest.round(ck.contexts) == 0
+        else:
+            await forget()
+        async with env.pool.connection() as conn:
+            await store.taken(conn, sid, due_seq=due.due_seq, sha256="0" * 64, workspace="git", at=ck.contexts.now())
+        assert await stored(ck, sid) == ("git", None)
+        if seen_gone:
+            await forget()
+        assert await rest.round(ck.contexts) == 1
+        assert await reports(ck) == [("unknown", False)]
+        assert await due_rows(ck) == []
+
+    run(rig, body)
