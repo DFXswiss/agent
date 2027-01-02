@@ -711,7 +711,8 @@ def test_the_end_of_a_login_an_answer_tells_is_read_and_anything_else_changes_no
         found = renewal._fields({**good, "refresh_token_expires_in": seconds}, NOW)
         assert found is not None
         assert found["login_ends_at"] == time_text(NOW + seconds)
-    for odd in (None, True, "2592000", 0, -5, float("nan"), float("inf"), 10**400, [], DAY_S):
+    odds: tuple[Any, ...] = (None, True, "2592000", 0, -5, float("nan"), float("inf"), 10**400, [], DAY_S)
+    for odd in odds:
         found = renewal._fields({**good, "refresh_token_expires_in": odd}, NOW)
         assert found is not None
         assert "login_ends_at" not in found, odd

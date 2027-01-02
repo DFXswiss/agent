@@ -579,7 +579,7 @@ def test_a_renewal_that_worked_ends_the_note_of_a_lost_answer(store_dsn: str) ->
 
 
 SEAT = "seat@example.test"
-NAMING =jwt({"exp": EXP, program_account.PROFILE_CLAIM: {"email": SEAT}})
+NAMING = jwt({"exp": EXP, program_account.PROFILE_CLAIM: {"email": SEAT}})
 """A token that alone names the address of its login, as a device stored it before 2026-12-27."""
 
 

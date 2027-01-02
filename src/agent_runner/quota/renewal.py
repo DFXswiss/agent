@@ -729,16 +729,20 @@ class Renewer:
                 self.denied[current.id] = (current.login, self.retry_at[current.id])
             return False
         except httpx.HTTPError as exc:
-            _line(self.context, f"renew_failed id={current.id} error={type(exc).__name__}")
-            if was_sent(exc):
-                self.unanswered[current.id] = current.login
-            self._hold(current.id, now, current.login)
+            self._no_answer(current, exc, now)
             await self._give_back(current, grant)
             return False
         finally:
             request.clear()
             answer.clear()
             fields.clear()
+
+    def _no_answer(self, current: Subscription, exc: httpx.HTTPError, now: float) -> None:
+        """Log and hold a renewal that ended without an answer, and note one the provider may have received."""
+        _line(self.context, f"renew_failed id={current.id} error={type(exc).__name__}")
+        if was_sent(exc):
+            self.unanswered[current.id] = current.login
+        self._hold(current.id, now, current.login)
 
     async def _give_back(self, current: Subscription, grant: claims.Grant) -> None:
         owner, version = current.owner, current.version

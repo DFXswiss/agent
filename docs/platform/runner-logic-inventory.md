@@ -2580,7 +2580,7 @@ covers that.
   - Kind: policy-check, estimate
   - Where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284);
     `src/agent_runner/quota/program_renewal.py` `ProgramRenewer` (`_report`, `usage_settled`) (the second program's login); `src/agent_runner/quota/refusals.py` `Known` (what a `403` keeps)
-  - Decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
+  - Decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual); `login_ending` by the lead the hub names (`with_end`).
   - Package: WP-24
 - ID: RV-01
   - Risk: medium
@@ -3414,8 +3414,8 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: policy-check
-  - Where: `src/agent_runner/login/full_login.py` `read_login` (204)
-  - Decides: `scope_missing` without `user:profile` and `user:inference`; `token_invalid` when the program reports no address or another address than the automation signed in with.
+  - Where: `src/agent_runner/login/full_login.py` `read_login` (204), `login_end`
+  - Decides: `scope_missing` without `user:profile` and `user:inference`; `token_invalid` when the program reports no address or another address than the automation signed in with; which told end of a login is kept as `login_ends_at`.
   - Package: WP-25
 - ID: CR-25
   - Risk: low

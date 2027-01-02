@@ -4364,7 +4364,8 @@ An entry under `models` opens no access: Codex's models are listed there with th
   the hub says the measurement runs centrally: then a runner device hands each row to the central executor instead
   of writing it (§10.6b).
   For both agent programs the answer to this request may take 60 s, every other step of it 30 s (`renewal.TIMEOUT`): an answer given up loses the only copy of a replaced refresh token.
-  An answer `400` or `401` is logged with its status, one word for its reason (`expired`, `revoked`, `replaced`, `not_found`, `unknown`) and `unanswered=yes|no`, whether an earlier request for the same login got no answer, never with the provider's text (`renewal.refusal_words`; `runner.renewal renew_refused` for `invalid_grant`, `renew_failed` for any other, the second program's with the prefix `program_`).
+  An answer `400` or `401` is logged with its status, one word for its reason (`expired`, `revoked`, `replaced`, `not_found`, `unknown`) and `unanswered=yes|no`, whether an earlier request for the same login got no answer, never with the provider's text (`renewal.refusal_words`).
+  The line is `runner.renewal renew_refused` for `invalid_grant` and `renew_failed` for any other, the second program's with the prefix `program_`.
   The note of an unanswered request is kept in memory, so `no` proves nothing after a restart, a move to another device or a new version of the record.
   An answer that tells when the login itself ends (`refresh_token_expires_in`, seconds) sets `login_ends_at` of the record, for both programs; the name is taken from public descriptions and was not verified against a live answer.
   Absent or out of form it changes nothing, and neither does an end less than 7 days away for a record that has none (`full_login.login_end`).
