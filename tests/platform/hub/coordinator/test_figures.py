@@ -403,6 +403,9 @@ def test_a_review_session_of_a_head_that_is_still_open_may_still_run() -> None:
     assert _all(_led(_led_pull(merged=None, review_sessions=(at(82), at(83), at(84)))))["doubled"]["count"] == 1
 
 
+UNCOUNTED = Review(at(100), 2, SECOND, "no_defect", counts=False)
+
+
 @pytest.mark.parametrize(
     ("changes", "missing"),
     [
@@ -421,22 +424,20 @@ def test_a_review_session_of_a_head_that_is_still_open_may_still_run() -> None:
             },
             ["review_2"],
         ),
-        # a clean one the hub did not count is none: the carried one stands, but defects of any model hold
+        ({"reviews": _led_pull().reviews[:2], "visual": ((2, at(90)),)}, []),
+        ({"reviews": _led_pull().reviews[:2], "visual": ((2, at(111)),)}, ["review_2"]),
+        # a clean one the hub did not count is none and hides what was carried, but for the visual baseline carry; it
+        # brings no earlier own one back either, and defects of any model hold. Red before: the first and the last one
+        ({"reviews": (*_led_pull().reviews[:2], UNCOUNTED), "carried": ((2, at(90)),)}, ["review_2"]),
+        ({"reviews": (*_led_pull().reviews[:2], UNCOUNTED), "visual": ((2, at(90)),)}, []),
         (
             {
-                "reviews": (*_led_pull().reviews[:2], Review(at(100), 2, SECOND, "no_defect", counts=False)),
-                "carried": ((2, at(90)),),
-            },
-            [],
-        ),
-        (
-            {
-                "reviews": (*_led_pull().reviews[:2], Review(at(100), 2, SECOND, "defects", counts=False)),
-                "carried": ((2, at(90)),),
+                "reviews": (*_led_pull().reviews[:2], replace(UNCOUNTED, result="defects")),
+                "visual": ((2, at(90)),),
             },
             ["review_2"],
         ),
-        ({"reviews": (*_led_pull().reviews, Review(at(105), 2, SECOND, "no_defect", counts=False))}, []),
+        ({"reviews": (*_led_pull().reviews, replace(UNCOUNTED, at=at(105)))}, ["review_2"]),
         ({"checks": (_check(SECOND, 81, 95, "failure"),)}, ["checks"]),
         ({"checks": (_check(SECOND, 81, None, None),)}, ["checks"]),
         ({"checks": (_check(SECOND, 81, 111),)}, ["checks"]),
@@ -454,11 +455,11 @@ def test_a_merge_without_a_review_or_a_check_is_found(changes: dict[str, Any], m
         assert skipped["count"] == len(missing)
 
 
-UNCOUNTED = Review(at(100), 2, SECOND, "no_defect", counts=False)
-
-
-def _ran(name: str, conclusion: str | None = "success", *, workflow: str = "", number: int = 1) -> Check:
-    return Check(SECOND, name, conclusion, at(81), None if conclusion is None else at(95), workflow, number)
+def _ran(
+    name: str, conclusion: str | None = "success", *, workflow: str = "", number: int = 1, source: str = ""
+) -> Check:
+    ended = None if conclusion is None else at(95)
+    return Check(SECOND, name, conclusion, at(81), ended, workflow, number, source=source)
 
 
 def _status(name: str, conclusion: str = "success", *, number: int = 1) -> Check:
@@ -467,6 +468,30 @@ def _status(name: str, conclusion: str = "success", *, number: int = 1) -> Check
 
 LOST = Check(SECOND, "lost", None, None, None, "a", 9, unknown=True)
 """A check of the workflow `a` of which the hub does not keep how it stood at the merge."""
+
+
+def _filed(light: tuple[str, ...], checks: tuple[Check, ...]) -> Task:
+    """`_led` with these checks. Each of a workflow among `light` is one of its file, as the hub's mirror names it; the
+    aggregate names its source itself."""
+    files = set(light) - {figures.AGGREGATE}
+    found = (replace(one, source=figures.LIGHT) if one.workflow in files else one for one in checks)
+    return _led(_led_pull(light=light, checks=tuple(found)))
+
+
+@pytest.mark.parametrize(
+    ("light", "name"),
+    [
+        (".github/workflows/pr.yml", ".github/workflows/pr.yml"),
+        (figures.AGGREGATE, figures.AGGREGATE),
+        (figures.AGGREGATE, f"{APART}{STATUS}"),
+    ],
+)
+def test_the_name_of_a_workflow_stands_for_nothing_else(light: str, name: str) -> None:
+    """Anybody may name a workflow like the file of the light one or like a run that stands by itself."""
+    passed, failed = _ran("lint", workflow=name, number=2), _ran("lint", "failure", workflow=name)
+    found = _compute(_led(_led_pull(light=(light,), checks=(passed,))))["items"]
+    assert [item["missing"] for item in found if item["kind"] == "skipped"] == [["checks"]]
+    assert _compute(_led(_led_pull(checks=(failed, passed))))["items"] == []  # its newer run replaces the red one
 
 
 @pytest.mark.parametrize(
@@ -481,7 +506,7 @@ LOST = Check(SECOND, "lost", None, None, None, "a", 9, unknown=True)
         (("static",), (_status("static"),), False),
         ((figures.AGGREGATE,), (_ran(STATUS, workflow="other"), _status(STATUS)), False),
         ((figures.AGGREGATE,), (_ran("lint", workflow=STATUS),), False),  # a workflow may have the aggregate's name
-        ((figures.AGGREGATE,), (replace(_status(STATUS), workflow=figures.AGGREGATE),), True),
+        ((figures.AGGREGATE,), (_ran(STATUS, workflow=figures.AGGREGATE, source=figures.LIGHT),), True),
         # no check run replaces a status and no status a check run, whichever has the higher number
         ((), (_status("ci", "failure"), _ran("ci", number=2)), False),
         ((), (_status("ci", "failure", number=2), _ran("ci")), False),
@@ -505,8 +530,8 @@ LOST = Check(SECOND, "lost", None, None, None, "a", 9, unknown=True)
         ((), (_ran("ci"), _ran("ci", "failure", number=2)), False),
         ((), (_ran("ci"), _ran("ci", "failure", workflow="a", number=2)), False),
         ((), (_ran("ci"), _ran("ci", workflow="a", number=2)), True),  # both are green
-        ((), (_ran("ci", "failure", workflow=f"{APART}x"), _ran("ci", number=2)), False),
-        ((), (_ran("ci", "failure"), _ran("ci", workflow=f"{APART}x", number=2)), False),
+        ((), (_ran("ci", "failure", workflow="1", source=figures.SINGLE), _ran("ci", number=2)), False),
+        ((), (_ran("ci", "failure"), _ran("ci", workflow="2", number=2, source=figures.SINGLE)), False),
         # the newer green run replaces the one of `x` or is of the missing workflow, never both. Red before: not judged
         (("pr",), (_ran("ci", "failure", workflow="x"), _ran("ci", number=2)), False),
         (("pr",), (_ran("ci", None, workflow="x"), _ran("ci", number=2)), False),
@@ -519,7 +544,7 @@ LOST = Check(SECOND, "lost", None, None, None, "a", 9, unknown=True)
 def test_a_merge_needs_the_light_checks_of_its_repository(
     light: tuple[str, ...], checks: tuple[Check, ...], checked: bool
 ) -> None:
-    items = _compute(_led(_led_pull(light=light, checks=checks)))["items"]
+    items = _compute(_filed(light, checks))["items"]
     assert [item["missing"] for item in items if item["kind"] == "skipped"] == ([] if checked else [["checks"]])
 
 
@@ -547,7 +572,7 @@ def test_a_merge_needs_the_light_checks_of_its_repository(
 def test_a_run_whose_workflow_is_unknown_leaves_the_merge_not_judged(
     light: tuple[str, ...], checks: tuple[Check, ...]
 ) -> None:
-    found = _compute(_led(_led_pull(light=light, checks=checks)))
+    found = _compute(_filed(light, checks))
     for name in ("skipped", "permitted"):
         assert found["all"]["figures"][name] == _none("not_stored", 1), name
     assert [item for item in found["items"] if item["kind"] in {"skipped", "permitted"}] == []
@@ -555,7 +580,7 @@ def test_a_run_whose_workflow_is_unknown_leaves_the_merge_not_judged(
 
 def _judged(light: tuple[str, ...], checks: tuple[Check, ...]) -> bool | None:
     """Whether the checks of the merge passed (`figures._checked`), None where that is not stored."""
-    count = _compute(_led(_led_pull(light=light, checks=checks)))["all"]["figures"]["skipped"]["count"]
+    count = _compute(_filed(light, checks))["all"]["figures"]["skipped"]["count"]
     return None if count is None else count == 0
 
 

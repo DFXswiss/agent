@@ -4,6 +4,7 @@ one without it, who may ask, and how a question waits, is kept and fails."""
 
 from __future__ import annotations
 
+import random
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -14,7 +15,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audit
-from agent_hub.automerge import selfmerge
+from agent_hub.automerge import heavyrows, selfmerge
 from agent_hub.coordinator import figures, figurestore, light
 from agent_hub.coordinator.machine import CARRIED, Carry
 from agent_hub.crypto.encoding import format_time
@@ -24,6 +25,7 @@ from agent_hub.dfx_app import display
 from agent_hub.ghmirror import projector
 from agent_hub.pulls import result_rows
 from tests.platform.hub.contexts.support import NOT_CONTRACT, error
+from tests.platform.hub.coordinator import test_atmerge
 from tests.platform.hub.coordinator.test_coordinator import (
     NUMBER,
     REPO,
@@ -33,6 +35,7 @@ from tests.platform.hub.coordinator.test_coordinator import (
     _pull,
     _review,
     _second_repo,
+    _tied,
 )
 from tests.platform.hub.ghmirror import support as mirrored
 from tests.platform.hub.operations.support import Ops
@@ -100,13 +103,13 @@ def _change(ops: Ops, repo: str, number: int, at: datetime, kind: str, *values: 
     )
 
 
-def _check(ops: Ops, repo: str, head: str, began: datetime, ended: datetime, **changes: Any) -> None:
-    """A check run `ci` of the workflow `ci`; `changes`: when the hub first kept it (`kept`), its `kind`, GitHub's `id`,
-    its `name`, its `workflow`, its `conclusion`."""
+def _check(ops: Ops, repo: str, head: str, began: datetime, ended: datetime | None, **changes: Any) -> None:
+    """A check run `ci` of the workflow `ci`, unfinished without its end; `changes`: when the hub first kept it
+    (`kept`), its `kind`, GitHub's `id`, its `name`, its `workflow`, its `conclusion`."""
     kept, kind = changes.get("kept"), changes.get("kind", "check_run")
     ops.desk.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-        " github_id, started_at, completed_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'completed',"
+        " github_id, started_at, completed_at, read_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s,"
         " %s, %s, %s, %s, %s)",
         str(uuid7(None if kept is None else int(kept.timestamp() * 1000))),
         ops.desk.org,
@@ -115,11 +118,12 @@ def _check(ops: Ops, repo: str, head: str, began: datetime, ended: datetime, **c
         kind,
         changes.get("workflow", "ci") if kind == "check_run" else "",
         changes.get("name", "ci"),
-        changes.get("conclusion", "success"),
+        "in_progress" if ended is None else "completed",
+        None if ended is None else changes.get("conclusion", "success"),
         changes.get("id", 1),
         began,
         ended,
-        ended,
+        ended or began,
     )
 
 
@@ -127,17 +131,19 @@ OWNER = REPO.split("/", maxsplit=1)[0]
 
 
 def _dispatched(ops: Ops, head: str, at: datetime, **changes: Any) -> None:
-    """A run of the light workflow created at `at`; `changes`: its `attempt`, `conclusion` and when it was `seen`."""
+    """A run of the light workflow created at `at`; `changes`: its `attempt`, `conclusion`, when it was `seen`, and its
+    `id` and workflow `file` where it is another one."""
     seen = changes.get("seen", at)
     ops.desk.execute(
         "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,"
         " conclusion, linked_numbers, created_at, fact_digest, seq, as_of, written_at, source, owner, event)"
-        " VALUES (%s, %s, %s, %s, '.github/workflows/ci.yml', 1, 'completed', %s, '{}', %s, sha256('x'), 1, %s,"
+        " VALUES (%s, %s, %s, %s, %s, 1, 'completed', %s, '{}', %s, sha256('x'), 1, %s,"
         " %s, 'delivery', %s, 'workflow_dispatch')",
-        9001,
+        changes.get("id", 9001),
         GITHUB,
         head,
         changes.get("attempt", 1),
+        changes.get("file", ".github/workflows/ci.yml"),
         changes.get("conclusion", "success"),
         at,
         seen,
@@ -146,14 +152,16 @@ def _dispatched(ops: Ops, head: str, at: datetime, **changes: Any) -> None:
     )
 
 
-def _led(ops: Ops, since: datetime) -> tuple[str, str]:
-    """A task with the mode: published after 10 minutes, a doubled job, merged after 110 without a Review 2."""
+def _led(ops: Ops, since: datetime, listed: float = -1440) -> tuple[str, str]:
+    """A task with the mode: published after 10 minutes, a doubled job, merged after 110 without a Review 2; the hub
+    listed its repository at the minute `listed`, a day before it."""
 
     def at(minutes: float) -> datetime:
         return since + timedelta(minutes=minutes)
 
     task, session = _on(ops)
-    repo = _pull(ops, task, created_at=at(0), head_sha=SECOND, state="merged", merged_at=at(110), closed_at=at(110))
+    repo, merged = _tied(ops, task, listed=at(listed)), at(110)
+    _pull(ops, task, repo=repo, created_at=at(0), head_sha=SECOND, state="merged", merged_at=merged, closed_at=merged)
     ops.desk.execute("UPDATE hub.core_repo SET github_id = %s WHERE id = %s", GITHUB, repo)
     _change(ops, repo, NUMBER, at(10), "head", EMPTY, FIRST)
     _change(ops, repo, NUMBER, at(60), "head", FIRST, SECOND)
@@ -315,6 +323,8 @@ def test_another_rule_permits_no_merge_before_review_2(ops: Ops, minutes: int, m
     [
         ([{"coordinated": False}], [["review_2"]]),
         ([{"unlisted_at": "2026-12-01T00:00:00Z"}], [["review_2"]]),
+        # a relisting after the merge replaced both times
+        ([{"unlisted_at": "2026-12-01T00:00:00Z", "listed_at": "2026-11-01T00:00:00Z"}], [["review_2"]]),
         # the first save after the merge names the value of then, whatever a later one replaced
         ([{"coordinated": False}, {"coordinated": True}], [["review_2"]]),
         ([{"coordinated": True}, {"coordinated": False}], []),
@@ -339,6 +349,25 @@ def test_only_a_repository_coordinated_at_the_merge_lets_review_2_follow(
             " ('core_repo', 'update', jsonb_build_object('id', %s::text), %s, 'org', %s, %s)",
             (repo, Jsonb(values), ops.desk.org, since + timedelta(minutes=minutes)),
         )
+    assert _judged(ops, task) == judged
+
+
+@pytest.mark.parametrize(
+    ("listed", "again", "judged"),
+    [
+        (120, None, [["review_2"]]),  # the hub listed it first after the merge
+        (-1440, 120, []),  # listed again later: the history names the time of then
+    ],
+)
+def test_a_repository_listed_after_the_merge_lets_nothing_follow(
+    ops: Ops, listed: float, again: float | None, judged: Any
+) -> None:
+    since, _until = _period(ops)
+    task, repo = _led(ops, since, listed)
+    _rule(ops, since)
+    if again is not None:
+        at = since + timedelta(minutes=again)
+        ops.desk.execute("UPDATE hub.core_repo SET listed_at = %s WHERE id = %s", at, repo)
     assert _judged(ops, task) == judged
 
 
@@ -417,13 +446,17 @@ def test_a_light_run_counts_as_it_stood_at_the_merge(
 
 
 def _mirrored(ops: Ops, kind: str, number: int, conclusion: str, at: datetime, **changes: Any) -> None:
-    """A run or status of the merged head in the mirror of GitHub. A run is of the workflow `ci`; `changes`: another
-    `workflow`, None while the mirror does not know it, or another `app`, whose run has none."""
-    columns = "sha, context, state" if kind == "status" else "head_sha, name, status, conclusion, suite_id, app_slug"
+    """A run or status `ci` of the merged head in the mirror of GitHub, or one of another `name`. A run is of the
+    workflow `ci`; `changes`: another `workflow`, None while the mirror does not know it, or another `app`, whose run
+    has none, with the App's own ID unless `app_id` says otherwise."""
+    columns = "sha, context, state"
     app, workflow = changes.get("app", "github-actions"), changes.get("workflow", "ci")
-    values: list[str | int] = ["ci", conclusion]
+    name = changes.get("name", "ci")
+    values: list[str | int] = [name, conclusion]
     if kind != "status":
-        values = ["ci", "completed", conclusion, number, app]
+        columns = "head_sha, name, status, conclusion, suite_id, app_slug, app_id"
+        known = {"github-actions": 15368, OURS: APP_ID}.get(app, APP_ID + 1)
+        values = [name, "completed", conclusion, number, app, changes.get("app_id", known)]
     digest = ("", "") if kind == "status" else (", fact_digest", ", sha256('x')")
     ops.desk.execute(
         f"INSERT INTO hub.gh_{kind} (id, repository_id, {columns}, as_of, written_at, source, seq, owner{digest[0]})"
@@ -751,15 +784,16 @@ def test_the_light_checks_of_the_repository_are_asked_for(ops: Ops, monkeypatch:
     assert _merged(ops, task) == ([], ["review_2"])
 
 
+@pytest.mark.parametrize("workflow", ["agent/ci", "app contradicts itself: agent/ci"])
 def test_a_job_of_a_workflow_named_like_the_aggregate_does_not_pass_for_it(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, workflow: str
 ) -> None:
     since, _until = _period(ops)
     task, repo = _led(ops, since)
     _rule(ops, since)
     monkeypatch.setattr(light, "PLATFORM", {REPO.lower(): ("checks",)})
     began, ended = since + timedelta(minutes=90), since + timedelta(minutes=95)
-    _check(ops, repo, SECOND, began, ended, id=9, name="lint", workflow="agent/ci")
+    _check(ops, repo, SECOND, began, ended, id=9, name="lint", workflow=workflow)
     assert _judged(ops, task) == [["checks"]]
 
 
@@ -834,22 +868,31 @@ def test_the_aggregate_of_the_platform_counts_only_from_its_controller(
 
 
 def _reported(
-    ops: Ops, form: str, number: int, state: str, seen: datetime, *, account: str | None, app: int | None = None
+    ops: Ops,
+    form: str,
+    number: int,
+    state: str,
+    seen: datetime,
+    *,
+    account: str | None,
+    app: int | None = None,
+    name: str = "agent/ci",
 ) -> None:
-    """The aggregate `agent/ci` of the merged head in the mirror, in one of its two forms; `app`: the ID of the App of
-    a check run."""
+    """The aggregate `agent/ci` of the merged head in the mirror, or another check of the controller (`name`), in one of
+    its two forms; `app`: the ID of the App of a check run, which is queued in the state `pending`."""
     if form == "status":
         ops.desk.execute(
             "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, as_of, written_at,"
-            " source, seq, owner) VALUES (%s, %s, %s, 'agent/ci', %s, %s, %s, %s, 'delivery', 1, %s)",
-            *(number, GITHUB, SECOND, state, account, seen, seen, OWNER),
+            " source, seq, owner) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'delivery', 1, %s)",
+            *(number, GITHUB, SECOND, name, state, account, seen, seen, OWNER),
         )
         return
+    stood = ("queued", None) if state == "pending" else ("completed", state)
     ops.desk.execute(
         "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, status, conclusion, suite_id,"
-        " app_id, app_slug, as_of, written_at, source, seq, owner, fact_digest) VALUES (%s, %s, %s, 'agent/ci',"
-        " 'completed', %s, %s, %s, %s, %s, %s, 'delivery', 1, %s, sha256('x'))",
-        *(number, GITHUB, SECOND, state, number, app),
+        " app_id, app_slug, as_of, written_at, source, seq, owner, fact_digest) VALUES (%s, %s, %s, %s,"
+        " %s, %s, %s, %s, %s, %s, %s, 'delivery', 1, %s, sha256('x'))",
+        *(number, GITHUB, SECOND, name, *stood, number, app),
         *(None if account is None else account.removesuffix("[bot]"), seen, seen, OWNER),
     )
 
@@ -869,6 +912,7 @@ APP_ID = display.app()[0]
         ("check_run", "dev-one", None, [["checks"]]),
         # nobody knows whose it is: a red check run holds whoever wrote it, a status only as the controller's
         ("status", None, None, "not_stored"),
+        ("status", "no login", None, "not_stored"),  # no account can have this name, so it names nobody
         ("check_run", None, None, [["checks"]]),
     ],
 )
@@ -964,7 +1008,7 @@ def test_a_foreign_run_the_mirror_does_not_know_is_a_check_all_the_same(
         ("check_run", "success", (9, "failure", 102), [["checks"]]),
         ("status", "failure", (9, "success", 102), "not_stored"),
         ("status", "failure", (9, "failure", 102), [["checks"]]),
-        ("status", "success", (9, "success", 102), "not_stored"),  # nothing says that it was the controller's
+        ("status", "success", (9, "success", 102), []),  # whoever wrote it, a green one of the controller counted
         # an older status is replaced whoever wrote it, an older red check run only if it was the controller's
         ("status", "success", (7, "failure", 98), []),
         ("check_run", "success", (7, "failure", 98), "not_stored"),
@@ -1182,9 +1226,9 @@ OURS = display.app()[1]
     [
         ("before", None, [], []),
         ("before", "failure", [], []),
-        ("across", None, [["checks"]], [["checks"]]),
-        ("across", "failure", [["checks"]], [["checks"]]),
         # the controller may create a run later than the start it names, another App or GitHub's workflow does not
+        ("across", None, "not_stored", [["checks"]]),
+        ("across", "failure", [["checks"]], [["checks"]]),
         ("across", "success", "not_stored", [["checks"]]),
         ("after", None, [], []),
         ("after", "failure", [["checks"]], [["checks"]]),
@@ -1195,18 +1239,19 @@ OURS = display.app()[1]
 def test_a_single_job_counts_by_when_it_began_and_ended(
     ops: Ops, monkeypatch: pytest.MonkeyPatch, *, app: str | None, place: str, older: str | None, own: Any, other: Any
 ) -> None:
-    """A green run `ci` of an App, or of a workflow of GitHub, beside a proven green aggregate; the older one ended at
-    95 minutes."""
+    """A green run `ci` of an App, or of a workflow of GitHub, or `agent/checks` of the controller, beside a proven
+    green aggregate; the older one ended at 95 minutes."""
     task, repo, since = _platform(ops, monkeypatch)
     ops.desk.execute("DELETE FROM hub.core_check WHERE repo_id = %s", repo)
     _facts(ops, repo, since + timedelta(minutes=105))
     _reported(ops, "status", 5, "success", since + timedelta(minutes=100), account=CONTROLLER)
     began, ended = (since + timedelta(minutes=minutes) for minutes in PLACES[place])
     source: dict[str, Any] = {} if app is None else {"app": app}
+    name = "agent/checks" if app == OURS else "ci"
     if older is not None:
-        _mirrored(ops, "check_run", 7, older, since + timedelta(minutes=95), **source)
-    _mirrored(ops, "check_run", 8, "success", ended, **source)
-    _check(ops, repo, SECOND, began, ended, id=8, workflow="")
+        _mirrored(ops, "check_run", 7, older, since + timedelta(minutes=95), name=name, **source)
+    _mirrored(ops, "check_run", 8, "success", ended, name=name, **source)
+    _check(ops, repo, SECOND, began, ended, id=8, name=name, workflow="")
     assert _judged(ops, task) == (own if app == OURS else other)
 
 
@@ -1220,22 +1265,141 @@ def test_a_run_of_the_controller_that_ended_after_the_merge_was_never_green_at_i
     ops.desk.execute("DELETE FROM hub.core_check WHERE repo_id = %s", repo)
     _facts(ops, repo, since + timedelta(minutes=105))
     _reported(ops, "status", 5, "success", since + timedelta(minutes=100), account=CONTROLLER)
+    name = "agent/checks" if app == OURS else "ci"
     for number, minutes, conclusion in ((7, 95, "failure"), (8, 112, "success"), (9, 115, "success")):
-        _mirrored(ops, "check_run", number, conclusion, since + timedelta(minutes=minutes), app=app)
+        _mirrored(ops, "check_run", number, conclusion, since + timedelta(minutes=minutes), app=app, name=name)
     began, ended = since + timedelta(minutes=113), since + timedelta(minutes=115)
-    _check(ops, repo, SECOND, began, ended, kept=since + timedelta(minutes=81), id=9, workflow="")
+    _check(ops, repo, SECOND, began, ended, kept=since + timedelta(minutes=81), id=9, name=name, workflow="")
     assert _judged(ops, task) == judged
+
+
+@pytest.mark.parametrize(
+    ("mirror", "kept", "judged"),
+    [
+        # each source may know the end of the run the other one still shows as queued
+        (("pending", 90), ("success", 95), []),
+        (("pending", 90), ("failure", 95), [["checks"]]),
+        # both know an end: the later one counts
+        (("success", 95), ("failure", 97), [["checks"]]),
+        (("failure", 95), ("success", 97), []),
+    ],
+)
+def test_one_run_both_sources_know_stands_as_the_later_one_says(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, mirror: tuple[str, int], kept: tuple[str, int], judged: Any
+) -> None:
+    """A run `agent/ci` of another App beside the proven green aggregate."""
+    task, repo, since = _platform(ops, monkeypatch)
+    _facts(ops, repo, since + timedelta(minutes=105))
+    _reported(ops, "status", 5, "success", since + timedelta(minutes=100), account=CONTROLLER)
+    at = since + timedelta(minutes=mirror[1])
+    _reported(ops, "check_run", 20, mirror[0], at, account="invented-app", app=APP_ID + 1)
+    times = since + timedelta(minutes=90), since + timedelta(minutes=kept[1])
+    _check(ops, repo, SECOND, *times, id=20, name="agent/ci", workflow="", conclusion=kept[0])
+    assert _judged(ops, task) == judged
+
+
+@pytest.mark.parametrize("name", ["agent/ci", "agent/checks"])
+@pytest.mark.parametrize("known", ["mirror", "own", "both"])
+def test_an_unfinished_run_the_hub_knew_before_the_merge_was_there(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, name: str, known: str
+) -> None:
+    """Beside an older green run of the controller: what the hub wrote before the merge proves that the newer one
+    existed. Red before: not stored."""
+    task, repo, since = _platform(ops, monkeypatch)
+    _facts(ops, repo, since + timedelta(minutes=103))
+    _reported(ops, "status", 5, "success", since + timedelta(minutes=90), account=CONTROLLER)
+    before, at = since + timedelta(minutes=100), since + timedelta(minutes=104)
+    _reported(ops, "check_run", 7, "success", before, account=CONTROLLER, app=APP_ID, name=name)
+    if known != "own":
+        _reported(ops, "check_run", 8, "pending", at, account=CONTROLLER, app=APP_ID, name=name)
+    if known != "mirror":
+        _check(ops, repo, SECOND, at, None, id=8, name=name, workflow="")
+    assert _judged(ops, task) == [["checks"]]
+
+
+def test_a_status_graphql_named_is_the_one_of_the_mirror(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The hub's own row of a status read by GraphQL has an ID derived from its node: time and state tell that it is the
+    same one, and one of after the merge hides no earlier one, whichever ID is higher."""
+    task, repo, since = _platform(ops, monkeypatch)
+    _facts(ops, repo, since + timedelta(minutes=105))
+    at = since + timedelta(minutes=100)
+    _reported(ops, "status", 7, "success", at, account=CONTROLLER)
+    _check(ops, repo, SECOND, at, at, kind="status", id=2**60, name="agent/ci")
+    _mirrored(ops, "status", 9, "success", at, name="lint")
+    later = since + timedelta(minutes=113)
+    _check(ops, repo, SECOND, later, later, kept=at, kind="status", id=3, name="lint", conclusion="failure")
+    assert _judged(ops, task) == []
+
+
+@pytest.mark.parametrize(
+    ("state", "ended", "began", "judged"),
+    [
+        ("failure", 95, 90, []),
+        ("failure", 99.5, 90, [["checks"]]),  # both are of one report
+        ("cancelled", 99.5, 90, []),  # without a result its begin counts
+        ("cancelled", 99.5, None, "not_stored"),  # which nobody kept
+        ("pending", 90, 90, []),
+    ],
+)
+def test_a_run_a_newer_green_status_outlived_is_no_check(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, *, state: str, ended: float, began: int | None, judged: Any
+) -> None:
+    """The controller's run `agent/checks` beside its own green status of 100 minutes, as the live decision leaves it
+    out. Red before: a failed check."""
+    task, repo, since = _platform(ops, monkeypatch)
+    _facts(ops, repo, since + timedelta(minutes=105))
+    for number, name in ((5, "agent/ci"), (6, "agent/checks")):
+        _reported(ops, "status", number, "success", since + timedelta(minutes=100), account=CONTROLLER, name=name)
+    known: dict[str, Any] = {"name": "agent/checks"}
+    end = since + timedelta(minutes=ended)
+    _reported(ops, "check_run", 8, state, end, account=CONTROLLER, app=APP_ID, **known)
+    if began is not None:
+        last = None if state == "pending" else end
+        at = since + timedelta(minutes=began)
+        _check(ops, repo, SECOND, at, last, id=8, workflow="", conclusion=state, **known)
+    assert _judged(ops, task) == judged
+
+
+def test_the_figures_say_what_the_live_decision_says_of_the_same_rows(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Invented heads whose rows are complete, judged from the stored rows and by the live functions: the merge of 110
+    minutes stands for `MERGED`, the facts of 105 for `PASSED`."""
+    task, repo, since = _platform(ops, monkeypatch)
+    monkeypatch.setattr(light, "PLATFORM", {REPO.lower(): ("checks",), test_atmerge.REPO: ("checks",)})
+    _facts(ops, repo, since + timedelta(minutes=105), facts=HEAVY)
+    source, answers = random.Random(110), set[bool]()
+    for _ in range(40):
+        ops.desk.execute("DELETE FROM hub.gh_status")
+        ops.desk.execute("DELETE FROM hub.gh_check_run")
+        name = source.choice(test_atmerge.NAMES)
+        found = test_atmerge.drawn(source, states=("success", "failure", "pending"))
+        entries = [one for one in found if one.who in ("own", "other")]
+        if name != light.STATUS:
+            _reported(ops, "status", 99, "success", since + timedelta(minutes=100), account=CONTROLLER)
+        for number, one in enumerate(entries, start=1):
+            at = since + timedelta(minutes=110) + (one.at - test_atmerge.MERGED)
+            app, slug = (None, one.login) if one.form == "status" else one.app
+            _reported(ops, one.form, number, one.state, at, account=slug, app=app, name=name)
+        live = test_atmerge.passes(name, entries)
+        assert _judged(ops, task) == ([] if live else [["checks"]]), (name, entries)
+        answers.add(live)
+    assert answers == {True, False}
 
 
 HEAVY: dict[str, Any] = {"heavy_checks": ["agent/heavy"]}
 
 
 @pytest.mark.parametrize(
-    ("name", "workflow", "facts", "judged"),
+    ("name", "app", "facts", "judged"),
     [
         ("agent/heavy", None, HEAVY, []),
-        ("agent/heavy", f"app {OURS}", HEAVY, []),
-        ("agent/heavy", "app invented-app", HEAVY, [["checks"]]),  # only its own report is one the controller left
+        ("agent/heavy", (OURS, APP_ID), HEAVY, []),
+        # only its own report is one the controller left
+        ("agent/heavy", ("invented-app", APP_ID + 1), HEAVY, [["checks"]]),
+        ("agent/heavy", (OURS, APP_ID + 1), HEAVY, [["checks"]]),  # its slug alone does not prove it
+        # the hub's own status is never heavy
+        ("agent/migrations", None, None, [["checks"]]),
         ("agent/other", None, HEAVY, [["checks"]]),
         ("agent/heavy", None, {}, [["checks"]]),  # the base names no heavy check, or its definition did not read
         # without the facts nobody knows which checks were heavy, but for the light ones the hub knows
@@ -1245,15 +1409,17 @@ HEAVY: dict[str, Any] = {"heavy_checks": ["agent/heavy"]}
     ],
 )
 def test_what_an_earlier_controller_left_of_a_heavy_check_is_no_check(
-    ops: Ops, monkeypatch: pytest.MonkeyPatch, *, name: str, workflow: str | None, facts: Any, judged: Any
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, *, name: str, app: tuple[str, int] | None, facts: Any, judged: Any
 ) -> None:
-    """A red status, or check run of a `workflow`, beside the green aggregate."""
+    """A red status, or check run of an `app` by its slug and ID, beside the green aggregate."""
     task, repo, since = _platform(ops, monkeypatch)
     if facts is not None:
         _facts(ops, repo, since + timedelta(minutes=105), facts=facts)
     _reported(ops, "status", 5, "success", since + timedelta(minutes=100), account=CONTROLLER)
-    kind, at = "status" if workflow is None else "check_run", since + timedelta(minutes=90)
-    _check(ops, repo, SECOND, at, at, id=9, kind=kind, name=name, workflow=workflow or "", conclusion="failure")
+    kind, at = "status" if app is None else "check_run", since + timedelta(minutes=90)
+    _check(ops, repo, SECOND, at, at, id=9, kind=kind, name=name, workflow="", conclusion="failure")
+    if app is not None:
+        _mirrored(ops, kind, 9, "failure", at, name=name, app=app[0], app_id=app[1])
     assert _judged(ops, task) == judged
 
 
@@ -1485,6 +1651,42 @@ def test_the_status_of_the_heavy_rows_decides_only_without_the_verdict_of_a_run(
 
 
 @pytest.mark.parametrize(
+    ("posted", "ran", "judged"),
+    [
+        (100, (90, 104), []),  # the facts of 105 are of the newest run
+        (107, None, "not_stored"),  # a newer run judged the rows, and only its verdict says how
+        (None, (90, 107), "not_stored"),
+        (None, (106, 112), "not_stored"),  # it was running at the merge
+        (112, (111, 112), []),  # both came after the merge
+    ],
+)
+@pytest.mark.parametrize("known", ["own", "mirror"])
+def test_a_green_verdict_on_the_heavy_rows_counts_only_for_the_newest_run(
+    ops: Ops, *, known: str, posted: int | None, ran: tuple[int, int] | None, judged: Any
+) -> None:
+    """`posted`: when the red status of the rows came, by the hub's own row or by the mirror alone; `ran`: when the run
+    of the workflow that judges them was created and ended. Red before: each of them passed."""
+    since, _until = _period(ops)
+    task, repo = _led(ops, since)
+    ops.desk.execute(
+        "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, verified_rows, set_at)"
+        " VALUES (%s, %s, 'develop', 'review1', 'all', true, %s)",
+        *(ops.desk.org, REPO.lower(), since),
+    )
+    _facts(ops, repo, since + timedelta(minutes=105))
+    if posted is not None:
+        at, name = since + timedelta(minutes=posted), "heavy test rows"
+        if known == "own":
+            _check(ops, repo, SECOND, at, at, id=5, kind="status", name=name, conclusion="failure")
+        else:
+            _mirrored(ops, "status", 5, "failure", at, name=name)
+    if ran is not None:
+        created, ended = (since + timedelta(minutes=minutes) for minutes in ran)
+        _dispatched(ops, SECOND, created, seen=ended, id=9002, file=heavyrows.WORKFLOW)
+    assert _judged(ops, task) == judged
+
+
+@pytest.mark.parametrize(
     ("head", "facts", "judged"),
     [
         ("feature", {"fork": False}, []),
@@ -1558,7 +1760,7 @@ def test_the_visual_carry_counts_as_it_stood_at_the_merge(
         _facts(ops, repo, since + timedelta(minutes=105), facts={"visual_carried": carried})
         _facts(ops, repo, None)
     assert _judged(ops, task) == judged
-    assert _pull_of(ops, task).carried == (((2, since + timedelta(minutes=100)),) if judged == [] else ())
+    assert _pull_of(ops, task).visual == (((2, since + timedelta(minutes=100)),) if judged == [] else ())
 
 
 def test_the_runs_of_a_repository_whose_owner_has_capitals_are_found(ops: Ops) -> None:

@@ -77,7 +77,7 @@ COMPUTE_S = 5.0
 LATEST = (
     *(figurestore._LATER, figurestore._LIGHT, figurestore._EARLIER_RUNS, figurestore._EARLIER_STATUSES),
     *(figurestore._HUB, figurestore._FIRST_HOUR, figurestore._ADMIT, figurestore._CHECKS, figurestore._HEADS_OF),
-    *(figurestore._FACTS, figurestore._VISUAL, figurestore._AGGREGATE),
+    *(figurestore._FACTS, figurestore._VISUAL, figurestore._CONTROLLED),
 )
 """The statements added last: the test is worth nothing for one of them it does not run."""
 
@@ -244,8 +244,8 @@ def _seed(ops: Ops, owner: psycopg.Connection[Any], since: datetime) -> list[str
     repo = str(uuid7())
     owner.execute(
         "INSERT INTO hub.core_repo (id, org_id, full_name, github_id, listed_at, reader, reconcile_seconds, private)"
-        " VALUES (%s, %s, %s, %s, now(), 'ok', 60, false)",
-        (repo, ops.desk.org, REPO, GITHUB),
+        " VALUES (%s, %s, %s, %s, %s, 'ok', 60, false)",
+        (repo, ops.desk.org, REPO, GITHUB, since - timedelta(days=1)),
     )
     owner.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"

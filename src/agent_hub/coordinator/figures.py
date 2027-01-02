@@ -40,7 +40,7 @@ from itertools import accumulate, combinations, pairwise
 from typing import Any
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.pulls.derive import APART, FAILURE
+from agent_hub.pulls.derive import FAILURE
 
 from .failing import STEP_FAILED
 from .light import STATUS as LIGHT_STATUS
@@ -62,9 +62,11 @@ EMPTY, GREEN, BAD = 0, 1, 2
 Run = tuple[int, int]
 """The number of a run (`Check.id`) and how it stood."""
 CLEAN = "no_defect"
-AGGREGATE = f"{APART}{LIGHT_STATUS}"
-"""What stands for the workflow of the aggregate `LIGHT_STATUS` the CI controller posts (`figurestore._aggregate`): no
-workflow on GitHub has this name, and no other run of the name replaces it (`_checked`)."""
+LIGHT, APP, SINGLE = "light", "app", "single"
+"""What `Check.workflow` names where it is no name of a workflow (`Check.source`): the file of a light workflow or the
+`AGGREGATE`, another App than GitHub Actions, or a run that proves no owner and stands by itself."""
+AGGREGATE = LIGHT_STATUS
+"""The `Check.workflow` of the source `LIGHT` that stands for the aggregate the CI controller posts."""
 SESSION_ENDED = "session_ended"
 """The reason of a job's row when the hub started a main session for it (`store.SESSION_ENDED`)."""
 REVIEW_JOBS = frozenset({"job_review_1", "job_review_2"})
@@ -116,17 +118,19 @@ class Check:
     started: datetime | None
     completed: datetime | None
     workflow: str = ""
-    """Its name, for the run of a light workflow its file, since two workflows may have one name. Empty while the hub
-    does not know it."""
+    """The name GitHub gives its workflow, or what its `source` says. Empty while the hub does not know it."""
     id: int = 0
     """GitHub's ID: of two runs of one name the higher one counts (`_Runs`)."""
     kind: str = "check_run"
     """`check_run` or `status`: GitHub numbers them apart, and neither replaces one of the other kind
     (`agent_hub.pulls.derive.superseded_by`)."""
     counts: bool = True
-    """False for an entry whose source is judged by another one (`figurestore._aggregate`): only an event."""
+    """False for an entry another one judges (`figurestore._controlled`), or that is no check: only an event."""
     unknown: bool = False
     """The hub keeps no longer how this check stood at the merge, or whether it was there: it may have been green."""
+    source: str = ""
+    """What `workflow` names: empty for the name of a workflow, which anybody may choose, so it never stands for one of
+    `LIGHT`, `APP` and `SINGLE`, whatever it is."""
 
 
 @dataclass(frozen=True)
@@ -178,7 +182,9 @@ class Pull:
     same: frozenset[str] = frozenset()
     """The heads a comparison proved to have the own change of a reviewed one."""
     carried: tuple[tuple[int, datetime], ...] = ()
-    """The review runs carried over to the merged head, and when."""
+    """The review runs carried over to the merged head, and when. None counts beside an own review of the run."""
+    visual: tuple[tuple[int, datetime], ...] = ()
+    """Those the visual baseline carry kept, which count beside an own clean review the hub did not count."""
     later: bool = False
     """The setting of its repository or a release of it or of its task let Review 2 follow the merge when it was
     merged."""
@@ -189,8 +195,8 @@ class Pull:
     unsure: frozenset[int] = frozenset()
     """The review runs of which the hub does not keep whether a rule or a carried review covered them at the merge."""
     light: tuple[str, ...] = ()
-    """The light checks its repository requires, each as the `Check.workflow` that passes for it: the file of its
-    workflow, or `AGGREGATE`; empty where the hub knows none."""
+    """The light checks its repository requires, each as the `Check.workflow` of the source `LIGHT` that passes for it:
+    the file of its workflow, or `AGGREGATE`; empty where the hub knows none."""
     checks: tuple[Check, ...] = ()
     starts: tuple[Start, ...] = ()
     restarts: tuple[tuple[str, datetime], ...] = ()
@@ -699,17 +705,16 @@ def _own_review(one: _One, run: int, merged: datetime) -> Review | None:
 
 
 def _clean(one: _One, run: int, merged: datetime) -> bool:
-    """The merged head had a clean review of the run at the merge: its own, else one carried over to it until then. A
-    clean one of a model the hub did not count (`Review.counts`) is none, so a carried one still counts beside it, as
-    for the live decision (`agent_hub.automerge.review_columns`); one that is not clean always holds."""
-    own = _own_review(one, run, merged)
-    if own is not None and own.result != CLEAN:
-        return False
-    counted = [item for item in one.pull.reviews if item.run == run and item.head == one.pull.head and item.counts]
-    counted = [item for item in counted if item.at <= merged]
-    if counted:
-        return counted[-1].result == CLEAN
-    return any(carried == run and at <= merged for carried, at in one.pull.carried)
+    """The merged head had a clean review of the run at the merge: its own, else one carried over to it until then. Its
+    newest own one decides, as for the live decision (`pulls.store.runs`): a clean one of a model the hub did not count
+    (`Review.counts`) is none and brings no earlier one back. Beside any own one no record of a carried review counts
+    (`records.lists.DECIDING`), only what the visual baseline carry kept (`automerge.review_columns`), and that only
+    beside an uncounted clean one: one that is not clean always holds."""
+    pull, own = one.pull, _own_review(one, run, merged)
+    if own is not None and (own.counts or own.result != CLEAN):
+        return own.result == CLEAN
+    kept = pull.visual if own is not None else (*pull.carried, *pull.visual)
+    return any(carried == run and at <= merged for carried, at in kept)
 
 
 def _stood(check: Check, merged: datetime) -> int:
@@ -737,16 +742,20 @@ def _covered(needs: Iterable[tuple[int, bool]], runs: Iterable[Run]) -> bool:
     return True
 
 
+Workflow = tuple[str, str]
+"""What tells the runs of one workflow from those of another one: `Check.source` and `Check.workflow`."""
+
+
 @dataclass
 class _Runs:
     """The runs of one name and kind at the merge, each with its number and how it stood (`_stood`): the newest one of
     every workflow the hub knows, which replaced the older ones, and all of an unknown workflow. Each of these is of
     exactly one workflow, one of the known ones or any other, and replaces the older runs of that one alone."""
 
-    known: dict[str, Run] = field(default_factory=dict)
+    known: dict[Workflow, Run] = field(default_factory=dict)
     unknown: list[Run] = field(default_factory=list)
 
-    def may_give(self, wanted: Collection[str]) -> bool:
+    def may_give(self, wanted: Collection[Workflow]) -> bool:
         """Whether these runs may leave nothing bad and a green run of each `wanted` workflow: a run of an unknown
         workflow replaces the bad one of each known workflow, and a bad one of an unknown workflow was replaced by any
         newer one."""
@@ -757,7 +766,7 @@ class _Runs:
         needs = [(number, of in wanted) for of, (number, stood) in self.known.items() if stood == BAD or of in wanted]
         return _covered([*needs, *((-1, True) for of in wanted if of not in self.known)], good)
 
-    def may_lack(self, light: str | None) -> bool:
+    def may_lack(self, light: Workflow | None) -> bool:
         """Whether none of these runs, of which none is bad, may be a green one of the workflow `light`, or a green one
         at all for None: an empty run replaced each."""
         every = light is None
@@ -769,7 +778,7 @@ class _Runs:
         return _covered(greens, empty)
 
 
-def _may_pass(names: Sequence[_Runs], light: Sequence[str]) -> bool:
+def _may_pass(names: Sequence[_Runs], light: Sequence[Workflow]) -> bool:
     """Whether the checks passed if the runs of unknown workflows are of the right ones (`_Runs.may_give`). Only a run
     of the light workflow itself passes for it, whatever its name: a namesake in another workflow never does. A green
     run of an unknown workflow fills in for one without a green run, but never for the `AGGREGATE`, which is no
@@ -777,17 +786,17 @@ def _may_pass(names: Sequence[_Runs], light: Sequence[str]) -> bool:
     at most."""
     green = any(stood == GREEN for one in names for _, stood in (*one.known.values(), *one.unknown))
     missing = set(light) - {of for one in names for of, run in one.known.items() if run[1] == GREEN}
-    if not green or AGGREGATE in missing:
+    if not green or (LIGHT, AGGREGATE) in missing:
         return False
     parts = [frozenset(part) for size in range(len(missing) + 1) for part in combinations(missing, size)]
-    given = {frozenset[str]()}
+    given = {frozenset[Workflow]()}
     for one in names:
         fits = [part for part in parts if one.may_give(part)]
         given = {before | part for before in given for part in fits}
     return frozenset(missing) in given
 
 
-def _may_fail(names: Sequence[_Runs], light: Sequence[str]) -> bool:
+def _may_fail(names: Sequence[_Runs], light: Sequence[Workflow]) -> bool:
     """Whether the checks failed if the runs of unknown workflows are of the wrong ones: a bad one stands where nothing
     surely replaced it, and a light check, or any green one where the repository has none, may be missing."""
     if any(stood == BAD for one in names for _, stood in (*one.known.values(), *one.unknown)):
@@ -807,17 +816,18 @@ def _checked(one: _One, merged: datetime) -> bool | None:
     for check in one.pull.checks:
         if check.counts and check.head == one.pull.head and (check.started is None or check.started <= merged):
             unknown = unknown or check.unknown
-            apart = check.workflow if check.workflow.startswith(APART) else ""  # it replaces none, and none replaces it
-            runs = names.setdefault((check.kind, check.name, apart), _Runs())
+            single = check.workflow if check.source == SINGLE else ""  # it replaces none, and none replaces it
+            runs = names.setdefault((check.kind, check.name, single), _Runs())
             run = check.id, GREEN if check.unknown else _stood(check, merged)
-            if check.workflow:
-                runs.known[check.workflow] = max(run, runs.known.get(check.workflow, run))
+            of = check.source, check.workflow
+            if any(of):
+                runs.known[of] = max(run, runs.known.get(of, run))
             else:
                 runs.unknown.append(run)
-    found = list(names.values())
-    if not _may_pass(found, one.pull.light):
+    found, light = list(names.values()), [(LIGHT, of) for of in one.pull.light]
+    if not _may_pass(found, light):
         return False
-    return None if unknown or _may_fail(found, one.pull.light) else True
+    return None if unknown or _may_fail(found, light) else True
 
 
 def _excused(one: _One, run: int, merged: datetime) -> bool | None:
