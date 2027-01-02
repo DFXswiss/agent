@@ -310,9 +310,11 @@ Each entry has its own verdict: a step `kept for the person today, to be opened`
 ### E10: only a person answers a check for humans
 
 - Verdict: `impossible for a program`: the provider asks for a human, ADR-4749 section 6.
-- That the runner drops the click without telling the agent is the platform's own defect, to be opened by group D (D15).
-  Repaired: the device answers an agent's click `needs_human`, once for each picture, and still never carries it out.
-- Blocks: a click an agent sends into a provider's check; the runner ignores it and writes `click_refused` to its log.
+- The agent is answered (group D, D15): the tool answers its click at once (`not_done`, `provider_asks_human`), and the
+  device answers `needs_human` on the agent's own request, once for each picture; the login's responses and the owner's
+  picture stay as they are, and the hub tells the person at once.
+- Blocks: a click an agent sends into a provider's check; the runner never carries it out and writes `click_refused` to
+  its log.
 - Decision: [E-39](../KONZEPT.md#e-39) and [ADR-100](../adr/100-parallel-subscription-logins.md) section 4.
 - Protects: the account at the provider, which asks for a human.
 - Without it: an agent would answer a check made to keep programs out.

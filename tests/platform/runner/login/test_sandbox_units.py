@@ -25,6 +25,7 @@ from agent_runner.login.automation import AutomationFailed, DeviceCode, Driver, 
 from agent_runner.login.pages import Page
 from agent_runner.login.relay import LoginOptions
 from agent_runner.login.sandbox import HelperSandbox, Picture, ProcessSandbox, SandboxError
+from agent_runner.requests.service import RequestClosed
 from agent_runner.workvm.jobs import ShellResult
 
 BOX = Mailbox(host="h", user="u", password="p", port=993)
@@ -699,12 +700,20 @@ class Flow:
     def __init__(self, follow_ups: list[Any]) -> None:
         self.follow_ups = follow_ups
         self.sent: list[dict[str, Any]] = []
+        self.answered: list[tuple[Any, dict[str, Any]]] = []
+        self.closed: Exception | None = None
         self.id = "req-1"
         self.lines: list[str] = []
         self.context = SimpleNamespace(log=SimpleNamespace(write=self.lines.append, flush=lambda: None))
 
-    async def respond(self, body: dict[str, Any], **_kw: Any) -> None:
-        self.sent.append(body)
+    async def respond(self, body: dict[str, Any], *, to: Any = None, **_kw: Any) -> None:
+        """A response of the login itself (`sent`), or one to a follow-up alone (`answered`, with that follow-up)."""
+        if to is None:
+            self.sent.append(body)
+            return
+        if self.closed is not None:
+            raise self.closed
+        self.answered.append((to, body))
 
     async def picture(self, body: dict[str, Any], *, frame: int) -> None:
         """The relayed picture (`Flow.picture`), recorded in the order of the responses."""
@@ -741,9 +750,10 @@ SHOT = Picture(960, 600, b"\xff\xd8one")
 
 
 def test_a_click_of_the_owner_passes_the_check_and_an_agent_click_or_a_bad_follow_up_does_not() -> None:
+    first = follow({"click": {"x": 0.5, "y": 0.5}}, agent=True)
     flow = Flow(
         [
-            follow({"click": {"x": 0.5, "y": 0.5}}, agent=True),
+            first,
             follow({"click": {"x": 0.6, "y": 0.6}}, agent=True),
             follow({"click": {"x": 2, "y": 0.5}}),
             follow({"code": "x"}),
@@ -754,8 +764,7 @@ def test_a_click_of_the_owner_passes_the_check_and_an_agent_click_or_a_bad_follo
     assert check_human(flow, box) == ["verified"]
     assert box.actions == ["click_at 128.0 200.0"]
     # the picture first, through the hub's relay, then the stored `verify`, which names the frame only (ADR-100
-    # amendment of 2026-12-12: the hub stores no pictures). An agent's click is never carried out and never left
-    # without an answer (ADR-4749 D15): the device says once for the picture that the check waits for a person
+    # amendment of 2026-12-12: the hub stores no pictures). The login itself answers nothing else
     assert flow.sent == [
         {
             "relayed": 1,
@@ -763,9 +772,46 @@ def test_a_click_of_the_owner_passes_the_check_and_an_agent_click_or_a_bad_follo
             "image": {"width": 960, "height": 600, "data": base64.b64encode(SHOT.jpeg).decode()},
         },
         {"step": "verify", "frame": 1},
-        {"step": "needs_human", "vnc_available": False},
     ]
+    # an agent's click is never carried out and never left without an answer (ADR-4749 D15): the device says once
+    # for the picture, on the agent's own request, that the check waits for a person
+    assert flow.answered == [(first, {"step": "needs_human", "vnc_available": False})]
     assert [line for line in flow.lines if "click_refused" in line] != []
+
+
+def test_an_agents_click_leaves_the_owners_picture_and_the_owners_click_as_they_are() -> None:
+    """The hub keeps a relayed picture until the login's next response, and the device sends an unchanged picture only
+    once: so the answer to an agent's click is no response of the login. After it the login's newest response is still
+    the `verify` of the owner's picture, no second picture was needed, and the owner's click is carried out."""
+    flow = Flow([follow({"click": {"x": 0.5, "y": 0.5}}, agent=True), follow({"click": {"x": 0.1, "y": 0.25}})])
+    box = Scripted([page("challenge"), page("email")], picture=SHOT)
+    assert check_human(flow, box) == ["verified"]
+    assert [body["relayed"] for body in flow.sent if "relayed" in body] == [1]
+    assert flow.sent[-1] == {"step": "verify", "frame": 1}
+    assert [body for _follow, body in flow.answered] == [{"step": "needs_human", "vnc_available": False}]
+    assert box.actions == ["click_at 128.0 200.0"]
+
+
+def test_the_clicks_of_an_agent_use_none_of_the_logins_responses() -> None:
+    """The bound of ADR-100: a login stays within the hub's 100 responses by its pictures and its steps alone. However
+    many clicks an agent sends, the login answers no more than without them, and each answer to the agent is the one
+    response of that click's own request."""
+    clicks = [follow({"click": {"x": 0.5, "y": 0.5}}, agent=True) for _ in range(150)]
+    flow = Flow([*clicks, follow({"click": {"x": 0.1, "y": 0.25}})])
+    box = Scripted([page("challenge"), page("email")], picture=SHOT)
+    assert check_human(flow, box, opts=dataclasses.replace(FAST, verify_wait=30.0)) == ["verified"]
+    assert [body.get("step") for body in flow.sent if "relayed" not in body] == ["verify"]
+    assert len(flow.answered) == 1
+    assert flow.answered[0][0] is clicks[0]
+
+
+def test_an_answer_to_an_agent_the_hub_does_not_take_ends_nothing_of_the_login() -> None:
+    flow = Flow([follow({"click": {"x": 0.5, "y": 0.5}}, agent=True), follow({"click": {"x": 0.1, "y": 0.25}})])
+    flow.closed = RequestClosed("forbidden")
+    box = Scripted([page("challenge"), page("email")], picture=SHOT)
+    assert check_human(flow, box) == ["verified"]
+    assert flow.answered == []
+    assert any("click_answer_not_taken code=forbidden" in line for line in flow.lines)
 
 
 def test_an_admin_answers_the_check_of_the_organizations_login_and_an_admins_agent_does_not() -> None:

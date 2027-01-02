@@ -159,6 +159,11 @@ def test_the_options_carry_the_names_of_the_contract() -> None:
     assert ran("pulls history", options, ANSWERS["pulls history"])[1][0][1] == (
         f"/v1/orgs/{ORG}/pulls/open-history?days=30&person=hidden&form=3"
     )
+    # the hub's course of `form=3` knows no workgroup: a workgroup's history is read in the form that takes one
+    options = f"--org {ORG} --days 30 --wg {TASK} --person {USER}"
+    assert ran("pulls history", options, ANSWERS["pulls history"])[1][0][1] == (
+        f"/v1/orgs/{ORG}/pulls/open-history?days=30&wg={TASK}&person={USER}&form=2"
+    )
     options = f"--org {ORG} --owner octo-org --list response-times --repo Carol --branch staging --state slow --after 3"
     assert ran("github owner entries", options, ANSWERS["github owner entries"])[1][0][1] == (
         f"/v1/orgs/{ORG}/github/octo-org/entries?list=response-times&repo=Carol&branch=staging&state=slow&after=3"

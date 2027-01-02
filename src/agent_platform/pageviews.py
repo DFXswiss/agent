@@ -219,8 +219,16 @@ def pulls_list(account: Account, args: Any) -> dict[str, Any]:
     return paged(account, f"{_org(args)}/pulls/open-list", query, OPEN_LIST, args.all)
 
 
+FORM_WG = "2"
+"""The form of the history of one workgroup: the hub's course of `form=3` counts what the page's total counts and knows
+no workgroup (`agent_hub.pulls.routes.get_open_history`), so a workgroup's history is the snapshots' one, whose person
+is one of that workgroup."""
+
+
 def pulls_history(account: Account, args: Any) -> dict[str, Any]:
-    query = {"days": args.days, "age": args.age, "wg": _uuid(args.wg), "person": _person(args.person), "form": FORM}
+    group = _uuid(args.wg)
+    form = FORM if group is None else FORM_WG
+    query = {"days": args.days, "age": args.age, "wg": group, "person": _person(args.person), "form": form}
     answer = account.call("GET", target(f"{_org(args)}/pulls/open-history", query))
     rows_of(answer, "points")
     return answer

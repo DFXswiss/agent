@@ -201,18 +201,84 @@ def test_the_file_is_never_written_through_a_link(tmp_path: Path) -> None:
     os.symlink(target, link)
     for path in (link, tmp_path / "missing" / "page.json"):
         with pytest.raises(PlatformError) as refused:
-            signinpage.write(str(path), {"address": ADDRESS})
-        assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "page")
+            signinpage.write(str(path), {"address": ADDRESS}, REQUEST)
+        assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "page_not_written")
+        assert refused.value.fields["request_id"] == REQUEST
     assert target.read_text(encoding="utf-8") == "kept"
 
 
-def test_the_commands_that_show_a_page_take_both_options() -> None:
+def unwritable(tmp_path: Path) -> list[Path]:
+    """Paths `--out` cannot write: through a link, in a directory that is not there, a directory."""
+    target = tmp_path / "target"
+    target.write_text("kept", encoding="utf-8")
+    link = tmp_path / "link"
+    os.symlink(target, link)
+    return [link, tmp_path / "missing" / "page.json", tmp_path]
+
+
+@COMMANDS
+def test_a_file_that_cannot_be_written_is_refused_before_the_sign_in_is_sent(
+    scene: Scene, command: str, tmp_path: Path
+) -> None:
+    """Noticed before anything is sent, at the start and when following a request: the answer "nothing was sent" is
+    true, and no sign-in runs whose page nobody was given."""
+    for path in unwritable(tmp_path):
+        for argv in (START[command], ("--request", REQUEST, "--wait", "0")):
+            with pytest.raises(PlatformError) as refused:
+                scene.run(command, *argv, "--out", str(path))
+            assert (refused.value.code, refused.value.fields["reason"]) == ("invalid_argument", "page"), path
+    assert scene.sent == []
+    assert "Nothing was sent" in NEXT_FOR_REASON[("invalid_argument", "page")]
+    assert (tmp_path / "target").read_text(encoding="utf-8") == "kept"
+    assert sorted(item.name for item in tmp_path.iterdir()) == ["link", "target"]
+
+
+def test_trying_the_file_leaves_what_is_there_and_makes_none(tmp_path: Path) -> None:
+    kept = tmp_path / "kept.json"
+    kept.write_text("an older file", encoding="utf-8")
+    signinpage.writable(str(kept))
+    assert kept.read_text(encoding="utf-8") == "an older file"
+    signinpage.writable(str(tmp_path / "new.json"))
+    assert not (tmp_path / "new.json").exists()
+
+
+@COMMANDS
+def test_a_file_that_cannot_be_written_once_the_page_is_there_names_the_running_sign_in(
+    scene: Scene, command: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The path was writable when the sign-in was sent and is not when its page comes: the answer never says that
+    nothing was sent; it names the request that runs and gives out nothing of the page."""
+    out = tmp_path / "page.json"
+    sent = scene.sent
+
+    def submit(_account: Any, target: Any, kind: str, body: dict[str, Any], *_rest: Any, **_options: Any) -> Any:
+        sent.append((kind, dict(body)))
+        os.symlink(tmp_path / "elsewhere", out)  # from now on the path is a link, which is never written through
+        return {"id": REQUEST, "kind": kind, "device": target[0], "keys": target[1]}
+
+    monkeypatch.setattr(creds, "submit", submit)
+    with pytest.raises(PlatformError) as failed:
+        scene.run(command, *START[command], "--out", str(out))
+    assert (failed.value.code, failed.value.fields["reason"]) == ("invalid_argument", "page_not_written")
+    assert failed.value.fields["request_id"] == REQUEST
+    assert len(sent) == 1
+    text = NEXT_FOR_REASON[("invalid_argument", "page_not_written")]
+    assert "was sent" in text
+    assert "Nothing was sent" not in text
+    whole = json.dumps(failed.value.fields)
+    assert ADDRESS not in whole
+    assert CODE not in whole
+    assert not (tmp_path / "elsewhere").exists()
+
+
+def test_the_commands_that_show_a_page_take_both_options(tmp_path: Path) -> None:
     parser = cli.build_parser()
+    out = str(tmp_path / "page.json")
     for command in (*STEPS, "subscriptions add", "subscriptions login"):
         args = parser.parse_args([*command.split(), "--show-page"])
         assert signinpage.ask(args) == signinpage.Ask(show=True), command
-        args = parser.parse_args([*command.split(), "--out", "page.json"])
-        assert signinpage.ask(args) == signinpage.Ask(out="page.json"), command
+        args = parser.parse_args([*command.split(), "--out", out])
+        assert signinpage.ask(args) == signinpage.Ask(out=out), command
 
 
 def test_the_file_of_a_session_is_a_staged_output() -> None:

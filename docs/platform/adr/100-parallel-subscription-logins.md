@@ -169,12 +169,18 @@ Until the pull request that opens it lands, the code still behaves as described 
     and the device clicks that point of the sandbox's viewport – the owner does the check, the platform only carries
     the click (like a remote screen).
     **Only the user's own identity may click** (the passkey browser, or the agent
-    tool signing as the user): a click of the user's agent (ADR-082 own identity) is ignored and logged
-    (`click_refused`) and gives the check no further time; `{relay: true}` may come from either.
+    tool signing as the user): the provider's check asks for a human
+    ([ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 6).
+    A click of the user's agent (ADR-082 own identity) is never carried out, is logged (`click_refused`) and gives the
+    check no further time, and it is answered (ADR-4749 D15): the device answers `needs_human {vnc_available}` on the
+    agent's own follow-up request, once for each picture, so the login's responses, their bound and the owner's
+    relayed picture stay as they are, and the agent tool answers the agent at once (`not_done` with
+    `provider_asks_human`, the state of the login and the closest ways).
+    The hub records the click with agent and person and tells the person at once.
+    `{relay: true}` may come from either.
     Limit: the device
-    cannot tell a person from a program that holds the user's own key; the agent tool refuses `--click` for an
-    own-identity agent and says in its answer that a person clicks, never a model – a rule for the tool's users,
-    not something the platform can prove;
+    cannot tell a person from a program that holds the user's own key; the agent tool says in its answer that a
+    person clicks, never a model – a rule for the tool's users, not something the platform can prove;
   - when the check is gone, the login continues (`progress verified`); `{relay: true}` from the owner, or no click
     within `VERIFY_WAIT` (180 s), gives the automation up: the device answers `authorize` with the link
     (`automation: "failed"`, `reason: "human_check"`) and the login continues as the relay in the owner's own
@@ -251,7 +257,7 @@ Until the pull request that opens it lands, the code still behaves as described 
   addresses and a page with a check for humans whose box passes only when clicked at its place.
 - Runner: five logins at once with five records and five mailboxes in one run, each in its own sandbox (the real
   browser helper, one per login); a new login of a subscription from its own mailbox; registration with and without
-  the needed consent; the check for humans (picture, click, continue; no click → relay; an agent's click ignored);
+  the needed consent; the check for humans (picture, click, continue; no click → relay; an agent's click answered and never carried out);
   slots in the request service and at the hub; the login VM (scope, capacity, teardown, no billing).
 - Web: adding several subscriptions with progress per subscription, the check for humans and the relay fallback
   (Playwright).

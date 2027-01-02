@@ -293,7 +293,9 @@ The working rules on who merges into `main` without an order stay as they are (s
   That is the provider's condition (section 6), not a limit of the platform: the platform sets no rule of its own against the agent here.
   The agent learns at once what the login waits for: the tool answers `not_done` with `provider_asks_human`, the state of the login and the closest ways, without waiting for the device.
   The person is told at once as well, after the fact and never blocking: the click reaches the hub as a request of the agent, and the hub records it with agent and person and sends the person its notice (`agent.account_change`, `device_request`).
-  The device answers that request `needs_human` and does not click.
+  The device answers that request itself `needs_human`, never the login, and does not click: the login's responses and the picture the owner clicks into stay as they are.
+  `subscriptions check` and `subscriptions add-many` take no option that asks for a page, so in a session their answers carry its address and code in no field and no text and name the command that answers them.
+  A file of `--out` that cannot be written is refused before the sign-in is sent; one that cannot be written once the page is there is answered with the `request_id` of the running sign-in.
   Set by: [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) stages S2b and S2c and ADR-1528 section 3; no decision names the agent.
 
 ### 5. Superseded decisions
