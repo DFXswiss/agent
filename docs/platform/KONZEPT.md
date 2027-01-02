@@ -5145,6 +5145,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - Whether a kept work VM keeps only its disk or also its running processes.
   - How long a kept work VM stays in the central store, how large it may be, and who pays for it.
   - What measures that a kept work VM works no more.
+  - How the central store is sealed; until decided otherwise it follows the rules of a checkpoint, sealed for the workgroup of the task.
 - **Bezug:** Keeps [Idee 27](#k-idee-27): a test VM is removed after its run, also after a failure, and the results stay.
   Changes [E-08](#e-08) for the lifetime of a work VM: it no longer stays stopped on its device after an idle time, it is deleted or, on an express order, stored centrally.
   Changes the sharpening of [E-67](#e-67) of 2026-12-12: the local files of a session are stored centrally, each once; git stays the holder of git data, and the central store keeps a reference and no second copy of what git holds.

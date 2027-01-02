@@ -5,7 +5,7 @@ This record decides the target and the order of the steps that reach it; it buil
 It amends [ADR-059](059-work-vm-on-request.md) (addendum 4: an idle work VM is stopped and keeps its disk on its device).
 It amends section 1 of [ADR-111](111-bounded-hub-storage.md) and the addendum of 2026-12-12 of [ADR-072](072-session-context-resume.md) (a checkpoint holds no workspace, and what git does not hold is lost with the VM).
 It amends section 3 of [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (the agent itself saves its work by committing and pushing) and answers its first open point.
-ADR-059 and ADR-111 carry their amendment of 2027-01-02, and each of the four keeps describing the built state until the step that changes it is merged.
+Each of the four carries its amendment of 2027-01-02, and each keeps describing the built state until the step that changes it is merged.
 
 - [KONZEPT](../KONZEPT.md): [E-112](../KONZEPT.md#e-112), [E-08](../KONZEPT.md#e-08), [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-93](../KONZEPT.md#e-93), [E-100](../KONZEPT.md#e-100), [E-109](../KONZEPT.md#e-109)
 - Deviates from DESIGN.md: no
@@ -146,6 +146,9 @@ Each step is one pull request or a small group of them, and each names what is m
 
 Steps 2 and 3 need nothing of the later steps.
 Steps 5 and 6 need step 4, step 8 needs steps 4 and 7, and steps 9 and 10 need step 8.
+
+The rules documents `CONTRIBUTING.md` and `REVIEW.md` state [E-67](../KONZEPT.md#e-67) as it is built today: work that git does not hold is pushed by the session and not stored by the platform.
+They keep binding every change until a rules pull request of its own changes them, and that pull request is merged before step 4 and step 8 are built.
 
 ## Not decided
 
