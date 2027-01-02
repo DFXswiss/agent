@@ -46,6 +46,9 @@ READER = {
     " (ADR-1778); coordination keeps its own `coordinated` condition (`coordinator.carry.TASK_PULL`)",
     "records/outside.py": "the review records outside the core list: every listed repository, also an overview-only"
     " one, is never outside it, so a listing by any organization of the device keeps the comments (`_UNLISTED`)",
+    "records/outside_missing.py": "created pull requests outside the core list without a row (`MISSING`, #5865): the"
+    " rule of `records/outside.py`, a listed repository, also an overview-only one, is never outside it, so reading"
+    " `coordinated` here would make rows of pull requests the core reader keeps. It decides no coordination",
     "pulls/review_carry.py": "the reviews carried over outside the core list (`DUE_OUTSIDE`, ADR-2930): the rule of"
     " `records/outside.py`, a listed repository, also an overview-only one, is never outside it; `DUE`, the core list's"
     " own statement, reads `coordinated`",
