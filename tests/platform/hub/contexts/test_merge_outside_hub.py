@@ -55,11 +55,12 @@ from agent_hub.mergepolicy.profile import profile_of
 from agent_hub.merging import executor, requests
 from agent_hub.merging.policy import FACTS_PENDING, OUTSIDE, Pinned, Written
 from agent_hub.operations import limits
-from agent_hub.pulls import frames
+from agent_hub.pulls import frames, handoff
 from agent_hub.pulls.github_app import GitHubAppError
 from agent_hub.records import outside_ci, outside_follow, outside_hold, outside_merge, outside_read, store
 from tests.platform.feature_switches import without
 from tests.platform.hub import person_waits
+from tests.platform.hub.contexts import test_pr_watch_pull as watch_pull
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.contexts.test_pr_involvement import ask, done, involve
@@ -1006,6 +1007,27 @@ def test_an_off_holds_the_pull_request_the_watch_row_of_its_link_names_whatever_
     assert merged(ops) == ({"asked": 1} if outcome == "opt_out" else {})
 
 
+@pytest.mark.parametrize("by", ["a task of both", "a mark"])
+def test_an_unnamed_off_its_watch_row_ties_to_another_pull_request_lets_this_one_go(ops: Ops, by: str) -> None:
+    """Review 2 of #5367: only as long as nothing says which pull request the link is, its `off` holds every one of its
+    task and of its group. Its watch row ties it to another one now, so the hold here ends, and a build after it holds
+    nothing either."""
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    own = created_link(ops)
+    owner_task = task if by == "a task of both" else ops.session()[0]
+    unnamed = another_link(ops, owner_task, number=None, wg=own[0])
+    if by == "a mark":
+        marked(ops, unnamed, own)
+    set_to(ops, unnamed, "off")
+    assert merged(ops) == {"opt_out": 1}
+    watch_tied(ops, unnamed, owner_task, OTHER)
+    outside_follow.settle(ops.hub.pool, UUID(str(ops.desk.org)))
+    assert shown(ops) is None
+    assert merged(ops) == {"asked": 1}
+    assert setting_of(ops, unnamed) == "off"
+
+
 def test_a_persons_inherit_reaches_the_pull_request_the_watch_row_names_and_not_the_one_of_the_name(ops: Ops) -> None:
     """Review 2 of #5264: the word for a link named as one pull request and tied to another took back the `off` of a
     third link of the name, and left the one of the pull request the link is."""
@@ -1097,6 +1119,36 @@ def test_the_page_hears_at_once_of_a_hold_that_no_setting_ended(ops: Ops, follow
         items = [{**report, "at": format_time(ops.hub.clock())}]
         answer = ops.fleet.client(ops.device).post("/v1/device/pr-outcomes", json={"items": items})
     assert answer.status_code == 200, answer.text
+    assert shown(ops) is None
+    assert followed == [str(ops.desk.org)]
+
+
+@pytest.mark.parametrize("ended_by", ["report", "title"])
+def test_the_page_hears_at_once_that_a_watch_row_ties_an_off_to_another_pull_request(
+    checkpoints: Checkpoints, ops: Ops, followed: list[str], monkeypatch: pytest.MonkeyPatch, ended_by: str
+) -> None:
+    """Review 1 of #5441 (KONZEPT E-105): the tie of an unnamed `off` to another pull request ended the hold here only
+    with the next pass, up to ten seconds later. It is complete with the report that names the pull request or with the
+    title that names the task, whichever comes last."""
+    monkeypatch.setattr(linkstates, "MOVED", threading.Event())
+    ready(ops)
+    [(task,)] = ops.desk.rows("SELECT task_id::text FROM hub.pull_record_pull")
+    wg, epoch, link_tag = key = another_link(ops, task, number=None)
+    set_to(ops, key, "off")
+    assert merged(ops) == {"opt_out": 1}
+    repo = watch_pull.core_repo(checkpoints, "example-org/another-core")
+    pull = {"repo": "example-org/another-core", "number": watch_pull.NUMBER}
+    item = {"wg_id": wg, "epoch": epoch, "tag": link_tag, "state": "clean", "conflict_key": None, "pull": pull}
+    if ended_by == "report":
+        watch_pull.tied(checkpoints, repo, task)
+    followed.clear()
+    answer = ops.fleet.client(ops.device).post("/v1/device/pr-watch", json={"items": [item]})
+    assert answer.status_code == 200, answer.text
+    assert answer.json()["items"][0]["found"]
+    if ended_by == "title":
+        assert (shown(ops), followed) == (("opt_out", "person"), [])
+        watch_pull.tied(checkpoints, repo, task)
+        handoff.enqueue(handoff.Reads((), moved=True))  # as after the delivery that wrote this tie
     assert shown(ops) is None
     assert followed == [str(ops.desk.org)]
 

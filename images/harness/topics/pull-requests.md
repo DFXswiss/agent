@@ -1,4 +1,4 @@
-<!-- when: before you change a repository: draft, branch, stacking, commits, texts, forks -->
+<!-- when: before you change a repository or seek the cause of a red run: draft, stacking, commits, texts, forks -->
 <!-- for: op:github.push -->
 # Pull requests
 

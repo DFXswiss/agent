@@ -784,18 +784,24 @@ def test_the_lag_counts_the_storage_of_the_facts_and_nothing_of_a_rollback(
 ) -> None:
     """Review 2 of #5132: the lag is read after the facts are committed, so a storage of 100 seconds after a build taken
     30 seconds after the change makes it late, and a transaction that rolls back counts nothing. Red before: the time
-    was read before the write and counted before the commit."""
+    was read before the write and counted before the commit. The failure comes after the facts were written, at the
+    last statement of the transaction (`requests.facts_kept`, hint of Review 2 of #5222)."""
+    from agent_hub.merging import requests  # noqa: PLC0415 - as `hubfacts` imports it
+
     clock, start = _changed_now(scene, monkeypatch, build_s=0.0)
-    real = hubfacts.keep
+    real, kept = hubfacts.keep, requests.facts_kept
 
     def keep(*args: Any, **named: Any) -> bool:
         clock.advance(100.0)
-        done = real(*args, **named)
+        return real(*args, **named)
+
+    def facts_kept(*args: Any, **named: Any) -> Any:
         if rolled_back:
             raise RuntimeError("the commit of the facts fails")
-        return done
+        return kept(*args, **named)
 
     monkeypatch.setattr(hubfacts, "keep", keep)
+    monkeypatch.setattr(requests, "facts_kept", facts_kept)
     clock.advance(30.0)
     before = metrics.FACTS.lines()
     with contextlib.suppress(Exception):
@@ -893,6 +899,24 @@ def test_what_was_observed_of_a_repository_that_left_the_scope_is_forgotten(scen
         count, oldest = look(3630, [scene.repo.id])
         assert count == 1
         assert oldest < hubfacts.LATE_S, gone
+
+
+def test_a_pass_of_the_reader_without_any_repository_forgets_what_was_observed(scene: Scene) -> None:
+    """Review 2 of #5222: the reader's pass with no repository in scope measures as well (`build_due` with `urgent`
+    runs `watch` before it returns), so the repository that left is forgotten and waits, back an hour later, only since
+    it is measured again. Red before: the pass returned first, and the wait was an hour."""
+    clock = scene.desk.hub.clock
+    now = _an_hour_after_the_change(scene)
+    _kept(scene, support.NUMBER, built=now - timedelta(minutes=1), changed=True)
+    hubfacts.watch(scene.context, [scene.repo.id])
+    clock.advance(30.0)
+    built = scene.reader.loop.run_until_complete(hubfacts.build_due(scene.context, cast(Any, None), {}, urgent=True))
+    assert built == 0
+    clock.advance(3600.0)
+    found = hubfacts.watch(scene.context, [scene.repo.id])
+    assert found is not None
+    assert found.count == 1
+    assert found.oldest_s < hubfacts.LATE_S
 
 
 def test_while_the_guard_holds_the_reader_the_wait_is_measured_and_logged(
