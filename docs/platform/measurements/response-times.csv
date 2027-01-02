@@ -1961,6 +1961,8 @@ WORK pulls.open_history,0,0,,500,
 
 WORK pulls.red_notices,0,0,,500,
 
+WORK pulls_done.candidates,0,0,,500,
+
 WORK read_log.admit_sweep_flush,0,0,,500,
 
 WORK readying.long_outage,0,0,,500,
@@ -1982,6 +1984,8 @@ WORK store.executed,0,0,,500,
 WORK stream.heartbeat,0,0,,500,
 
 WORK subscriptions.overview,0,0,,500,
+
+WORK supervision_todos.candidates,0,0,,500,
 
 WORK support.tell_people,0,0,,500,
 
