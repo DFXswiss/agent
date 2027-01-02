@@ -59,11 +59,18 @@ class FirstGuest(PromptGuest):
     refuse: list[Exception] = field(default_factory=list)
 
     async def register_prompt(
-        self, sid: str, prompt_id: str, text: str, speaker: str | None = None, *, first: bool = False
+        self,
+        sid: str,
+        prompt_id: str,
+        text: str,
+        speaker: str | None = None,
+        *,
+        first: bool = False,
+        shared: bool = False,
     ) -> None:
         if first and self.refuse:
             raise self.refuse.pop(0)
-        await super().register_prompt(sid, prompt_id, text, speaker)
+        await super().register_prompt(sid, prompt_id, text, speaker, shared=shared)
         self.firsts.append(first)
 
 
