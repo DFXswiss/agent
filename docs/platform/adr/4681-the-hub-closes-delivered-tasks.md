@@ -205,6 +205,10 @@ The first of these that holds keeps the task open and is the reason of its recor
   The hold ends with a report that covers the number (`attaches`), which the runner sends only after the terminal is gone and the workspace was checked again.
   So clean reports that wait in the outbox of the device, a short terminal and a restart of the runner close nothing.
   A time limit for the hold was not chosen, since a person may think longer than any limit.
+- The session of a main orchestrator is a main session like every other here: its terminal is counted, and nobody gets it before the hub holds the task.
+  An exception was not chosen: the delivered result leaves an orchestrator's task open, but the other two rules do not, and a session may have reported `git` before it became the orchestrator.
+  No checkpoint is ever taken of it ([05-runner.md](../spec/05-runner.md) §17.6), so nothing can check the files the person leaves.
+  The terminal therefore ends the answer of before, and the runner reports `unknown` with the number at once: the task stays `files_unknown` until a person closes it.
 - The device grants the terminal only once the hub holds the task: it joins the tunnel first, and the hub's answer names the stored number (header `Agent-Terminal-Held`).
   Without that answer nobody gets the terminal: the hub is of an older release (`flow_unavailable`), or it cannot be reached (`upstream_unreachable`).
   The window names the reason and tries again by itself.
@@ -286,6 +290,7 @@ For every row a person can close the task at once, and the close by the hub foll
   There is no limit while the session holds its prompts on purpose (credit, budget, model quota).
 - The device cannot say whether files are saved when its runner or guest is older, when its guest lacks the export route, when neither the conversation nor the workspace can be read, when the file modes of a repository cannot be compared, or when the VM is gone before it answered.
   The modes are known again after the next `github.checkout` on an updated device.
+  It can never say it for the session of a main orchestrator after a terminal; a person closes that task.
 - "Every later close" are the three rules of section 8; the booking of the agent's own report by the transition that ends its turn asks none of these questions, and every later booking of it asks all of them.
 - The rows with no limit are meant so: the hub has no proof there, and a guess could lose work or answer for a person.
 

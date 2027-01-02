@@ -192,15 +192,27 @@ async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int 
     """A person's terminal is about to be granted on the session: counts it (`terminal_attaches`) and keeps that one is
     open (`terminal_open`) until `contexts.rest` saw that it is gone. In the store and not in memory, so neither a
     restart of the daemon nor a full round forgets it. Returns its number, which the hub holds the session's task open
-    for until a report names it (ADR-4681 section 8); None for a session that is never reported: a subagent's, or the
-    orchestrator's."""
+    for until a report names it (ADR-4681 section 8); None for a subagent's session.
+
+    An orchestrator's session is counted too, but no checkpoint ever answers for its workspace (module docstring). So
+    what is known of it, maybe from before it became the orchestrator, ends here, also the answer of a checkpoint under
+    way (the next `due_seq`), and the next report says `unknown`. `terminal_open` stays false: its end would ask for a
+    checkpoint (`contexts.rest`), which a session that is no orchestrator any more would get."""
     cur = await conn.execute(
         "INSERT INTO runner.context_session AS c"
-        " (session_id, task_id, org_id, wg_id, terminal_attaches, terminal_open)"
-        " SELECT s.id, s.task_id, s.org_id, s.wg_id, 1, true FROM runner.session s"
-        f" WHERE s.id = %s AND s.depth = 0 AND {_NOT_ORCHESTRATOR.format(column='s.id')}"
-        " ON CONFLICT (session_id) DO UPDATE SET terminal_open = true,"
-        " terminal_attaches = c.terminal_attaches + 1 RETURNING c.terminal_attaches",
+        " (session_id, task_id, org_id, wg_id, terminal_attaches, terminal_open, turn_ended)"
+        " SELECT s.id, s.task_id, s.org_id, s.wg_id, 1, k.saved,"
+        # no end of a turn was noted for an orchestrator without a row (`turn_ended`): it may rest already
+        " NOT k.saved AND s.state IN ('idle', 'suspended', 'stopped', 'failed')"
+        f" FROM runner.session s CROSS JOIN LATERAL (SELECT {_NOT_ORCHESTRATOR.format(column='s.id')} AS saved) k"
+        " WHERE s.id = %s AND s.depth = 0"
+        " ON CONFLICT (session_id) DO UPDATE SET terminal_open = EXCLUDED.terminal_open,"
+        " terminal_attaches = c.terminal_attaches + 1,"
+        " workspace_state = CASE WHEN EXCLUDED.terminal_open THEN c.workspace_state END,"
+        " rest_reported = CASE WHEN EXCLUDED.terminal_open THEN c.rest_reported END,"
+        " due_at = CASE WHEN EXCLUDED.terminal_open THEN c.due_at END,"
+        " due_seq = CASE WHEN EXCLUDED.terminal_open THEN c.due_seq ELSE c.due_seq + 1 END"
+        " RETURNING c.terminal_attaches",
         (session_id,),
     )
     row = await cur.fetchone()
