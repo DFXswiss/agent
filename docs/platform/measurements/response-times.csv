@@ -1925,6 +1925,8 @@ WORK ops.sources,0,0,,500,
 
 WORK opssources.probe,0,0,,500,
 
+WORK outbox.workvm_contested,0,0,,500,
+
 WORK outcomes.of_former,0,0,,500,
 
 WORK outside_hold.follow,0,0,,500,
@@ -1976,6 +1978,8 @@ WORK store.executed,0,0,,500,
 WORK stream.heartbeat,0,0,,500,
 
 WORK subscriptions.overview,0,0,,500,
+
+WORK support.tell_people,0,0,,500,
 
 WORK tasks.counts_backlog,0,0,,500,
 
