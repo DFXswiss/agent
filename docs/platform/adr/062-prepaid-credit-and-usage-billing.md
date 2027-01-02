@@ -116,22 +116,23 @@ device can therefore neither cause nor avoid a charge.
   `replayed` from a hub whose position is the item settles it, because that receipt is always there.
   Otherwise three answers in a row that agree decide, when at most 10 s lie between the start of each request and the answer to the next, the time a host sleeps included: three conflicts are a foreign item, and a conflict between two `replayed` proves the body that was `replayed`.
   After three conflicts the same time holds for the hub's position, which the new number follows.
-  For a hub that answers more slowly, 12 agreeing answers in a row decide instead, when no request failed or was refused and none was sent more than 10 s after the answer before.
+  No number of slower answers decides instead: the hub may have been restored between any two of them, and how many would be enough is a policy the runner must not have (ADR-820 section 3).
+  The runner goes on asking until three come in time, and the alert on the outbox's backlog shows that it waits.
   A hub that is restored is taken to be away for longer than that, so a push that was still under way and is stored after the restore cannot make the runner give a charged item a new number.
   This holds for a restore before the decision: when the hub is restored to before the item only after the item got its new number, and then stores it from such a late push under the old one, it is charged twice.
   The same holds for a divided item whose first tick was acknowledged: when the hub is then restored to before the item and stores the combined one from such a late push, the other ticks, which follow as items of their own, are charged twice.
-  A request held through the restore comes back late instead of failing, so an answer that comes more than 10 s after the one before, also the one with the hub's position, starts the count anew, until one request alone took longer than that or 12 answers came that late.
-  Where requests keep failing in between, 12 in a row may never come: after 24 answers about the item three agreeing ones in a row are enough, and after 48 without a decision the outbox stops for an operator.
-  While the answers agree and only the hub's position is missing, the runner goes on asking.
-  The exception is a hub that had already needed more than 10 s for an answer about this item, or whose answers had come that late 12 times, and is restored in just the last of these requests: the item may then be charged twice, because nothing tells the restore from its usual slowness, and without a limit its outbox would stand still.
+  A request held through the restore comes back late instead of failing, so an answer that comes too late, also the one with the hub's position, proves nothing.
+  While only the hub's position is missing, the runner goes on asking as well.
   When all three are `replayed`, the receipt was deleted, and an item in conflict stops the outbox for an operator, so nothing is left out or charged twice unseen.
   Its age proves nothing: a hub whose clock was set forward for a while deletes the receipt of an item it charged minutes ago, so an item never gets a new number because a receipt is missing.
   The same holds for the other items stored by then, as far as the hub's position reaches: the log names all of them, and each one without a receipt counts as acknowledged.
-  The runner settles them before it stops: the first one the hub proves to be foreign moves behind the hub's position with everything behind it, and these numbers are stored in the same commit as the stop.
-  Nothing behind them is sent before, so after the stop this conflict changes no number any more; the table in `05-runner.md` §2.3 names every state.
+  The runner settles them before it stops: each keeps its number, and only one under whose number the hub proves to have a foreign item moves, behind the position the hub had when the conflict was found.
+  Nothing behind that position is sent before the stop, so a hub that is not beyond it has no item under a second number, whatever commits the store lost, and after the stop this conflict changes no number any more; the table in `05-runner.md` §2.3 names every state.
+  When the hub is restored to before that position in between, the items go again from there under their own numbers, and a number without an item gets an audit that names it as lost, so that no moved item ever takes it.
   When a power cut takes that commit after the operator cleared the stop and items were sent, the hub is beyond the position the store kept: then no item gets another number, each up to the hub's position counts as acknowledged, and the outbox stops again.
   An item not sent before that power cut, or written only after it, may stay uncharged then, which its name in the log tells.
   A store that loses also the commits from before the conflict was found, or any other repair of a conflict after the items were sent, gives them new numbers once more, and they are charged twice.
+  The same holds when the hub is restored to before the stop's position after the stop, the items follow the restored position, and the store then loses that commit too.
   An item written after the stop is charged under the number it gets, however far ahead the hub is.
   When the hub is then restored to before that position, such an item follows the restored position; a push still under way under its former number that arrives after the hub reached that number again charges it twice, as after every other repaired conflict.
   The same questions follow when a conflict of several items is narrowed, also by a later process, and a combined one of them written less than half an hour ago is `replayed` without a receipt.

@@ -393,19 +393,20 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
 
 - Marker / symptom: `sync_fatal` (e.g. `origin_seq_conflict`)
   - Meaning: the hub refused the outbox in a way the runner cannot repair.
-    A conflict left by a power cut repairs itself (below) and sets the marker only as `unproven` or `unsettled`; the daemon log names the reason, `runner.sync conflict_fatal reason=…` – `after_answer` (pushes of this daemon run were answered first, or it came again after a repair:
-    two devices with one identity), `hub_behind` (the hub is behind the disputed item), `too_far` (the hub is more than 500 items ahead: a store restored from an old backup), `not_contiguous` (the store has a hole after its position), `unproven` (the hub deleted its receipt of a `runtime` item before the runner knew whose it was, so nothing tells whether the hub charged the item or a part of it),
-    `unsettled` (48 answers about a `runtime` item gave no decision, because requests kept failing in between or the answers contradicted each other)
+    A conflict left by a power cut repairs itself (below) and sets the marker only as `unproven`; the daemon log names the reason, `runner.sync conflict_fatal reason=…` – `after_answer` (pushes of this daemon run were answered first, or it came again after a repair:
+    two devices with one identity), `hub_behind` (the hub is behind the disputed item), `too_far` (the hub is more than 500 items ahead: a store restored from an old backup), `not_contiguous` (the store has a hole after its position), `unproven` (the hub deleted its receipt of a `runtime` item before the runner knew whose it was, so nothing tells whether the hub charged the item or a part of it)
     With `unproven`, the line `runner.sync conflict_range from=… to=… hub=… items=…` names the item that stopped the outbox and every one behind it, of any kind, nothing is proven about.
     Items of the same conflict in front of it count as acknowledged already; a line `runner.sync item_unproven origin_seq=… item_kind=…` after the last `conflict_probe` names each one without a proof.
     Each one of the range whose receipt is gone counts as acknowledged at the stop, and the same line names it: compare the time spans of all of them with what the hub has, because the hub charges nothing of them any more.
     A second `conflict_range` before the stop means that the store lost commits after an earlier stop: compare every item of that line as well.
-    Do not go back to the release before `outbox_unproven` existed (`02-data-model.md`) between the first `conflict_range` and the stop: that release cannot push across the free numbers behind the range, and the outbox of the device stands still until the runner is updated again.
-    Items behind the range, and those from the first one on that `outbox_conflict_recovered` moved, are sent and charged as usual once the marker is cleared.
-    With `unsettled`, repair the connection to the hub first: once the marker is cleared, the runner asks again from the beginning.
-    When the hub deleted its receipt meanwhile, the marker comes back as `unproven`; go on as named there.
-    The exception is an item of which only the first measurement met a conflict: it then counts as acknowledged (`runner.sync runtime_taken … as=unproven`).
+    Do not go back to the release before `outbox_unproven` existed (`02-data-model.md`) between the first `conflict_range` and the stop as `unproven`, which is while the store has `outbox_unproven`: that release cannot push across the free numbers behind the range, and the outbox of the device stands still until the runner is updated again.
+    Items behind the range, and each one a line `runner.sync item_moved origin_seq=… to=…` names, are sent and charged as usual once the marker is cleared.
+    A line `runner.sync range_again from=… filled=…` means that the hub was restored meanwhile: the items go again from that number, and numbers without an item carry an audit `outbox_items_lost`.
   - Action: find the cause (store restored from an old backup? two devices with one identity?); then `agent-runner doctor --clear sync_fatal` and restart the daemon
+- Marker / symptom: the outbox of a device does not move (alert `agent-runner-outbox-backlog`), the log repeats `runner.sync runtime_asked …` or `position_late …`
+  - Meaning: a `runtime` item met a conflict, and the hub's answers come too slowly to prove whose item it has: three in a row must come in time, at most 10 s from the start of one request to the answer to the next.
+    The runner goes on asking, gives no item another number and sets no marker.
+  - Action: repair the connection to the hub or its slow answers; the runner then decides by itself
 - Marker / symptom: log `runner.alert outbox_conflict_recovered pushed=P hub=L lost=N`, audit `runner.alert` `outbox_conflict_recovered`
   - Meaning: self-repair after a power cut: the store had lost its last `N` commits (the hub has them), the first push after the start met `origin_seq_conflict`, the hub's position confirmed a short lost tail; the runner moved its unsent items behind the hub's position and pushes on
   - Action: nothing to clear.

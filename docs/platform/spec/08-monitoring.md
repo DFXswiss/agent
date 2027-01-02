@@ -982,7 +982,7 @@ Where each rule counts under §1.2:
 - Device alerts (the host and its runner's link to the hub): `agent-runner-textfile-absent`, `agent-runner-textfile-stale`, `agent-runner-capacity-low`, `agent-runner-sync-fatal`, `agent-runner-hub-disconnected`, `agent-runner-hub-unreachable`.
 - Runner alerts at the device (the runner process, its store, queues, volumes and accounts; no host value and no device state of a device view):
   - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`, and by the hub's own measurement `agent-hub-device-prompts-late` and `agent-hub-device-operations-waiting`;
-  - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-task-wipe-failed`;
+  - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-outbox-backlog`, `agent-runner-task-wipe-failed`;
   - its work VM boundary and volume: `agent-runner-workvm-boundary`, `agent-runner-workvm-volume`;
   - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
 - VM and session alerts (the device in their labels is only the place):
@@ -1164,6 +1164,9 @@ The rules:
 - Rule: `agent-runner-outbox-rejected`
   - Expression (sketch): `increase(agent_runner_device_outbox_rejected_total[15m]) > 0` (log lines `runner.sync item_rejected` and `runner.alert session_transition_rejected` / `outbox_item_rejected` name kind, code and states; HOT-44)
   - For: 0m
+- Rule: `agent-runner-outbox-backlog` (warning, ADR-062 section 3)
+  - Expression (sketch): `max by (server) (agent_runner_device_outbox_backlog) > 50` (the device's reports wait: the hub stores them too slowly, or its answers about an item in conflict come too slowly to settle it, log lines `runner.sync runtime_asked` and `position_late`; `05-runner.md` §2.3)
+  - For: 15m
 - Rule: `agent-runner-subscription-unmeasurable`
   - Expression (sketch): `agent_runner_subscription_unmeasurable_seconds > 1800` (warning; the gauge is an age)
   - For: 0m
@@ -1644,11 +1647,11 @@ A sample counts for these rules while it is fresh; a device without one has no v
 `agent-hub-database-growth` is `no_data` until the hub has kept the size of the database for a day.
 `agent-hub-mirror-process-gone` is `no_data` while no mirror process was seen and the hub has watched for less than a day.
 
-**The rules that are `no_data` (34).**
+**The rules that are `no_data` (35).**
 
 | Reason | Rules |
 |---|---|
-| `device_only` | every other rule `agent-runner-*` (24) |
+| `device_only` | every other rule `agent-runner-*` (25) |
 | `device_similar` | `agent-runner-capacity-low`, `agent-runner-vm-probe-failed` |
 | `device_first_only` | `agent-runner-task-wipe-failed` |
 | `device_sync_stopped` | `agent-runner-sync-fatal` |

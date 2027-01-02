@@ -120,7 +120,7 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   held a request back (`runner.alert workvm_start_wait`).
 - `sync`: ok when nothing waits for an operator; one fail per marker: `device_revoked`, `sync_fatal`
   (`origin_seq_conflict`, ...), `platform_stopped`, `org_stopped`. An `origin_seq_conflict` a power cut left behind
-  repairs itself (`sync.push`), unless nothing proves what the hub has (`unproven`, `unsettled` in the runner's log).
+  repairs itself (`sync.push`), unless nothing proves what the hub has (`unproven` in the runner's log).
 
 The `sync` failures are the conditions that need an operator (05 section 2.3, decisions/RUN-03.md item 11):
 `agent-runner doctor --clear <name>` removes the persisted marker after the cause was dealt with; the running daemon

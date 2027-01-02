@@ -5,7 +5,7 @@ the item exists exactly when the change is committed. `origin_seq` is gapless: t
 `pg_advisory_xact_lock(742180201)` (held until its commit or rollback) and inserts `MAX(origin_seq) + 1` (pattern of the
 legacy `agent_cli.store` `origin_seq`), never below `pushed_origin_seq + 1` (a wiped store that adopted the hub's
 position before it wrote any item continues there, DR-01). Only after a conflict it leaves a hole, under numbers the hub
-gave to other items (`adopt_after_loss`, `UNPROVEN`). A rolled-back writer releases the lock without leaving a
+may have given to other items (`adopt_after_loss`, `UNPROVEN`). A rolled-back writer releases the lock without leaving a
 number behind. The insert sends `NOTIFY runner_outbox`, delivered after the commit, which wakes the push loop.
 
 Writing at the end of the transaction (HOT-40, `deferred`): the outbox lock serializes every writer until its
@@ -36,7 +36,8 @@ back by `rewind` and `realign` for an `origin_seq_gap`),
 `hub_ws_last_connect`, `outbox_asked` (the number of the item the push loop asks the hub for, the first after that
 position, `asked`; removed when the hub lost items), `outbox_narrowed` (the last number of a push of several items that
 met a conflict, `narrowed`; removed when that is settled), `outbox_unproven` (the end of the open
-range: the hub's position when the receipt of an item in conflict was missing, `unproven`; removed by `close_range`),
+range: the hub's position when the receipt of an item in conflict was missing, `unproven`; removed by `step_range`),
+`outbox_aside` (how many items of that range were moved behind it),
 `sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops pushing until an operator
 clears it), `outbox_numbering` (counted up by every renumbering that moved an item, `position`).
 
@@ -91,6 +92,7 @@ PUSHED = "pushed_origin_seq"
 WS_LAST_CONNECT = "hub_ws_last_connect"
 FATAL = "sync_fatal"
 CONFLICT = "origin_seq_conflict"
+GAP = "origin_seq_gap"
 ASKED = "outbox_asked"
 """The `sync_state` key with the combined item the push loop asks the hub for, `<origin_seq> <word>` (`asked`)."""
 MET, SUSPECTED, UNMET = "first", "check", "back"
@@ -104,7 +106,9 @@ which item it was (`narrowed`)."""
 UNPROVEN = "outbox_unproven"
 """The `sync_state` key with the hub's position when the receipt of an item in conflict was missing: nothing tells
 whether the hub has the items up to it, the open range. An item written later gets a number behind it (`_next_seq`), so
-it is none of them. `close_range` removes the key with the stop that follows."""
+it is none of them. `step_range` removes the key with the stop that follows."""
+ASIDE = "outbox_aside"
+"""The `sync_state` key with how many items of the open range were moved behind it (`_set_aside`); gone with it."""
 FLOOR = [PUSHED, UNPROVEN]
 """The keys whose numbers no new item gets."""
 NUMBERING = "outbox_numbering"
@@ -513,37 +517,115 @@ async def set_unproven(conn: AsyncConnection[Any], hub: int) -> None:
 
 
 async def range_done(conn: AsyncConnection[Any], pushed: int) -> bool:
-    """Whether a range is open and no item of it is left to push: then it is closed (`close_range`)."""
+    """Whether a range is open and no item of it is left to push: then it is closed (`step_range`)."""
     hub = await unproven(conn)
     return hub > 0 and not await kinds(conn, pushed + 1, hub)
 
 
-async def close_range(conn: AsyncConnection[Any], storage_key: bytes, hub_last: int, *, foreign: bool) -> int | None:
-    """The one place that ends an open range (`UNPROVEN`; the table in 05-runner.md section 2.3). `hub_last` is the
-    hub's position now, `foreign` whether it has another item under the first number after `pushed_origin_seq`:
+async def skip_hole(conn: AsyncConnection[Any], pushed: int) -> int:
+    """`pushed_origin_seq` right before the next item of the open range: numbers without an item have nothing to push,
+    as after `hold`. A hub that was restored below them asks for them (`_refill`)."""
+    found = await conn.execute(
+        "SELECT MIN(origin_seq) FROM runner.outbox WHERE origin_seq > %s AND origin_seq <= %s",
+        (pushed, await unproven(conn)),
+    )
+    row = await found.fetchone()
+    if row is None or row[0] is None:
+        return pushed
+    await acknowledge(conn, int(row[0]) - 1)
+    return int(row[0]) - 1
 
-    - the hub is beyond the kept position: nothing behind the range was sent yet, so the store lost what it knew later,
-      also which number an item got. Every item up to `hub_last` counts as acknowledged, and none gets another number.
-    - else with `foreign`: that item and all behind it get numbers behind `hub_last` (`adopt_after_loss`).
-    - else: the kept position counts as pushed, since the hub has others under the numbers without an item.
 
-    The outbox stops for an operator in the same commit, so each item has the number it keeps before the first one
-    behind the range is sent. Returns by how much the items moved, None for a store no lost tail explains
-    (`adopt_after_loss`). Caller's transaction, under the outbox lock."""
+async def step_range(
+    conn: AsyncConnection[Any], storage_key: bytes, hub_last: int, *, foreign: bool = False
+) -> tuple[bool, int]:
+    """The one place that decides what becomes of an open range (`UNPROVEN`; the table in 05-runner.md section 2.3).
+    `hub_last` is the hub's position now, `foreign` whether it has another item under the first number after
+    `pushed_origin_seq`:
+
+    - the hub is beyond the end of the range: nothing behind the range was sent yet, so the store lost what it knew
+      later, also which number an item got. Every item up to `hub_last` counts as acknowledged, and none gets another
+      number. The range is closed.
+    - else with `foreign`: that item alone gets a number behind the range (`_set_aside`). The range stays open.
+    - the hub is before the end: it was restored. The items go again from there, each under its own number, and a number
+      without an item gets one that says so (`_refill`). The range stays open.
+    - else: the end of the range counts as pushed, since the hub has others under the numbers without an item. The
+      range is closed.
+
+    So an item has its own number or one behind the range, and a hub that is not beyond the range has none of the
+    latter, whatever commits the store lost. Closed, the outbox stops for an operator in the same commit. Returns
+    whether the range is closed, and the number the foreign item got or how many numbers were filled. Caller's
+    transaction, under the outbox lock. `CryptoError` for a stored item that does not open."""
     await _lock(conn)
-    hub, moved = await unproven(conn), 0
-    if hub_last > hub:
-        await acknowledge(conn, hub_last)
-    elif foreign:
-        shift = await adopt_after_loss(conn, storage_key, hub_last)
-        if shift is None:
-            return None
-        moved = shift
-    else:
-        await acknowledge(conn, hub)
+    hub = await unproven(conn)
+    if hub_last <= hub and foreign:
+        return False, await _set_aside(conn, storage_key, hub)
+    if hub_last < hub:
+        return False, await _refill(conn, storage_key, hub_last, hub)
+    await acknowledge(conn, hub_last)
     await forget_questions(conn)
     await set_state(conn, FATAL, CONFLICT)
-    return moved
+    return True, 0
+
+
+async def _set_aside(conn: AsyncConnection[Any], storage_key: bytes, hub: int) -> int:
+    """Move the first item after `pushed_origin_seq` behind the open range that ends at `hub`: after the ones moved
+    before it (`ASIDE`), in front of everything written behind the range, none of which was sent. Returns its number."""
+    first = (await pushed_origin_seq(conn) or 0) + 1
+    aside = int(await get_state(conn, ASIDE) or 0)
+    cur = await conn.execute(
+        "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq = %s OR origin_seq > %s"
+        " ORDER BY origin_seq",
+        (first, hub),
+    )
+    moving, *behind = await cur.fetchall()
+    assert int(moving[0]) == first
+    place = hub + 1 + min(aside, len(behind))  # fewer are left when a scope's queue took some (`hold`)
+    later = [(int(seq), int(seq) + 1, kind, blob) for seq, kind, blob in behind if int(seq) >= place]
+    for seq, new_seq, kind, blob in [*reversed(later), (first, place, moving[1], moving[2])]:
+        raw = _json(open_item(storage_key, seq, kind, bytes(blob)))
+        await conn.execute(
+            "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s",
+            (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
+        )
+    await set_state(conn, ASIDE, str(aside + 1))
+    await set_state(conn, PUSHED, str(first))
+    await settle(conn)
+    await _renumbered(conn)
+    return place
+
+
+async def _refill(conn: AsyncConnection[Any], storage_key: bytes, hub_last: int, hub: int) -> int:
+    """The hub was restored to `hub_last`, inside the open range that ends at `hub`. It takes the next number only, and
+    no item may take another one's, so each number without an item gets an audit `runner.alert` `LOST_ALERT`. Its body
+    is always the same: written again after a lost commit, it is `replayed`. Returns how many were written."""
+    cur = await conn.execute(
+        "SELECT n FROM generate_series(%s::bigint, %s::bigint) AS n"
+        " WHERE NOT EXISTS (SELECT 1 FROM runner.outbox WHERE origin_seq = n) ORDER BY n",
+        (hub_last + 1, hub),
+    )
+    missing = [int(row[0]) for row in await cur.fetchall()]
+    raw = _json(check_item("audit", _alert(GAP, LOST_ALERT, 1)))
+    blobs = [seal_local(storage_key, "outbox", outbox_context(seq, "audit"), raw) for seq in missing]
+    await conn.execute(
+        "INSERT INTO runner.outbox (origin_seq, item_kind, body_ct)"
+        " SELECT seq, 'audit', blob FROM unnest(%s::bigint[], %s::bytea[]) AS filled (seq, blob)",
+        (missing, blobs),
+    )
+    await set_state(conn, PUSHED, str(hub_last))
+    await settle(conn)
+    return len(missing)
+
+
+def _alert(target_id: str, alert: str, value: int) -> dict[str, Any]:
+    """The body of the audit `runner.alert` about the outbox."""
+    return {
+        "action": "runner.alert",
+        "result": "failed",
+        "target_kind": "outbox",
+        "target_id": target_id,
+        "detail": {"alert": alert, "value": value},
+    }
 
 
 async def kinds(conn: AsyncConnection[Any], first: int, last: int) -> list[tuple[str, int, int]]:
@@ -566,6 +648,7 @@ async def forget_questions(conn: AsyncConnection[Any]) -> None:
     """Nothing is open about an item any more: what the hub has under its number changed, or the number did."""
     await settle(conn)
     await delete_state(conn, UNPROVEN)
+    await delete_state(conn, ASIDE)
 
 
 async def sync_fatal(conn: AsyncConnection[Any]) -> str | None:
@@ -747,14 +830,7 @@ async def realign(conn: AsyncConnection[Any], storage_key: bytes, expected: int)
     await forget_questions(conn)
     await _renumbered(conn)
     lost = last - expected + 1 - len(rows)
-    alert = {
-        "action": "runner.alert",
-        "result": "failed",
-        "target_kind": "outbox",
-        "target_id": "origin_seq_gap",
-        "detail": {"alert": LOST_ALERT, "value": lost},
-    }
-    await enqueue(conn, storage_key, "audit", alert)
+    await enqueue(conn, storage_key, "audit", _alert(GAP, LOST_ALERT, lost))
     return lost
 
 
@@ -794,14 +870,7 @@ async def adopt_after_loss(conn: AsyncConnection[Any], storage_key: bytes, hub_l
     await set_state(conn, PUSHED, str(hub_last))
     await forget_questions(conn)
     await _renumbered(conn)  # the shift is at least 1: `hub_last > pushed` above
-    alert = {
-        "action": "runner.alert",
-        "result": "failed",
-        "target_kind": "outbox",
-        "target_id": "origin_seq_conflict",
-        "detail": {"alert": CONFLICT_ALERT, "value": shift},
-    }
-    await enqueue(conn, storage_key, "audit", alert)
+    await enqueue(conn, storage_key, "audit", _alert(CONFLICT, CONFLICT_ALERT, shift))
     return shift
 
 
@@ -950,7 +1019,7 @@ async def purge_recordings(
         if _recording(kind, body, kinds):
             await conn.execute("DELETE FROM runner.outbox_held WHERE id = %s", (held_id,))
             removed += 1
-    floor = max(pushed, hub_last)
+    floor = max(pushed, hub_last, await unproven(conn))  # the items of an open range keep their numbers (`UNPROVEN`)
     cur = await conn.execute(
         "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq > %s ORDER BY origin_seq", (floor,)
     )
@@ -966,7 +1035,7 @@ async def purge_recordings(
             kept.append((int(seq), kind, _json(body)))
     for new_seq, (seq, kind, raw) in enumerate(kept, start=floor + 1):
         if new_seq != seq:
-            numbered = True  # also without a recording, when an open range left a hole (`UNPROVEN`)
+            numbered = True  # also without a recording, when a conflict left a hole
             await conn.execute(
                 "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s",
                 (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
@@ -1019,7 +1088,8 @@ async def hold(
 
     Only for an item the hub never stored (module docstring). `min_epoch` is the lowest epoch the event may be sealed
     with (one above the epoch the hub refused with `reseal`); its stored sealed bytes are dropped, the sealed bytes of
-    the other moved items are kept (they were never stored either)."""
+    the other moved items are kept (they were never stored either). The hub may have the items of an open range
+    (`UNPROVEN`), so those keep their numbers and the moved ones leave a hole (`skip_hole`)."""
     await _lock(conn)
     cur = await conn.execute(
         "SELECT origin_seq, item_kind, body_ct, sealed, created_at FROM runner.outbox WHERE origin_seq >= %s"
@@ -1058,10 +1128,11 @@ async def hold(
         moved.append(int(seq))
     await conn.execute("DELETE FROM runner.outbox WHERE origin_seq = ANY(%s)", (moved,))
     # ascending, each to a number at or below its own: the target is free (moved away or vacated just before)
-    new_seq, hub = origin_seq, await unproven(conn)
+    hub = await unproven(conn)
+    new_seq = max(origin_seq, hub + 1)
     for seq, kind, raw in staying:
-        if seq > hub >= new_seq:
-            new_seq = hub + 1  # an item behind an open range stays behind it (`UNPROVEN`)
+        if seq <= hub:
+            continue
         blob = seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw)
         await conn.execute(
             "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s", (new_seq, blob, seq)

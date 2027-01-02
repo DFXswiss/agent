@@ -563,7 +563,8 @@
       "_retry_after": "format"
     },
     "agent_runner.sync.push": {
-      "RECEIPT_S": "transport"
+      "RECEIPT_S": "transport",
+      "SERIES_S": "transport"
     },
     "agent_runner.sync.tasks": {
       "LISTEN_RETRY_S": "transport"
