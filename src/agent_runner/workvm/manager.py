@@ -5288,30 +5288,35 @@ class WorkVms:
             await self.wait_captures(vm.id)
             asked = ask(vm.lima_name)
             kept_for = "owned" if current.scope in OWNED_SCOPES | {PLACED_SCOPE} else await self._unsaved(current)
-            if current.placement is None:
+            deleted = current.placement is None
+            if deleted:
                 # a work VM works or is deleted (ADR-5782): none is kept stopped with its disk, whatever it holds. A
                 # deletion Lima fails leaves the row `deleting` for the sweep
                 await self._remove(current, reason=reason)
-                self.deps.log(
-                    f"runner.workvm stop_deleted workvm_id={vm.id} reason={reason} unsaved={kept_for or 'none'}"
-                )
-                return True
-            try:
-                # under the lock to its end: a cancelled caller leaves no stop behind that meets a later start
-                await settled(self.deps.lima_for(vm.slot).stop, vm.lima_name)
-            except LimaError as error:
-                self.deps.log(f"runner.workvm stop_failed workvm_id={vm.id} {failure(error)}")
-                # ended by the boundary guard meanwhile: that is no failure of the VM
-                cause = kept_for or ("boundary" if asked.over() else None)
-                if not await self._forced(current, cause, open_runs):
-                    return False
-            stopped_at = current.stopped_at or self.deps.now()
-            stopped = await records.update(self.deps.db, vm.id, state="stopped", stopped_at=stopped_at)
-            assert stopped is not None
-            if kept_for is None:
-                self.nothing_unsaved.add(vm.id)
+            elif not await self._stop_kept(current, kept_for, asked, open_runs):
+                return False
         self._wake()
-        self.deps.log(f"runner.workvm stopped workvm_id={vm.id} reason={reason} unsaved={kept_for or 'none'}")
+        verb = "stop_deleted" if deleted else "stopped"
+        self.deps.log(f"runner.workvm {verb} workvm_id={vm.id} reason={reason} unsaved={kept_for or 'none'}")
+        return True
+
+    async def _stop_kept(self, vm: WorkVm, kept_for: str | None, asked: Asked, open_runs: Mapping[str, Run]) -> bool:
+        """`limactl stop` the VM of a placement here, whose disk the hub keeps (`stop`, under the VM's lock): True once
+        it is `stopped`, False when Lima failed and it was deleted or runs on (`_forced`)."""
+        try:
+            # under the lock to its end: a cancelled caller leaves no stop behind that meets a later start
+            await settled(self.deps.lima_for(vm.slot).stop, vm.lima_name)
+        except LimaError as error:
+            self.deps.log(f"runner.workvm stop_failed workvm_id={vm.id} {failure(error)}")
+            # ended by the boundary guard meanwhile: that is no failure of the VM
+            cause = kept_for or ("boundary" if asked.over() else None)
+            if not await self._forced(vm, cause, open_runs):
+                return False
+        stopped_at = vm.stopped_at or self.deps.now()
+        stopped = await records.update(self.deps.db, vm.id, state="stopped", stopped_at=stopped_at)
+        assert stopped is not None
+        if kept_for is None:
+            self.nothing_unsaved.add(vm.id)
         return True
 
     async def _forced(self, vm: WorkVm, kept_for: str | None, open_runs: Mapping[str, Run]) -> bool:
