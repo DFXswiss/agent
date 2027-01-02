@@ -2433,7 +2433,7 @@ covers that.
   - Verdict: moves
   - Kind: local-state, schedule
   - Where: `src/agent_runner/orchestrator/work.py` `sweep` (289), `revoked` (280); `src/agent_runner/orchestrator/store.py` `forget` (71), `session_ids` (79), `RELAYING` (15)
-  - Decides: That a session with an orchestrator row of any state is never suspended when idle, that one that is or ever was the orchestrator is never checkpointed (`mark` in `runner.orchestrator_session`, `contexts.store.storable`; a due checkpoint is cleared) and is held on its VM once it worked, and when the row and the guest's orchestrator are ended (session ended, or the hub listed `revoked`).
+  - Decides: That a session with an orchestrator row of any state is never suspended when idle, that one that is or was the orchestrator is never checkpointed (`mark` in `runner.orchestrator_session`, `contexts.store.storable`; a due checkpoint is cleared) and is held on its VM once it worked, and when the row and the guest's orchestrator are ended (session ended, or the hub listed `revoked`).
   - Package: WP-13
 - ID: MI-25
   - Risk: medium
