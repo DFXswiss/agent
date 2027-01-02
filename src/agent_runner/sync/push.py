@@ -95,7 +95,8 @@ Answer handling:
   own that would make them enough (ADR-820). The outbox waits until the hub answers in time again, which the alert on
   its backlog shows. Three conflicts: the hub has a foreign item there, and the conflict is one like any other; the
   hub's position, which the repair needs, must come as soon after the last of them (`position_late`: the runner asks
-  on). A conflict between two `replayed`: the receipt is there, so the hub has the body that was `replayed`. Nothing
+  on). So must it after the one conflict of an item that is not asked for, which is then sent again under its number.
+  A conflict between two `replayed`: the receipt is there, so the hub has the body that was `replayed`. Nothing
   follows (`_taken`), since nobody knows which of the others it has when that is the first measurement. Three
   `replayed`: the receipt is gone and nothing was compared (`_unproven`). When the combined item met a conflict
   (`_met`), alone or as one of several, this ends in a stop (`unproven`): the hub may have charged it or its first
@@ -252,6 +253,8 @@ SERIES_S = 10.0
 state of the hub: one that is stopped, restored from a backup and started again is away for longer. At the usual pace
 of the pushes it is a fraction of a second; answers that take up to half of it each still decide. However many slower
 ones agree, they prove nothing: the runner asks on."""
+WITHOUT_POSITION = ("after_answer", "not_contiguous")
+"""The reasons of a fatal conflict for which the hub is not asked for its position (`_conflict_reason`)."""
 NEVER = 2**53 - 1
 """The highest `origin_seq` of the contract: behind an item that is only compared it makes the hub refuse the push."""
 STATUSES = frozenset({"ok", "replayed", "rejected", "reseal"})
@@ -921,8 +924,9 @@ class Pusher:
         """The hub has a foreign item under the number `first`: repaired when it is a lost tail, else fatal."""
         self.probe = False
         reason, hub_last = await self._conflict_reason(pushed, first)
-        if self._asked is not None and self.elapsed() - self._begun > SERIES_S:
-            # the hub may have been restored since its last answer, and may have taken the item from a late push
+        if reason not in WITHOUT_POSITION and self.elapsed() - self._begun > SERIES_S:
+            # whatever the item is, the hub may have been restored since its last answer, and may have taken the item
+            # from a late push: the item is sent again under its number
             self.line(f"position_late origin_seq={first}")
             return PushOutcome(more=True)
         if reason is None and self._open:
@@ -991,9 +995,9 @@ class Pusher:
     async def _conflict_reason(self, pushed: int, first: int) -> tuple[str | None, int]:
         """Why the conflict cannot be a lost tail (None when it may be) and the hub's confirmed position."""
         if not self.conflict_repairable and not self._open:  # with a range open the outbox stops anyway
-            return "after_answer", 0
+            return WITHOUT_POSITION[0], 0
         if first != pushed + 1:
-            return "not_contiguous", 0
+            return WITHOUT_POSITION[1], 0
         last = await self._confirmed_position()
         if last < first:
             return "hub_behind", last

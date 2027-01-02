@@ -401,10 +401,10 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     A second `conflict_range` before the stop means that the store lost commits after an earlier stop: compare every item of that line as well.
     Do not go back to the release before `outbox_unproven` existed (`02-data-model.md`) between the first `conflict_range` and the stop as `unproven`, which is while the store has `outbox_unproven`: that release cannot push across the free numbers behind the range, and the outbox of the device stands still until the runner is updated again.
     Items behind the range, and each one a line `runner.sync item_moved origin_seq=… to=…` names, are sent and charged as usual once the marker is cleared.
-    A line `runner.sync range_again from=… filled=…` means that the hub was restored meanwhile: the items go again from that number, and numbers without an item carry an audit `outbox_items_lost`.
+    A line `runner.sync range_again from=… filled=…` means that the hub was restored meanwhile: the items go again from that number, and numbers without an item carry an audit `outbox_items_lost`; a long range is filled in parts, each with its own line.
   - Action: find the cause (store restored from an old backup? two devices with one identity?); then `agent-runner doctor --clear sync_fatal` and restart the daemon
 - Marker / symptom: the outbox of a device does not move (alert `agent-runner-outbox-backlog`), the log repeats `runner.sync runtime_asked …` or `position_late …`
-  - Meaning: a `runtime` item met a conflict, and the hub's answers come too slowly to prove whose item it has: three in a row must come in time, at most 10 s from the start of one request to the answer to the next.
+  - Meaning: an item met a conflict, and the hub's answers, or its position, come too slowly to prove whose item it has: for a combined `runtime` item three in a row must come in time, at most 10 s from the start of one request to the answer to the next, for any other its position within 10 s.
     The runner goes on asking, gives no item another number and sets no marker.
   - Action: repair the connection to the hub or its slow answers; the runner then decides by itself
 - Marker / symptom: log `runner.alert outbox_conflict_recovered pushed=P hub=L lost=N`, audit `runner.alert` `outbox_conflict_recovered`

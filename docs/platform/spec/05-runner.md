@@ -684,6 +684,7 @@ Steps (each idempotent):
   The outbox of the device then waits until the hub answers in time; its backlog raises the alert `agent-runner-outbox-backlog`, and each answer writes a line `runtime_asked`.
   The same holds while only the hub's position is missing.
   Three conflicts are a foreign item, and the conflict is handled like any other, when the hub's position comes within 10 s of the start of the last push; else the runner goes on asking (`position_late origin_seq=…`).
+  The same time holds for the position after the one conflict of any other item, also in an open range: when it comes later, the item is sent again under its number, because the hub may have been restored since and may have taken the item from a push still under way.
   A conflict between two `replayed` proves that the receipt is there and the hub has the body that was `replayed`: the item counts as acknowledged and nothing follows (`runtime_taken origin_seq=… as=first|combined`).
   Three `replayed` from a hub beyond the item prove that the receipt is gone.
   When the item met a conflict, alone or as one of several, this ends in a stop whatever its age (`conflict_fatal reason=unproven`).
@@ -694,7 +695,7 @@ Steps (each idempotent):
   The runner settles the range before it stops: its items go on alone, and an item written meanwhile gets a number behind the range.
   `sync.outbox.step_range` is the only place that decides the numbers: an item of the range keeps its own, or gets one behind the range when the hub proved that it has a foreign one there (`item_moved origin_seq=… to=…`; `outbox_aside` counts them, so their order stays).
   Nothing behind the range is sent before one commit closes it, drops the position and sets the marker.
-  The steps of a start that go ahead of the outbox (ADR-048) are the exception: they carry no running time and keep their numbers.
+  The steps of a start that go ahead of the outbox after its `vm_ready` (ADR-048) are the exception: they carry no running time and keep their numbers.
   So a hub that is not beyond the stored position has no item under a second number, whatever commits the store lost, and once the operator cleared the marker this conflict changes no number any more.
   All states of an item while a range is open or was just closed; each row is one commit, and a runner that ends after it goes on with the row that fits what the store has:
 
@@ -721,7 +722,9 @@ Steps (each idempotent):
   An item not sent before that power cut, or written only after it, may then stay uncharged, which its name in the log tells; once the hub deleted all its receipts, one written only after it is `replayed` without a name.
   A hub restored to before the stored position takes only the next number, and no item may get a number of the range that is not its own.
   So each number of the range without an item gets an audit `runner.alert` `{alert:"outbox_items_lost",value:1}`, always with the same body, so that it is `replayed` when a lost commit makes the runner write it again (`range_again from=… filled=…`, `runner.alert outbox_items_lost`).
+  One commit fills at most 5,000 numbers (`outbox.REFILL_BATCH`), so a long range needs neither much memory nor a long lock; once the hub has those, the next part is filled from its position then, and each part writes its own line `range_again`.
   While a range is open, how far the hub is ahead does not matter (`too_far`).
+  A runner from before the open range gives a new item a number inside it, so this behaviour raises the runner version (`runner_raises/PR-5531.json`, ADR-1299).
   Three cases stay as they are for every other repaired conflict, and the items are charged twice: after they were sent, a store loses also the commits from before the range was found, or a repair without an open range; or the hub is restored to before the range after its close, the items follow the restored position, and the store then loses that commit too.
   An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
   A conflict of its first measurement alone is none of the item: mostly the hub has the combined item of a late push, and a foreign item there, which leaves the runtime uncharged, cannot be told from it once the receipt is gone.

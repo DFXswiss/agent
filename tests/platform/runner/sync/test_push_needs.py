@@ -1377,6 +1377,114 @@ def test_a_hub_restored_while_it_is_asked_for_its_position_charges_the_item_once
     run(body)
 
 
+@pytest.mark.parametrize("ranged", [True, False], ids=["open-range", "no-range"])
+def test_a_single_tick_in_conflict_is_charged_once_when_the_hub_is_restored_before_its_position(
+    harness: Harness, ranged: bool
+) -> None:
+    """The finding of Review 2 of #5531: one conflict says that the hub has a foreign item 3. While it is asked for its
+    position it is restored to 2, and a push still under way brings item 3. The position, 3 again, comes late: the item
+    keeps its number, also with a range open that ends there, and after the stop it is not charged again."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            for _ in range(3):
+                await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            await power_cut(env, keep=2)
+            restart(env)
+            sent = resync.per_tick(combined_runtime(session_id=uuid()))[0]
+            await env.enqueue("runtime", sent)
+            if ranged:
+                async with env.pool.connection() as conn, conn.transaction():
+                    await outbox.set_unproven(conn, 3)
+            charged = book(env)
+            route, restored = env.hub.route, list[int]()
+
+            def restoring(method: str, target: str, body: Any) -> tuple[int, dict[str, Any]]:
+                if method == "GET" and not restored:
+                    restored.append(env.hub.last)
+                    env.hub.stored = {seq: env.hub.stored[seq] for seq in (1, 2)}
+                    pass_time(env, RESTORE_S)
+                    under_way = [{"origin_seq": 3, "item_kind": "runtime", "body": sent}]
+                    assert env.hub.outbox({"items": under_way})[0] == 200
+                return route(method, target, body)
+
+            env.hub.route = restoring  # type: ignore[method-assign]
+            if ranged:
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+                later = await clear_and_drain(env)
+            else:
+                await env.sync.pusher.drain()
+                later = []
+            assert restored == [3]
+            assert charged() == sorted(expected(sent) + later)
+            assert env.log().count("runner.sync position_late origin_seq=3\n") == 1
+            assert "item_moved" not in env.log()
+            assert "conflict_recovered" not in env.log()
+
+    run(body)
+
+
+def test_a_restored_hub_gets_a_range_far_ahead_in_bounded_parts(harness: Harness) -> None:
+    """The finding of Review 2 of #5531: all free numbers of a range were written in one commit, however many. The
+    numbers of the items stay."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await env.enqueue("metrics", METRICS)
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, 10_000_000)
+            await env.enqueue("metrics", METRICS)
+            async with env.pool.connection() as conn, conn.transaction():
+                key, part = env.sync.storage_key, outbox.REFILL_BATCH
+                assert await outbox.step_range(conn, key, 0) == (False, part - 1)
+                assert await outbox.kinds(conn, 1, 10_000_000) == [("audit", part - 1, part), ("metrics", 1, 1)]
+                assert await outbox.step_range(conn, key, part) == (False, part)
+                assert await outbox.pushed_origin_seq(conn) == part
+                assert await outbox.kinds(conn, part + 1, 10_000_001) == [
+                    ("audit", part, 2 * part),
+                    ("metrics", 1, 10_000_001),
+                ]
+
+    run(body)
+
+
+@pytest.mark.parametrize("place", [5, 8, 9], ids=["in-a-later-part", "first-of-a-part", "last-of-the-range"])
+def test_a_range_filled_in_parts_reaches_the_hub_complete(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, place: int
+) -> None:
+    """Each part follows by itself, from a number the hub asks for or from its position once no item of the range is
+    left. Every number of the range is sent once, the items under their own, and nothing behind it before the stop."""
+    monkeypatch.setattr(outbox, "REFILL_BATCH", 3)
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            charged = book(env)
+            await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, place - 1)
+            inside = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", inside)  # gets the number `place`
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, 9)
+            restart(env)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            kinds = ["runtime" if seq == place else "audit" for seq in range(2, 10)]
+            assert [item["item_kind"] for item in env.hub.items()] == ["metrics", *kinds]
+            assert await state(env) == (9, "origin_seq_conflict")
+            assert env.log().count("runner.sync range_again ") > 1
+            later = await clear_and_drain(env)
+            assert charged() == sorted(expected(inside) + later)
+
+    run(body)
+
+
 @pytest.mark.parametrize(
     ("held", "late", "slept"),
     [

@@ -115,7 +115,7 @@ device can therefore neither cause nor avoid a charge.
   Should a power cut take the commit of a division although it was confirmed, the ticks are not charged twice: before a combined item in conflict gets another number, the runner asks in turn with its first tick and with itself, each only compared.
   `replayed` from a hub whose position is the item settles it, because that receipt is always there.
   Otherwise three answers in a row that agree decide, when at most 10 s lie between the start of each request and the answer to the next, the time a host sleeps included: three conflicts are a foreign item, and a conflict between two `replayed` proves the body that was `replayed`.
-  After three conflicts the same time holds for the hub's position, which the new number follows.
+  After three conflicts, and after the one conflict of any other item, the same time holds for the hub's position, which the new number follows.
   No number of slower answers decides instead: the hub may have been restored between any two of them, and how many would be enough is a policy the runner must not have (ADR-820 section 3).
   The runner goes on asking until three come in time, and the alert on the outbox's backlog shows that it waits.
   A hub that is restored is taken to be away for longer than that, so a push that was still under way and is stored after the restore cannot make the runner give a charged item a new number.
@@ -128,7 +128,7 @@ device can therefore neither cause nor avoid a charge.
   The same holds for the other items stored by then, as far as the hub's position reaches: the log names all of them, and each one without a receipt counts as acknowledged.
   The runner settles them before it stops: each keeps its number, and only one under whose number the hub proves to have a foreign item moves, behind the position the hub had when the conflict was found.
   Nothing behind that position is sent before the stop, so a hub that is not beyond it has no item under a second number, whatever commits the store lost, and after the stop this conflict changes no number any more; the table in `05-runner.md` §2.3 names every state.
-  When the hub is restored to before that position in between, the items go again from there under their own numbers, and a number without an item gets an audit that names it as lost, so that no moved item ever takes it.
+  When the hub is restored to before that position in between, the items go again from there under their own numbers, and a number without an item gets an audit that names it as lost, a bounded part of them in one commit, so that no moved item ever takes it.
   When a power cut takes that commit after the operator cleared the stop and items were sent, the hub is beyond the position the store kept: then no item gets another number, each up to the hub's position counts as acknowledged, and the outbox stops again.
   An item not sent before that power cut, or written only after it, may stay uncharged then, which its name in the log tells.
   A store that loses also the commits from before the conflict was found, or any other repair of a conflict after the items were sent, gives them new numbers once more, and they are charged twice.

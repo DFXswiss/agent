@@ -548,7 +548,7 @@ async def step_range(
       number. The range is closed.
     - else with `foreign`: that item alone gets a number behind the range (`_set_aside`). The range stays open.
     - the hub is before the end: it was restored. The items go again from there, each under its own number, and a number
-      without an item gets one that says so (`_refill`). The range stays open.
+      without an item gets one that says so, a bounded part of them at a time (`_refill`). The range stays open.
     - else: the end of the range counts as pushed, since the hub has others under the numbers without an item. The
       range is closed.
 
@@ -595,14 +595,21 @@ async def _set_aside(conn: AsyncConnection[Any], storage_key: bytes, hub: int) -
     return place
 
 
+REFILL_BATCH = 5000
+"""The numbers of an open range one transaction fills at most (`_refill`): it holds the outbox lock, and the range may
+be as long as the hub is ahead of the store."""
+
+
 async def _refill(conn: AsyncConnection[Any], storage_key: bytes, hub_last: int, hub: int) -> int:
     """The hub was restored to `hub_last`, inside the open range that ends at `hub`. It takes the next number only, and
     no item may take another one's, so each number without an item gets an audit `runner.alert` `LOST_ALERT`. Its body
-    is always the same: written again after a lost commit, it is `replayed`. Returns how many were written."""
+    is always the same: written again after a lost commit, it is `replayed`. Only the next `REFILL_BATCH` numbers are
+    filled. Once the hub has those, it asks for the first one behind them that has no item, or no item of the range is
+    left: either way `step_range` comes here again with the hub's position then. Returns how many were written."""
     cur = await conn.execute(
         "SELECT n FROM generate_series(%s::bigint, %s::bigint) AS n"
         " WHERE NOT EXISTS (SELECT 1 FROM runner.outbox WHERE origin_seq = n) ORDER BY n",
-        (hub_last + 1, hub),
+        (hub_last + 1, min(hub, hub_last + REFILL_BATCH)),
     )
     missing = [int(row[0]) for row in await cur.fetchall()]
     raw = _json(check_item("audit", _alert(GAP, LOST_ALERT, 1)))
