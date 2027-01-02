@@ -148,8 +148,11 @@ class Relay:
                         answer = {"id": message["id"], "ok": True, "result": fake.answer(message)}
                     except LookupError as refused:
                         answer = {"id": message["id"], "ok": False, "error": str(refused.args[0])}
-                    self.wfile.write((json.dumps(answer) + "\n").encode())
-                    self.wfile.flush()
+                    try:
+                        self.wfile.write((json.dumps(answer) + "\n").encode())
+                        self.wfile.flush()
+                    except OSError:  # the tool left a receive it no longer waits for
+                        return
 
         self.server = socketserver.ThreadingUnixStreamServer(path, Handler)
         self.server.daemon_threads = True
