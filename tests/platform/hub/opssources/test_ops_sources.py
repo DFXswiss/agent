@@ -87,10 +87,18 @@ def job(watch: Watch) -> bool:
     return jobs.run(watch.hub.app.state.hub)
 
 
+HEALTHY = {"ok": True, "version": "1.0.0", "commit": "a" * 40}
+"""The `200` body of `GET /v1/health`."""
+
+
+def backup_body(status: str = "ok") -> dict[str, Any]:
+    """What `GET /v1/health/backup` says: the `200` body of a healthy one, else the detail of the refusal."""
+    last = "2026-11-21T03:00:00.000Z"
+    return {"status": status, "reasons": [], "last_success_at": last, "last_dump_at": last, "generations_fit": 3.5}
+
+
 def healthy(request: httpx.Request) -> httpx.Response:
-    if request.url.path.endswith("/backup"):
-        return httpx.Response(200, json={"status": "ok", "last_success_at": "2026-11-21T03:00:00.000Z"})
-    return httpx.Response(200, json={"ok": True})
+    return httpx.Response(200, json=backup_body() if request.url.path.endswith("/backup") else HEALTHY)
 
 
 def test_only_an_operator_registers_and_retires_and_only_an_admin_reads(watch: Watch) -> None:
@@ -115,7 +123,8 @@ def test_the_list_of_an_empty_database_is_empty_and_the_job_reads_nothing(
         raise AssertionError("nothing is registered")
 
     network(never)
-    assert admin(watch).browser.get(PATH).json() == {"sources": [], "truncated": False}
+    found = admin(watch).browser.get(PATH).json()
+    assert found == {"as_of": format_time(watch.now()), "sources": [], "truncated": False}
     assert job(watch) is False
     assert frames(published) == []
 
@@ -316,7 +325,9 @@ def test_the_worst_figure_of_a_host_decides(
         (3, 5, 0, "not_checked", "grey"),
         (0, 3, 1, "failed", "red"),
         (1, 3, 1, "failed", "red"),
-        (1, 0, 0, "failed", "red"),
+        (1, 0, 0, "not_checked", "grey"),
+        (1, 0, 1, "failed", "red"),
+        (1, 3, 0, "failed", "red"),
     ],
 )
 def test_the_end_of_the_live_tests(
@@ -451,9 +462,9 @@ def test_an_old_result_turns_grey_and_never_green(
     # the environment and its reporters fall silent, and so does the backup's own red word `stale`
     network(
         lambda request: (
-            httpx.Response(503, json={"error": "backup_unhealthy", "detail": {"status": "stale"}})
+            httpx.Response(503, json={"error": "backup_unhealthy", "detail": backup_body("stale")})
             if request.url.path.endswith("/backup")
-            else httpx.Response(200, json={"ok": True})
+            else healthy(request)
         )
     )
     watch.hub.clock.advance(60)
@@ -482,6 +493,28 @@ def test_the_list_never_answers_a_result_past_its_end_as_good(watch: Watch) -> N
     assert ended["stale_at"] == format_time(watch.now())
     assert watch.desk.rows("SELECT state, colour FROM hub.ops_report WHERE kind = 'host'") == [("ok", "green")]
     assert items(operator)["log_access"]["colour"] == "red"  # it counts for 15 minutes
+
+
+@pytest.mark.parametrize("passed", [False, True])
+def test_a_result_that_ended_and_came_back_has_changed(watch: Watch, *, passed: bool) -> None:
+    """The same state before and after the end, with and without a pass of the job in between: it was grey meanwhile."""
+    operator = admin(watch)
+    token = add(operator)["token"]
+    assert send(watch, token, host(watch)).status_code == 200
+    first = items(operator)["host"]["changed_at"]
+    watch.hub.clock.advance(3 * 60 - 1)
+    assert send(watch, token, host(watch)).status_code == 200
+    assert items(operator)["host"]["changed_at"] == first  # renewed in time
+    watch.hub.clock.advance(3 * 60)
+    assert items(operator)["host"]["state"] == "outdated"
+    if passed:
+        assert job(watch) is True
+    assert send(watch, token, host(watch)).status_code == 200
+    back = items(operator)["host"]
+    assert (back["state"], back["changed_at"]) == ("ok", format_time(watch.now()))
+    watch.hub.clock.advance(1)
+    assert send(watch, token, host(watch)).status_code == 200
+    assert items(operator)["host"]["changed_at"] == back["changed_at"]
 
 
 def test_a_source_that_fails_holds_up_neither_the_others_nor_the_expiry(
