@@ -3037,7 +3037,9 @@ its own.
 The link of a session that only brought the base in (`github.merge_base`) is the creator's in the same way, where its
 row came before the creator's.
 A session's `created` row counts no more once it adopted a pull request of another ID of GitHub under the same tag (a
-repository made anew under the name): it neither keeps that session's link nor takes another's.
+repository made anew under the name): it neither keeps that session's link nor takes another's, also where it comes only
+after the adoption.
+The rows of a session count under every link the hub holds of the pull request, also those the request does not name.
 A link of the creator that comes before that row is answered `404 not_found` while such a link holds the place, which
 every runner asks again, and takes the link over itself where the row is there already.
 The runner also keeps a link due that a hub answered `id_conflict` before it took the row
@@ -3065,6 +3067,8 @@ request (`github.merge_base`) makes a link under the new key as well.
 A link whose session only adopted the pull request or worked on it by the hub's rows names no creator; without that
 answer a link counts unless its session has one sealed as adopted, or another answer of the same lookup names its
 session where an older hub process gave this one.
+`created` of a hub that does not say that it regards GitHub's ID of the pull request (no `opened_as_by_id`) counts only
+where no answer of one that does names the session.
 The link of another session that created the pull request still counts (after a key rotation, creator and adopter lie
 under different epochs).
 Until the device that adopted the

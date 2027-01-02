@@ -23,10 +23,11 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
    (`operations.creations`), while later work on the pull request (`github.merge_base`) makes a link as well. A link
    whose session only adopted the pull request or worked on it by the hub's rows never counts, whatever its body says;
    without that answer (an older hub, or no row) it counts unless the session has a link sealed as adopted or, where an
-   older hub answered beside a newer one (a rolling start), another answer says that it did not create it. That mark
-   does not veto the link of another session that created the pull request (after a key rotation the creator's link
-   and an adopter's link lie under different epochs). A link without a body (registered by an older runner)
-   authenticates no task and does not count;
+   older hub answered beside a newer one (a rolling start), another answer says that it did not create it. In the same
+   way `created` of a hub that does not say that it regards GitHub's ID of the pull request (no `opened_as_by_id`)
+   counts only where no answer of one that does names the session. The adopted mark does not veto the link of another
+   session that created the pull request (after a key rotation the creator's link and an adopter's link lie under
+   different epochs). A link without a body (registered by an older runner) authenticates no task and does not count;
 3. the owner is the workgroup's organization (from the verified logs of `OrgBook.assignments`), the workgroup, the
    task and the session: the session bears the runtime of the checks (D-13), wherever it runs.
 
@@ -152,9 +153,18 @@ class HubPulls:
         owners: list[tuple[int, Owner, bool]] = []
         adopted: dict[str, int] = {}
         # what the hub's rows say of each session, whichever epoch's link says so: the creator, or anything else
-        said = [(row.get("session_id"), row.get("opened_as")) for row in rows if row is not None]
-        created = {session for session, opened_as in said if opened_as == "created"}
-        named = {session for session, opened_as in said if opened_as is not None}
+        said = [
+            (row.get("session_id"), row.get("opened_as"), row.get("opened_as_by_id") is True)
+            for row in rows
+            if row is not None and row.get("opened_as") is not None
+        ]
+        named = {session for session, _opened_as, _by_id in said}
+        # a hub that regards GitHub's ID of the pull request outweighs one that does not say so: that one may take the
+        # creation of an older pull request of the number for this one's
+        sure = {session for session, _opened_as, by_id in said if by_id}
+        created = {
+            session for session, opened_as, by_id in said if opened_as == "created" and (by_id or session not in sure)
+        }
         for (scope, key, tag), row in zip(asked, rows, strict=True):
             if row is None:
                 continue

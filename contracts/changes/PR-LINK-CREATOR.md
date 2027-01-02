@@ -16,6 +16,9 @@ registered anything.
   well, and so do a person's link and one of a session without any such row.
   A `created` row counts no more where its session later adopted a pull request of another ID of GitHub under the same
   tag, which is that of a repository made anew under the name.
+  This holds also where that row comes only after the adoption: it then takes no link and seals none again.
+- The rows count under every link the hub holds of the pull request (`same.Recorded.every`), also under an epoch the
+  request names no alias for.
 - `POST /v1/device/pr-links` of a session whose row has not come yet, or says `adopted` for less than a day, answers
   `404 not_found` while such a link of another session holds the tag (before: `409 id_conflict` for another task and
   `replayed` for the same one).
