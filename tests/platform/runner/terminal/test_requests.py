@@ -653,7 +653,8 @@ def test_a_wake_that_hangs_is_answered_in_time_and_goes_on() -> None:
             ended.append(session)
             return "resumed"
 
-        flow.context.terminal_options = options(Wire(), locate=locate, wake=wake, wake_wait=0.05)
+        # 0.25 is exact in binary: the clock of `Flow` moves only by what is slept, and a rounded rest would never go
+        flow.context.terminal_options = options(Wire(), locate=locate, wake=wake, wake_wait=0.25)
         await asyncio.wait_for(terminal.terminal_attach(flow), 10)  # type: ignore[arg-type]
         assert ended == []
         [waking] = terminal._wakes
