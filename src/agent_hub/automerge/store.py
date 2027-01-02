@@ -610,7 +610,7 @@ PULL_OFF = (
     + merge_requests.NAMED_PULL
     + " np OFFSET 0) p(org_id, repo, number) WHERE "
     + merge_requests.LINKS_OFF
-    # found by a name or a mark alone while the repository is listed: what holds the core pull request, unless asked above
+    # found by a name or a mark alone while the repository is listed: what holds the core pull request, if not asked above
     + " OR EXISTS (SELECT 1 FROM hub.core_repo nr WHERE nr.org_id = p.org_id AND nr.full_name = p.repo"
     " AND nr.unlisted_at IS NULL AND nr.id IS DISTINCT FROM mp.repo_id AND "
     + merge_requests.off_at("v", "nr.id", "p.number")
@@ -622,13 +622,12 @@ its `NEWEST_ROWS` newest, else the one its watch row names and its task worked o
 link not `merged` set `off` of any session, task and workgroup the hub keeps for the same core pull request, under every
 key epoch (`merging.requests.off_at`, the pull request's side of `merging.requests.PULL_OFF`), or, for that pull
 request once the organization took its repository off the list, for the one the links marked same with a link without a
-tie are tied to (`merging.requests.GROUP_TIE`), or for the one the
-link or the links marked same with it name (`merging.requests.NAMED_PULL`), a link named as it or tied to it or an
-unnamed one marked same with such a link (`merging.requests.LINKS_OFF`, for a listed repository the same `off_at`), which
-is how the links of a repository outside
-the core list are found for the merge as well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed link that
-only shares a task: that one may be another pull request's, so no other link shows it); false for a link with neither a
-core pull request nor a name. An opt-out holds for the pull request, the strictest setting wins (incident of
+tie are tied to (`merging.requests.GROUP_TIE`), or for the one the link or the links marked same with it name
+(`merging.requests.NAMED_PULL`), a link named as it or tied to it or an unnamed one marked same with such a link
+(`merging.requests.LINKS_OFF`, for a listed repository the same `off_at`), which is how the links of a repository
+outside the core list are found for the merge as well (`merging.requests.OUTSIDE_OFF`, which also holds for an unnamed
+link that only shares a task: that one may be another pull request's, so no other link shows it); false for a link with
+neither a core pull request nor a name. An opt-out holds for the pull request, the strictest setting wins (incident of
 2026-12-22: DFXswiss/app#1981 was merged under a merge order through an older session's link left `inherit` while
 the newest one was `off`)."""
 _LINKS = (
@@ -2951,13 +2950,18 @@ _TAKE_BACK_NAMED = (
     + " x(org_id, repo, number) WHERE NOT EXISTS (SELECT 1 FROM said)),"
     " named AS MATERIALIZED (SELECT nb.wg_id, nb.epoch, nb.tag FROM pull JOIN hub.pr_link_pull nb"
     " ON nb.repo = pull.repo AND nb.number = pull.number AND nb.org_id = pull.org_id AND nb.wg_id = %(wg)s),"
-    # `roots`: the groups marked same of the link, of those named links and of the links tied to the pull request
+    # `roots`: the groups marked same of the link, of those named links and of the links tied to the pull request; while
+    # its repository is listed, of these only the groups whose unnamed `off` holds it, found from that `off`: a core
+    # pull request has many links with a tie, and `_TAKE_BACK` has set those themselves
     " roots AS MATERIALIZED (SELECT coalesce(same_epoch, epoch) AS epoch, coalesce(same_tag, tag) AS tag FROM me UNION"
     " SELECT coalesce(nl.same_epoch, nl.epoch), coalesce(nl.same_tag, nl.tag) FROM named"
     " JOIN hub.pr_link nl USING (wg_id, epoch, tag)"
     " UNION SELECT coalesce(tl.same_epoch, tl.epoch), coalesce(tl.same_tag, tl.tag) FROM pull CROSS JOIN LATERAL "
     + merge_requests.TIED_LINKS.format(pull="pull")
-    + " tl WHERE tl.wg_id = %(wg)s),"
+    + " tl WHERE tl.wg_id = %(wg)s UNION SELECT mk.epoch, mk.tag FROM pull JOIN hub.core_repo lr"
+    " ON lr.org_id = pull.org_id AND lr.full_name = pull.repo AND lr.unlisted_at IS NULL JOIN ("
+    + merge_requests.MARKED_ROOTS
+    + ") mk(epoch, tag, repo_id, number) ON mk.repo_id = lr.id AND mk.number = pull.number),"
     " members AS MATERIALIZED (SELECT r.epoch AS root_epoch, r.tag AS root_tag, g.epoch, g.tag, n.org_id, n.repo,"
     " n.number FROM roots r CROSS JOIN LATERAL "
     + held.MEMBERS.format(wg="%(wg)s", root="(r.epoch, r.tag)")

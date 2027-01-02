@@ -1082,24 +1082,32 @@ TIE = held.TIE.format().replace("{newest}", _TIE_OF)
 TIED_LINKS = held.TIED_LINKS.replace("{{newest}}", _TIE_OF)
 """The links tied to the pull request `{pull}`, with or without a name (`held.TIED_LINKS`)."""
 _MARKED_GROUP = " FROM marked k CROSS JOIN LATERAL " + held.MEMBERS.format(wg="k.wg_id", root="(k.epoch, k.tag)")
-MARKED_PULLS = (
-    f"WITH marked(wg_id, epoch, tag) AS MATERIALIZED (SELECT DISTINCT fl.wg_id, {_ROOT.format(a='fl')}"
-    " FROM hub.pr_link_auto_merge fs JOIN hub.pr_link fl ON fl.wg_id = fs.wg_id AND fl.epoch = fs.epoch"
-    " AND fl.tag = fs.tag WHERE fs.setting = 'off' AND fs.repo_id IS NULL AND fl.outcome IS DISTINCT FROM 'merged'"
-    f" AND {_UNKNOWN_PULL} AND EXISTS (SELECT 1 FROM hub.pr_link fo WHERE fo.wg_id = fl.wg_id"
-    f" AND ({_ROOT.format(a='fo')}) = ({_ROOT.format(a='fl')}) AND (fo.epoch, fo.tag) <> (fl.epoch, fl.tag)))"
-    " SELECT x.repo_id, x.number"
-    + _MARKED_GROUP
-    + f" CROSS JOIN LATERAL ({TIE}) x(repo_id, number) UNION ALL SELECT mr.id, mn.number"
-    + _MARKED_GROUP
-    + " JOIN hub.pr_link_pull mn ON mn.wg_id = g.wg_id AND mn.epoch = g.epoch AND mn.tag = g.tag"
-    " JOIN hub.core_repo mr ON mr.org_id = mn.org_id AND mr.full_name = mn.repo"
-)
+
+
+def _marked_pulls(group: str = "", among: str = "") -> str:
+    """`MARKED_PULLS`, with the columns `group` of the group `k` before, of the links `fl` the condition `among` leaves."""
+    return (
+        f"WITH marked(wg_id, epoch, tag) AS MATERIALIZED (SELECT DISTINCT fl.wg_id, {_ROOT.format(a='fl')}"
+        " FROM hub.pr_link_auto_merge fs JOIN hub.pr_link fl ON fl.wg_id = fs.wg_id AND fl.epoch = fs.epoch"
+        " AND fl.tag = fs.tag WHERE fs.setting = 'off' AND fs.repo_id IS NULL AND fl.outcome IS DISTINCT FROM 'merged'"
+        f"{among} AND {_UNKNOWN_PULL} AND EXISTS (SELECT 1 FROM hub.pr_link fo WHERE fo.wg_id = fl.wg_id"
+        f" AND ({_ROOT.format(a='fo')}) = ({_ROOT.format(a='fl')}) AND (fo.epoch, fo.tag) <> (fl.epoch, fl.tag)))"
+        f" SELECT {group}x.repo_id, x.number{_MARKED_GROUP} CROSS JOIN LATERAL ({TIE}) x(repo_id, number)"
+        f" UNION ALL SELECT {group}mr.id, mn.number{_MARKED_GROUP}"
+        " JOIN hub.pr_link_pull mn ON mn.wg_id = g.wg_id AND mn.epoch = g.epoch AND mn.tag = g.tag"
+        " JOIN hub.core_repo mr ON mr.org_id = mn.org_id AND mr.full_name = mn.repo"
+    )
+
+
+MARKED_PULLS = _marked_pulls()
 """The core pull requests `(repo_id, number)` an unnamed link set `off` holds by its mark alone: nothing says which one
-it is (`_UNKNOWN_PULL`), and a link marked same with it is tied to that one or named as it. In doubt each of them counts,
-as `_MARKED_OFF` has it outside the core repositories. It names nothing of the statement around it, so that one reads
-these few links once, whatever number of pull requests it asks about: one range of `pr_link_auto_merge_off`, then only
-lookups of keys."""
+it is (`_UNKNOWN_PULL`), and a link marked same with it is tied to that one or named as it. In doubt each of them
+counts, as `_MARKED_OFF` has it outside the core repositories. It names nothing of the statement around it, so that one
+reads these few links once, whatever number of pull requests it asks about: one range of `pr_link_auto_merge_off`, then
+only lookups of keys."""
+MARKED_ROOTS = _marked_pulls("k.epoch, k.tag, ", " AND fs.wg_id = %(wg)s")
+"""The groups marked same of `MARKED_PULLS` in the workgroup `wg` as `(epoch, tag, repo_id, number)`: the root of each,
+and each core pull request it may be."""
 _SAME = f" JOIN hub.pr_link fl ON fl.wg_id = fm.wg_id AND ({_ROOT.format(a='fl')}) = ({_ROOT.format(a='fm')})"
 _MARKED_OFF = (
     f"(EXISTS (SELECT 1 FROM {_NAMED}{_SAME}{_UNNAMED_OFF})"

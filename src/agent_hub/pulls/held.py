@@ -78,8 +78,8 @@ TIED_LINKS: LiteralString = (
     " AND g.tag = kk.tag JOIN LATERAL ("
     + TIE
     + ") x(repo_id, number) ON x.repo_id = kr.id AND x.number = {pull}.number"
-    " WHERE kr.org_id = {pull}.org_id AND kr.full_name = {pull}.repo)"
+    " WHERE kr.org_id = {pull}.org_id AND kr.full_name = {pull}.repo AND kr.unlisted_at IS NOT NULL)"
 )
-"""The links tied (`TIE`) to the pull request `{pull}` (an alias with `org_id`, `repo` and `number`), whether or not the
-organization still lists its repository: first those with an involvement row of it (`core_pull_task_pull`) and those of
-its tasks whose watch row names it (`pr_link_task`), then only the ones whose tie says it now."""
+"""The links tied (`TIE`) to the pull request `{pull}` (an alias with `org_id`, `repo` and `number`) of a repository the
+organization took off its list: first those with an involvement row of it (`core_pull_task_pull`) and those of its tasks
+whose watch row names it (`pr_link_task`), then only the ones whose tie says it now."""

@@ -139,8 +139,8 @@ that pass finds them by their ties, names and watch rows (`_PEERS`), in every wo
 ones and tells the readers of each workgroup. The same change of what an `off` holds comes without a setting: a link
 gets a name or a tie, is marked same, merges or opens again (`HOLDING`), is named as another pull request or removed
 (`LEFT_PULLS`, the pull requests it was). The pass looks at the links that go on by itself, so only the ended ones of
-such a pull request need to be found. An `off` whose watch row alone names another pull request now is worked out for the
-new one at once, for the ended links of the old one with the walk.
+such a pull request need to be found. An `off` whose watch row alone names another pull request now is worked out for
+the new one at once, for the ended links of the old one with the walk.
 
 **What the pages are told** (`TELL`, ADR-695, addendum of 2026-12-31): the lists show the auto-merge reason of these
 rows, so a page told at the commit of a new reason would read the old row again. Whoever stored one with a decision
@@ -843,6 +843,8 @@ repository the reader does not keep now says nothing (`Fact.held`), nor does an 
 the one the state was read from (`_NAMED_AS_READ`) or of one the reader holds current, whose own row decides, and a
 closed link beside one that goes on stays closed and is worked out with that one in every pass, so none of them takes a
 place of the `most`."""
+
+
 def _pulls_of(only: str = "") -> str:
     """The start of a statement: `own`, the given links with every link marked same as one of them (`only`: a condition
     on a given link `s`), and `pulls`, every pull request one of them is tied to or named as."""
@@ -1623,7 +1625,7 @@ def held_pulls(connection: Connection, wg: UUID, key: Key) -> list[tuple[UUID, s
     return [(row[0], row[1], row[2]) for row in rows]
 
 
-def store_later(pool: Any,wg: UUID, keys: Sequence[Key], *, now: datetime, online: int, setting: bool = False) -> None:
+def store_later(pool: Any, wg: UUID, keys: Sequence[Key], *, now: datetime, online: int, setting: bool = False) -> None:
     """`renew` for the links `keys` a member's committed request changed (module docstring, "A change of a request"),
     and the pass for those beyond its share; nothing without a link. `setting`: their auto-merge setting changed, so
     that pass works out the other links of their pull requests as well (`SETTINGS`)."""

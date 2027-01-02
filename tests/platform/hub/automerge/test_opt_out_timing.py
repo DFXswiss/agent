@@ -32,9 +32,11 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.automerge import store
+from agent_hub.attention import jobs, pulls
+from agent_hub.automerge import store, unlinked
 from agent_hub.contexts import linkstates
 from agent_hub.contexts.store import NO_JIT
+from agent_hub.coordinator import finish
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, figures
@@ -184,10 +186,10 @@ def seed(checkpoints: Checkpoints, owner: psycopg.Connection[Any]) -> int:
         (others, OTHER_WORKGROUPS, tasks, TASKS, HELD_UNMAPPED),
     )
     # the first `HELD_MARKED` of them are marked with the link `HELD_MARKED` after them, of the same workgroup
-    root = TAG.format(i=f"(i + {2_000_000 + HELD_MARKED})")
+    child, root = (TAG.format(i=f"(i + {2_000_000 + more})") for more in (0, HELD_MARKED))
     owner.execute(
-        f"UPDATE hub.pr_link l SET same_epoch = 1, same_tag = m.root FROM (SELECT {TAG.format(i='(i + 2000000)')} AS tag,"
-        f" {root} AS root FROM generate_series(1, %s) i) m WHERE l.epoch = 1 AND l.tag = m.tag",
+        f"UPDATE hub.pr_link l SET same_epoch = 1, same_tag = m.root FROM (SELECT {child} AS tag, {root} AS root"
+        " FROM generate_series(1, %s) i) m WHERE l.epoch = 1 AND l.tag = m.tag",
         (HELD_MARKED,),
     )
     owner.execute(
@@ -240,11 +242,11 @@ def test_the_links_of_a_settings_pull_request_are_found_beside_many_links_of_its
         (scene.wg, rows[0][2], MANY_LINKS),
     )
     quiet(migrated_db, *SEEDED)
-    pulls = desk.rows("SELECT org_id, repo, number FROM hub.pr_link_pull ORDER BY number, tag LIMIT %s", len(rows))
+    names = desk.rows("SELECT org_id, repo, number FROM hub.pr_link_pull ORDER BY number, tag LIMIT %s", len(rows))
     over: dict[str, float] = {}
     for some in (rows[:1], rows):
         keys = {"wg": scene.wg, "epochs": [int(row[0]) for row in some], "tags": [str(row[1]) for row in some]}
-        left = {name: [row[at] for row in pulls] for at, name in enumerate(("orgs", "repos", "numbers"))}
+        left = {name: [row[at] for row in names] for at, name in enumerate(("orgs", "repos", "numbers"))}
         for name in ("_PEERS", "_PEERS_OFF", "_HELD_PULLS", "_LEFT_PEERS"):
             asked = left if name == "_LEFT_PEERS" else keys
             found: list[int] = []
@@ -276,6 +278,7 @@ def timed(call: Any) -> list[float]:
 
 
 @pytest.mark.timing
+@pytest.mark.timeout(600)
 def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
@@ -378,6 +381,10 @@ def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
                 raise psycopg.Rollback  # each call measures the same rows
 
         measured["the task link of a link with a setting row"] = timed(task_link)
+    below_the_maximum(measured)
+
+
+def below_the_maximum(measured: dict[str, list[float]]) -> None:
     for name, durations in measured.items():
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     over = {
@@ -385,3 +392,59 @@ def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
         for name, durations in measured.items()
     }
     assert not any(over.values()), {name: found for name, found in over.items() if found}
+
+
+@pytest.mark.timing
+@pytest.mark.timeout(600)
+def test_an_off_known_by_a_name_or_a_mark_is_read_below_the_maximum(
+    checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The other statements that ask for an `off` of one pull request (`merging.requests.off_at`) beside every named
+    link and every unnamed `off` of the seed: the hold of a finished pull request, the decision of one without a link,
+    and what the open pull requests of a batch of tasks lack."""
+    scene, desk = checkpoints.scene, checkpoints.outbox.desk
+    seed(checkpoints, owner)
+    repo = desk.rows("SELECT id FROM hub.core_repo WHERE full_name = %s", REPO)[0][0]
+    owner.execute(
+        "INSERT INTO hub.core_pull (id, org_id, repo_id, number, title, author, draft, state, base, head, head_sha,"
+        " created_at, updated_at, review1_count, review1_result, review1_on_head, review2_count, review2_result,"
+        " review2_on_head, class, counted, merge_ready, release, read_at, written_by)"
+        f" SELECT {V7}, %s, %s, i, 'A change', 'someone', false, 'open', 'develop', 'feature/x',"
+        " lpad(to_hex(i), 40, '0'), now(), now(), 1, 'no_defect', true, 1, 'no_defect', true, 'waiting', false, false,"
+        " false, now(), 'reconcile' FROM generate_series(1, %s) i",
+        (desk.org, repo, LINKS // (2 * OPEN_EVERY)),
+    )
+    quiet(migrated_db, *SEEDED, "hub.core_pull")
+    tasks = [row[0] for row in desk.rows("SELECT id FROM hub.task ORDER BY id")]
+    found = iter(range(10**6))
+
+    def number() -> int:
+        return 1 + next(found) % 20
+
+    measured: dict[str, list[float]] = {}
+    with desk.hub.pool.connection() as connection:
+        asks = f"SELECT {requests.off_at('q', '%(repo)s::uuid', '%(number)s')}"
+        # the links of this workgroup hold some of them; what is marked or named elsewhere holds the first ones
+        assert connection.execute(asks, {"repo": repo, "number": 1}).fetchone() == (True,)
+        measured["the hold of a finished pull request"] = timed(
+            lambda: connection.execute(finish._SET, (repo, number(), tasks[0])).fetchone()
+        )
+        measured["the decision of a pull request without a link"] = timed(
+            lambda: connection.execute(unlinked.ROW, {"repo": repo, "number": number()}).fetchone()
+        )
+
+        def lacks() -> Any:
+            with connection.transaction():
+                return pulls.lacks_sent(connection, tasks[: jobs.BATCH], datetime.now(UTC))()
+
+        assert lacks()  # the open pull requests of the tasks
+        measured["what the pull requests of a batch of tasks lack"] = timed(lacks)
+
+        def marks() -> Any:
+            return connection.execute(requests.MARKED_ROOTS, {"wg": scene.wg}).fetchall()
+
+        measured["the groups a take-back looks at"] = timed(marks)
+        measured["every pull request an off holds by its mark"] = timed(
+            lambda: connection.execute(requests.MARKED_PULLS).fetchall()
+        )
+    below_the_maximum(measured)

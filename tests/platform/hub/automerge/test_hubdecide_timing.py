@@ -531,6 +531,7 @@ def unqualified_ahead(
 
 
 @pytest.mark.timing
+@pytest.mark.timeout(600)
 def test_the_statement_of_the_hubs_decision_stays_below_the_maximum(
     checkpoints: Checkpoints,
     owner: psycopg.Connection[Any],

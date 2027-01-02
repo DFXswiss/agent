@@ -118,8 +118,8 @@ def _scene(checkpoints: Checkpoints, ops: Ops, how: str) -> Scene:  # noqa: F811
     return Scene(wg, other_wg, own, peers, first)
 
 
-def _put(checkpoints: Checkpoints, link: str, setting: str) -> None:
-    target = f"{path(checkpoints)}/1/{link}/auto-merge"
+def _put(checkpoints: Checkpoints, link: str, setting: str, epoch: int = 1) -> None:
+    target = f"{path(checkpoints)}/{epoch}/{link}/auto-merge"
     status, answer = error(checkpoints.scene.writer.browser.put(target, json={"setting": setting}))
     assert (status, answer["setting"]) == (200, setting)
 
@@ -259,15 +259,19 @@ def test_every_ended_link_shows_the_off_of_a_link_marked_same_with_one_of_its_pu
     ops: Ops,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Red before: a mark alone makes the `off` of the first link, which nothing else ties, hold the pull request, and
-    only the links of the marked group showed it."""
+    """Red before: a mark alone makes the `off` of a link of another key epoch, which nothing else ties, hold the pull
+    request, and only the links of the marked group showed it."""
     scene = _scene(checkpoints, ops, "named")
     monkeypatch.setattr(linkstates, "WALK", 1)
-    _put(checkpoints, scene.first, "off")
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.pr_link SELECT (jsonb_populate_record(l, jsonb_build_object('epoch', 2, 'outcome', 'closed')))"
+        ".* FROM hub.pr_link l WHERE l.tag = %s",
+        scene.first,
+    )
+    _put(checkpoints, scene.first, "off", epoch=2)
     link_pass(checkpoints)
     assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "inherit")
-    places = [{"epoch": 1, "tag": link} for link in (scene.first, scene.own)]
-    checkpoints.outbox.desk.execute("UPDATE hub.pr_link SET outcome = 'closed' WHERE tag = %s", scene.first)
+    places = [{"epoch": 2, "tag": scene.first}, {"epoch": 1, "tag": scene.own}]
     answer = error(checkpoints.scene.writer.browser.post(f"{path(checkpoints)}/same", json={"places": places}))
     assert answer == (200, {"changed": 1})
     link_pass(checkpoints)
