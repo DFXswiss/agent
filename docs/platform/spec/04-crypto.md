@@ -846,7 +846,8 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
 - Type: `agent_access` **(new, ADR-4880)**
   - Body fields: `subject` (agent ID), `access` full|session
   - Who may append (checked against the state before the entry): the user of the active agent `subject` with its own key only, never an agent and never an admin (`log_rights`); `access` differs from the kind the log states (`log_agent`);
-    the hub also requires that every active device member announced `log.agent_access` (`409 peer_outdated`), and takes the entry from an agent only under the rules of ADR-5003 section 9 (the agent that holds the identity of an account without a passkey, `access: full`, an active local agent or hosted orchestrator of the same user)
+    the hub also requires that every active device member announced `log.agent_access` (`409 peer_outdated`), and takes the entry from an agent only under the rules of ADR-5003 section 9 (the agent that holds the identity of an account without a passkey, `access: full`, an active local agent or hosted orchestrator of the same user);
+    from the user's own browser session it takes `access: full` by the same rule of the subject: an active, confirmed local agent or hosted orchestrator of that user, else `403 forbidden` (ADR-4749 group C)
 - Type: `rotate`
   - Body fields: `scope` org|wg, `scope_id`, `epoch` (= current + 1)
   - Who may append (checked against the state before the entry): org: admin; wg: admin or wg writer

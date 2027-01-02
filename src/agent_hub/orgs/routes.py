@@ -499,8 +499,9 @@ def person_steps(principal: Principal, entries: Sequence[Mapping[str, Any]]) -> 
     of access of an agent (`agent_access`, ADR-4880). The person's agent with full access - a local one or the hosted
     orchestrator - takes the first two like the person, with its own proof in the transaction of the append
     (`take_steps`, ADR-5003); the third only the agent that holds the account's identity, for the account's other
-    agents (`agent_hub.agents.statement`). Another agent paired to a session is refused (rule E-72): `403 forbidden`,
-    for an admin with the reason `human_only`."""
+    agents (`agent_hub.agents.statement`). The person's own browser session states it without a step, for an agent the
+    same rule of the subject passes (`statement.taken`, ADR-4749 group C). Another agent paired to a session is refused
+    (rule E-72): `403 forbidden`, for an admin with the reason `human_only`."""
     bodies = [entry.get("body") for entry in entries]
     appointing, trusting = any(map(appoint.appoints, bodies)), any(map(trust_entry, bodies))
     stating = any(map(statement.states, bodies))

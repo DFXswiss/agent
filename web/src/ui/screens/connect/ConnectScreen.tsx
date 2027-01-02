@@ -19,7 +19,9 @@
 // The same confirmation also states the full access in the verified logs (`grantFullAccess`, ADR-4749 group C), so the
 // agent acts on GitHub with the user's own account from the start and nothing is asked of the user later. The page says
 // so before the confirmation. An organization that does not take the statement yet never stops the pairing: the page
-// names it (`connect.github.later`) and the statement stays offered under "Connected agents".
+// names it (`connect.github.later`) and the statement stays offered under "Connected agents". The same holds while the
+// hub does not take it: it takes the statement only for an agent that is active, so one whose certificate names no kind
+// is stated there once it has claimed its pairing.
 //
 // A pairing from another computer (`m=remote`, ADR-067): the link's mode must agree with the hub's (else "This link
 // is not valid"), the page shows the warning of section 4.2 and asks for the agent code; "Confirm with passkey" stays

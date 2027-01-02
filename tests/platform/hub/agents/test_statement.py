@@ -12,19 +12,26 @@ the account has no passkey.
   agent of an account with a passkey state nothing; neither does the same request sent again or changed on the way;
 - an agent made from a session of a task, a revoked agent, another user's agent, the acting agent itself and the kind
   `session` are refused as what is stated;
-- the batches of a confirmation take no such entry.
+- the batches of a confirmation take no such entry;
+- the person's own browser session states it without a step, and only for an agent the same rule of the subject
+  passes (ADR-4749 group C): a revoked agent, an agent made from a session of a task and another user's agent are
+  refused there too.
 """
 
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
 from agent_hub.agents import statement
 from agent_hub.agents.notify import KIND
+from agent_hub.audit.chain import WAIT_AUDIT_LOCK
+from agent_hub.auth.keys import Principal
 from agent_hub.errors import HubError
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.agents.own import add_batch, paired, submitted, user_uuid
@@ -293,3 +300,102 @@ def test_the_subjects_of_a_batch_are_read_from_its_entries() -> None:
         False,
         False,
     ]
+    # a browser session: an entry that states another kind is left to the log, one that names no agent is not
+    assert statement.subjects([entry(first, "session"), entry(second)], other_kinds=True) == [uuid.UUID(second)]
+    with pytest.raises(HubError) as refused:
+        statement.subjects([entry("all")], other_kinds=True)
+    assert refused.value.code == "forbidden"
+
+
+# --- the person's own browser session (ADR-4749 group C): the same rule of the subject ------------------------------
+
+
+def test_the_person_states_full_access_in_the_browser_without_a_step(scene: Scene) -> None:
+    person = scene.person.id
+    browser = scene.hub.browser(uuid.UUID(person))
+    for subject in (scene.local.id, scene.hosted.id):
+        status, answer = scene.state(subject, client=browser)
+        assert status == 200, answer
+    assert scene.kept() == ([(person,), (person,)], [], [])
+
+
+def test_the_person_states_full_access_only_for_an_agent_the_hub_gives_it(scene: Scene) -> None:
+    hub, person = scene.hub, scene.person
+    revoked = connected(scene.desk, person)
+    foreign = connected(scene.desk, scene.desk.scene.admin)
+    execute(hub, "UPDATE hub.agent SET state = 'revoked', revoked_at = %s WHERE id = %s", hub.clock(), revoked.id)
+    browser = hub.browser(uuid.UUID(person.id))
+    refused = {
+        "a revoked agent": revoked.id,
+        "an agent made from a session of a task": scene.made.id,
+        "another user's agent": foreign.id,
+        "an agent the hub does not know": str(uuid.uuid4()),
+    }
+    for who, subject in refused.items():
+        assert scene.state(subject, client=browser) == FORBIDDEN, who
+    # one refused subject refuses the whole batch
+    for subject in (scene.local.id, scene.made.id):
+        scene.draft.add("agent_access", person, subject=subject, access="full")
+    response = scene.draft.post(person, client=browser)
+    scene.draft.drop_pending()
+    assert (response.status_code, response.json()["error"]) == FORBIDDEN
+    assert scene.kept() == ([], [], [])
+    assert scene.state(scene.local.id, client=browser)[0] == 200
+
+
+class Rows:
+    """The hub's rows of agents as `statement` reads them, without a database: `(state, user, confirmed, kind)` by
+    ID, and the statements asked."""
+
+    def __init__(self, agents: dict[uuid.UUID, tuple[str, uuid.UUID, bool, str]]) -> None:
+        self.agents, self.asked = agents, cast(list[str], [])
+
+    def execute(self, query: str, params: tuple[Any, ...] = ()) -> SimpleNamespace:
+        self.asked.append(query)
+        row: tuple[Any, ...] | None = None
+        if query == statement._SUBJECT:
+            found = self.agents.get(params[0])
+            row = None if found is None else found[:3]
+        elif "FROM hub.agent a WHERE a.id" in query:
+            found = self.agents.get(params[-1])
+            row = None if found is None else (found[3],)
+        return SimpleNamespace(fetchone=lambda: row)
+
+
+def stated_in_the_browser(rows: Rows, user: uuid.UUID, subject: uuid.UUID, access: str = "full") -> str | None:
+    """The refusal of `agent_access` for `subject` from a browser session of `user`, None when the hub takes it."""
+    session = Principal(kind="session", key_id="s", principal_id=user, actor_kind="user")
+    entry = {"body": {"type": "agent_access", "subject": str(subject), "access": access}}
+    try:
+        told = statement.taken(rows, session, [entry], datetime.now(UTC))  # type: ignore[arg-type]
+    except HubError as error:
+        return error.code
+    assert told == []
+    return None
+
+
+def test_the_rule_of_the_subject_holds_for_a_browser_session_without_a_database() -> None:
+    """The same cases as above, with rows given: a revoked agent, an agent made from a session of a task and another
+    user's agent are refused, an active local agent of the user is taken."""
+    user, other = uuid.uuid4(), uuid.uuid4()
+    good, revoked, made, foreign, open_ = (uuid.uuid4() for _ in range(5))
+    rows = Rows(
+        {
+            good: ("active", user, True, "full"),
+            revoked: ("revoked", user, True, "full"),
+            made: ("active", user, True, "session"),
+            foreign: ("active", other, True, "full"),
+            open_: ("active", user, False, "full"),
+        }
+    )
+    assert stated_in_the_browser(rows, user, good) is None
+    # the audit lock before the agent's row (`agents.fullaccess`, **Locks**)
+    assert rows.asked[:2] == [WAIT_AUDIT_LOCK, statement._SUBJECT]
+    refused = {"revoked": revoked, "made from a session": made, "foreign": foreign, "unconfirmed": open_}
+    for who, subject in refused.items():
+        assert stated_in_the_browser(rows, user, subject) == "forbidden", who
+    assert stated_in_the_browser(rows, user, uuid.uuid4()) == "forbidden"
+    # another kind is the log's to decide: no row is read for it
+    rows.asked.clear()
+    assert stated_in_the_browser(rows, user, revoked, "session") is None
+    assert rows.asked == []

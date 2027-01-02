@@ -17,7 +17,10 @@ transaction of the append and before it:
 - each subject is a step of its own: an audit row `agent.proof` with `proof: agent_key`, the user as actor and the
   acting agent beside them, and the notification `agent_act` for the user, published after the commit.
 
-A browser session is not judged here: the log's own rules decide its entry, as before.
+The person's own browser session writes the entry without a step: the person signed in and signs it themselves. What it
+states is held to the same rule of the subject (`_require_subject`, ADR-4749 group C): every agent an entry of the
+session states `full` for is an active, confirmed agent of that user to which the hub's row gives full access, else
+`403 forbidden` for the whole batch. An entry of the session that states another kind stays with the log's own rules.
 
 The batches of a confirmation or a conversion (`agents.identity.apply_batches`) take no such entry, so this is the one
 way of an agent.
@@ -25,6 +28,7 @@ way of an agent.
 **Locks.** The caller holds the organization's row. `steps.taken` takes the audit lock and the acting agent's row, then
 each subject's row is locked `FOR SHARE` in the order of the IDs: a revocation takes the audit lock before a row
 (`agents.fullaccess`, **Locks**), so it either came first and the statement is refused, or it waits for the commit.
+A browser session takes the audit lock itself (`fullaccess.lock_audit`) before the subjects' rows, in the same order.
 """
 
 from __future__ import annotations
@@ -54,16 +58,19 @@ def states(body: object) -> bool:
     return isinstance(body, dict) and body.get("type") == ACT
 
 
-def subjects(entries: Sequence[object]) -> list[UUID]:
+def subjects(entries: Sequence[object], *, other_kinds: bool = False) -> list[UUID]:
     """The agents the `agent_access` entries of `entries` state to have full access, in the order of their IDs: `403
     forbidden` for an entry that states another kind or names no agent, `400 request_invalid` for more than
-    `MAX_SUBJECTS`."""
+    `MAX_SUBJECTS`. With `other_kinds` an entry that states another kind is passed over: the log's own rules decide
+    it (a browser session)."""
     found: set[UUID] = set()
     for entry in entries:
         body = entry.get("body") if isinstance(entry, dict) else None
         if not isinstance(body, dict) or body.get("type") != ACT:
             continue
         subject, access = body.get("subject"), body.get("access")
+        if other_kinds and access != ACCESS_FULL:
+            continue
         if access != ACCESS_FULL or not isinstance(subject, str):
             raise HubError("forbidden")
         try:
@@ -84,12 +91,29 @@ def _require_subject(connection: psycopg.Connection[Any], subject: UUID, user: U
         raise HubError("forbidden")
 
 
+def _stated_by_person(connection: psycopg.Connection[Any], principal: Principal, entries: Sequence[object]) -> None:
+    """The agents a browser session of a person states `full` for are held to the rule of the subject, each
+    (`_require_subject`); the audit lock first (module docstring, **Locks**). Nothing is read for a batch that states
+    `full` for nobody."""
+    named = subjects(entries, other_kinds=True)
+    if not named:
+        return
+    user = principal.principal_id
+    if not isinstance(user, UUID):
+        raise HubError("forbidden")
+    fullaccess.lock_audit(connection)
+    for subject in named:
+        _require_subject(connection, subject, user)
+
+
 def taken(
     connection: psycopg.Connection[Any], principal: Principal, entries: Sequence[object], now: datetime
 ) -> list[Notification]:
     """The caller states full access for the agents of `entries` in this transaction (module docstring); the
-    notifications to publish after the commit. Nothing for a browser session."""
+    notifications to publish after the commit. A browser session takes no step and is told nothing: only the subjects
+    of its entries are held to the rule."""
     if principal.kind != "agent":
+        _stated_by_person(connection, principal, entries)
         return []
     agent = fullaccess.require_active_full(connection, principal)
     held = connection.execute("SELECT NOT own_identity FROM hub.agent WHERE id = %s", (agent.agent_id,)).fetchone()
