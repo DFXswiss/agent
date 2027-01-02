@@ -93,6 +93,9 @@ The owner decided the shape and the limits on that day, for every repository tha
 8. `scripts/ci_workflow_table.py` makes the table from `docs/ci-workflow-runs.json`, renews the times from the newest 20 successful first attempts per cell, and checks both files.
    The start and end of each run are recorded, so every mean can be computed again.
 9. The budget of 10 runner minutes ([ADR-3413](3413-every-a38-repository-states-its-ci-runner-budget.md)) stays beside these limits: it counts the seconds of every job on a runner, parallel ones each, and no wait.
+10. The light check of every repository holds the table and its limits with that script.
+    Here it runs with the guards of what a change touches (`scripts/light_consistency.py`); a wrong table is red everywhere, and a value over a limit as point 7 says.
+    Another repository adds one step to its existing light workflow, `DFXswiss/agent/.github/actions/ci-workflow-table` at a full commit SHA, so the rule has one implementation and no repository carries a copy.
 
 What starts a workflow is no longer in the table.
 In this repository `tests/platform/ci_workflows.py` still records the starts and compares them with the workflow files, and the test holds the filled cells of the table against them.
