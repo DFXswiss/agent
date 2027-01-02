@@ -677,11 +677,11 @@ GET /v1/device/notices,9.9,2026-12-27T08:36:42.042Z,,500,
 
 POST /v1/device/notices/{id},337.3,2026-12-24T08:58:05.583Z,2027-01-24T00:00:00Z,500,
 
-POST /v1/device/operations,11.7,2027-01-02T16:22:31.947Z,,500,
+POST /v1/device/operations,7.6,2026-12-27T16:10:41.380Z,,500,
 
 POST /v1/device/orchestrator-pairings,5.1,2026-12-26T11:05:25.061Z,,500,
 
-POST /v1/device/outbox,65.3,2027-01-02T16:22:44.255Z,,500,
+POST /v1/device/outbox,99.5,2026-12-27T05:54:48.941Z,,500,
 
 GET /v1/device/personal-rules/{owner},2.4,2026-12-26T09:25:35.423Z,,500,
 
@@ -741,7 +741,7 @@ POST /v1/device/sessions/{session}/browser/live,2.1,2026-12-26T11:10:32.219Z,,50
 
 GET /v1/device/sessions/{session}/orchestrator,3.7,2026-12-26T10:55:07.151Z,,500,
 
-GET /v1/device/state,7.0,2027-01-02T16:20:33.464Z,,500,
+GET /v1/device/state,2.3,2026-12-27T09:54:31.071Z,,500,
 
 GET /v1/device/subscription-addresses,0,0,,500,
 
