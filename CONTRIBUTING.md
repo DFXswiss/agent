@@ -720,7 +720,8 @@ An older text that voids a review because of `develop`, or that lets a merge req
   A push, rebase or conflict fix of a task of anybody else makes it nobody's again; a push made directly on GitHub writes no row and is not seen.
   The reviews of **Merge** above, green checks, no conflict, `off`, the draft hold, `waits_for`, `earlier_open`, `no_change_yet`, the freeze, the workgroup switch, a fork, a release base and a base outside `auto_merge.bases` hold it as before.
   So do `rules_mixed` and `rules_release` ([Rules documents](#rules-documents)), whoever the pull request belongs to.
-  In a core repository alone, and only for the pull requests ADR-1660 section 4, "The base is taken in", names (opened by a task of the platform, its own App or a merge owner), the hub takes the base in first where the base has since changed a file the pull request changes too: it merges the base into the head at once, the reviews stay valid, and it merges the new head as soon as its light checks are green.
+  In a core repository alone, and only for the pull requests ADR-1660 section 4, "The base is taken in", names (opened by a task of the platform, its own App or a merge owner), the hub takes the base in first where the base has since changed a file the pull request changes too.
+  It merges the base into the head at once, the reviews stay valid, and it merges the new head as soon as its light checks are green.
   No other pull request holds that up ("Hard rule: reviews survive develop, and a merge never waits" above).
   A merge a person requests needs no such step, and outside the core repositories the hub takes no base in.
   An admin names the merge owners with `agent-platform repo merge-owner set`; the organization's creator is one from the migration on, unless the organization is private or the creator is no longer an active admin.

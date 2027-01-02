@@ -118,10 +118,10 @@ CHECK = re.compile(
 TO_TEST = re.compile(r"(?:deploy|roll ?out)[ _-](?:to[ _-])?(?:the[ _-])?test(?![a-z])", re.IGNORECASE)
 """The deployment to an environment that is called test, which is no check."""
 CHECKER = re.compile(
-    r"lint|trivy|codeql|snyk|sonar|golangci|shellcheck|semgrep|grype|gitleaks|codecov|pytest|cypress|playwright",
+    r"(?<![a-z])(?!(?:f|g|c|sp)lint)[a-z]*lint(?:er|ing)?s?(?![a-z])|trivy|codeql|snyk|sonar|golangci|shellcheck|semgrep|grype|gitleaks|codecov|pytest|cypress|playwright",
     re.IGNORECASE,
 )
-"""A tool that checks something, in the name of an action."""
+"""A tool that checks something, in the name of an action; `flint` or `splinter` names none."""
 CHECKING = re.compile(
     r"\b(?:npm|pnpm|yarn|bun)(?: run)? (?:tests?|lint|type-?check|check)\b|\b(?:go|cargo|make|dotnet|flutter) test\b"
     r"|(?:^\s*|[;&|] *|\b(?:npx|-m) )(?:pytest|ruff|mypy|eslint|jest|vitest|playwright test)\b"
@@ -130,10 +130,15 @@ CHECKING = re.compile(
 not. What it does not find `runs_check` reads word by word."""
 TOOL = re.compile(
     r"[\w-]*lint(?:-cli\d?)?|py\.?test|unittest|ruff|mypy|pyright|tox|nox|jest|vitest|cypress|rspec|shellcheck|trivy"
-    r"|semgrep|gitleaks|(?:lint|tests?)\.(?:sh|py|m?js|ts)"
+    r"|semgrep|gitleaks|mocha|flake8|bandit|phpunit|phpstan|ctest"
+    r"|(?![\w-]*(?:build|deploy|migrat|publish|release|seed|setup|start))(?:[\w-]+[_-])?(?:lint|tests?)"
+    r"\.(?:sh|py|m?js|ts)"
 )
-"""A command that only checks."""
+"""A command that only checks, or a script that is called so."""
 TOOL_WITH = {
+    "biome": {"check", "lint", "ci"},
+    "coverage": {"run"},
+    "pre-commit": {"run"},
     "node": {"--test"},
     "cargo": {"--check"},
     "playwright": {"test"},
@@ -144,29 +149,33 @@ TOOL_WITH = {
 }
 """A command that checks only with one of these words: a plain `tsc` compiles, so it is a build."""
 SUBCOMMANDS = {"go", "cargo", "dotnet", "flutter", "deno"}
-TARGETS = {"make", "mvn", "mvnw", "gradle", "gradlew", "turbo", "nx"}
-RUNNERS = {"npm", "pnpm", "yarn", "bun"} | SUBCOMMANDS | TARGETS
-"""The commands that run the script or target they name: those of `TARGETS` several, and for those of `SUBCOMMANDS`
-`run` starts a program, not a script."""
+TARGETS = {"make", "mvn", "mvnw", "gradle", "gradlew", "turbo", "nx", "rake", "just"}
+SINGLE = {"manage.py", "helm", "fastlane", "forge", "hardhat", "swift"}
+RUNNERS = {"npm", "pnpm", "yarn", "bun", "composer"} | SUBCOMMANDS | TARGETS | SINGLE
+"""The commands that run the script or target they name: those of `TARGETS` several, those of `SINGLE` only the first
+word, and for those of `SUBCOMMANDS` `run` starts a program, not a script."""
+LEADING = {"run", "run-script", "ios", "android", "mac"}
+"""The words that stand before the name of a script or target."""
 VALUED = {"-C", "-f", "-F", "-x", "--prefix", "--filter", "--dir", "--cwd", "--workspace", "--exclude-task"}
 """The options of such a command whose next word is a value."""
-TARGET = re.compile(r"(?:type)?checks?|tests?(?:[A-Z]\w*)?|lint|vet|clippy|analyze|verify|e2e")
-NO_CHECK = re.compile(r"build|migrate|release|push|seed|start|sync")
-"""The first part of a script whose last part `test` names an environment, as in `build:test`."""
-SILENT = {"echo", "printf", "rm", "cp", "mv", "mkdir", "cat", "cd", "export", "grep", "git"} | {
-    "aws",
-    "curl",
-    "gsutil",
-    "rsync",
-    "scp",
-    "wget",
-}
+TARGET = re.compile(
+    r"(?:(?:type)?checks?|tests?|lint)(?:[A-Z]\w*)?|vet|clippy|analyze|verify|validate|audit|coverage|e2e"
+)
+PREPARING = re.compile(
+    r"(?:pre|post)?(?:build|bundle|compile|config|docker|env|generate|migrate|migration|prepare|push|release|seed|serve"
+    r"|setup|start|stop|sync)"
+)
+"""A part of a script whose last part `test` names an environment, as in `build:test`."""
+SILENT = {"echo", "printf", "rm", "cp", "mv", "mkdir", "ln", "ls", "touch", "cat", "cd", "chmod", "chown", "export"}
+SILENT |= {"grep", "sed", "awk", "tar", "zip", "which", "test", "[", "[["}
+SILENT |= {"aws", "curl", "gh", "git", "gsutil", "rsync", "scp", "wget"}
 """The commands whose words run nothing."""
 IMAGE = {"push", "pull", "tag", "image", "build", "buildx"}
 """The commands of docker that run nothing of what they name."""
 PREFIX = re.compile(r"\w+=.*|if|then|else|elif|while|until|do|!|\{|sudo|time|env", re.DOTALL)
 INSTALLERS = {"npm", "pnpm", "yarn", "bun", "pip", "pip3", "pipx", "uv", "poetry", "apt", "apt-get", "apk", "brew"}
-INSTALLING = {"install", "add", "ci"}
+INSTALLERS |= {"bundle", "cargo", "composer", "dnf", "gem", "go", "yum"}
+INSTALLING = {"install", "i", "add", "ci", "uninstall", "remove", "rm", "update", "upgrade"}
 BUILD = re.compile(r"(?<![a-z])build(?![a-z])", re.IGNORECASE)
 ASKED = re.compile(r"\b(?:pr|pull request) #?[0-9]+\b", re.IGNORECASE)
 """The title of a run that names its pull request: a gate the platform starts on the default branch does."""
@@ -354,12 +363,24 @@ def words_of(line: str) -> list[list[str]]:
 
 def is_target(word: str) -> bool:
     """Whether a script or target checks something: `test:e2e`, `check-deploy`, `test/unit` and `:app:testDebug`, not
-    `deploy:test` or `build:test`, which name an environment."""
+    `deploy:test`, `db:migrate:test` or `test-env`, which name an environment."""
     parts = [part for part in re.split(r"[:_.-]", re.split(r"[/$]", word)[0]) if part]
     if not parts or TARGET.fullmatch(parts[0]):
-        return bool(parts)
-    environment = parts[-1] == "test" and NO_CHECK.fullmatch(parts[0])
+        return bool(parts) and parts[-1] not in ("env", "environment")
+    environment = parts[-1] == "test" and any(PREPARING.fullmatch(part) for part in parts)
     return bool(TARGET.fullmatch(parts[-1])) and not DEPLOYMENT.search(word) and not environment
+
+
+def runs_nothing(words: list[str]) -> bool:
+    """Whether a command runs none of the words behind it."""
+    first, second = words[0], set(words[1:2])
+    if first == "docker":
+        return bool(IMAGE & second)
+    if first == "helm":
+        return not {"lint", "test"} & second
+    if first == "kubectl":
+        return not {"exec", "run"} & set(words)
+    return first in SILENT
 
 
 def runs_check(words: list[str]) -> bool:
@@ -367,7 +388,7 @@ def runs_check(words: list[str]) -> bool:
     `docker run`, unless the command only installs it or prints its name."""
     start = next((at for at, word in enumerate(words) if not PREFIX.fullmatch(word)), len(words))
     words = words[start:]
-    if not words or words[0] in SILENT or (words[0] == "docker" and IMAGE & set(words[1:2])):
+    if not words or runs_nothing(words):
         return False
     names = [word.rsplit("/", 1)[-1].split("@")[0] for word in words]
     for at, (word, name) in enumerate(zip(words, names, strict=True)):
@@ -386,10 +407,15 @@ def runs_check(words: list[str]) -> bool:
 def names_target(runner: str, words: list[str]) -> bool:
     """Whether the arguments of a runner name a script or target that checks something: no option, no value of one, no
     variable, and nothing after `--`. What follows the script of a runner is its argument, as in `npm publish --tag
-    test` or `npm run build -w test`; only a command that takes several targets may name a check there."""
-    several = runner in TARGETS
-    valued = script = deployed = False
+    test` or `npm run build -w test`; only a command that takes several targets may name a check there. `nx` takes
+    several with `run-many` and `affected`, else one and its project."""
+    single = runner in SINGLE or (runner == "nx" and not {"run-many", "affected"} & set(words))
+    several = runner in TARGETS and not single
+    valued = script = False
     for word in words:
+        chosen = re.fullmatch(r"(?:--targets?|-t)=(.*)", word) if runner == "nx" else None
+        if chosen and any(map(is_target, chosen[1].split(","))):
+            return True
         if valued or word.startswith(("-", "+")) or "=" in word:
             if word == "--":
                 return False
@@ -398,11 +424,11 @@ def names_target(runner: str, words: list[str]) -> bool:
         if word == "workspace":
             valued = True
             continue
-        if TARGET.fullmatch(word) if deployed else is_target(word):
+        if is_target(word) or (runner == "npm" and word in ("t", "tst")):
             return True
-        deployed = deployed or DEPLOYMENT.search(word) is not None
-        named = script or word == "build" or (word == "run" and runner in SUBCOMMANDS)
-        if not several and (named or deployed or word in INSTALLING):
+        last = script or word == "build" or word in INSTALLING or DEPLOYMENT.search(word) is not None
+        last = last or (word == "run" and runner in SUBCOMMANDS) or (single and word not in LEADING)
+        if last and not several:
             return False
         script = word in ("run", "run-script")
     return False
@@ -690,9 +716,36 @@ def git(root: Path, *args: str) -> str | None:
     return done.stdout if done.returncode == 0 else None
 
 
+class Plain(yaml.SafeLoader):
+    """Reads plain values as GitHub does, by YAML 1.2: `no`, `on`, `12:30`, `1_0` and a date are text, `010` is ten."""
+
+
+def whole_number(_loader: Plain, node: yaml.ScalarNode) -> int:
+    text = str(node.value)
+    return int(text, {"0o": 8, "0x": 16}.get(text[:2], 10))
+
+
+Plain.yaml_implicit_resolvers = {
+    None: [
+        (f"tag:yaml.org,2002:{name}", re.compile(rf"(?:{pattern})\Z"))
+        for name, pattern in (
+            ("null", "~|null|Null|NULL|"),
+            ("bool", "true|True|TRUE|false|False|FALSE"),
+            ("int", "[-+]?[0-9]+|0o[0-7]+|0x[0-9a-fA-F]+"),
+            (
+                "float",
+                r"[-+]?(?:\.[0-9]+|[0-9]+(?:\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?|[-+]?\.(?:inf|Inf|INF)|\.(?:nan|NaN)",
+            ),
+            ("merge", "<<"),
+        )
+    ]
+}
+Plain.yaml_constructors = {**yaml.SafeLoader.yaml_constructors, "tag:yaml.org,2002:int": whole_number}
+
+
 def workflow_files(root: Path) -> dict[str, Json]:
     return {
-        path.name: yaml.safe_load(path.read_text(encoding="utf-8"))
+        path.name: yaml.load(path.read_text(encoding="utf-8"), Loader=Plain)
         for path in sorted((root / WORKFLOWS).iterdir())
         if path.suffix in (".yml", ".yaml")
     }
@@ -729,12 +782,18 @@ def errors_of(root: Path, record: Json) -> list[str]:
     return errors
 
 
+def read_record(root: Path) -> Json:
+    """The record of a checkout. A reading an older record holds as a number keeps its digits, as text."""
+    record: Json = json.loads((root / RECORD).read_text(encoding="utf-8"), parse_float=str)
+    return record
+
+
 def problems(root: Path) -> tuple[list[str], Json | None]:
     """Everything wrong with the table of a checkout, and its record; None when nothing can be computed from it."""
     if not (root / RECORD).is_file():
         return [f"{RECORD} is missing (rule 8 of docs/a38.md)"], None
     try:
-        record = json.loads((root / RECORD).read_text(encoding="utf-8"))
+        record = read_record(root)
         wrong = record_errors(record)
         return (wrong, None) if wrong else (errors_of(root, record), record)
     except BROKEN as error:
@@ -765,7 +824,7 @@ def check(root: Path, base: str | None) -> int:
         defects = judge(record, None, set())[1] if record else []
     else:
         fork = (git(root, "merge-base", base, "HEAD") or "").strip()
-        names = git(root, "diff", "--name-only", "-z", fork) if fork else None
+        names = git(root, "diff", "--name-only", "--no-renames", "-z", fork) if fork else None
         with tempfile.TemporaryDirectory() as directory:
             then = Path(directory)
             if names is None or not restore(root, fork, then):
@@ -910,7 +969,8 @@ def spans(run: Json, jobs: list[Json], deploy: list[str]) -> tuple[Json | None, 
 def combinations(job: Json) -> tuple[list[str], list[Json]] | None:
     """The keys of the matrix of a job and its combinations as GitHub builds them: each one of the listed values without
     those of `exclude`, and with `include` added to the ones it fits or as new ones. A job without a matrix has one
-    empty combination. A list that is an expression stands as that one value; None: nothing is known."""
+    empty combination. A list that is an expression stands as that one value, and what `include` may add to it stands
+    beside it; None: nothing is known."""
     matrix = (job.get("strategy") or {}).get("matrix") or {}
     if not isinstance(matrix, dict):
         return None
@@ -928,12 +988,17 @@ def combinations(job: Json) -> tuple[list[str], list[Json]] | None:
         rows = []
     added = []
     for entry in include:
-        own = {key: value for key, value in entry.items() if key in lists}
-        if any("${{" in str(row[key]) + str(value) for row in rows for key, value in own.items()):
-            return None  # it may fit a combination or be a new one
-        fits = [row for row in rows if all(row[key] == value for key, value in own.items())]
+        fits: list[Json] = []
+        may_fit: list[Json] = []
+        for row in rows:
+            other = [(row[key], value) for key, value in entry.items() if key in lists and row[key] != value]
+            if not other:
+                fits.append(row)
+            elif all("${{" in f"{here}{value}" for here, value in other):
+                may_fit.append({**row, **entry})
         for row in fits:
             row.update(entry)
+        rows += may_fit
         added += [] if fits else [dict(entry)]
     return [*lists], rows + added
 
@@ -953,17 +1018,87 @@ def value_pattern(value: Json) -> str:
     return ANY_TEXT.join(map(re.escape, re.split(r"\$\{\{.*?\}\}", "" if value is None else str(value))))
 
 
-def expression_pattern(expression: str, row: Json) -> str:
-    """The pattern of an expression in a name: the value of `${{ matrix.<key> }}` in a combination, else any text."""
-    path = re.fullmatch(r"\$\{\{\s*matrix((?:\.[\w-]+)+)\s*\}\}", expression)
+def outside(text: str, mark: str) -> list[str]:
+    """The parts of an expression between the marks that stand in no text and no bracket."""
+    parts, depth, quoted, start = [], 0, False, 0
+    for at, char in enumerate(text):
+        if char == "'":
+            quoted = not quoted
+        elif quoted:
+            continue
+        elif char in "([":
+            depth += 1
+        elif char in ")]":
+            depth -= 1
+        elif depth == 0 and text.startswith(mark, at):
+            parts.append(text[start:at])
+            start = at + len(mark)
+    return [*parts, text[start:]]
+
+
+def matrix_pattern(keys: list[str], row: Json) -> str | None:
+    """The pattern of a value of a combination; None: the combination is known and has no such key."""
+    value = row
+    for key in keys:
+        entries = value.items() if isinstance(value, dict) else ()
+        found = [entry for name, entry in entries if str(name).casefold() == key.casefold()]
+        if not found:
+            return ANY_TEXT if "${{" in str(value) else None
+        value = found[0]
+    return value_pattern(value)
+
+
+def format_pattern(args: list[str], row: Json) -> str:
+    """The pattern of `format('<text with {0}>', <value>)`."""
+    text = args[0].strip()
+    if not re.fullmatch(r"'(?:[^']|'')*'", text) or "{{" in text or "}}" in text:
+        return ANY_TEXT
+    values = [expression_pattern(arg, row) for arg in args[1:]]
+    parts = re.split(r"\{([0-9]+)\}", text[1:-1].replace("''", "'"))
+    return "".join(
+        re.escape(part) if at % 2 == 0 else values[int(part)] if int(part) < len(values) else ANY_TEXT
+        for at, part in enumerate(parts)
+    )
+
+
+def operand_pattern(text: str, row: Json) -> str | None:
+    """The pattern of one operand of `&&` and `||`; None: a key of the matrix the combination does not have."""
+    if text.startswith("!") or any(len(outside(text, mark)) > 1 for mark in ("==", "!=", "<", ">")):
+        return "(?:true|false)"
+    if text.startswith("(") and text.endswith(")"):
+        return expression_pattern(text[1:-1], row)
+    if re.fullmatch(r"'(?:[^']|'')*'|-?[0-9]+|true|false", text):
+        return re.escape(text[1:-1].replace("''", "'") if text.startswith("'") else text)
+    call = re.fullmatch(r"format\s*\((.*)\)", text, re.IGNORECASE | re.DOTALL)
+    if call:
+        return format_pattern(outside(call[1], ","), row)
+    path = re.fullmatch(r"matrix((?:\.[\w-]+|\[\s*'[^']*'\s*\])+)", text, re.IGNORECASE)
     if path is None:
         return ANY_TEXT
-    value = row
-    for key in path[1].split(".")[1:]:
-        if not isinstance(value, dict) or key not in value:
-            return ANY_TEXT
-        value = value[key]
-    return value_pattern(value)
+    return matrix_pattern([dot or key for dot, key in re.findall(r"\.([\w-]+)|\[\s*'([^']*)'\s*\]", path[1])], row)
+
+
+def expression_pattern(text: str, row: Json) -> str:
+    """The pattern of the values an expression in a name can have: a key of the matrix in a combination, a text,
+    `format`, and each choice of `<condition> && <value> || <value>`; any other one can have any text."""
+    options = outside(text, "||")
+    found = []
+    conditions: list[str] = []
+    for option in options:
+        *conditions, last = outside(option, "&&")
+        pattern = operand_pattern(last.strip(), row)
+        found.append(("" if len(options) > 1 else ANY_TEXT) if pattern is None else pattern)
+    found += ["false", "0", ""] if conditions else []  # what a condition that does not hold leaves
+    if ANY_TEXT in found:
+        return ANY_TEXT
+    return found[0] if len(found) == 1 else f"(?:{'|'.join(found)})"
+
+
+def leaves(value: Json) -> list[str]:
+    """The patterns of the single values in a value of a matrix, which GitHub lists one by one behind a name."""
+    if isinstance(value, dict):
+        value = list(value.values())
+    return [leaf for one in value for leaf in leaves(one)] if isinstance(value, list) else [value_pattern(value)]
 
 
 def suffix_pattern(keys: list[str], row: Json, *, named: bool) -> str:
@@ -971,8 +1106,8 @@ def suffix_pattern(keys: list[str], row: Json, *, named: bool) -> str:
     `include` added to a combination, and the whole of it when the job is `named` by an expression."""
     if not row:
         return ""
-    values = [", ".join(map(value_pattern, row.values()))]
-    own = [value_pattern(row[key]) for key in keys if key in row]
+    values = [", ".join(leaves(row))]
+    own = leaves([row[key] for key in keys if key in row])
     values += [", ".join(own)] if own else []
     return rf"(?: \((?:{'|'.join(values)})\))" + ("?" if named else "")
 
@@ -990,12 +1125,13 @@ def listed(steps: list[tuple[str, Json]], *, check: bool = False) -> str | None:
         for row in rows:
             texts = re.split(r"(\$\{\{.*?\}\})", name)
             title = "".join(
-                expression_pattern(text, row) if text.startswith("${{") else re.escape(text) for text in texts
+                expression_pattern(text[3:-2], row) if text.startswith("${{") else re.escape(text) for text in texts
             )
             if not check and not title.replace(ANY_TEXT, "").strip("\\ "):
                 return None
             suffix = suffix_pattern(keys, row, named="${{" in name) if check else rf"(?: \({ANY_TEXT}\))?"
-            names.append(title + suffix)
+            # the unknown name of a check may even hold the ` / ` of a job below another one
+            names.append((title + suffix).replace(ANY_TEXT, ".*") if check else title + suffix)
         patterns.append(f"(?:{'|'.join(dict.fromkeys(names))})")
     # a job that calls a workflow, or one of another repository of which only the name is known, may have jobs below it
     below = bool(steps) and ("uses" in steps[-1][1] or not steps[-1][1])
@@ -1066,7 +1202,7 @@ def measured(
 def measure(root: Path, get: Get, repo: str, since: str | None) -> None:
     """Replace every cell by its newest runs, then write the record and the table. The row of a platform check keeps its
     times: no run of GitHub Actions holds them."""
-    record = json.loads((root / RECORD).read_text(encoding="utf-8"))
+    record = read_record(root)
     files = workflow_files(root)
     for row in record["rows"]:
         if any(file not in files for file in row["files"]):
@@ -1105,7 +1241,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check":
         return check(args.root, args.base)
     if args.command == "render":
-        write(args.root, json.loads((args.root / RECORD).read_text(encoding="utf-8")))
+        write(args.root, read_record(args.root))
         return 0
     measure(args.root, github(os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")), args.repo, args.since)
     return 0
