@@ -1,16 +1,12 @@
 # Runbook: a workgroup VM short of disk (ADR-539)
 
-A running workgroup VM whose root file system has less than `VM_DISK_FREE_MIN_MIB` (default 5120, root's 5 % included)
-free takes no new session and no resume that may go elsewhere: the placement passes it over as `disk`
-(`runner.vm.placement … passed_over=<vm>:disk`, `runner.vm.session_room … disk=low`) and the runner logs `runner.alert
-vm_disk_low vm_id= wg_id= disk_free_mib= disk_total_mib= min_mib=`.
-What exists on that VM alone - a resumed subagent, a
-resume without a complete checkpoint - waits for it (`code=vm_full` with `stay=`, `runner.alert vm_full_wait`, ADR-364
-addendum 1): moving it would lose its work, and its sandbox could not start there.
+The runner logs `runner.alert vm_disk_low vm_id= wg_id= disk_free_mib= disk_total_mib= min_mib=` for a running workgroup VM whose root file system has less than `VM_DISK_FREE_MIN_MIB` (default 5120, root's 5 % included) free.
+The runner only reports it: it keeps no session away from the VM (rule E-110), and the hub, which names the VM of every session, does not have this figure yet.
+A session that starts on a full disk can fail `sandbox_failed`.
 Its guest frees space by itself: an ended session whose final state the host holds leaves an hour after that,
 and while the disk is short already 15 minutes after it, oldest first (05-runner.md §6.3).
-The VM takes sessions again
-as soon as its free disk is above the minimum - no step is needed, and no cordon to lift.
+The alert ends
+as soon as its free disk is above the minimum - no step is needed.
 
 The alert `agent-runner-vm-disk-low` fires when the VM stayed below the minimum for 5 minutes.
 What is left on its
@@ -36,8 +32,7 @@ sessions (05-runner.md §6.6): a checkpoint that cannot be written because the g
 ## 2. A VM of a guest from before ADR-539 (once, until those VMs are gone)
 
 Such a guest keeps every ended session seven days and does not clean up by disk pressure.
-The runner still keeps new
-sessions away from it (the placement reads the disk of every guest), and the VM moves to the newest golden once its
+The VM moves to the newest golden once its
 sessions are paused with complete checkpoints (ADR-093) - which a full disk can prevent.
 Free it by hand, with a rule
 stricter than the new guest's: only ended sessions that ended more than an hour ago and whose final state the host
@@ -74,9 +69,7 @@ main session without a complete checkpoint would lose the work since its last ch
 ## 3. A VM of a current guest that stays short
 
 Only live data or data the host can still save is left.
-Let the VM drain: it takes no new session, its sessions end or move with their next
-prompt (a resume leaves a VM without room when its checkpoint is complete, 05-runner.md §3.3.1), and once a final
-checkpoint is written the guest frees that session's directory.
+Once a final checkpoint of an ended session is written the guest frees that session's directory.
 If a single session fills the disk (a large build in
 its workspace), that session's work is the cause - tell its owner.
 `agent-runner vm replace <vm_id>` replaces the VM
@@ -84,7 +77,7 @@ once its sessions may move (ADR-093 rules).
 
 ## 4. Settings
 
-`VM_DISK_FREE_MIN_MIB` (05-runner.md §1.3) is the line no new session crosses; keep it below 30 % of the VM's disk
+`VM_DISK_FREE_MIN_MIB` (05-runner.md §1.3) is the line below which the alert fires; keep it below 30 % of the VM's disk
 plus root's 5 %, where the guest starts to free space.
 `VM_DISK_GIB` (20) applies with the next golden build; raise it
 for a device whose VMs run short with live data only (large workspaces) - it also raises the disk the hub's scheduler

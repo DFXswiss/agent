@@ -158,6 +158,7 @@
 - why: once the hub admits (VM-05) it decides whether to wait or place elsewhere.
 - adr538: none
 - risk: medium
+- since #5920 (2027-01-02, rule E-110, ADR-5880): removed. A refusal ends the request at once; `PASSING`, `SLOT_WAIT_S` and `SLOT_WAIT_STEP_S` are gone.
 
 ### VM-08  Host check of a new main session and the inferred "last resort"
 - where: `src/agent_runner/vm/lifecycle.py` `VmManager._host_gate` (573), `ensure_vm` (490-492); `src/agent_runner/vm/records.py` `refused_before` (312)
@@ -185,6 +186,7 @@
 - why: the hub names the VM (or "new VM of size S from golden G") in the order; the device reports per-VM facts and carries it out.
 - adr538: none
 - risk: high
+- since #5920 (2027-01-02, rule E-110, ADR-5880): closed. The hub names the VM (`sessions[].vm`, `child_vm`), and `VmManager.ensure_vm` takes this one or refuses; the choice and its order are removed.
 
 ### VM-10  Whether a resume stays on its VM, moves, or waits (`vm_full`)
 - where: `src/agent_runner/vm/lifecycle.py` `Bond` (291), `VmManager._stays` (994), `_takes_running` (936), `_choose` (652); `src/agent_runner/vm/room.py` `Room.takes_resume` (136)
@@ -198,6 +200,7 @@
 - why: the hub decides the resume target from reported checkpoint and room facts.
 - adr538: none (P7 moves checkpoint content, not this decision)
 - risk: high
+- since #5920 (2027-01-02, rule E-110, ADR-5880): closed. A resume goes to the named VM or fails with the fact; `Bond`, `vm_full` and the wait are removed.
 
 ### VM-11  Last-resort fallbacks of the choice
 - where: `src/agent_runner/vm/lifecycle.py` `VmManager._size_fallback` (696), `_closed_fallback` (708), `_stay` (733), `_choose_once` (796-809)
@@ -211,6 +214,7 @@
 - why: part of the choice of VM-09; the hub decides the fallback.
 - adr538: none
 - risk: medium
+- since #5920 (2027-01-02, rule E-110, ADR-5880): closed. No fallback is left.
 
 ### VM-12  Room judgement of a running VM
 - where: `src/agent_runner/vm/room.py` `judge` (221), `measure` (284), `checker` (298), constants (79-105)
@@ -225,6 +229,7 @@
 - why: the device measures (it alone reaches the guest socket) and reports the raw figures per VM; the hub holds the thresholds and the estimate and decides.
 - adr538: none
 - risk: high
+- since #5920 (2027-01-02, rule E-110, ADR-5880): no path of the runner judges room any more: `judge` and its bounds are removed. `vm/room.py` keeps `measure` (`GUEST_TIMEOUT_S`) for the CPU time of a starting agent (SE-09). Step 4 of ADR-5880 reports the missing figures (swap, disk) to the hub.
 
 ### VM-13  Room held for placed sessions the guest does not report yet
 - where: `src/agent_runner/vm/room.py` `held` (324), `judge` (246-260); `src/agent_runner/vm/lifecycle.py` `VmManager._release` (542), `ensure_vm` (527)
@@ -238,6 +243,7 @@
 - why: when the hub places (VM-09) it counts its own placements in flight; the device map is not needed.
 - adr538: none
 - risk: medium
+- since #5920 (2027-01-02, rule E-110, ADR-5880): closed. The hub counts its placements in flight; `VmEnv.held` is removed. `VmEnv.arriving` only keeps the golden switch from stopping a VM a resume is on its way to.
 
 ### VM-14  The size of every new VM is a device setting
 - where: `src/agent_runner/vm/pool.py` `VmSettings` (182), `VmSettings.current_size` (208), `Provisioner._provision` (577); `src/agent_runner/vm/lifecycle.py` `idle_pass` (1647), `_from_stopped_or_new` (869)
@@ -268,6 +274,7 @@
 - why: cordon and replace become orders in the hub's desired state (as `vm_switch` already is); the CLI asks the hub.
 - adr538: none
 - risk: medium
+- since #5920 (2027-01-02, rule E-110, ADR-5880): a cordon keeps no session away any more, it is only shown; an order at the hub that closes one VM is still missing.
 
 ### VM-16  A VM whose restart failed is set aside locally
 - where: `src/agent_runner/vm/lifecycle.py` `VmManager._restart_failed` (1249), `_set_aside` (1265), `_unless_aside` (1015), `_replacement_of_lost` (1025); `src/agent_runner/vm/records.py` `mark_broken` (497)
@@ -281,6 +288,7 @@
 - why: the device reports "restart failed, code"; the hub marks the VM unusable, shows it and orders the replacement.
 - adr538: none
 - risk: medium
+- since #5920 (2027-01-02, rule E-110, ADR-5880): a request that names a VM set aside is refused (`vm_set_aside`) and goes on with no other VM; that the VM is set aside is still a fact the hub does not get on its own.
 
 ### VM-17  Operator root of the guest by a device setting
 - where: `src/agent_runner/vm/pool.py` `VmEnv.guest_params` (317), `VmEnv.operator_root_stale` (342), `Pool.purge` (657), `Pool.take` (744)
@@ -862,6 +870,7 @@
 - why: the order inside the process is seen only there; the bound ends the wait so that the hub decides again (ADR-2928).
 - adr538: none
 - risk: low
+- since #5920 (2027-01-02, rule E-110, ADR-5880): `JOIN_WAIT_S` is removed: a start waits for the VM it is named and makes no own one instead.
 
 ## Notes
 

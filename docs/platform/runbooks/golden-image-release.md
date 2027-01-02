@@ -182,18 +182,14 @@ A stopped VM has no probe: the runner notices its missing instance within a minu
 It believes no listing that names none of its instances (`vm.listing_implausible`): check the Lima home then.
 A lost VM without a waiting session is not rebuilt (`vm.rebuild_unneeded`).
 
-From the request until it is carried out the VM takes no new session, so new placements cannot keep it busy.
-To let a
-VM drain without replacing it (an overloaded guest, a VM you want to look at once it is empty), close it for new
-sessions with `agent-runner vm cordon <vm_id>`; the answer says how many sessions work, rest and are subagents there
-now.
-Nothing on the VM is stopped: new tasks go to other VMs, a resumed session leaves it when its checkpoint is
-complete, a new subagent of a task on it goes to another VM while a resumed one stays on its own, and a session that finds
-no other VM stays there rather than failing (`cordoned=` in the `runner.vm.placement` line).
+From the request until it is carried out the VM carries the mark `cordoned=replace`.
+The mark keeps no session away: the hub names the VM of every session and does not know it (rule E-110), so a replacement can wait while new sessions come.
+To let a VM drain, close its device for new sessions at the hub (ADR-075 addendum 11) until the replacement is done.
+`agent-runner vm cordon <vm_id>` sets the same mark without a replacement; its answer says how many sessions work, rest and are subagents there now.
 `agent-runner status`
 shows `cordoned=` per VM and the gauge `agent_runner_vm_cordoned` follows it.
-`agent-runner vm uncordon <vm_id>` opens
-it again; the state ends by itself when the VM is deleted or replaced.
+`agent-runner vm uncordon <vm_id>` takes
+the mark away; it ends by itself when the VM is deleted or replaced.
 
 ## Retire
 

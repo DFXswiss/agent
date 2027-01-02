@@ -572,8 +572,8 @@ ADRs exist in both repositories and are cited by number only.
   - Handling: spec updated
 - §: §3.3, §3.3.1 (preferred VMs, HOT-48)
   - As built: A preferred VM is no longer taken "even when full": it gets the room check of new tasks, and a session that nothing live ties there (a main session without another working session of its task there; a resume with a complete checkpoint) moves to a VM with room or a new VM and continues from its checkpoint.
-    Since ADR-364 addendum 1 a new session, a new subagent and a new main session of a working task all leave the VM; a resume tied to its VM (its task works there, or no complete checkpoint, or a resumed child) resumes there only with room for itself (`Room.takes_resume`), otherwise it waits (`code=vm_full`, `runner.alert vm_full_wait`) (agent:
-    `src/agent_runner/vm/lifecycle.py` `_preferred`, `_takes_running`, `_stays`, `_closed_fallback`).
+    Since ADR-364 addendum 1 a new session, a new subagent and a new main session of a working task all leave the VM; a resume tied to its VM (its task works there, or no complete checkpoint, or a resumed child) resumes there only with room for itself (`Room.takes_resume`), otherwise it waits (`code=vm_full`, `runner.alert vm_full_wait`).
+    Since #5920 (rule E-110, ADR-5880) none of this is on the device: the hub names the VM, and the runner takes this one or reports why it cannot (05-runner.md §3.3; agent: `src/agent_runner/vm/lifecycle.py` `ensure_vm`, `_carry_out`).
   - Source: ADR-075 addendum 6, ADR-364 addendum 1
   - Handling: spec updated
 - §: §1.1 (supervisor)

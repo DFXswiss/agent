@@ -1000,7 +1000,7 @@ class VmManager:
         """The instance of the VM is gone (deleted or moved away outside the runner, HOT-38): the row is deleted at
         once and a fresh VM of the newest golden is made for its workgroup by `rebuild_pass` (outside the slot lock
         this may run under) when a session of it waits to continue (else none, `vm.rebuild_unneeded`); the sessions
-        keep their `vm_id` and continue from their checkpoints on another VM of the workgroup at their next prompt
+        keep their `vm_id` and continue from their checkpoints on the VM the hub names at their next prompt
         (`prompts.resume`). A VM made for one task (ADR-112) is not rebuilt: its task's
         next session gets a fresh VM of its own anyway."""
         env = self.env

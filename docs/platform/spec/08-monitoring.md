@@ -598,14 +598,9 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_outbox_rejected_total` (outbox items the hub acknowledged as `rejected`; the log line `runner.sync item_rejected` names kind and code, for a session transition also the hub's and the reported state; HOT-44, `05-runner.md` §2.3)
   - Type: counter
   - Labels: –
-- Metric: `agent_runner_vm_placements_total` (session placements on workgroup VMs, HOT-32, 05-runner.md §3.3: `preferred`, `room` - room measured on a running VM -, `restart`, `replaced`, `new_vm`, `moved` - a full or closed preferred VM left, HOT-48, ADR-075 addendum 10 -, `refused`)
+- Metric: `agent_runner_vm_placements_total` (sessions by what the VM the hub named needed, 05-runner.md §3.3: `running`, `restart`, `new_vm`, `refused`)
   - Type: counter
   - Labels: `reason`
-- Metric: `agent_runner_vm_room_checks_total` (room checks of a VM before a placement, 05-runner.md §3.3.1: `room`, `full` - measured -, `disk` - its guest's free disk is below `VM_DISK_FREE_MIN_MIB`, ADR-539 -, `unmeasured` - its guest did not answer in 2 s, no room -, `size` - an older size, takes no new session -, `golden` - an older golden while a newer one is ready, takes no new task;
-  a running one still does when no VM of the newest golden can be made -, `cordoned` - closed for new sessions by an operator, `agent-runner vm cordon` or a requested `vm replace`, ADR-075 addendum 10 -, `program` - it holds a session of another agent program, ADR-3028 -,
-  `withheld` - an older hub withheld it from new sessions in `session_vm_order`, 05-runner.md §3.3.3; a hub since ADR-3028 withholds none)
-  - Type: counter
-  - Labels: `result`
 - Metric: `agent_runner_operator_github_connects_total`, `agent_runner_operator_github_connect_failures_total` (connects through the operator's GitHub token; KOR-27, ADR-053; target of ADR-538, rule E-62: the token file ends with the strip, P6, and the operator's GitHub identity record is used by the central executor)
   - Type: counter
   - Labels: –
@@ -651,7 +646,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_vm_guest_memory_available_bytes`, `agent_runner_vm_guest_memory_total_bytes`, `agent_runner_vm_guest_memory_reserve_bytes`, `agent_runner_vm_guest_swap_total_bytes`, `agent_runner_vm_memory_alarm` (1 while the VM has an alarm, §1.1)
   - Type: gauge
   - Labels: `vm`, `kind` (`agent`, `work`)
-- Metric: `agent_runner_vm_guest_disk_free_bytes` (free bytes of the root file system inside a workgroup VM, from its guest), `agent_runner_vm_guest_disk_min_free_bytes` (`VM_DISK_FREE_MIN_MIB`), `agent_runner_vm_disk_low` (1 while the free disk is below it: the VM takes no session; ADR-539)
+- Metric: `agent_runner_vm_guest_disk_free_bytes` (free bytes of the root file system inside a workgroup VM, from its guest), `agent_runner_vm_guest_disk_min_free_bytes` (`VM_DISK_FREE_MIN_MIB`), `agent_runner_vm_disk_low` (1 while the free disk is below it; ADR-539)
   - Type: gauge
   - Labels: `vm`, `wg`
 - Metric: `agent_runner_vm_memory_pressure_percent` (PSI, §1.1)
@@ -1017,7 +1012,7 @@ The rules:
   - Expression (sketch): `max by (server, vm, kind)(agent_runner_vm_memory_alarm) > 0` (§1.1; the log line `runner.alert vm_memory` names the VM, the light and the alarms)
   - For: 5m
 - Rule: `agent-runner-vm-disk-low` (critical)
-  - Expression (sketch): `max by (server, vm, wg)(agent_runner_vm_disk_low) > 0` (ADR-539: the free disk inside a workgroup VM is below `VM_DISK_FREE_MIN_MIB`, it takes no session that may go elsewhere; its guest frees ended sessions whose final state the host holds, under pressure 15 minutes after that, so what stays is live, just saved or not saved yet;
+  - Expression (sketch): `max by (server, vm, wg)(agent_runner_vm_disk_low) > 0` (ADR-539: the free disk inside a workgroup VM is below `VM_DISK_FREE_MIN_MIB`; its guest frees ended sessions whose final state the host holds, under pressure 15 minutes after that, so what stays is live, just saved or not saved yet;
     the log line `runner.alert vm_disk_low` names the VM; runbook `vm-disk-full.md`)
   - For: 5m
 - Rule: `agent-runner-vm-broken` (critical)
@@ -1209,9 +1204,7 @@ While the
 event loop runs, the lines are written by a thread of their own (`logstamp.Background`); when more than 100 000 writes
 wait for a slow stream, the excess is dropped and counted in `runner.log dropped count=<n>`.
 
-Runner alerts outside the textfile: `runner.alert <name>` log lines - among them `vm_full_wait` (a resume tied to its
-VM waits because that VM has no room, with the reason `stay=`; no session is placed on a VM without room any more,
-05-runner.md §3.3.1, ADR-364 addendum 1; formerly `vm_placed_full`, HOT-48), `vm_memory` (a VM entered a memory alarm,
+Runner alerts outside the textfile: `runner.alert <name>` log lines - among them `vm_memory` (a VM entered a memory alarm,
 §1.1; also the alert `agent-runner-vm-memory` through its gauge), `vm_disk_low` (the free disk inside a workgroup VM
 fell below `VM_DISK_FREE_MIN_MIB`, ADR-539; `runner.metrics vm_disk_ok` when it is above again; also the alert
 `agent-runner-vm-disk-low` through its gauge), `metrics_stalled`, `metrics_stuck`, `metrics_restart`,
