@@ -1,0 +1,7 @@
+{
+  "event": "device_retired",
+  "data": {
+    "device_id": "01a265c4-0000-7000-8000-000000000000",
+    "reason": "the power supply is dead"
+  }
+}

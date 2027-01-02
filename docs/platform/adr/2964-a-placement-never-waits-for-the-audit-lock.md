@@ -67,6 +67,8 @@ Once a round found that lock held, its other endings wait for the next round, so
 A session whose turn met a held lock is rolled back and taken up again in the next of three rounds of the same pass (`ROUNDS`), 50 ms apart.
 After the last round the log names it with the lock: `reschedule.held session=<id> lock=placement|row|audit`.
 The session keeps the waiting reason its task and its first transition name, and the next pass takes it again.
+*Amended 2027-01-02 by [ADR-5845](5845-a-device-is-retired-online-or-offline.md): before its first write the placement also holds the row of the chosen device in share mode, for at most 50 ms like every other lock of its transaction.
+A device that was retired meanwhile is a further reason to take the session up again in the next round (`lock=device`).*
 
 ### 6. Two threads
 

@@ -5,7 +5,8 @@ The platform role `operator` may for every device of the platform overview, an a
 that organization owns; the body is closed and `confirm` names the path's device again. One transaction marks the
 device `removed` with who, when and why, ends its connection, deletes its VM rows, fails its open device requests,
 revokes its DFX key and writes `device.retire`, and the answer counts its sessions and VMs; a repeat answers the
-stored values and writes nothing. The device is refused from then on, is in no
+stored values and writes nothing. The open pages that list the device are told by the frame `device_retired` (KONZEPT
+E-105), and nobody else is. The device is refused from then on, is in no
 device list (the org device list keeps its row with the mark), stays retired (the trigger and the projections of the
 platform log) and the answer names what only a key holder can still do. Off, the route does not exist."""
 
@@ -33,8 +34,10 @@ from tests.platform.hub.conftest import switched_off
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin, read
 from tests.platform.hub.orgs.support import Actor, OrgDraft, new_id
+from tests.platform.hub.stream.support import SseClient, browser_key, free_port, live_hub
 from tests.platform.hub.tasks.support import audit_rows
 
+LIVE_PORT_OFFSET = 19
 REASON = "Mac mini in office 2 is broken for good"
 RETIRED = "SELECT state, retired_at, retired_by, retire_reason FROM hub.device WHERE id = %s"
 
@@ -277,11 +280,96 @@ def test_an_online_device_is_retired_with_its_connection(watch: Watch, published
         assert (beat.current, beat.revoked) == (False, True)
         assert presence.connect(connection, UUID(device), "test", watch.now(), 30) is None
     assert connections(watch, device) == [(watch.now(), watch.now())]
-    for refused in (client.get("/v1/device/state"), client.get("/v1/device/state")):
+    # a read and an operation alike (the registration itself: `operations/test_register.py`); the gate answers before
+    # the body is read, and nothing is registered
+    operation = client.post("/v1/device/operations", json={}, extensions={"contract": False})
+    for refused in (client.get("/v1/device/state"), operation):
         assert (refused.status_code, refused.json()) == (401, {"error": "key_revoked"})
+    assert watch.desk.rows("SELECT count(*) FROM hub.operation") == [(0,)]
     # a repeat ends nothing and counts nothing
     again = retire(operator, device)
     assert again == {**answer, "changed": False, "sessions": 0, "vms": 0}
+
+
+# ------------------------------------------------------------------------------------------------ the open pages
+
+
+def told(published: MemoryPublisher) -> list[tuple[str, str, dict[str, Any]]]:
+    """The audience and the data of every frame `device_retired`."""
+    return [
+        (item.audience.kind, str(item.audience.id), dict(item.data))
+        for item in published.items()
+        if item.frame == retire_module.FRAME
+    ]
+
+
+def test_the_frame_goes_to_those_who_may_read_the_device(watch: Watch, published: MemoryPublisher) -> None:
+    operator = admin(watch)
+    device = own_device(watch, online=True)
+    published.clear()
+    retire(watch.admin, device)
+    data = {"device_id": device}  # nothing but the ID: no reason, no person, no organization
+    assert told(published) == [("org", watch.mine.id, data), ("user", operator.id, data)]
+    published.clear()
+    retire(operator, device)  # a repeat changed nothing
+    assert told(published) == []
+    # a platform device is listed by every organization it serves
+    retire(operator, watch.shared.id)
+    shared = {"device_id": watch.shared.id}
+    assert told(published) == [
+        *(("org", org, shared) for org in sorted((watch.mine.id, watch.other.id))),
+        ("user", operator.id, shared),
+    ]
+
+
+def until_retired(stream: SseClient) -> dict[str, Any]:
+    """The data of the stream's next frame `device_retired`."""
+    while True:
+        frame = stream.frame()
+        assert frame is not None, "the stream ended"
+        if frame.event == retire_module.FRAME:
+            return dict(frame.data)
+
+
+def test_the_open_pages_learn_of_a_retirement(watch: Watch) -> None:
+    """KONZEPT E-105: an operator and an admin of the owning organization, each with an open page, are told and read
+    the change at once; the clock of the hub stands still. Another organization's admin is told nothing."""
+    operator = admin(watch)
+    watch.world.join(watch.other, operator)  # the operator's page is open in another organization
+    device = own_device(watch, online=True)
+    assert device in {item["device_id"] for item in read(operator)["devices"]}
+    with live_hub(watch.hub, free_port(LIVE_PORT_OFFSET)) as live:
+        at_platform = live.stream(browser_key(operator), org=watch.other.id)
+        at_org = live.stream(browser_key(watch.admin), org=watch.mine.id)
+        stranger = live.stream(browser_key(watch.other.founder), org=watch.other.id)
+        for stream in (at_platform, at_org, stranger):
+            hello = stream.frame()
+            assert hello is not None
+            assert hello.event == "hello"
+        retire(watch.admin, device)
+        assert until_retired(at_platform) == {"device_id": device}
+        fleet_answer = operator.browser.get("/v1/platform/fleet").json()
+        assert device not in {item["device_id"] for item in fleet_answer["devices"]}
+        assert until_retired(at_org) == {"device_id": device}
+        listed = watch.admin.browser.get(f"/v1/orgs/{watch.mine.id}/devices").json()["devices"]
+        assert [item["retired"]["reason"] for item in listed if item["device_id"] == device] == [REASON]
+        seen = stranger.quiet()
+        assert retire_module.FRAME not in [frame.event for frame in seen]
+        assert device not in str([frame.data for frame in seen])
+
+
+def test_pages_that_cannot_be_told_do_not_undo_the_retirement(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def broken(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("stream down")
+
+    monkeypatch.setattr(retire_module, "publish", broken)
+    device = own_device(watch)
+    with caplog.at_level(logging.ERROR, logger="agent_hub.platform"):
+        assert retire(admin(watch), device)["changed"] is True
+    assert "the open pages could not be told" in caplog.text
+    assert watch.desk.rows(RETIRED, device)[0][0] == "removed"
 
 
 def test_a_connection_that_went_stale_ends_as_well(watch: Watch) -> None:

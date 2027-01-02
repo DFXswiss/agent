@@ -734,6 +734,9 @@
           "$ref": "#/$defs/frame_device_waiting"
         },
         {
+          "$ref": "#/$defs/frame_device_retired"
+        },
+        {
           "$ref": "#/$defs/frame_org_models"
         }
       ]
@@ -798,6 +801,36 @@
         },
         "data": {
           "$ref": "#/$defs/data_device_waiting"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
+    "data_device_retired": {
+      "type": "object",
+      "description": "a device was retired for good (contracts/changes/DEVICE-RETIRE.md): it names the device alone, the client reads the lists that show it again, with its own rights",
+      "properties": {
+        "device_id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "device_id"
+      ],
+      "additionalProperties": false
+    },
+    "frame_device_retired": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "device_retired"
+        },
+        "data": {
+          "$ref": "#/$defs/data_device_retired"
         }
       },
       "required": [

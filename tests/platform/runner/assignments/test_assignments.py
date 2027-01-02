@@ -5,7 +5,7 @@ session service over the sessions kit and the verified logs of the RUN-03 rig.""
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -14,6 +14,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from websockets.datastructures import Headers
+from websockets.exceptions import ConnectionClosedError, InvalidStatus
+from websockets.frames import Close
+from websockets.http11 import Response
 
 from agent_runner.assignments import reconcile as assignment_step
 from agent_runner.assignments import tasks as revocation
@@ -23,6 +27,8 @@ from agent_runner.orgs.book import OrgBook, book_for
 from agent_runner.reconcile.engine import Engine, Run
 from agent_runner.reconcile.reconcile import STEPS as BASE_STEPS
 from agent_runner.sessions.service import SessionService
+from agent_runner.sync import tasks as sync_tasks
+from agent_runner.sync.push import OUTBOX_TARGET
 from agent_runner.sync.runtime import runtime
 from agent_runner.vm import lima
 from agent_runner.vm import records as vm_records
@@ -39,6 +45,14 @@ ORG = pid("a/org")
 DEFAULT = pid("a/wg/default")
 ONE = pid("a/wg/one")
 NOW = datetime(2026, 11, 21, 12, 0, tzinfo=UTC)
+ALERT = {
+    "action": "runner.alert",
+    "result": "failed",
+    "target_kind": "hub_client",
+    "target_id": "push",
+    "detail": {"alert": "hub_client_rebuilt", "value": 1},
+}
+"""The body of an outbox item (`agent_runner.sync.runtime.report_event`)."""
 
 
 @dataclass
@@ -362,6 +376,105 @@ def test_key_revoked_ends_everything_on_the_device(rig: Rig, tmp_path: Path) -> 
             await watch(c, until=lambda: asyncio.sleep(0, True))
             assert "revoked reason=key_revoked sessions=0 vms=0 keys=0" in c.env.log()
             assert sync.revoked.is_set()
+
+    asyncio.run(body())
+
+
+class HubSocket:
+    """An open device socket, which the hub closes with 1008 once the device is retired."""
+
+    def __init__(self, retired: asyncio.Event) -> None:
+        self.retired = retired
+
+    def __aiter__(self) -> HubSocket:
+        return self
+
+    async def __anext__(self) -> str:
+        await self.retired.wait()
+        raise ConnectionClosedError(Close(1008, ""), None)
+
+    async def send(self, message: str) -> None:
+        return None
+
+
+def test_a_refused_key_ends_the_push_and_the_connection_attempts(rig: Rig, tmp_path: Path) -> None:
+    """ADR-5845 from end to end: the push, the WebSocket and the revocation watcher run together as in the daemon. The
+    hub closes the socket, refuses every signed request with `key_revoked` and every upgrade with 403. Once the watcher
+    confirmed the refusal, the runner pushes nothing and connects no more, and the daemon runs on."""
+
+    async def body() -> None:
+        async with case(rig, tmp_path) as c:
+            await c.add_vm(DEFAULT)
+            await c.run()
+            context, sync, requests = c.env.context, c.env.sync, c.env.hub.requests
+            retired = asyncio.Event()
+            upgrades: list[bool] = []
+
+            @asynccontextmanager
+            async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[HubSocket]:
+                upgrades.append(retired.is_set())
+                if retired.is_set():
+                    raise InvalidStatus(Response(403, "Forbidden", Headers()))
+                yield HubSocket(retired)
+
+            async def shortly(_seconds: float) -> None:
+                """The waits of the two tasks in real time: only the reconcile runs move the test clock."""
+                await asyncio.sleep(0.01)
+
+            sync.ws.connect = connect
+            sync.ws.sleep = sync.pusher.sleep = shortly
+            sync.ws.device_name = sync.ws.host_name = lambda: None
+
+            async def report() -> None:
+                async with c.env.pool.connection() as conn, conn.transaction():
+                    await sync.enqueue(conn, "audit", ALERT)
+
+            def asked(target: str) -> int:
+                return sum(1 for item in requests if item.target == target)
+
+            work = (sync_tasks.run_sync, sync_tasks.run_ws, revocation.run_revocation)
+            push, ws, watcher = (asyncio.ensure_future(task(context)) for task in work)
+            await report()
+            await until_reached(lambda: sync.ws.connects == 1 and asked(OUTBOX_TARGET) > 0, "a working channel")
+
+            refuse_everything(c, "key_revoked")
+            retired.set()
+            await report()
+            pushed, tried = len(requests), len(upgrades)
+            await until_reached(
+                lambda: len(requests) > pushed + 1 and len(upgrades) > tried + 1, "refused pushes and upgrades"
+            )
+            assert not sync.revoked.is_set()
+
+            async def ended() -> bool:
+                return push.done() and ws.done()
+
+            for _ in range(20):
+                await c.run()
+                await polled(c, ended)
+                if await ended():
+                    break
+                c.env.clock.now += 31
+            await asyncio.wait_for(asyncio.gather(push, ws), 5)
+            assert await teardown.revoked(context) == "key_revoked"
+            log = c.env.log()
+            assert "runner.sync push_refused status=401 error=key_revoked" in log
+            assert "runner.sync ws_failed error=InvalidStatus" in log
+            for name in ("sync", "ws"):
+                assert log.count(f"runner.sync revoked task={name}\n") == 1
+
+            # nothing more goes to the hub, whatever the daemon does: new items, further runs, more time
+            before = (len(requests), len(upgrades))
+            for _ in range(3):
+                await report()
+                c.env.clock.now += 31
+                assert (await c.run()).halted == "revoked"
+                await asyncio.sleep(0.05)
+            assert (len(requests), len(upgrades)) == before
+            assert not context.stopping.is_set()
+            assert not watcher.done()
+            context.stopping.set()
+            await asyncio.wait_for(watcher, 5)
 
     asyncio.run(body())
 

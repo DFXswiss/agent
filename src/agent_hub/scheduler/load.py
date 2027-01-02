@@ -659,13 +659,14 @@ def refreshed(
     locks of its work, so the work placed meanwhile by any path - also in an earlier transaction of the same round
     (`agent_hub.scheduler.reschedule`) - counts. `locked` false: a plan made before the row locks
     (`agent_hub.capacity.room.plan`), which orders its candidates by it and decides nothing yet. A decision also takes
-    its round (`occupancy.next_turn`, the tie key of equal devices); a plan takes none. `reads`: a caller that took the
+    its round (`occupancy.next_turn`, the tie key of equal devices); a plan takes none. A candidate that was retired or
+    otherwise left since it was read counts as offline (ADR-5845, same statement). `reads`: a caller that took the
     placement lock before its `candidates` read them (the work start's judgement, `diskroom.Reads`): what they read
     already is not read again, as nothing could have been promised meanwhile (V23 of the hub call inventory)."""
     if not found:
         return found
     units = occupancy.counts(connection, [item.device_id for item in found], locked=locked)
-    round_ = occupancy.next_turn(connection) if locked else -1
+    round_, gone = occupancy.next_turn(connection, [item.device_id for item in found]) if locked else (-1, frozenset())
     # the disk promised meanwhile counts too: read again after the lock (#1855), so a session or a work start another
     # transaction placed since `candidates` read them is never promised the same disk again
     at = found[0].read_at
@@ -673,6 +674,7 @@ def refreshed(
     return [
         replace(
             item,
+            online=item.online and item.device_id not in gone,
             occupancy=units.get(item.device_id, 0),
             turn=round_,
             reserved=item.reserved if item.read_at is None else reserved.get(item.device_id, diskroom.NONE),

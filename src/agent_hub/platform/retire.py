@@ -23,9 +23,14 @@ lock in every writer that changes them and then audits - the connect, heartbeat,
 outbox. The rows of the one order of `agent_hub.sessions.taskstate` that follow the audit lock (task rows, session
 rows, audit rows) are no rows a retirement locks: it only counts the sessions. The writers that take the audit lock
 first never wait to write these rows: the device-failure sweep takes device rows `SKIP LOCKED`
-(`agent_hub.failover.sweep.handle`), the scheduler places nothing on a device that is removed, and an insert that names
-the device (a work start's ticket) takes only the foreign key's `FOR KEY SHARE`, which the device row lock never
-blocks.
+(`agent_hub.failover.sweep.handle`), and an insert that names the device (a work start's ticket) takes only the foreign
+key's `FOR KEY SHARE`, which the device row lock never blocks.
+
+**Placements** (`agent_hub.scheduler.occupancy`, "A device that is retired meanwhile"). The placement of a waiting
+session holds the chosen device's row in share mode to its commit: it either commits before this transaction gets the
+row, which then counts the session, or finds the device removed and places it elsewhere. A placement under the global
+audit lock commits before the audit rows here are appended, so the sweep after the commit sees its session; when it
+falls between the count and the append, the count is without it.
 
 The effects, in one transaction: the mark (`state = 'removed'`, `retired_at`, `retired_by`, `retire_reason`; the row
 stays, E-66; the trigger of migration `20261212091414_device_retirement` keeps it retired), the end of a connection
@@ -43,9 +48,11 @@ The route sends after the commit the hint `decertified` to the device, which clo
 `agent_hub.stream.service`), the hint `reconcile` to every device whose DFX key was revoked and, when one was, to the
 elected issuer (`Retired.key_hints`, what the job `models.dfx_keys` sends after its pass, so the issuer deletes the
 provider key at once), the signal `device.presence` (`online` 0) when a connection ended, as for every connection that
-ends - the operations page follows only that one -, and the signal `device.retired` (`agent_hub.scheduler.signals`: the
-device-failure sweep at once, then the scheduler for its workgroups). The authors of prompts pending at the device are
-not told that these wait for it: it never returns (`agent_hub.notifications.signals`).
+ends - the operations page follows only that one -, the signal `device.retired` (`agent_hub.scheduler.signals`: the
+device-failure sweep at once, then the scheduler for its workgroups) and, once the stored fleet answer shows the
+change, the frame `device_retired` to the open pages that list the device (`announce`, KONZEPT E-105). The authors of
+prompts pending at the device are not told that these wait for it, because it never returns
+(`agent_hub.notifications.signals`).
 
 **The work on the device** ends outside the request: the sweep (`agent_hub.failover.sweep`) moves each task to another
 device or, without one, ends its sessions there; either way every live session there ends `stopped` with
@@ -75,15 +82,19 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 from agent_hub.log.platform import CERTIFIED
 from agent_hub.models import dfx
+from agent_hub.operations.waiting import NOBODY, Viewers, device_viewers
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform.fleet import is_admin
 from agent_hub.platform.pause import DEVICE_ROW_LOCK, OPERATOR_ROLES
 from agent_hub.requests import store as requests_store
 from agent_hub.stream import presence
+from agent_hub.stream.publish import Audience, publish
 from agent_hub.workgroups.read import retirement_json
 
 Connection = psycopg.Connection[Any]
 RETIRE = "device.retire"
+FRAME = "device_retired"
+"""The frame of `GET /v1/stream` that tells an open page to read its device list again (`announce`)."""
 NOT_ELIGIBLE = "device_not_assigned"
 """The error code of a failed device request whose device no longer serves its user: the code of
 `agent_hub.requests.store.fail_ineligible`, which the job would write for a retired device as well."""
@@ -92,11 +103,13 @@ NOT_ELIGIBLE = "device_not_assigned"
 @dataclass(frozen=True)
 class Retired:
     """What `retire` did: the answer of the route, the devices to hint `reconcile` after the commit (`_key_hints`; none
-    for a repeat) and whether it ended a connection, which the route then announces."""
+    for a repeat), whether it ended a connection, which the route then announces, and whose open pages show the device
+    (`announce`)."""
 
     answer: dict[str, Any]
     key_hints: tuple[UUID, ...] = ()
     disconnected: bool = False
+    viewers: Viewers = NOBODY
 
 
 def allowed(connection: Connection, user: UUID, device: UUID) -> bool:
@@ -199,6 +212,14 @@ def retire(
     failed = requests_store.fail_device(connection, device)
     revoked = dfx.revoke(connection, now)
     dfx_keys = revoked.count(device)
+    # everything that only reads comes before the audit lock, which is then held for the append and the commit alone
+    answer = _answer(connection, root, device, True, (kind, owner_org, now, user, reason), sessions=sessions, vms=vms)
+    done = Retired(
+        answer,
+        _key_hints(connection, revoked, now, online_seconds),
+        disconnected,
+        device_viewers(connection, [str(device)]),
+    )
     # the audit lock and the audit rows after every row of the effects (the lock order): the retirement, the end of its
     # connection, then one `device_request.failed` per request, in the form the job `requests.expire` writes for a
     # device that is no longer eligible (`requests.store.fail_ineligible`)
@@ -229,8 +250,17 @@ def retire(
             requests_store.audit_state(
                 connection, request, requests_store.FAILED, now=now, actor=requests_store.HUB, error_code=NOT_ELIGIBLE
             )
-    answer = _answer(connection, root, device, True, (kind, owner_org, now, user, reason), sessions=sessions, vms=vms)
-    return Retired(answer, _key_hints(connection, revoked, now, online_seconds), disconnected)
+    return done
+
+
+def announce(device: UUID, viewers: Viewers) -> None:
+    """Tell the open pages that show the device (after the commit): the frame `device_retired` to the same audiences as
+    the frame `device_waiting`. It names the device alone; the page reads its list again, by its own rights."""
+    frame = {"device_id": str(device)}
+    for org in viewers.orgs.get(str(device), []):
+        publish(Audience("org", org), FRAME, frame)
+    for reader in viewers.readers:
+        publish(Audience("user", reader), FRAME, frame)
 
 
 def _key_hints(connection: Connection, revoked: list[UUID], now: datetime, online_seconds: int) -> tuple[UUID, ...]:

@@ -826,6 +826,8 @@ Steps (each idempotent):
   Order on reconnect: reconcile → push outbox → pull.
   On a revoked device both the WebSocket and the push of the outbox end for good once the teardown of §3.5 is done (`runner.sync revoked task=ws|sync`, [ADR-5845](../adr/5845-a-device-is-retired-online-or-offline.md)):
   the hub refuses every connection and every push of its key from then on, so the runner asks it no more.
+  A refused upgrade names no reason (HTTP 403, `runner.sync ws_failed error=InvalidStatus`), and the hub closes an open socket with 1008 for other causes too, so neither is final by itself and the WebSocket tries again with its backoff.
+  The decision is one for both: the reconcile runs of the same device fail as well, their probe `GET /v1/device/state` answers `401 key_revoked`, and after the confirmation of §3.5 (60 s) the attempts to connect end with the push.
   The device comes back only by a new enrollment.
   A hint whose handler only wakes a task of the daemon (`sync.hints.at_once`: `session.start`, `reconcile`, `log`, `wraps`, `decertified`, `events`, `session.orchestrator`, `github_events`, `notice_now`, `fix_order_now`, `request`, `work.call`) is handled as it arrives, also while the reconnect steps run.
   The others (`prompt`, `session.control`, `credentials`, `ping`, `browser`, `hello`) wait in arrival order, at most 256; beyond, they become one `reconcile` (`hints_overflow buffer=256`).

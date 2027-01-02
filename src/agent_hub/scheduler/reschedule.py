@@ -37,7 +37,9 @@ the audit lock first and waits in its queue for at most `audit.chain.BRIEF_WAIT_
 A session whose turn met a lock another transaction holds is not dropped: its transaction is rolled back and the pass
 comes back to it in the next of its `ROUNDS`, after the other sessions and a pause of `ROUND_PAUSE_SECONDS`. After the
 last round the log names it with the lock that was held (`reschedule.held session=... lock=placement|row|audit`), and
-the next pass takes it again. A session whose turn fails with any other error is rolled back, logged with its
+the next pass takes it again. So is a session whose chosen device was retired while it was decided: the placement holds
+the device's row in share mode before its first write (`occupancy.hold_device`, ADR-5845) and is decided again without
+that device (`lock=device`). A session whose turn fails with any other error is rolled back, logged with its
 traceback (`reschedule.failed session=... task=...`) and not taken up again in this pass, so the sessions behind it are
 still placed in it; the next pass takes it again. A first child that has waited `child_retry.OVERDUE` is ended with the
 reason `child_retry.REASON`, never placed - by every pass that holds its rows (`_waiting`) and by the job's own batch of
@@ -225,6 +227,8 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 placed += _placed(context, task_id, session_id, act, ending="audit" not in held.values())
             except occupancy.PlacementHeld:
                 held[session_id] = "placement"
+            except occupancy.DeviceGone:
+                held[session_id] = "device"
             except AuditHeld:
                 held[session_id] = "audit"
             except psycopg.errors.LockNotAvailable:
@@ -494,6 +498,7 @@ def _one(
             decision = NoPlacement(child_retry.unplaced(connection, wg, read, running, now))
         if isinstance(decision, Placement):
             device = UUID(decision.device_id)
+            occupancy.hold_device(connection, decision.device_id)
             child_retry.place(connection, task, session_id, device, parent=parent, now=now, effects=effects)
             return 1
         _judged(connection, task, session_id, decision, now, parent=parent, effects=effects)
@@ -510,6 +515,8 @@ def _one(
         _told_waiting(connection, session_id, decision, now, effects)
         _log_waiting(session_id, decision, now)
         return 0
+    if isinstance(decision, Placement):
+        occupancy.hold_device(connection, decision.device_id)
     place(connection, task, session_id, decision, now, actor=HUB, effects=effects)
     if isinstance(decision, NoPlacement):
         _told_waiting(connection, session_id, decision, now, effects)

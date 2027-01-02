@@ -38,7 +38,9 @@ The guest of a work VM speaks to the hub itself instead of being asked by its de
    sign-in ends that old link (`_SUPERSEDE`).
 5. **End.** A link ends with its VM (D-2020-9): the device that deletes a work VM ends its live links (`end`,
    `POST /v1/device/guest-links/end`), a link that signs in ends every other live link of its VM (`_SUPERSEDE`), and a
-   link older than `LINK_AGE_MAX` counts as ended. A report of an ended link is `401 key_revoked` and refreshes nothing;
+   link older than `LINK_AGE_MAX` counts as ended. So does every link of a device that was retired (`_RETIRED`,
+   ADR-5845), from the retirement's commit on and without a write to the link: its guest's report is refused and its
+   code signs in no more. A report of an ended link is `401 key_revoked` and refreshes nothing;
    `states` names it no more. The row stays (E-66).
 
 **Session VMs** (ML-06, second part, migration `20261226120245_guest_link_session`): the same link, enrollment, report
@@ -127,8 +129,12 @@ _RECENT_COUNT = (
 kinds made then, at most `LINKS_MAX` of each, since each kind is bounded by this count."""
 _SESSION_VM = "SELECT 1 FROM hub.vm WHERE id = %s AND device_id = %s AND state <> 'deleted'"
 """A session VM the hub places on the device (primary key of `hub.vm`)."""
-_CODE = "SELECT device_id, vm_id FROM hub.guest_link WHERE enroll_hash = %s"
-"""The device and the VM of a code (unique index `guest_link_enroll`), read before the VM's lock is taken."""
+_RETIRED = "EXISTS (SELECT 1 FROM hub.device d WHERE d.id = guest_link.device_id AND d.retired_at IS NOT NULL)"
+"""Whether the link's device was retired (primary key of `hub.device`): its links count as ended (module docstring,
+point 5)."""
+_CODE = f"SELECT device_id, vm_id FROM hub.guest_link WHERE enroll_hash = %s AND NOT {_RETIRED}"
+"""The device and the VM of a code (unique index `guest_link_enroll`), read before the VM's lock is taken; none for a
+retired device."""
 _VM_LOCK = "SELECT pg_try_advisory_xact_lock(hashtextextended('guest_vm:' || %s::text || ':' || %s, 0))"
 """The VM's link lock, taken with `try` by `enroll`, `end` and `health` before any of them changes a row of the VM:
 every writer of the VM's rows holds it, so two of them change its rows one after the other, none waits for a row another
@@ -158,9 +164,12 @@ _SUPERSEDE = (
 """A link that signed in ends every other live link of its VM (`_LIVE_OF_VM`)."""
 _END = f"UPDATE hub.guest_link SET ended_at = %(now)s, end_reason = 'deleted' WHERE id IN ({_LIVE_OF_VM}) RETURNING id"
 """The device deleted the VM: its live links end (`_LIVE_OF_VM`)."""
-_KEY = "SELECT public_key, ended_at IS NOT NULL OR created_at <= %s, device_id, vm_id FROM hub.guest_link WHERE id = %s"
-"""A report's link by its primary key: its key, whether it ended (or is older than `LINK_AGE_MAX`), and its device and
-VM, whose link lock the report takes before it writes (`health`)."""
+_KEY = (
+    f"SELECT public_key, ended_at IS NOT NULL OR created_at <= %s OR {_RETIRED}, device_id, vm_id FROM hub.guest_link"
+    " WHERE id = %s"
+)
+"""A report's link by its primary key: its key, whether it ended (or is older than `LINK_AGE_MAX`, or its device was
+retired), and its device and VM, whose link lock the report takes before it writes (`health`)."""
 _HEALTH = (
     "UPDATE hub.guest_link SET seq = %(seq)s, heard_at = %(now)s, seen_at = %(now)s, uptime_s = %(uptime)s,"
     " jobs_running = %(jobs)s, helper_ok = %(helper)s WHERE id = %(id)s AND public_key IS NOT NULL AND seq < %(seq)s"

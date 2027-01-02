@@ -24,9 +24,14 @@ ADR-1006 as amended by ADR-5845, 03-api.md section 4.11, 02-data-model.md sectio
   `enums/audit-actions.json` (group `device`).
   The end of a connection the retirement ended is audited as `device.disconnect`.
 - `api/config.response.json`: optional `features.device_retirement` (`src/agent_hub/features.json`); the hub always sends it, a hub older than the feature does not (a client reads its absence as off).
+- `ws/sse/device_retired.json`: the new frame `device_retired` of `GET /v1/stream`, `{device_id}`, after a retirement ([KONZEPT E-105](../../docs/platform/KONZEPT.md#e-105)).
+  It goes to the organizations that list the device and to the people who read the platform overview; the client reads its device lists again.
+  A client that does not know the frame ignores it and learns of the retirement with its next read.
+- `POST /v1/guest/health` and `POST /v1/guest/enroll` treat a link of a retired device as ended (`401 key_revoked`, `404 not_found`); their contracts are unchanged.
 - No new error code and no new session reason: the sessions of a retired device end `stopped` with `device_failed`, which `GET /v1/tasks/{task}` shows.
 - Fixtures: `fixtures/api/platform-device-retire.{request,response}/{valid,invalid}/…`, `fixtures/audit/device.retire`,
-  `fixtures/api/org-devices.response/{valid/retired.json,invalid/retired-without-reason.json}`.
+  `fixtures/api/org-devices.response/{valid/retired.json,invalid/retired-without-reason.json}`,
+  `fixtures/ws/sse/frame/{valid/device-retired.json,invalid/device-retired-with-reason.json}`.
 
 Rollout: the hub migration `20261212091414_device_retirement`, then the hub (behind its switch), then the CLI
 (`agent-platform device retire`) and the web.

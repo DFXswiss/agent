@@ -631,6 +631,10 @@ async def post_device_retire(
             await asyncio.to_thread(presence.announce_presence, device_id, False)
         signals.emit("device.retired", device_id=device_id)
         await _lay_over_fleet(request, context)
+        try:  # last: a page that reads its list again by this frame finds the change in the stored fleet answer
+            retire.announce(device_id, done.viewers)
+        except Exception:
+            LOG.error("device retire: the open pages could not be told", exc_info=True)
     return done.answer
 
 

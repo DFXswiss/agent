@@ -733,6 +733,27 @@ def test_a_round_places_while_another_transaction_holds_the_audit_lock(scene: Mo
         assert poll(scene, answer["id"])["target_id"] == scene.room.id
 
 
+def test_a_check_is_not_placed_on_a_device_retired_meanwhile(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-5845: the retirement commits after the step judged the devices: the same step is taken again and places the
+    check on the other device."""
+    session = linked(scene)
+    answer = place(scene, session).json()
+    hold = occupancy.hold_device
+    gone: list[str] = []
+
+    def retired_first(connection: Any, device_id: str) -> None:
+        if not gone:
+            gone.append(device_id)
+            scene.desk.execute("UPDATE hub.device SET state = 'removed' WHERE id = %s", device_id)
+        hold(connection, device_id)
+
+    monkeypatch.setattr(occupancy, "hold_device", retired_first)
+    assert decided(scene) == 1
+    assert gone == [scene.room.id]
+    found = scene.desk.rows("SELECT state, target_id::text FROM hub.ci_placement WHERE id = %s", answer["id"])
+    assert found == [("placed", scene.short.id)]
+
+
 def test_a_round_skips_what_another_placement_holds_up(
     scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
