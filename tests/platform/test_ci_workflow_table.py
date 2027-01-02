@@ -224,6 +224,10 @@ def test_brackets_need_a_job_that_deploys() -> None:
         ("deploy", {"uses": "wagoid/commitlint-github-action@v6"}, False),
         ("deploy", {"uses": "ludeeus/action-shellcheck@v2"}, False),
         ("deploy", {"uses": "o/deploy-test-action@v1"}, False),
+        ("deploy", {"uses": "super-linter/super-linter@v7"}, False),
+        ("deploy", {"uses": "flint-tools/deploy@v1"}, True),
+        ("deploy", {"run": "fastlane ios test"}, False),
+        ("deploy", {"run": "fastlane ios beta"}, True),
         ("deploy", {"uses": "actions/checkout@v4"}, True),
     ],
 )
@@ -303,6 +307,22 @@ def test_a_job_is_a_deployment_by_what_it_does(name: str, step: dict[str, Any], 
         "bundle exec rspec",
         "./scripts/lint.sh",
         "npm run ci:test",
+        "make deploy check-all",
+        "make deploy test/unit",
+        "nx test app",
+        "nx affected --target=build,test",
+        "npm t",
+        "npm run validate",
+        "npm audit",
+        "composer test",
+        "npx mocha",
+        "npx @biomejs/biome check",
+        "python -m coverage run app.py",
+        "python manage.py test",
+        "bash -c './run-tests.sh'",
+        "./gradlew lintDebug",
+        "helm lint ./chart",
+        "kubectl exec pod -- jest",
     ],
 )
 def test_a_command_that_tests_or_lints_is_a_check(line: str) -> None:
@@ -347,6 +367,23 @@ def test_a_command_that_tests_or_lints_is_a_check(line: str) -> None:
         "cargo build --target test",
         "npx cypress install",
         "aws s3 cp dist s3://b/eslint",
+        "npm run db:migrate:test",
+        "npm run web:build:test",
+        "npm run prebuild:test",
+        "npm run docker:test",
+        "npm run config:test",
+        "nx build test",
+        "make build test-env",
+        "npm i eslint",
+        "npm uninstall jest",
+        "gem install rspec",
+        "cargo install cargo-lint",
+        "go install github.com/golangci/golangci-lint@latest",
+        "chmod +x scripts/lint.sh",
+        "kubectl rollout restart deployment/eslint",
+        "helm upgrade lint ./chart",
+        "python manage.py migrate test",
+        "./scripts/deploy-test.sh",
     ],
 )
 def test_a_command_that_only_names_a_check_is_none(line: str) -> None:
@@ -449,6 +486,19 @@ def test_a_job_that_could_be_a_check_by_its_name_counts_as_one() -> None:
         ("Package", {"os": ["arm"], "node": "${{ fromJSON(inputs.node) }}"}, False),
         ("${{ matrix.n }}", {"include": [{"n": "Package"}]}, False),
         ("${{ matrix.suite.name }}", {"suite": [{"name": "unit"}]}, False),
+        ("${{ matrix.n || matrix.t }}", {"t": ["unit"], "include": [{"t": "unit", "n": "Unit"}]}, False),
+        ("${{ matrix.n || matrix.t }}", {"t": ["Package (prod)"]}, True),
+        ("${{ matrix['t'] }}", {"t": ["unit"]}, False),
+        ("${{ Matrix.T }}", {"t": ["Package (prod)"]}, True),
+        ("${{ format('Test {0}', matrix.t) }}", {"t": ["unit"]}, False),
+        ("${{ format('{0} (prod)', matrix.t) }}", {"t": ["Package"]}, True),
+        ("${{ github.ref == 'a || b' && 'A' || 'It''s' }}", None, False),
+        ("${{ github.ref == 'x' && 'A' || 'Package (prod)' }}", None, True),
+        ("${{ (github.ref == 'x' || inputs.y) && 'A' || inputs.name }}", None, True),
+        ("${{ github.event_name == 'push' }}", None, False),
+        ("Package", {"t": [{"env": "dev"}]}, False),
+        ("Package", {"t": [["dev", "x"]]}, False),
+        ("Package", {"os": ["arm"], "t": "${{ fromJSON(inputs.t) }}", "include": [{"t": "x"}]}, False),
         ("Package", "${{ fromJSON(inputs.matrix) }}", True),
         ("Package", {"os": "${{ fromJSON(inputs.os) }}"}, True),
         ("Package", {"os": "${{ fromJSON(inputs.os) }}", "include": [{"os": "arm"}]}, True),
@@ -465,6 +515,22 @@ def test_a_check_has_the_names_its_matrix_gives_it(name: str, matrix: Any, could
     files = {"x.yml": {"jobs": {"test": check, "push": {"name": "Package (prod)", "steps": []}}}}
     (pattern,) = m.job_patterns({"files": ["x.yml"], "deploy_jobs": ["push"]}, files)
     assert (re.fullmatch(pattern, "Package (prod)") is None) is could_be
+
+
+def test_the_values_of_a_workflow_file_are_read_as_github_reads_them(repo: Path) -> None:
+    matrix = "{v: [no, on, 12:30, 1_0, 2027-01-02, 010, 0x10, 1e3, 3.10, true, ~]}"
+    job = f"{{name: 'Deploy ${{{{ matrix.v }}}}', strategy: {{matrix: {matrix}}}}}"
+    (repo / m.WORKFLOWS / "plain.yml").write_text(f"on: push\njobs:\n  a: {job}\n")
+    plain = m.workflow_files(repo)["plain.yml"]
+    assert plain["on"] == "push"
+    assert plain["jobs"]["a"]["strategy"]["matrix"]["v"] == [
+        *("no", "on", "12:30", "1_0", "2027-01-02"),
+        *(10, 16, 1000.0, 3.1, True, None),
+    ]
+    (pattern,) = m.job_patterns({"files": ["plain.yml"], "deploy_jobs": ["a"]}, {"plain.yml": plain})
+    for name in ("no", "on", "12:30", "1_0", "10", "1000", "3.1", "true"):
+        assert re.fullmatch(pattern, f"Deploy {name}")
+    assert not re.fullmatch(pattern, "Deploy false")
 
 
 def test_the_values_of_a_matrix_stand_in_a_name_as_github_writes_them() -> None:
