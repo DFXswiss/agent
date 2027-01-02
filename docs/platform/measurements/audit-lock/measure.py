@@ -4,8 +4,8 @@
 
 The load is the one of #5783: `DEVICES` devices each bring a backlog of `BACKLOG` items at once, push it as a runner
 does (start to start 100 ms, 500 items, after a push stored in part four times what it stored) and go on reporting,
-for `--seconds` a phase. Beside it every device registers an operation every `REGISTER_S` seconds and reads its state every
-`STATE_S` seconds. A phase is the number of threads of the hub's process that each want a whole core: the other work of
+for `--seconds` a phase. Beside it every device registers an operation every `REGISTER_S` seconds and reads its state
+every `STATE_S` seconds. A phase is the number of threads of the hub's process that each want a whole core: the other work of
 production's process, which this scene does not have. Every phase gets a database and a hub process of its own
 (`agent_hub.cli.serve`, with the hub's own switch interval).
 

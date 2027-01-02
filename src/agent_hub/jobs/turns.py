@@ -188,7 +188,7 @@ class Round[K: Hashable]:
         A step that `repeats` under one key while there is work (the fold's) keeps its longer wait after a success,
         until `done`: a lock that was busy for one step is busy for the next.
         `most_ms` bounds the wait of a step that need not outlast a queue, because its work is not urgent: refused again
-        and again, it is tried between two such waits until the lock is free. Nor does it ask for a place in the line."""
+        and again, it is tried between two such waits until the lock is free. It asks for no place in the line."""
         tries = self._turns.left().get(key, 0)
         wait_ms = min(WAITS_MS[min(tries, len(WAITS_MS) - 1)], most_ms)
         place_ms = 0 if most_ms < WAITS_MS[-1] else PLACES_MS[min(tries, len(PLACES_MS) - 1)]
