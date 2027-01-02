@@ -334,7 +334,7 @@ def stopped(desk: Desk, seed: Seed) -> None:
 
 
 def stands(_desk: Desk, seed: Seed) -> None:
-    given = {"now": NOON, "why": rules.NO_DEVICE}
+    given = {"now": NOON, "why": "no_device"}
     seed.run("UPDATE hub.measuring_run SET stands_since = %(now)s, stands_at = %(now)s, stands_why = %(why)s", given)
 
 
@@ -505,11 +505,10 @@ def test_a_look_that_met_a_lock_comes_again_by_itself(
 
     monkeypatch.setattr(expiry, "warn_waiting", seen)
     seed.run(UNSET, {})
-    with prompted(context(desk, SOON)):
-        with transaction(desk.hub.pool) as holder:
-            store.lock(holder, UUID(core))
-            signals.emit("log.appended", org_id=UUID(desk.scene.org), seq=1)
-            assert refused.wait(10)
+    with prompted(context(desk, SOON)), transaction(desk.hub.pool) as holder:
+        store.lock(holder, UUID(core))
+        signals.emit("log.appended", org_id=UUID(desk.scene.org), seq=1)
+        assert refused.wait(10)
     assert (looks[0], looks[-1]) == ((0, True), (1, False))
     assert reasons(desk) == [["no_task"]]
 
