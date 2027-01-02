@@ -19,7 +19,10 @@ from agent_hub.records import outside_ci, outside_order
 NOW = datetime(2027, 1, 2, 12, tzinfo=UTC)
 HEAD = "a" * 40
 REPO = "example-org/outside"
-FACTS: dict[str, Any] = {"head_sha": HEAD, "base_ref": "develop", "head_ref": "feature/x", "light_workflows": []}
+FACTS: dict[str, Any] = {
+    **{"head_sha": HEAD, "base_ref": "develop", "head_ref": "feature/x"},
+    **{"light_workflows": [], "guard_file": False},
+}
 ON_PULL = "on: pull_request\n"
 NAMED = {"headCommit": {"oid": HEAD}, "baseRef": {"name": "develop"}, "defaultBranchRef": {"name": "main"}}
 
@@ -81,6 +84,15 @@ def repository(**trees: Any) -> dict[str, Any]:
         ("on:\n  pull_request:\n    branches: ['**']", True),
         ("on:\n  pull_request:\n    branches: ['*', '!develop']", False),
         ("on:\n  pull_request:\n    branches: ['dev[e]lop']", True),  # a pattern that is not judged runs
+        ("on:\n  pull_request:\n    branches: ['x+']", True),
+        ("on:\n  pull_request:\n    branches: ['**/develop']", True),
+        ("on:\n  pull_request:\n    branches: ['***x']", True),
+        ("on:\n  pull_request:\n    branches: ['!main']", True),
+        ("on:\n  pull_request:\n    branches: []", True),
+        ("on:\n  pull_request:\n    branches:", True),
+        ("on:\n  pull_request:\n    branches: [main]\n    branches-ignore: [develop]", True),
+        ("on:\n  pull_request:\n    branches-ignore: ['**', '!main']", True),
+        ("on:\n  pull_request:\n    branches-ignore: []", True),
         ("on:\n  pull_request:\n    branches: {a: 1}", True),
         ("on:\n  pull_request:\n    branches-ignore: [develop]", False),
         ("on:\n  pull_request:\n    branches-ignore: [main]", True),
@@ -144,6 +156,16 @@ def test_a_head_that_takes_its_own_workflow_away_still_waits_for_it(event: str, 
         {**repository(), "headCommit": None},
         {**repository(), "baseRef": None},
         {**repository(), "defaultBranchRef": None},
+        {**repository(), "headCommit": {}},
+        {**repository(), "headCommit": {"oid": "b" * 40}},
+        {**repository(), "baseRef": {"name": None}},
+        # a directory the answer leaves out was not read, unlike one it names as null
+        {**NAMED, "base": None, "main": None},
+        {**NAMED, "head": None, "main": None},
+        {**NAMED, "head": None, "base": None},
+        repository(head={"entries": [None]}),
+        repository(head={"entries": [{"type": "blob", "object": {"text": ON_PULL, "isTruncated": False}}]}),
+        repository(head={"entries": [{"name": "a.yml", "object": {"text": ON_PULL, "isTruncated": False}}]}),
         repository(head={}),
         repository(head={"entries": [{"name": "a.yml", "type": "blob", "object": {"text": None}}]}),
         repository(head={"entries": [{"name": "a.yml", "type": "blob", "object": {"text": "x", "isTruncated": True}}]}),
@@ -208,7 +230,30 @@ def test_the_light_workflows_the_hub_starts_count() -> None:
     assert said(Client(repository()), light_workflows=[".github/workflows/light.yml"]) == outside_ci.APPLIES
 
 
-@pytest.mark.parametrize("flows", [{"workflows": None}, {"workflows": [], "total_count": 3}, {}])
+@pytest.mark.parametrize(
+    ("facts", "expected"),
+    [
+        ({"light_unread": True}, "unread:light_unread"),
+        ({"guard_file": None}, "unread:light_unread"),
+        ({"light_workflows": None}, "unread:light_unread"),
+        ({"guard_file": True}, outside_ci.NO_WORKFLOW),
+    ],
+)
+def test_light_workflows_that_did_not_read_whole_are_not_none(facts: dict[str, Any], expected: str) -> None:
+    assert said(Client(repository()), **facts) == expected
+
+
+def test_a_workflow_the_list_names_twice_runs_while_one_of_them_does() -> None:
+    path = ".github/workflows/ci.yml"
+    for states in (("active", "disabled_manually"), ("disabled_manually", "active")):
+        flows = [{"path": path, "state": state} for state in states]
+        assert said(Client(repository(head=tree(ci=ON_PULL)), flows=flows)) == outside_ci.APPLIES
+
+
+@pytest.mark.parametrize(
+    "flows",
+    [{"workflows": None}, {"workflows": [], "total_count": 3}, {}, [None], [{"state": "active"}], [{"path": "a.yml"}]],
+)
 def test_a_list_that_is_cut_or_out_of_form_is_unread(flows: Any) -> None:
     assert said(Client(repository(), flows=flows)).startswith(outside_ci.UNREAD)
 
@@ -263,6 +308,47 @@ def test_a_verdict_is_kept_for_its_time_and_an_unread_one_never() -> None:
     for number in range(outside_ci.MEMO_MAX):
         memo.keep((REPO, str(number), "develop"), NOW, outside_ci.APPLIES)
     assert len(memo.kept) <= outside_ci.MEMO_MAX
+
+
+@pytest.mark.parametrize(
+    "other",
+    [
+        {"head_ref": "develop"},
+        {"head_ref": None},
+        {"base_ref": "main"},
+        {"light_workflows": [".github/workflows/light.yml"]},
+        {"light_unread": True},
+        {"guard_file": None},
+    ],
+)
+def test_two_pull_requests_share_a_verdict_only_where_all_it_depends_on_is_the_same(other: dict[str, Any]) -> None:
+    """Red before for the branch: two branches at one commit shared the verdict, though `push` is judged by the name."""
+    memo = outside_ci.Memo()
+    client = Client(repository(head=tree(ci="on:\n  push:\n    branches: [develop]")))
+    assert said(client, memo) == outside_ci.NO_WORKFLOW
+    client.asked.clear()
+    assert said(client, memo, **other) == said(client, **other)
+    assert client.asked.count("graphql") == 2
+    client.asked.clear()
+    assert said(client, memo) == outside_ci.NO_WORKFLOW
+    assert client.asked == []
+
+
+def test_a_fresh_read_takes_no_kept_verdict_and_leaves_none_when_it_fails() -> None:
+    memo = outside_ci.Memo()
+    client = Client(repository(head=tree(ci=ON_PULL)), enabled=False)
+
+    def again() -> str:
+        return asyncio.run(outside_ci.verdict(client, REPO, FACTS, NOW, memo, fresh=True))
+
+    assert said(client, memo) == outside_ci.ACTIONS_OFF
+    client.enabled = True
+    assert said(client, memo) == outside_ci.ACTIONS_OFF
+    assert again() == said(client, memo) == outside_ci.APPLIES
+    client.enabled = GitHubAppError("throttled")
+    with pytest.raises(GitHubAppError):
+        again()
+    assert memo.kept == {}
 
 
 @pytest.mark.parametrize(
@@ -327,6 +413,9 @@ def test_the_rows_of_the_hub_answer_without_a_read() -> None:
     [
         Client(GitHubAppError("forbidden")),
         Client(None),
+        Client({}),
+        Client({"p3": None}),
+        Client({"p3": "MERGED"}),
         Client({"p3": {"state": "MERGED"}}, issues=(GraphQLIssue("FORBIDDEN", ()),)),
     ],
 )

@@ -47,17 +47,18 @@ read), which tells a repository with the A38 guard from one without (`agent_hub.
 pull request its merge commit (`merge_commit`, where GitHub names one in form), which a merge request that waits for
 the hub's facts ends `merged` with (`agent_hub.merging.executor._OUTSIDE_MERGED_KNOWN`): the read of a merge tells the
 merge executor after its commit (`agent_hub.pulls.told.announce`, KONZEPT E-105). A refusal of GitHub other
-than a rate limit and an answer without the pull request write the row's read time with no facts, so such a row never
-holds the others up. A repository outside the installation and one the organization lists are not read:
-the row's state becomes `OUT_OF_SCOPE` with no facts, which `DUE` takes again only every `QUIET_SECONDS` or once the row
+than a rate limit, an answer without the pull request and one GitHub gives only in part (`issues`) write the row's read
+time with no facts, so such a row never holds the others up.
+A repository outside the installation and one the organization lists are not read: the row's state becomes
+`OUT_OF_SCOPE` with no facts, which `DUE` takes again only every `QUIET_SECONDS` or once the row
 changes (a new head), so such a row is not picked up every `READ_SECONDS`. A rate limit ends the pass as the reader's
 own reads do (`GitHubAppError` with `throttled` or `rate_limited`), and the row stays due.
 
 **Further reads.** Two facts of an open pull request need more than that query, over the same client, rate guard and
 pass: where its head has no check, whether GitHub can show one at all (`outside_ci.KEY`: at most one GraphQL query and
-two REST reads, kept for five minutes per head and base), and where its text names an earlier pull request no row of the
-hub answers for, whether that one is open (`holds.AFTER_UNMERGED`, `outside_order`: one query per repository named).
-While such a one is open the next read is `PENDING_SECONDS` away.
+two REST reads, kept for five minutes per head, branch and base), and where its text names an earlier pull request
+no row of the hub answers for, whether that one is open (`holds.AFTER_UNMERGED`, `outside_order`: one query per
+repository named). While such a one is open the next read is `PENDING_SECONDS` away.
 
 A Ready the writer carried out without GitHub naming the head it marked (`outside_write`, outcome `UNCONFIRMED`) is
 compared once on the first read that started after that outcome: `WRITE` turns it into `COMPARE` with the facts of
@@ -276,20 +277,26 @@ def _checks(pull: Mapping[str, Any], head: str) -> str:
     """The state of the checks of exactly `head` (`statusCheckRollup` of the newest commit): `none` when GitHub names
     no rollup there - no check run and no status at the head, which is never green (`outside_ready`, `no_checks`;
     whether GitHub can show one at all is a fact of its own, `outside_ci`) - and `unknown` when the newest
-    commit is not the head or the state is out of form."""
+    commit is not the head, the answer leaves the rollup out or the state is out of form."""
     nodes = _get(pull.get("commits"), "nodes")
     commit = _get(nodes[-1], "commit") if isinstance(nodes, list) and nodes else None
-    if _get(commit, "oid") != head:
+    if not isinstance(commit, Mapping) or commit.get("oid") != head:
         return "unknown"
-    rollup = _get(commit, "statusCheckRollup")
+    if "statusCheckRollup" not in commit:  # left out, unlike a null GitHub names
+        return "unknown"
+    rollup = commit["statusCheckRollup"]
     if rollup is None:
         return "none"
     return _CHECKS.get(str(_get(rollup, "state")), "unknown")
 
 
-def _lifecycle(guard: object) -> Mapping[str, Any] | None:
+def _lifecycle(repository: object) -> Mapping[str, Any] | None:
     """The `lifecycle` of the trusted `.github/pr-guard.json` of the default branch: empty without the file or without
-    the key, None when the file does not read (cut, not JSON, not an object)."""
+    the key, None when the file does not read (left out of the answer, cut, not JSON, not an object, or with a
+    `lifecycle` that is none)."""
+    if not isinstance(repository, Mapping) or "guard" not in repository:
+        return None
+    guard = repository["guard"]
     if guard is None:
         return {}
     text = _get(guard, "text")
@@ -301,8 +308,8 @@ def _lifecycle(guard: object) -> Mapping[str, Any] | None:
         return None
     if not isinstance(found, Mapping):
         return None
-    lifecycle = found.get("lifecycle")
-    return lifecycle if isinstance(lifecycle, Mapping) else {}
+    lifecycle = found.get("lifecycle", {})
+    return lifecycle if isinstance(lifecycle, Mapping) else None
 
 
 def _head_ref(pull: Mapping[str, Any]) -> str | None:
@@ -353,7 +360,7 @@ def facts_of(data: Mapping[str, Any], repo: str, number: int) -> tuple[str | Non
     formed = isinstance(node, str) and _NODE_ID.fullmatch(node) is not None and isinstance(draft, bool)
     if not formed or not isinstance(head, str) or _SHA.fullmatch(head) is None:
         return state, None
-    lifecycle = _lifecycle(_get(repository, "guard"))
+    lifecycle = _lifecycle(repository)
     return state, {
         "node_id": node,
         "head_sha": head,
@@ -365,6 +372,7 @@ def facts_of(data: Mapping[str, Any], repo: str, number: int) -> tuple[str | Non
         "head_ref": _head_ref(pull),
         **_own_branch(pull),
         "light_workflows": _light(lifecycle),
+        **_light_unread(lifecycle),
         "default_branch": _branch(_get(_get(repository, "defaultBranchRef"), "name")),
         "base_ref": _branch(pull.get("baseRefName")),
         "guard_file": None if lifecycle is None else _get(repository, "guard") is not None,
@@ -406,6 +414,14 @@ def _light(lifecycle: Mapping[str, Any] | None) -> list[str]:
     return [path for path in found if isinstance(path, str) and len(path) <= LIGHT_PATH_MAX]
 
 
+def _light_unread(lifecycle: Mapping[str, Any] | None) -> dict[str, bool]:
+    """`outside_ci.LIGHT_UNREAD` where the trusted file names light workflows `_light` does not keep, so that list is
+    not all of them; nothing otherwise, so the facts of every other pull request stay as they were."""
+    if lifecycle is None or "light_workflows" not in lifecycle or lifecycle["light_workflows"] == _light(lifecycle):
+        return {}
+    return {outside_ci.LIGHT_UNREAD: True}
+
+
 async def _beside(
     context: Any, client: Any, pull: tuple[UUID, str, int], data: Mapping[str, Any], facts: dict[str, Any]
 ) -> dict[str, Any]:
@@ -426,7 +442,8 @@ async def _read(
     context: Any, client: Any, scope: Any, repo: str, number: int
 ) -> tuple[str | None, dict[str, Any] | None]:
     """The state and facts of one row (module docstring): (`OUT_OF_SCOPE`, None) for a repository the hub does not read
-    here, (None, None) for a refusal other than a rate limit, which ends the pass (`HOLDING`)."""
+    here, (None, None) for a refusal other than a rate limit, which ends the pass (`HOLDING`), and for an answer GitHub
+    gives only in part: a field it could not read is null there as well, and no such null may say that nothing is."""
     if not scope.reaches(repo) or scope.lists(scope.org_id, repo):
         return OUT_OF_SCOPE, None
     owner, _, name = repo.partition("/")
@@ -437,6 +454,10 @@ async def _read(
         if error.code in HOLDING:
             raise
         LOG.warning("records.outside_read repo=%s number=%d failed: %s", repo, number, error.code)
+        return None, None
+    if answer.issues:
+        kinds = ",".join(sorted({str(issue.type) for issue in answer.issues}))
+        LOG.warning("records.outside_read repo=%s number=%d read in part: %s", repo, number, kinds)
         return None, None
     state, facts = facts_of(answer.data, repo, number)
     if state == "open" and facts is not None:

@@ -51,8 +51,12 @@ async def _open(client: Any, repo: str, numbers: list[int]) -> bool:
     found = answer.data.get("repository")
     if not isinstance(found, Mapping) or any(issue.type != _NOT_FOUND for issue in answer.issues):
         return True
-    states = [found.get(f"p{number}") for number in numbers]
-    return any(isinstance(state, Mapping) and state.get("state") not in ("CLOSED", "MERGED") for state in states)
+    names = [f"p{number}" for number in numbers]
+    # a null is no pull request only where GitHub says so, and a name the answer leaves out was not read
+    if any(name not in found or (found[name] is None and not answer.issues) for name in names):
+        return True
+    states = [found[name] for name in names if found[name] is not None]
+    return any(not isinstance(state, Mapping) or state.get("state") not in ("CLOSED", "MERGED") for state in states)
 
 
 def _unknown(pool: Any, org: UUID, repo: str, numbers: list[int]) -> list[int]:

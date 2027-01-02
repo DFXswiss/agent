@@ -25,7 +25,7 @@ from agent_hub import features, github_access
 from agent_hub.jobs import wakes
 from agent_hub.operations import limits
 from agent_hub.pulls import reader
-from agent_hub.records import outside_hold, outside_light, outside_read, outside_ready, outside_write
+from agent_hub.records import outside_ci, outside_hold, outside_light, outside_read, outside_ready, outside_write
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_core_pull_task import core_org
 from tests.platform.hub.contexts.test_ready_outside_hub import (
@@ -308,6 +308,7 @@ def test_the_read_keeps_the_head_branch_of_the_repository_and_the_trusted_light_
     _state, facts = outside_read.facts_of({"repository": {"guard": guard, "pullRequest": pull}}, REPO, NUMBER)
     assert facts is not None
     assert (facts["head_ref"], facts["light_workflows"], facts["auto_ready"]) == (BRANCH, LIGHT[:1], False)
+    assert outside_ci.LIGHT_UNREAD not in facts
     fork = {**pull, "isCrossRepository": True}
     _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": fork}}, REPO, NUMBER)
     assert facts is not None
@@ -317,6 +318,7 @@ def test_the_read_keeps_the_head_branch_of_the_repository_and_the_trusted_light_
     _state, facts = outside_read.facts_of({"repository": guarded}, REPO, NUMBER)
     assert facts is not None
     assert facts["light_workflows"] == []
+    assert facts[outside_ci.LIGHT_UNREAD] is True  # so nobody takes the list for an empty one
 
 
 @pytest.mark.parametrize("on", [True, False], ids=["on", "off"])

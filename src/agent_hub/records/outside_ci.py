@@ -12,6 +12,9 @@ keeps the answer as the fact `KEY` beside `checks` `none`:
 - `APPLIES`: a workflow runs for it and Actions is on, so the head waits for its checks;
 - `unread:<code>`: one of the reads failed or its answer does not say it, so the head waits and the hold names it.
 
+What was not read for certain never counts as read: a partial answer, a field the answer leaves out (unlike one it
+names as null), an entry out of form and a trusted guard file that did not read whole are all `unread`.
+
 **The sources.** The workflow files (`.github/workflows/*.yml`, `*.yaml`) of the head, of the base branch and of the
 default branch, one GraphQL query. Head and base both count for `pull_request` and for `push`, whose filters are judged
 by the name of the head's branch: a pull request that deletes a workflow or narrows its trigger is not merged without
@@ -22,10 +25,13 @@ as well. Only where one of them would run is the setting of the repository read 
 the permission Administration at read.
 
 **A trigger.** `_runs` decides each event by its name, its `branches` filters and its `types`. What it does not know
-counts as one that runs: an unknown event, a `paths` filter, a pattern beyond literals, `*`, `**` and `!`. A file that
-is no workflow in form makes the answer `unread`.
+counts as one that runs: an unknown event, a `paths` filter, a filter out of form, a pattern beyond literals, `*`, `**`
+and `!`. A file that is no workflow in form makes the answer `unread`.
 
-Nothing of a file is kept (KONZEPT E-67): the verdict alone stays, for `MEMO_SECONDS` in the process and on the row.
+**How long it holds.** Nothing of a file is kept (KONZEPT E-67): the verdict alone stays, for `MEMO_SECONDS` in the
+process and on the row, under everything it depends on (`_key`). That is enough to name a hold and to lift a draft,
+never to merge: each build of such a head reads it anew (`fresh`, `agent_hub.records.outside_merge`), so the verdict a
+merge stands on is as old as its build.
 """
 
 from __future__ import annotations
@@ -51,7 +57,7 @@ STANDS: LiteralString = (
 HOLDING = frozenset({"throttled", "rate_limited"})
 """The refusals that end the reader's pass (`outside_read.HOLDING`)."""
 MEMO_SECONDS = 300.0
-"""How long a verdict of the same head and base is taken again without a read."""
+"""How long a verdict of the same head, branch, base and light workflows is taken again without a read."""
 MEMO_MAX = 500
 TEXT_MAX = 500_000
 """The most characters of all workflow files of one query that are read; more is `unread:too_large`."""
@@ -83,7 +89,11 @@ _QUIET = frozenset(
     }
 )
 """The events neither a pull request nor its push raises: a person, a time or another event does."""
-_PLAIN = re.compile(r"[A-Za-z0-9._/@#+ *-]+")
+_PLAIN = re.compile(r"[A-Za-z0-9._/@# *-]+")
+"""The characters of a pattern this module judges. `+`, `?`, `[`, `]` and a backslash are operators of GitHub's."""
+LIGHT_UNREAD = "light_unread"
+"""The fact of the read, only ever true, that the trusted `lifecycle.light_workflows` are more than the ones it keeps
+(`agent_hub.records.outside_read._light`)."""
 _CODE = re.compile(r"[a-z][a-z0-9_]{0,40}")
 _IDLE = ("dynamic/dependabot/", "dynamic/pages/")
 """GitHub's own workflows that never run for a pull request."""
@@ -113,12 +123,16 @@ def _listed(value: object) -> list[str] | None:
 
 def _matches(patterns: list[str], name: str) -> bool | None:
     """Whether GitHub's branch filter `patterns` takes `name`: the last pattern that fits decides, `!` takes it out.
-    None for a pattern this module does not judge."""
+    None for a pattern this module does not judge: an operator beyond `*` and `**`, `**/`, which also stands for no part
+    at all, and a list that only takes out."""
+    if all(pattern.startswith("!") for pattern in patterns):
+        return None
     taken = False
     for pattern in patterns:
         out = pattern.startswith("!")
         text = pattern.removeprefix("!")
-        if _PLAIN.fullmatch(text) is None or len(re.findall(r"\*+", text)) > 2:
+        stars = re.findall(r"\*+", text)
+        if _PLAIN.fullmatch(text) is None or len(stars) > 2 or "**/" in text or not {"*", "**"}.issuperset(stars):
             return None
         # `*` stays within a part of the name, `**` does not
         form = "".join(
@@ -132,13 +146,16 @@ def _matches(patterns: list[str], name: str) -> bool | None:
 
 def _branch_runs(config: Mapping[Any, Any], name: str | None) -> bool:
     """Whether the filters `branches` and `branches-ignore` of a trigger let it run for the branch `name`; also when
-    they cannot be judged."""
-    for key, runs in (("branches", True), ("branches-ignore", False)):
-        if key in config:
-            patterns = _listed(config[key])
-            found = None if patterns is None or name is None else _matches(patterns, name)
-            return True if found is None else found is runs
-    return True
+    they cannot be judged: out of form, empty, both at once, or `!` in `branches-ignore`."""
+    given = [key for key in ("branches", "branches-ignore") if key in config]
+    patterns = _listed(config[given[0]]) if len(given) == 1 else None
+    if not patterns or name is None:
+        return True
+    ignored = given == ["branches-ignore"]
+    if ignored and any(pattern.startswith("!") for pattern in patterns):
+        return True
+    found = _matches(patterns, name)
+    return True if found is None else found is not ignored
 
 
 def _runs(event: str, config: object, *, base: str, head_ref: str | None) -> bool:
@@ -186,7 +203,9 @@ def _files(tree: object) -> dict[str, str]:
         raise Unread("workflows_unread")
     found: dict[str, str] = {}
     for entry in entries:
-        name, kind = str(entry.get("name")), entry.get("type")
+        name, kind = (entry.get("name"), entry.get("type")) if isinstance(entry, Mapping) else (None, None)
+        if not isinstance(name, str) or not isinstance(kind, str):
+            raise Unread("workflows_unread")
         if kind != "blob" or not name.endswith((".yml", ".yaml")):
             continue
         blob = entry.get("object")
@@ -199,11 +218,15 @@ def _files(tree: object) -> dict[str, str]:
 
 def applying(repository: object, *, base: str, head_ref: str | None) -> set[str]:
     """The paths of the workflow files of `repository` (`QUERY`) that run for the pull request (module docstring, "The
-    sources"); `Unread` when the answer does not say it."""
+    sources"); `Unread` when the answer does not say it. A directory GitHub names as null is not there; one the answer
+    leaves out was not read."""
     named = repository if isinstance(repository, Mapping) else {}
-    if not all(isinstance(named.get(key), Mapping) for key in ("headCommit", "baseRef", "defaultBranchRef")):
+    beside = (("headCommit", "oid"), ("baseRef", "name"), ("defaultBranchRef", "name"))
+    if not all(isinstance(named.get(key), Mapping) and isinstance(named[key].get(text), str) for key, text in beside):
         raise Unread("workflows_unread")
-    trees = {key: _files(named.get(key)) for key in ("head", "base", "main")}
+    if not {"head", "base", "main"} <= named.keys():
+        raise Unread("workflows_unread")
+    trees = {key: _files(named[key]) for key in ("head", "base", "main")}
     if sum(len(text) for files in trees.values() for text in files.values()) > TEXT_MAX:
         raise Unread("too_large")
     found: set[str] = set()
@@ -240,25 +263,39 @@ async def _trees(client: Any, repo: str, facts: Mapping[str, Any]) -> set[str]:
     answer = await client.graphql(QUERY, variables)
     if answer.issues:
         raise Unread("workflows_unread")
-    return applying(answer.data.get("repository"), base=base, head_ref=facts.get("head_ref"))
+    repository = answer.data.get("repository")
+    found = applying(repository, base=base, head_ref=facts.get("head_ref"))
+    if repository["headCommit"]["oid"] != head:
+        raise Unread("workflows_unread")
+    return found
 
 
 async def _states(client: Any, repo: str) -> dict[str, str]:
-    """GitHub's own list of the workflows of `repo`, path to state."""
+    """GitHub's own list of the workflows of `repo`, path to state; of a path it names twice the state that runs."""
     data = (await client.rest(f"/repos/{repo}/actions/workflows", {"per_page": LISTED})).data
     listed = data.get("workflows") if isinstance(data, Mapping) else None
     if not isinstance(listed, list):
         raise Unread("workflows_unread")
     if data.get("total_count") != len(listed):
         raise Unread("workflows_cut")
-    return {str(flow.get("path")): str(flow.get("state")) for flow in listed if isinstance(flow, Mapping)}
+    found: dict[str, str] = {}
+    for flow in listed:
+        path, state = (flow.get("path"), flow.get("state")) if isinstance(flow, Mapping) else (None, None)
+        if not isinstance(path, str) or not isinstance(state, str):
+            raise Unread("workflows_unread")
+        if path not in found or found[path].startswith("disabled"):
+            found[path] = state
+    return found
 
 
 async def _would_run(client: Any, repo: str, facts: Mapping[str, Any]) -> bool:
     """Whether a workflow would run for the pull request while Actions is on."""
     files = await _trees(client, repo, facts)
-    if facts.get("light_workflows"):
+    light = facts.get("light_workflows")
+    if light:
         return True
+    if not isinstance(light, list) or facts.get(LIGHT_UNREAD) is True or not isinstance(facts.get("guard_file"), bool):
+        raise Unread(LIGHT_UNREAD)  # the trusted file did not read, or not all of its light workflows
     states = await _states(client, repo)
     own = {path for path in files if not states.get(path, "active").startswith("disabled")}
     github = {
@@ -291,32 +328,51 @@ async def _asked(client: Any, repo: str, facts: Mapping[str, Any]) -> str:
     return APPLIES
 
 
+Key = tuple[str, ...]
+
+
+def _key(repo: str, facts: Mapping[str, Any]) -> Key:
+    """Everything the verdict of a head depends on beside GitHub's answers, each in a form that tells a missing value
+    from every other: two pull requests share a verdict only where all of it is the same. The filters of `push` are
+    judged by the head's branch, so two branches at one commit share none."""
+    names = ("head_sha", "base_ref", "head_ref", "light_workflows", LIGHT_UNREAD, "guard_file")
+    return (repo.lower(), *(repr(facts.get(name)) for name in names))
+
+
 class Memo:
-    """The verdicts of the last `MEMO_SECONDS` in this process, by repository, head and base."""
+    """The verdicts of the last `MEMO_SECONDS` in this process, by everything they depend on (`_key`)."""
 
     def __init__(self) -> None:
-        self.kept: dict[tuple[str, str, str], tuple[datetime, str]] = {}
+        self.kept: dict[Key, tuple[datetime, str]] = {}
 
-    def get(self, key: tuple[str, str, str], now: datetime) -> str | None:
+    def get(self, key: Key, now: datetime) -> str | None:
         found = self.kept.get(key)
         return found[1] if found is not None and found[0] > now - timedelta(seconds=MEMO_SECONDS) else None
 
-    def keep(self, key: tuple[str, str, str], now: datetime, verdict: str) -> None:
+    def keep(self, key: Key, now: datetime, verdict: str) -> None:
         if len(self.kept) >= MEMO_MAX:
             self.kept.clear()
         self.kept[key] = (now, verdict)
+
+    def drop(self, key: Key) -> None:
+        self.kept.pop(key, None)
 
 
 MEMO = Memo()
 """The verdicts of this process (tests make their own)."""
 
 
-async def verdict(client: Any, repo: str, facts: Mapping[str, Any], now: datetime, memo: Memo = MEMO) -> str:
+async def verdict(
+    client: Any, repo: str, facts: Mapping[str, Any], now: datetime, memo: Memo = MEMO, *, fresh: bool = False
+) -> str:
     """The fact `KEY` of the head of `facts` (module docstring). A rate limit is raised and ends the reader's pass; any
-    other failed read is `unread:<code>` and is asked again with the next read."""
+    other failed read is `unread:<code>` and is asked again with the next read. `fresh` takes no kept verdict and ends
+    the one there is, so a read that fails leaves none behind."""
     if not isinstance(facts.get("base_ref"), str):
         return UNREAD + "base_unread"
-    key = (repo.lower(), str(facts["head_sha"]), str(facts["base_ref"]))
+    key = _key(repo, facts)
+    if fresh:
+        memo.drop(key)
     known = memo.get(key, now)
     if known is not None:
         return known

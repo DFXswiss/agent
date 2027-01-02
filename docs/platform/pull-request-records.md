@@ -1047,6 +1047,7 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   Only the line `Merge order` names an order; a sentence elsewhere in the text holds nothing.
   For a head without any check it also keeps whether GitHub can show one at all (`no_ci`, `agent_hub.records.outside_ci`; [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md), addendum of 2027-01-02).
   That fact is `actions_off`, `no_workflow`, `applies` or `unread:<code>`, read from the workflow files, GitHub's list of the workflows and the setting of the repository, never concluded from a check that has not appeared.
+  What was not read for certain never counts as empty: an answer GitHub gives only in part is a failed read, and a field the answer leaves out is no null.
   The read keeps no title, text, comment or file content, and it reads nothing sealed.
 - Ready: check H3e decides `draft` false of such a pull request from its row, the Review 1 and Review 2 record of the row's head and the hub's read of that head, not older than three minutes (`agent_hub.records.outside_ready`), instead of `not_coordinated`.
   The check answers `not_coordinated` as before unless the row's organization is the one the hub's installation acts for and that installation reaches the repository, which the hub knows from memory without a statement (#2549); the writer drops such a Ready as `stale`.
@@ -1116,6 +1117,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A head without any check fails the rule `checks` and is named `no_checks`: nothing is green without a check, so the hub never asks for its merge.
   Since 2027-01-02 that holds only where a workflow runs for it: where GitHub can show no check, the records stand in for the checks, the head is built like a green one, and every other condition stays.
   They stop standing in as soon as the build or a read finds any check or status at the head.
+  Each build of such a head reads anew whether GitHub can show a check (`outside_merge._with_ci`), and the merge needs that answer too, so it is never older than the build.
+  A required workflow of the trusted guard file keeps its own verdict: while it has no run, is red or did not read, the head waits as `checks`.
   Where the hub could not read it, the head is held `held:ci_unread` in place of `held:no_checks`, by the same rules.
   Only such a head and green checks start a build, so for any other head without a check the hub's read itself keeps `held:no_checks` on the row, without a build and without a further call to GitHub, once the head is open, no draft, mergeable and reviewed without a merge blocker (`outside_merge.unchecked`, #5207).
   The page names that reason right after the read, and a read that finds a check or a draft takes it back, also while GitHub still computes the mergeability.

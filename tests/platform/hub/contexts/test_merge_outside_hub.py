@@ -239,10 +239,11 @@ RUNS = "on:\n  pull_request:\n    branches: [develop, main, master, staging, 'fe
 class Answers:
     """The reader's client (`GitHubApp`), answering `data`. `ci` is what GitHub says of the checks of the repository:
     `applies` (a workflow runs for the pull request), `none` (no workflow file), `off` (one would run, and Actions is
-    off) or `unread` (the setting does not read). `earlier`: the state of each earlier pull request it is asked for."""
+    off), `unread` (the setting does not read) or `throttled` (a rate limit). `earlier`: the state of each earlier pull
+    request it is asked for; `issues`: what GitHub says it did not read of `data`."""
 
-    def __init__(self, data: dict[str, Any], *, ci: str = "applies", earlier: str = "MERGED") -> None:
-        self.data, self.ci, self.earlier = data, ci, earlier
+    def __init__(self, data: dict[str, Any], *, ci: str = "applies", earlier: str = "MERGED", issues: Any = ()) -> None:
+        self.data, self.ci, self.earlier, self.issues = data, ci, earlier, issues
 
     async def graphql(self, query: str, _variables: dict[str, Any]) -> SimpleNamespace:
         if query == outside_ci.QUERY:
@@ -253,7 +254,7 @@ class Answers:
         if "pullRequest(number: $number)" not in query:
             found = {part.split(":")[0]: {"state": self.earlier} for part in query.split() if part.startswith("p5")}
             return SimpleNamespace(data={"repository": found}, issues=())
-        return SimpleNamespace(data=self.data, issues=())
+        return SimpleNamespace(data=self.data, issues=self.issues)
 
     async def rest(self, path: str, _params: dict[str, Any]) -> SimpleNamespace:
         assert path == f"/repos/{REPO.lower()}/actions/workflows"
@@ -262,6 +263,8 @@ class Answers:
     async def actions_enabled(self, _repo: str) -> bool:
         if self.ci == "unread":
             raise GitHubAppError("forbidden", message="dfx_app permission_missing")
+        if self.ci == "throttled":
+            raise GitHubAppError("throttled")
         return self.ci != "off"
 
 
@@ -279,11 +282,12 @@ def reads(
     ci: str = "applies",
     earlier: str = "MERGED",
     guard: Any = None,
+    issues: Any = (),
     **pull: Any,
 ) -> None:
     """The next read of the hub as a pass of the reader makes it: GitHub names `checks` at the head (None: no check),
-    with `pull` of the pull request changed, `guard` the trusted guard file and `ci` and `earlier` of `Answers`. No
-    build."""
+    with `pull` of the pull request changed, `guard` the trusted guard file and `ci`, `earlier` and `issues` of
+    `Answers`. No build."""
     ops.hub.clock.advance(2 * outside_read.QUIET_SECONDS)
     rollup = None if checks is None else {"state": checks}
     named = {"isDraft": False, "baseRefName": BASE, "headRefName": "feature/outside", "isCrossRepository": False}
@@ -297,7 +301,7 @@ def reads(
     }
     call = outside_read.read_due(
         context(ops, switches),
-        Answers(data, ci=ci, earlier=earlier),
+        Answers(data, ci=ci, earlier=earlier, issues=issues),
         Installation(ops.desk.org),
         outside_read.Budget(),
         after=outside_merge.unchecked,
@@ -1621,10 +1625,11 @@ def test_the_merge_writer_admits_an_outside_repository_only_while_the_switch_is_
     assert permitted(str(ops.desk.org), "example-org/elsewhere") is False
 
 
-def build(ops: Ops, switches: Any = ON, budget: int = outside_merge.HOUR_MAX) -> int:
-    """One build pass of the reader (`outside_merge.build_due`) with `budget` builds left in the hour."""
+def build(ops: Ops, switches: Any = ON, budget: int = outside_merge.HOUR_MAX, *, ci: str = "off") -> int:
+    """One build pass of the reader (`outside_merge.build_due`) with `budget` builds left in the hour; `ci` is what
+    GitHub says to the build of a head whose read says that it can show no check (`Answers`)."""
     call = outside_merge.build_due(
-        context(ops, switches), object(), Installation(ops.desk.org), outside_read.Budget(budget)
+        context(ops, switches), Answers({}, ci=ci), Installation(ops.desk.org), outside_read.Budget(budget)
     )
     return asyncio.run(call)
 

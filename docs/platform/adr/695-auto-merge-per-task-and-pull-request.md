@@ -1419,8 +1419,15 @@ Where GitHub can show no check for a head, the two clean review records of exact
   Those of the head and of the base alike, so a pull request that deletes a workflow or narrows its trigger is not merged without the check it took away.
   That holds for `pull_request` and for `push`, whose filters are judged by the name of the head's branch.
   A workflow a person disabled does not run; a trigger the hub cannot judge counts as one that runs.
-- **A failed read holds.**
+- **What was not read for certain holds.**
+  A partial answer, a field it leaves out, an entry out of form, a list that may be cut and a guard file that did not read whole count as not read, never as "nothing there".
   Then the head waits as `ci_unread`, and the fact names the code, for example `unread:permission_missing` where an installation has not accepted Administration at read ([ADR-1759](1759-one-github-app-for-dfx-agent.md) section 3).
+- **As old as the build.**
+  Each build of such a head asks GitHub anew and keeps the answer among its facts, and the merge needs that answer as well as the one of the newest read.
+  So a repository whose Actions setting changed since is judged by the new one, and while a rate limit keeps the hub from asking there is no build to merge on.
+- **Nothing else is replaced.**
+  The records stand in only for lists of checks that read whole and are empty.
+  Where the trusted guard file requires a workflow, its own verdict stays, also while it has no run, so such a repository with Actions off is not merged by the hub.
 - **Any check ends it.**
   As soon as a read or the build finds a check or a status at the head, only green checks count again.
   A check of another app that will come later cannot be foreseen; until it is reported, the records stand in.

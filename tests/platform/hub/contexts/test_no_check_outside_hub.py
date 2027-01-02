@@ -22,6 +22,7 @@ from agent_hub.automerge import hubfacts
 from agent_hub.automerge.rules import checks
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.operations import limits
+from agent_hub.pulls.github_app import GitHubAppError, GraphQLIssue
 from agent_hub.records import outside_ci, outside_merge, outside_read, outside_ready
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
@@ -43,7 +44,15 @@ from tests.platform.hub.contexts.test_merge_outside_hub import (
     set_to,
     shown,
 )
-from tests.platform.hub.contexts.test_ready_outside_hub import NUMBER, Installation, by_admin, context, kept, read
+from tests.platform.hub.contexts.test_ready_outside_hub import (
+    ANSWER,
+    NUMBER,
+    Installation,
+    by_admin,
+    context,
+    kept,
+    read,
+)
 from tests.platform.hub.contexts.test_records_outside import HEAD, REPO
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.mergepolicy.test_engine import stored
@@ -116,7 +125,7 @@ def test_a_finished_head_no_check_can_come_for_is_merged(ops: Ops, ci: str) -> N
     kept(ops)
     reads(ops, None, ci=ci)
     assert shown(ops) is None
-    assert build(ops) == 1
+    assert build(ops, ci=ci) == 1
     assert merged(ops) == {"asked": 1}
     assert [(row[2], row[3], row[4], row[5]) for row in asked(ops)] == [(REPO.lower(), NUMBER, BASE, HEAD)]
 
@@ -132,7 +141,7 @@ def test_the_hub_marks_such_a_draft_ready_once_and_then_merges_it(ops: Ops, ci: 
     assert ops.desk.rows("SELECT ready_operation FROM hub.pull_record_pull") == [(operation,)]
     assert (shown(ops), build(ops)) == (None, 0)  # a draft is never built
     reads(ops, None, ci=ci)
-    assert build(ops) == 1
+    assert build(ops, ci=ci) == 1
     assert merged(ops) == {"asked": 1}
 
 
@@ -180,15 +189,72 @@ def test_a_check_that_appears_ends_the_stand_in(ops: Ops, draft: bool, found: st
     assert (marked(ops), build(ops), merged(ops)) == (NOT_MARKED, 0, {})
 
 
+@pytest.mark.parametrize("lists_empty", [False, True], ids=["a-check", "a-required-workflow"])
 @pytest.mark.parametrize("state", ["pending", "failure"])
-def test_a_check_only_the_build_finds_holds_the_merge(ops: Ops, unseen: dict[str, Any], state: str) -> None:
+def test_what_only_the_build_finds_holds_the_merge(
+    ops: Ops, unseen: dict[str, Any], state: str, lists_empty: bool
+) -> None:
+    """Also with empty lists of checks: a required workflow that waits, is red or did not read is a verdict of its
+    own. Red before for these: the build's verdict was replaced by success."""
     kept(ops)
     reads(ops, None, ci="off")
-    unseen.update({"checks": state, checks.UNSEEN: False})
+    unseen.update({"checks": state, checks.UNSEEN: lists_empty})
     assert build(ops) == 1
     assert merged(ops) == {}
     assert shown(ops) == ("checks", "hub")
     assert asked(ops) == []
+
+
+@pytest.mark.parametrize(("ci", "reason"), [("applies", "no_checks"), ("unread", "ci_unread")])
+def test_the_build_asks_again_whether_github_can_show_a_check(ops: Ops, ci: str, reason: str) -> None:
+    """Red before: the merge stood on the verdict of an earlier read, also after Actions was turned on. The read's own
+    verdict is still kept in the process here, so the build does not take it from there."""
+    kept(ops)
+    reads(ops, None, ci="off")
+    assert len(outside_ci.MEMO.kept) == 1
+    assert build(ops, ci=ci) == 1
+    assert (shown(ops), merged(ops), asked(ops)) == ((reason, "hub"), {}, [])
+    assert [value for _at, value in outside_ci.MEMO.kept.values()] == ([outside_ci.APPLIES] if ci == "applies" else [])
+    reads(ops, None, ci="off")
+    assert build(ops) == 1
+    assert merged(ops) == {"asked": 1}
+
+
+def test_a_rate_limit_leaves_no_build_to_merge_on(ops: Ops) -> None:
+    """Red before: a build went on with the old verdict while GitHub's limit kept the read from renewing it."""
+    kept(ops)
+    reads(ops, None, ci="off")
+    with pytest.raises(GitHubAppError):
+        build(ops, ci="throttled")
+    assert (merged(ops), asked(ops)) == ({}, [])
+    assert build(ops) == 1
+    ops.hub.clock.advance(hubfacts.MAX_AGE_S + 1)
+    with pytest.raises(GitHubAppError):
+        build(ops, ci="throttled")
+    assert (merged(ops), asked(ops)) == ({}, [])
+
+
+def test_an_answer_github_gives_only_in_part_is_no_read(ops: Ops) -> None:
+    """Red before: the null of a rollup GitHub could not read counted as a head without any check."""
+    kept(ops)
+    drafts(ops, issues=(GraphQLIssue("FORBIDDEN", ("repository", "pullRequest", "commits")),))
+    assert ops.desk.rows("SELECT facts FROM hub.pull_record_pull") == [(None,)]
+    reads(ops, None, ci="off", issues=(GraphQLIssue("FORBIDDEN", ()),))
+    assert (marked(ops), build(ops), merged(ops)) == (NOT_MARKED, 0, {})
+
+
+def test_a_field_the_answer_leaves_out_is_no_null() -> None:
+    pull = ANSWER["repository"]["pullRequest"]
+    for commit, found in (({"oid": HEAD}, "unknown"), ({"oid": HEAD, "statusCheckRollup": None}, "none")):
+        named = {**pull, "commits": {"nodes": [{"commit": commit}]}}
+        _state, facts = outside_read.facts_of({"repository": {"guard": None, "pullRequest": named}}, REPO, NUMBER)
+        assert facts is not None
+        assert (facts["checks"], facts["guard_file"]) == (found, False)
+    broken = {"text": '{"lifecycle": []}', "isTruncated": False}
+    for repository in ({"pullRequest": pull}, {"guard": broken, "pullRequest": pull}):
+        _state, facts = outside_read.facts_of({"repository": repository}, REPO, NUMBER)
+        assert facts is not None
+        assert (facts["guard_file"], facts["auto_ready"]) == (None, None)
 
 
 def test_a_build_of_a_hub_before_the_fact_never_stands_in(ops: Ops, unseen: dict[str, Any]) -> None:
@@ -277,7 +343,7 @@ def test_the_records_stand_in_for_a_guard_that_cannot_run(
     unseen.update(stored(guardless(checks="none"), config=APP_FILE))
     kept(ops)
     reads(ops, None, ci=ci, guard=GUARD)
-    assert build(ops) == 1
+    assert build(ops, ci=ci) == 1
     assert merged(ops) == expected
     assert shown(ops) == (None if expected else ("guard", "hub"))
 

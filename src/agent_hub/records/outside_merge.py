@@ -42,9 +42,13 @@ the one merge executor carries it out.
    it passed, and until then only a person merges it. Only where GitHub says that it can show none for the head
    (`agent_hub.records.outside_ci`: Actions is off, or no workflow runs for the pull request) do the two clean review
    records of exactly that head stand in for the checks (`_stands`; ADR-695, addendum of 2027-01-02), and where Actions
-   is off for the guard as well, which is a workflow; a check the build finds ends that. Such a draft has nobody who
-   lifts it, since its session waits for checks: the hub marks it ready, or holds it with the reason (`_lift`). Where
-   GitHub did not say it, the head waits and is named `ci_unread` (`outside_ready.CI_UNREAD`). Any other head whose read
+   is off for the guard as well, which is a workflow. That verdict is the build's own (`_with_ci`): each build of such
+   a head asks GitHub anew and keeps the answer among its facts, so it is never older than the build, and one that did
+   not read holds the head. The records replace nothing else: where the build's lists may lack an entry, name a check,
+   or a required workflow is open, red or did not read, the verdict of the build on the checks stays.
+   Such a draft has nobody who lifts it, since its session waits for checks: the hub marks it ready, or
+   holds it with the reason (`_lift`). Where GitHub did not say it, the head waits and is named `ci_unread`
+   (`outside_ready.CI_UNREAD`). Any other head whose read
    names no check gets no build, so the read itself holds it with that reason once nothing else is missing, and takes
    the hold back when a check appears (`unchecked`, `UNCHECKED`). Where a review record is what was missing, the job
    `records.outside_follow`, which every record wakes after its commit, holds it right then, and ends the hold after a
@@ -225,7 +229,7 @@ LIVE: LiteralString = (
 """The newest merge request of the row's head waits, runs or merged it; false once it ended without the merge (one probe
 of `merge_request_newest`)."""
 BUILD_DUE: LiteralString = (
-    "SELECT p.id, p.repo, p.number, p.head_sha, p.org_id FROM hub.pull_record_pull p"
+    "SELECT p.id, p.repo, p.number, p.head_sha, p.org_id, p.facts FROM hub.pull_record_pull p"
     " WHERE p.org_id = %(org)s AND p.state = 'open' AND (p.facts ->> 'draft') = 'false'"
     " AND ((p.facts ->> 'checks') = 'success' OR " + outside_ci.STANDS + ") AND (p.facts ->> 'mergeable') = 'clean'"
     " AND (p.facts ->> 'head_sha') = p.head_sha AND p.open_blockers = 0"
@@ -506,10 +510,12 @@ def _word(blockers: object) -> str:
 
 
 def _stands(read: Mapping[str, Any], kept: Mapping[str, Any], head: object) -> bool:
-    """The review records of `head` stand in for its checks: the hub's read of it says that GitHub can show none
-    (`outside_ci.stands`), and the build `kept` found none either (`checks.UNSEEN`). One that appeared since decides as
-    for every other head."""
-    return outside_ci.stands(read) and read.get("head_sha") == head and kept.get(checks.UNSEEN) is True
+    """The review records of `head` stand in for its checks: the hub's newest read of it says that GitHub can show none,
+    and so does the build `kept` by its own read (`outside_ci.stands` of both, `_with_ci`), whose lists read whole and
+    name none (`checks.UNSEEN`). The build's `checks` is exactly `none` then: what a required workflow makes of it
+    (`pending`, `failure`) is a verdict of its own and stays."""
+    agreed = outside_ci.stands(read) and outside_ci.stands(kept)
+    return agreed and read.get("head_sha") == head and kept.get(checks.UNSEEN) is True
 
 
 def facts_of(row: Any, now: datetime, repo: str | None = None) -> Facts | None:
@@ -525,17 +531,18 @@ def facts_of(row: Any, now: datetime, repo: str | None = None) -> Facts | None:
         return None
     if not hubfacts.evidenced(kept, repo):
         return None
-    found = hubfacts.facts_of(hubfacts.Kept(UUID(str(row[8])), int(row[9]), str(head), dict(kept), False), conditions())
+    facts = {name: value for name, value in kept.items() if name != outside_ci.KEY}  # no fact of the core builder
+    found = hubfacts.facts_of(hubfacts.Kept(UUID(str(row[8])), int(row[9]), str(head), facts, False), conditions())
     read = row[10] if isinstance(row[10], Mapping) else {}
     # the records stand in for the guard only in a repository without it: no trusted `.github/pr-guard.json` on its
     # default branch (`guard_file` false); one with the file, or whose file does not read, waits for its guard
     # where Actions is off the guard, a workflow as well, never reports: there the records stand in for it too
-    off = read.get(outside_ci.KEY) == outside_ci.ACTIONS_OFF
+    off = kept.get(outside_ci.KEY) == outside_ci.ACTIONS_OFF
     without = _stands(read, kept, head)
     unguarded = read.get("guard_file") is False or (without and off)
     guarded = found.guard == "missing" and found.guard_source != "approval" and unguarded
     if without:
-        found = dataclasses.replace(found, checks="success", light_missing=False, red_checks=False)
+        found = dataclasses.replace(found, checks="success")
     return dataclasses.replace(
         found,
         open=found.open is True and state == "open",
@@ -585,13 +592,15 @@ def inputs_of(row: Any, repo: str, now: datetime) -> merge_assess.Inputs:
 
 def judged(row: Any, repo: str, now: datetime) -> tuple[merge_contract.Assessment, tuple[str, ...]]:
     """The assessment of the row of `repo` and its failing rules in its order, `checks` named `NO_CHECKS` or `CI_UNREAD`
-    for a head without any check (module docstring, step 2). Where GitHub can show none, a failing `checks` comes from
-    one that appeared after the read, and keeps its name."""
+    for a head without any check (module docstring, step 2), by the read, or by the build's own verdict where the read
+    says that GitHub can show none. Any other failing `checks` comes from a check or a required workflow of the build
+    and keeps its name."""
     found = merge_assess.assess(inputs_of(row, repo, now))
     read = row[10] if isinstance(row[10], Mapping) else {}
     facts = facts_of(row, now, repo)
+    kept = row[4] if isinstance(row[4], Mapping) else {}
     shown = read.get("checks") == "none" and not outside_ci.stands(read)
-    name = outside_ready.no_checks(read) if shown else NO_CHECKS
+    name = outside_ready.no_checks(read if shown else kept)
     none = shown or (facts is not None and facts.checks == "none")
     codes = tuple(name if code == "checks" and none else code for code in merge_engine.failing(found))
     return found, codes
@@ -753,6 +762,19 @@ async def _build(read: Any, row: Any, now: datetime) -> tuple[hubfacts.Built | N
     return built, None
 
 
+async def _with_ci(app: Any, row: Any, built: hubfacts.Built, now: datetime) -> hubfacts.Built:
+    """`built` with the build's own verdict whether GitHub can show a check for its head (`outside_ci.KEY`), where the
+    row's read `BUILD_DUE` named says that it can show none: asked after the lists of checks and never taken from an
+    earlier read (`fresh`), so a setting changed since counts with this build. A rate limit is raised, and no build is
+    kept."""
+    read = row[5] if isinstance(row[5], Mapping) else {}
+    if not outside_ci.stands(read):
+        return built
+    asked = {**read, "head_sha": built.head_sha, "base_ref": built.base_ref}
+    found = await outside_ci.verdict(app, str(row[1]), asked, now, fresh=True)
+    return dataclasses.replace(built, facts={**built.facts, outside_ci.KEY: found})
+
+
 def keep_params(row: Any, built: hubfacts.Built | None, failure: str | None, now: datetime) -> dict[str, Any]:
     """The parameters of `KEEP` for one row `BUILD_DUE` named and its build."""
     return {
@@ -785,6 +807,8 @@ async def build_due(context: Any, app: Any, scope: Any, budget: outside_read.Bud
         if _in_scope(scope, row):  # a row out of scope reads nothing of GitHub, so it spends none of the budget
             budget.spend(now)
             built, failure = await _build(read, row, now)
+            if built is not None:
+                built = await _with_ci(app, row, built, now)
         with outside_hold.announced(context.pool) as connection:
             if built is not None:  # its judgement may audit a hold: the audit lock comes before the row (`_one`)
                 wait_audit_lock(connection)
