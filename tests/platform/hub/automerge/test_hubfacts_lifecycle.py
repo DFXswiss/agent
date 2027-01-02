@@ -242,6 +242,22 @@ def _kept_runs(scene: Scene) -> list[tuple[int, str, str | None]]:
     ]
 
 
+@pytest.mark.parametrize("ident", [40, 41])
+def test_a_build_leaves_the_mark_of_a_read_to_the_run_it_counted(scene: Scene, ident: int) -> None:
+    """Review 1 of #5233: another run that takes the row takes no mark of it."""
+    scene.run(built(merge=(MERGE, [_run(40, "success")], [])))
+    scene.desk.execute(
+        "UPDATE hub.core_check SET counted_at = %s, known_at = %s, paired_at = %s WHERE head_sha = %s",
+        *[FIXED_NOW] * 3,
+        MERGE,
+    )
+    _build(scene, _run(ident, "failure"))
+    kept = FIXED_NOW if ident == 40 else None
+    assert scene.desk.rows(
+        "SELECT github_id, conclusion, counted_at, known_at, paired_at FROM hub.core_check WHERE head_sha = %s", MERGE
+    ) == [(ident, "failure", kept, kept, kept)]
+
+
 @pytest.mark.parametrize("apart", [True, False])
 @pytest.mark.parametrize("seconds", [0, 1])
 def test_a_build_says_nothing_of_a_run_written_after_it_began(scene: Scene, seconds: int, apart: bool) -> None:
