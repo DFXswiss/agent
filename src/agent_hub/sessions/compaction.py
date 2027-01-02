@@ -2,9 +2,10 @@
 
 `decide` is the one rule. Every way a session starts takes its answer: the device state names the tokens of each session
 placed on a device (`agent_hub.sessions.device_state`, read for a first start, a resume, a replacement or recovery
-attempt, a child on another device and the hosted orchestrator alike), and the registration answer names them for a child
-its parent's device starts before a device state lists it (`agent_hub.operations.register`). The task row shows the
-same answer for the task's main session (`shown`). No device decides anything: runner and guest carry the number over.
+attempt, a child on another device and the hosted orchestrator alike), and the registration answer names them for a
+child its parent's device starts before a device state lists it (`agent_hub.operations.register`). The task row shows
+the same answer for the task's main session (`shown`). No device decides anything: runner and guest carry the number
+over.
 
 - A main session that is an orchestrator never compacts early, whatever was chosen: the hosted orchestrator
   (`HOSTED`), the main session of a task with the handling `orchestrator` (`HANDLING`) and that of a task in the
@@ -134,8 +135,8 @@ def window_of(catalog: Any, model: str | None) -> int | None:
 
 def shown(task: Mapping[str, Any], chosen: bool, window: int | None) -> dict[str, Any]:
     """`compaction` of a task row: the stored choice (`chosen`), and for the task's main session whether it compacts
-    early (`early`), at how many tokens (`tokens`) and why not (`reason`). `task`: the row, whose handling, working modes
-    and profile are read already."""
+    early (`early`), at how many tokens (`tokens`) and why not (`reason`). `task`: the row, whose handling, working
+    modes and profile are read already."""
     profile = task.get("agent_profile")
     facts = Facts(
         main=True,

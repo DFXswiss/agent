@@ -135,7 +135,9 @@ def wire(item: Desired) -> dict[str, Any]:
         key: value
         for key, value in item.__dict__.items()
         if (key != "model_required" or value)
-        and (key not in ("resume_from", "access", "agent_program", "guest_change", "compact_tokens") or value is not None)
+        and (
+            key not in ("resume_from", "access", "agent_program", "guest_change", "compact_tokens") or value is not None
+        )
         and key not in ("bound_family", "bound_model_id", "program")
     }
     if item.access is not None:

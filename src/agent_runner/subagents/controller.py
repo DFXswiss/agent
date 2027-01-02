@@ -329,9 +329,9 @@ def child_program(env: Any, child: str) -> tuple[str, Program] | None:
 
 
 def child_compact_tokens(env: Any, child: str) -> int | None:
-    """At how many tokens a child this device starts compacts (ADR-5798): what its registration answer named, else - once
-    the device state lists the child, which drops the remembered value - its entry; None without either and for an entry
-    that is malformed."""
+    """At how many tokens a child this device starts compacts (ADR-5798): what its registration answer named, else -
+    once the device state lists the child, which drops the remembered value - its entry; None without either and for an
+    entry that is malformed."""
     named = orders.remembered_compact_tokens(env.context, child)
     entry = listed(env, child) if named is None else None
     if entry is None:

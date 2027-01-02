@@ -273,8 +273,8 @@ class Given:
     """The combination fields the request named (ADR-1027): a repetition names the same combination; one that names
     none repeats a task whose model came from its workgroup's default as well."""
     early_compaction: bool | None = None
-    """The choice of the earlier compaction the request named (ADR-5798): a repetition names the stored one, and one that
-    names none repeats a task with the default, on."""
+    """The choice of the earlier compaction the request named (ADR-5798): a repetition names the stored one, and one
+    that names none repeats a task with the default, on."""
     release_request: str | None = None
     """The release request whose canary the task is (ADR-1821 section 13): a repetition names the same."""
     release_review: review_page.Asked | None = None
@@ -475,8 +475,8 @@ def _create_detail(
 ) -> dict[str, Any]:
     """The detail of the audit `task.create`: the origin, the user's hosted orchestrator (ADR-320), an analysis's
     scope, a captured (ADR-107) or imported task (ADR-455), the handling the person chose (ADR-1012 section 1), the
-    choice of the earlier compaction the person named (ADR-5798), the count of to-dos of origin `order` the creation wrote (switch `task_todos`; absent without one) and the initial
-    ticket fields."""
+    choice of the earlier compaction the person named (ADR-5798), the count of to-dos of origin `order` the creation
+    wrote (switch `task_todos`; absent without one) and the initial ticket fields."""
     detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
     if checked is not None:
         detail["analysis"] = checked.scope

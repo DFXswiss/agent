@@ -753,12 +753,13 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
-        " requested_model, requested_by_role, subagent_setting_model, early_compaction, retry_of, not_before, placed_at,"
-        " join_vm_id,"
+        " requested_model, requested_by_role, subagent_setting_model, early_compaction, retry_of, not_before,"
+        " placed_at, join_vm_id,"
         " state_reason)"
         " SELECT %s, task_id, org_id, wg_id, owner_id, %s, NULL, parent_session_id, origin_operation_id, depth,"
         " 'requested', agent_kind, %s, triggered_by, github_identity, agent_profile, COALESCE(%s, requested_model),"
-        " requested_by_role, subagent_setting_model, early_compaction, %s, %s, %s, %s, %s FROM hub.session WHERE id = %s",
+        " requested_by_role, subagent_setting_model, early_compaction, %s, %s, %s, %s, %s FROM hub.session"
+        " WHERE id = %s",
         (
             child,
             device,

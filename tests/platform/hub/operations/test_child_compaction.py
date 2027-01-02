@@ -1,6 +1,6 @@
 """U-HUB-operations (ADR-5798): the earlier compaction of a subagent. It follows the choice of its task unless its order
-names its own, also below an orchestrator; the registration answer names the number only to a runner that asked for it, and
-the device state names the same one afterwards."""
+names its own, also below an orchestrator; the registration answer names the number only to a runner that asked for it,
+and the device state names the same one afterwards."""
 
 from __future__ import annotations
 

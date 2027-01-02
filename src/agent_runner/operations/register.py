@@ -916,8 +916,8 @@ def _uuid(value: object) -> str:
 
 
 CHILD_COMPACTION = "child_compaction"
-"""The field of a registration that names the earlier compaction of a child (ADR-5798), and the field of the device state
-by which the hub says that it takes it."""
+"""The field of a registration that names the earlier compaction of a child (ADR-5798), and the field of the device
+state by which the hub says that it takes it."""
 CHILD_COMPACT_TOKENS = "child_compact_tokens"
 DECISION_FIELDS = frozenset(
     {

@@ -319,7 +319,13 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             ? known.prepared
             : await withOrderTodos(
                 app.tasks,
-                await prepareCapture(app.tasks, { org, wg, meta: todoMeta(text), handling: 'todo', earlyCompaction: early }),
+                await prepareCapture(app.tasks, {
+                  org,
+                  wg,
+                  meta: todoMeta(text),
+                  handling: 'todo',
+                  earlyCompaction: early,
+                }),
                 sentTodos,
               );
         capture.current = { key, prepared: ready };

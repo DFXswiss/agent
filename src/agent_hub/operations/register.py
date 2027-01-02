@@ -464,8 +464,8 @@ class RegistrationRequest(Strict):
     """For `subagent.request`: the model the request asked for (ADR-818 section 5); the hub decides the child's access
     for it as a required model."""
     child_compaction: Literal["task", "on", "off"] | None = None
-    """For `subagent.request`: the earlier compaction its order named, or `task` for none (ADR-5798); a runner that names
-    it reads `child_compact_tokens` of the answer."""
+    """For `subagent.request`: the earlier compaction its order named, or `task` for none (ADR-5798); a runner that
+    names it reads `child_compact_tokens` of the answer."""
     person_request: requests.PersonRequest | None = None
     task_capture: repairs.TaskCapture | None = None
     """For a `task.capture` that passed the local checks: the ignored entry and who repairs it - a new task with its

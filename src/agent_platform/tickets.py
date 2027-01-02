@@ -597,10 +597,10 @@ def task_capture(
     by the caller with `handling.chosen`) is sent and named in the answer, None sends none. `todos` (the texts
     `ordertodos.chosen` checked, with the hub's switch) are sealed once as the task's first to-dos and sent with it, so
     every send of the body names the same events; the answer names each with its text's event. `early_compaction` False
-    is sent and named in the answer (`tasks.task_create`): the sessions the task gets once it starts follow it. A failure after which
-    the task may exist all the same (`hub.may_have_taken_effect`) names its `task_id`, so the command is repeated with
-    `--id`, and so does every failure after the task was captured (it exists); a failure after `--new-topic` wrote its
-    topic, or may have, names it (`topic_id`), so the repetition takes `--topic` instead."""
+    is sent and named in the answer (`tasks.task_create`): the sessions the task gets once it starts follow it. A
+    failure after which the task may exist all the same (`hub.may_have_taken_effect`) names its `task_id`, so the
+    command is repeated with `--id`, and so does every failure after the task was captured (it exists); a failure after
+    `--new-topic` wrote its topic, or may have, names it (`topic_id`), so the repetition takes `--topic` instead."""
     task = uuid7() if task_id is None else uuid_argument(task_id)
     meta = captured_meta(ticket)
     plain: dict[str, Any] = {}

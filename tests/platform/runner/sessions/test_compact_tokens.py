@@ -1,5 +1,5 @@
-"""At how many tokens a session compacts its conversation, in the runner (ADR-5798): the hub's `compact_tokens` of the
-device state reaches the guest with every start and resume, unchanged and for every program; without it nothing is named,
+"""At how many tokens a session compacts its conversation, in the runner (ADR-5798): the hub's `compact_tokens` of
+the device state reaches the guest with every start and resume, unchanged and for every program; without it nothing is named,
 and a guest without the change `EARLY-COMPACTION` gets none and starts as before."""
 
 from __future__ import annotations

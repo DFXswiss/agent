@@ -291,7 +291,7 @@ def test_the_start_names_the_tokens_of_an_earlier_compaction(
     manager: sessions.SessionManager, session_paths: sessions.Paths
 ) -> None:
     """ADR-5798: the guest sets what the start names and nothing by itself."""
-    plain = {"access": "subscription", "model_id": None, "env": {}}
+    plain: dict[str, Any] = {"access": "subscription", "model_id": None, "env": {}}
     manager.create(request(model={**plain, "compact_tokens": 150_000}))
     manager.start(SESSION)
     assert unit_env(session_paths)["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] == "150000"

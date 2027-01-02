@@ -1,5 +1,6 @@
 """The choice of the earlier compaction in the agent tool (ADR-5798): `--no-early-compaction` of `task create` and
-`task capture` sends `early_compaction: false`, without it nothing is sent, and `task show` names what the hub answers."""
+`task capture` sends `early_compaction: false`, without it nothing is sent, and `task show` names what the hub
+answers."""
 
 from __future__ import annotations
 

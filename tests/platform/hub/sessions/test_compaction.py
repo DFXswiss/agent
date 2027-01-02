@@ -1,6 +1,6 @@
 """U-HUB-sessions (ADR-5798): whether a session compacts its conversation earlier than its model's window. The one rule
-(`agent_hub.sessions.compaction`), the choice of `POST /v1/tasks`, what the task row shows, and the number the device state
-names for a first start, a resume and a replacement, for a task with each choice and for each kind of orchestrator.
+(`agent_hub.sessions.compaction`), the choice of `POST /v1/tasks`, what the task row shows, and the number the device
+state names for a first start, a resume and a replacement, for a task with each choice and for each kind of orchestrator.
 The orders of subagents are in `../operations/test_child_compaction.py`."""
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ import pytest
 
 from agent_hub.agents import programs
 from agent_hub.modes import store as modes_store
+from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions import compaction, recovery
 from agent_hub.sessions.compaction import EARLY_COMPACTION_TOKENS, Decision, Facts
 from tests.platform.hub.device.support import Fleet
@@ -198,7 +199,7 @@ def test_the_hosted_orchestrator_never_compacts_early(world: World, fleet: Fleet
     task, session = desk.started()
     desk.execute(
         "UPDATE hub.task SET agent_profile = jsonb_build_object('name', %s::text) WHERE id = %s",
-        compaction.HOSTED_PROFILE,
+        ORCHESTRATOR,
         task,
     )
     [(decided,)] = desk.rows(
