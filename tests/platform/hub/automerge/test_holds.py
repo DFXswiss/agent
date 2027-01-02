@@ -340,10 +340,10 @@ def test_the_version_of_the_text_check_changes_no_key_of_the_facts() -> None:
     assert {key_of({hubfacts.TEXT_CHECK: version}) for version in versions} == {key_of({})}
 
 
-def test_the_version_of_the_tell_changes_no_key_of_the_facts() -> None:
-    """The mark of a build that named what did not read orders no attempt again after a deployment (#5589)."""
-    versions = (hubfacts.TELL_VERSION, "a later version")
-    assert {key_of({hubfacts.TELL_CHECK: version}) for version in versions} == {key_of({})}
+def test_nothing_a_build_could_not_read_changes_a_key_of_the_facts() -> None:
+    """Whatever the release, no attempt is ordered again for it (#5589)."""
+    both = [checks.WITHHELD, checks.GUARD_UNREAD]
+    assert {key_of({checks.UNREAD: found}) for found in (True, [], both[:1], both[1:], both)} == {key_of({})}
 
 
 def key_of(held: dict[str, Any]) -> str:

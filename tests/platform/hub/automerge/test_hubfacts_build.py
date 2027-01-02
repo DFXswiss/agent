@@ -281,7 +281,7 @@ EXPECTED = {
     "after_pulls": [],
     "summary_both": True,
     "text_check": hubfacts.TEXT_VERSION,
-    "tell_check": hubfacts.TELL_VERSION,
+    "checks_unread": [],
 }
 
 
@@ -673,7 +673,7 @@ def test_the_lifecycle_decides_the_checks(rules: Rules, change: dict[str, Any], 
     required = change.get("lifecycle", CONFIG["lifecycle"]).get("required_workflows")
     assert found.get(hubfacts.LIGHT_UNREAD, False) is ("runs" in change and bool(required))
     # they hold the head, also where they are only ignored, and are no failure of it
-    assert found.get(checks.UNREAD, False) is ("runs" in change)
+    assert (found[checks.UNREAD] is True) is ("runs" in change)
     assert found[checks.WORKFLOW_RED] is False
 
 

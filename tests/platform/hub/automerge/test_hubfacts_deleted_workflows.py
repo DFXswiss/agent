@@ -266,7 +266,8 @@ def test_a_repository_whose_lifecycle_names_no_workflow_is_not_held(app: Rules, 
     read = head(GONE)
     fails(lambda: f"/repos/{built.REPO}/actions/runs", "unavailable", 502)(read)
     facts = built.build(read).facts
-    assert (facts["checks"], facts[checks.WORKFLOW_RED], facts[checks.WITHHELD]) == ("failure", True, True)
+    assert (facts["checks"], facts[checks.WORKFLOW_RED]) == ("failure", True)
+    assert facts[checks.UNREAD] == [checks.WITHHELD]
     assert read.of_base() == []
 
 
@@ -381,7 +382,7 @@ PASSES = {
 def known(facts: dict[str, Any], *, red: bool) -> None:
     """The skipped run holds the head; it is told as red (`red`) or withheld (`checks.WITHHELD`)."""
     assert (facts["checks"], facts["red_checks"], facts[checks.WORKFLOW_RED]) == ("failure", False, True)
-    assert (checks.WITHHELD in facts, checks.UNREAD in facts) == (not red, False)
+    assert facts[checks.UNREAD] == ([] if red else [checks.WITHHELD])
 
 
 @pytest.mark.parametrize("name", STAYS)
@@ -417,24 +418,6 @@ def test_one_place_decides_what_an_answer_makes_of_a_skipped_run(
     assert hubfacts._place(gone, said) == (frozenset(left), frozenset(unsure))
 
 
-@pytest.mark.parametrize("name", ["it has the workflow", "its configuration names it", "its configuration is refused"])
-def test_a_definite_answer_of_the_default_branch_decides_beside_an_unread_listing_of_the_base(
-    app: Rules, monkeypatch: pytest.MonkeyPatch, name: str
-) -> None:
-    """Red before (#5589): the first read that failed ended the questions, so the run was told as unread."""
-    read = beside_main()
-    read.trees[TIP] = UNREADABLE
-    read.trees[OTHER] = [*NAMES, entry(FILE)] if name == "it has the workflow" else NAMES
-    at = {"its configuration names it": lifecycle(**CONDITIONAL), "its configuration is refused": ValueError("x")}
-    configured(monkeypatch, app, {OTHER: at[name]} if name in at else {})
-    known(built.build(read).facts, red=True)
-    read.trees[OTHER] = NAMES
-    configured(monkeypatch, app, {})
-    known(built.build(read).facts, red=False)  # the listing of the base can still read
-    del read.trees[TIP]
-    assert built.build(read).facts["checks"] == "success"
-
-
 @pytest.mark.parametrize("name", ["comparison", "jobs"])
 @pytest.mark.parametrize("kind", ["404", "it proves nothing"])
 def test_an_answer_that_goes_on_proving_nothing_stays_unread_until_a_proof(app: Rules, name: str, kind: str) -> None:
@@ -454,17 +437,11 @@ def test_an_answer_that_goes_on_proving_nothing_stays_unread_until_a_proof(app: 
     assert one_pass(read, kept, NOW + timedelta(hours=3))[0]["checks"] == "success"
 
 
-@pytest.mark.parametrize("beside", ["reads", "is refused too", "proves nothing"])
-def test_a_listing_github_refuses_orders_no_early_build(app: Rules, beside: str) -> None:
+def test_a_listing_github_refuses_orders_no_early_build(app: Rules) -> None:
     """A refusal passes by no later read, so each build of the head waits for its usual time (`hubfacts.PASSING`, the
-    builds again at the waits of `told.AGAIN_S`). Red before (Review 2 of #5589): it was noted as `UNFIT`. What is asked
-    beside it is noted neither: `develop` asks nothing more then."""
+    builds again at the waits of `told.AGAIN_S`)."""
     read, kept = head(GONE), KeptAnswers()
     fails(listing_at, "forbidden", 403)(read)
-    if beside == "is refused too":
-        fails(compare_at, "forbidden", 403)(read)
-    elif beside == "proves nothing":
-        read.answers[compare_at()] = {"files": [FILES[0]]}
     for minutes in (0, 5, 10):
         facts, faults = one_pass(read, kept, NOW + timedelta(minutes=minutes))
         known(facts, red=False)
@@ -474,19 +451,18 @@ def test_a_listing_github_refuses_orders_no_early_build(app: Rules, beside: str)
     assert not hubfacts.PASSING.isdisjoint(one_pass(read, kept, NOW + timedelta(minutes=15))[1])
 
 
-@pytest.mark.parametrize("more", [0, 1])
-def test_a_first_404_of_the_listing_hides_no_workflow_the_pull_request_adds(app: Rules, more: int) -> None:
-    """The first workflow of a repository, over the reader that waits for a second `404`. Red before (#5589): the
-    `404` ended the questions before the comparison was asked, and the run was told as unread."""
+def test_a_first_404_of_the_listing_hides_no_workflow_the_pull_request_adds(app: Rules) -> None:
+    """The first workflow of a repository, over the reader that waits for a second `404`: the run is withheld until
+    then and a failure from then on."""
     read, kept = head(GONE), KeptAnswers()
     fails(listing_at, "not_found", 404)(read)
     read.answers[f"/repos/{built.REPO}/commits/{TIP}"] = {"sha": TIP}
-    read.pulls = [pulled(changed_files=2 + more, additions=3 + 4 * more)]
-    read.answers[compare_at()] = {"files": [*FILES, ADDED][: 2 + more]}
-    for after, red in ((0, bool(more)), (hubfacts.DEFINITION_SETTLES_S, True)):
+    read.pulls = [pulled(changed_files=3, additions=7)]
+    read.answers[compare_at()] = {"files": [*FILES, ADDED]}
+    for after, red in ((0, False), (hubfacts.DEFINITION_SETTLES_S, True)):
         facts, faults = one_pass(read, kept, NOW + timedelta(seconds=after))
         known(facts, red=red)
-        assert (hubfacts.UNPROVEN in faults) is (after == 0)
+        assert (hubfacts.UNPROVEN in faults) is not red
 
 
 # ------------------------------------------------------------------------- a list GitHub names more entries of
@@ -525,7 +501,7 @@ def test_a_list_that_lacks_an_entry_leaves_nothing_out(app: Rules, at: str, more
     read = hubfacts.AppRead(cast(Any, paged), lambda: NOW)
     facts = asyncio.run(hubfacts.build(read, built.REPO, NUMBER, protected=(), now=NOW)).facts
     assert facts["checks"] == ("failure" if more else "success")
-    assert (facts[checks.WORKFLOW_RED], checks.WITHHELD in facts) == (bool(more), bool(more))
+    assert (facts[checks.WORKFLOW_RED], facts[checks.UNREAD]) == (bool(more), [checks.WITHHELD] * more)
     assert bool(paged.read.of_base()) is not bool(more)
 
 

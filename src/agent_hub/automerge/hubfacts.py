@@ -647,16 +647,6 @@ def _fault(word: str) -> None:
         faults.append(word)
 
 
-@contextlib.contextmanager
-def _unheard() -> Iterator[None]:
-    """The reads within note no fault of theirs for the build (`FAULTS`)."""
-    token = FAULTS.set(None)
-    try:
-        yield
-    finally:
-        FAULTS.reset(token)
-
-
 def _disagreed() -> None:
     """Note `DISAGREED` for the build in this context (`FAULTS`); outside one nothing is noted."""
     _fault(DISAGREED)
@@ -1923,7 +1913,8 @@ def _place(gone: Mapping[int, frozenset[str]], said: Collection[Said]) -> tuple[
     with the workflow files of its runs, those that are left out, and those of which a read that can still succeed is
     missing (`LeftOut.unsure`). Every other one is a failure of the head. Only the first are no check; the others hold
     the merge alike, and the task is told of them as unread or as a failure. So nothing may stay unread that no later
-    build decides, and an answer that decides does so at once, also beside a read that is missing.
+    build decides. After a read that is missing the build asks nothing more (`_left_out`), so what only a later answer
+    would prove to be a failure is unread as well until the missing one reads.
 
     =========================================================  =====================  ================================
     Cause                                                      Can a later read       Result
@@ -2082,9 +2073,8 @@ async def _left_out(
     prove its files (`_changed_at`), `ignored` are the suites left out already, `config` the trusted configuration the
     build read by the name of the `default` branch, `trusted` reads it at a commit, `tip` is the base's tip where the
     build read it (`_at_tip`). Where the default branch is not the base, it must not have the workflow either.
-    Each answer is asked only while a suite may still be left out or is undecided, so without a candidate nothing is
-    asked, and the jobs of the runs (`_jobs_alone`) only once all else holds. What is asked beside a read that is
-    missing can only prove a failure, so its own fault orders no early build (`_unheard`)."""
+    Each answer is asked only while a suite may still be left out, so without a candidate and after a read that is
+    missing nothing more is asked, and the jobs of the runs (`_jobs_alone`) only once all else holds."""
     gone = _may_be_deleted(config, runs, check_runs, ignored=ignored)
     gone = {suite: paths for suite, paths in gone.items() if paths}
     tips: dict[str, str | None] = {base_ref: tip} if tip else {}
@@ -2105,9 +2095,8 @@ async def _left_out(
     ]
     said = [_known(pull, runs)]
     for branch, ask in asks:
-        if any(_place(gone, said)):
-            with _unheard() if OPEN in said else contextlib.nullcontext():
-                said.append(await at(branch, ask))
+        if _place(gone, said)[0]:
+            said.append(await at(branch, ask))
     alone, unsure = _place(gone, said)
     proven = frozenset[int]()
     for suite in (suite for suite in gone if suite in alone):
@@ -2873,32 +2862,32 @@ def _told_ends(
     lifecycle: tuple[tuple[str, ...], tuple[str, ...]], runs: list[dict[str, Any]] | None, *, base_ref: str,
     pull: Mapping[str, Any], known: Known, left: LeftOut, verdicts: frozenset[str], owes: bool, rows: str,
     unread: bool,
-) -> dict[str, bool]:  # fmt: skip
-    """What the task is told of the ended checks: `checks.WORKFLOW_RED` where all lists (`both`) did read, and one of
-    two facts while something did not. Without `both` the lists of the head or of the merge commit alone, or the check
-    runs of one without its statuses, are judged (`parts`).
-    `checks.UNREAD`: lists or workflow runs did not read (`unread`), and nothing that did is red. `checks.WITHHELD`:
-    something is red, but nothing is for certain, since a later read can show that it is none of the head
-    (`_undecided`)."""
+) -> dict[str, Any]:  # fmt: skip
+    """What the task is told of the ended checks: `checks.WORKFLOW_RED` where all lists (`both`) did read, and
+    `checks.UNREAD`. Without `both` the lists of the head or of the merge commit alone, or the check runs of one without
+    its statuses, are judged (`parts`).
+    `checks.UNREAD` is `True` where lists or workflow runs did not read (`unread`), and nothing that did is red. It
+    names `checks.WITHHELD` where something is red, but nothing is for certain, since a later read can show that it is
+    none of the head (`_undecided`), and else nothing."""
     judged = [one for one in parts if one is not None]
     part = partial(_part_red, config=config, base_ref=base_ref, pull=pull, verdicts=verdicts, owes=owes)
-    ended = dict[str, bool]()
+    ended = dict[str, Any]()
     if both is None:
         red = any(map(part, judged))
     else:
         seen = known.own if runs is None else runs
         ended = checks.workflow_red(*lifecycle, seen, both[0], verdicts=verdicts, ignored=left.ignored)
         red = rows == "failure" or ended[checks.WORKFLOW_RED] or checks.red_checks(*both, verdicts)
-    # a failure found after this takes both away again (`checks.add_failure`, `checks.add_proven`)
+    # a failure found after this ends either again (`checks.add_failure`, `checks.add_proven`)
     if not red:
-        return {**ended, checks.UNREAD: True} if unread or left.ignored is None else ended
+        return {**ended, checks.UNREAD: unread or left.ignored is None or []}
     if rows == "failure" or not _undecided(both, left, verdicts):
-        return ended
-    if both is None:
+        certain = True
+    elif both is None:
         certain = any(part(one, certain=True) for one in judged)
     else:
         certain = _certain_red(both, config, lifecycle, runs, known=known, left=left, verdicts=verdicts)
-    return ended if certain else {**ended, checks.WITHHELD: True}
+    return {**ended, checks.UNREAD: [] if certain else [checks.WITHHELD]}
 
 
 async def _check_facts(
@@ -2917,8 +2906,8 @@ async def _check_facts(
     state of the rows of the heavy runs, by the run that judged them where the head owes that (`heavyrows`,
     `verified_rows` the organization's setting), `checks.LIGHT_ALONE` while it is not green,
     `leftovers.KEY`, the heavy checks of the base, where there are any (`_heavy`),
-    `checks.WORKFLOW_RED`, whether something really ended red, where the lists of checks read, and `checks.UNREAD`
-    or `checks.WITHHELD` (`_told_ends`), and `checks.RUNNING` while a check has no result; with `triage`
+    `checks.WORKFLOW_RED`, whether something really ended red, where the lists of checks read, `checks.UNREAD`
+    (`_told_ends`), and `checks.RUNNING` while a check has no result; with `triage`
     (module docstring, "Triage") also `triage`, the view of the red checks the coordinator and the planner decide on
     (`agent_hub.coordinator.checks.triage`), when the lists of the head and the merge commit read."""
     merge_sha = pull.get("merge_commit_sha")
@@ -3309,15 +3298,6 @@ TEXT_CHECK = "text_check"
 """The kept fact of the version (`TEXT_VERSION`) the facts `wording` and `summary_both` were judged with: the pull
 request watch takes them only from the current one (`agent_hub.contexts.watch_text`). No part of the facts key or a
 decision (`UNKEYED`, `facts_of`)."""
-TELL_VERSION = "withheld-named"
-"""The version of what a build says for the tell alone: beside `checks`, `guard` and `migrations` it names what may be
-no failure of the head (`rules.checks.WITHHELD`, `rules.checks.GUARD_UNREAD`, `MIGRATIONS_UNREAD`). A build of an
-earlier release said `failure` alone."""
-TELL_CHECK = "tell_check"
-"""The kept fact of the version (`TELL_VERSION`), written by every build. Facts without the current one are decided on
-as ever, but the three reasons are withheld from the task (`conditions.Facts.tell_judged`, `store._withheld`): the next
-build of the head, due within `REBUILD_S` or `REBUILD_UNMERGEABLE_S` anyway, says which it is. So a deployment makes no
-build due and tells no failed read as a red check. No part of the facts key or a decision (`UNKEYED`, `facts_of`)."""
 EVIDENCE_VERSION = "heavy-checks-at-base-tip"
 """The version of the evidence a build judges itself where it judges the aggregate of the light checks the platform
 runs or the database change notice (module docstring, "Light checks the platform runs", "The last read"): this one
@@ -3761,7 +3741,6 @@ async def build(
         # the earlier pull requests its line `Merge order` names; whether one is open is read at the decision
         holds.AFTER_PULLS: holds.after_pulls(pull.get("body"), repo, number),
         TEXT_CHECK: TEXT_VERSION,  # what judges `wording` and `summary_both` below
-        TELL_CHECK: TELL_VERSION,  # the build names what it withholds (`store._withheld`)
         # the version of the evidence where the build judges the aggregate or the notice (`fresh`, `_UNNAMED`)
         **({EVIDENCE_CHECK: EVIDENCE_VERSION} if platform_light.platform_runs(repo) or noticing else {}),
         **_without_change(pull),
@@ -3785,7 +3764,8 @@ async def build(
         notice=database_notice.judge(noticing, base_ref=base_ref, body=pull.get("body"), files=judged_files),
     )  # fmt: skip
     light_missing, red = found.pop("light_missing"), found.pop("red_checks")
-    facts.update(found, **({checks.GUARD_UNREAD: True} if checks.GUARD_UNREAD in proven else {}))
+    facts.update(found)
+    checks.add_guard(facts, proven)
     await _gate_holds(rules, read, repo, number, head, facts=facts, judged=bool(noticing), proven=proven)
     # only named for a fallback, `finding_classes`, `records_decide` or a known tip of the base, so a guard of another
     # form (a test's) is asked as before; the review rules bind as the base has them now, not at `base.sha` (#4601)
@@ -3895,9 +3875,9 @@ def head_key(repo_id: UUID | str, number: int, head_sha: str) -> str:
     return base64.urlsafe_b64encode(digest).rstrip(b"=").decode()
 
 
-UNKEYED = ("head_at", TEXT_CHECK, TELL_CHECK, EVIDENCE_CHECK, BASE_TIP, mergerules.NOTICE_OWED, basestate.KEY)
+UNKEYED = ("head_at", TEXT_CHECK, EVIDENCE_CHECK, BASE_TIP, mergerules.NOTICE_OWED, basestate.KEY)
 """The facts the facts key leaves out: a time of the read differs on every read (`prnotice.UNKEYED`), the versions
-of the text check, of the tell and of the judged evidence and the tip of the base say nothing of the pull request,
+of the text check and of the judged evidence and the tip of the base say nothing of the pull request,
 whether the repository owes the mark is the rule's, added as it reads (`mergerules.NOTICE_OWED`), and what the base
 changed is the merge executor's alone (`basestate`): a base that moves orders no head again."""
 
@@ -5987,9 +5967,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         checks.RUNNING,
         checks.WORKFLOW_RED,
         checks.UNREAD,
-        checks.WITHHELD,
         checks.REFUSED,
-        checks.GUARD_UNREAD,
         GITHUB_MERGE,
         holds.AFTER_PULLS,
         mergerules.KEY,
@@ -6045,11 +6023,11 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "checks_running": found.facts.get(checks.RUNNING) is True,  # the tell's alone, so no part of the key
             "workflow_red": found.facts.get(checks.WORKFLOW_RED),  # the tell's alone, so no part of the key
             "checks_unread": found.facts.get(checks.UNREAD) is True,  # the tell's alone, so no part of the key
-            "checks_withheld": found.facts.get(checks.WITHHELD) is True,  # the tell's alone, so no part of the key
+            "checks_withheld": checks.WITHHELD in checks.withheld(found.facts),  # the tell's alone as well
             "guard_refused": found.facts.get(checks.REFUSED) is True,  # the tell's alone, so no part of the key
-            "guard_unread": found.facts.get(checks.GUARD_UNREAD) is True,  # the tell's alone, so no part of the key
+            "guard_unread": checks.GUARD_UNREAD in checks.withheld(found.facts),  # the tell's alone as well
             "migrations_unread": found.facts.get(MIGRATIONS_UNREAD) is True,  # the tell's alone, so no part of the key
-            "tell_judged": found.facts.get(TELL_CHECK) == TELL_VERSION,  # the tell's alone, so no part of the key
+            "tell_judged": found.facts.get(checks.UNREAD) is not None,  # the tell's alone, so no part of the key
         }
     )
     # a head of result rows alone is owed no review (`result_rows`); the key above keeps what was read

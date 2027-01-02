@@ -400,23 +400,29 @@ a check run that ended `skipped` or `neutral`, so only this fact tells such a he
 (`agent_hub.automerge.store._told`). What did not read is no failure (`UNREAD`). Absent in the facts of a build before
 it: nobody knows."""
 UNREAD = "checks_unread"
-"""The kept fact, only ever `True`, of a build whose lists of checks or workflow runs did not read while no check,
-workflow or judgement of the hub that did read is a failure: `checks` stays `failure`, which holds the merge, and the
-task is told that nobody knows whether a check is red (`agent_hub.automerge.store.UNREAD`). `hubfacts._check_facts` sets
-it once every list is judged, and each failure found later takes it away (`add_failure`). It says nothing of other
-reads: a gate, a verdict of it, migrations or an ignored row that did not read never set it (`WITHHELD`)."""
-WITHHELD = "checks_withheld"
-"""The kept fact, only ever `True` and never beside `UNREAD`, of a build in which `checks` is `failure` for something
-that may be none of the head: a failed check whose workflow may be an ignored one, a skipped check whose workflow the
-base may have deleted (`hubfacts._place`), a gate rule or an ignored row that did not read (`withhold`). Nothing else it
-read is a failure. The task is told `UNREAD` in place of `checks`, and `checks` itself once the time of the head has
-passed (`agent_hub.automerge.store.WITHHELD_S`): unlike `UNREAD`, this may be a failure for good. Each failure found
-later takes it away (`add_failure`). A verdict of the gate and migrations that did not read are withheld the same way
-and have facts of their own (`GUARD_UNREAD`, `hubfacts.MIGRATIONS_UNREAD`)."""
+"""The kept fact of what a build could not read, for the notice to the task alone (`agent_hub.automerge.store._told`):
+no part of the facts key and of no decision (`hubfacts.facts_of`). Every build writes it (`hubfacts._told_ends`), so
+facts without it are of a build that says nothing of this (`conditions.Facts.tell_judged`).
+`True`, an outage: lists of checks or workflow runs did not read while no check, workflow or judgement of the hub that
+did read is a failure. `checks` stays `failure`, which holds the merge, and the task is told that nobody knows whether a
+check is red (`agent_hub.automerge.store.UNREAD`). It says nothing of other reads: a gate, a verdict of it, migrations
+or an ignored row that did not read never make it `True`. Each failure found later ends it (`add_failure`).
+Else a list of what is withheld from the task (`WITHHELD`, `GUARD_UNREAD`), mostly empty. All of it stands under this
+one name because the release before knows the name, keeps it out of its facts key and reads `True` alone: a further fact
+would give each head another key there, so after a rollback a refused merge would be ordered again and a running attempt
+taken back."""
+WITHHELD = "checks"
+"""The entry of `UNREAD` of a build in which `checks` is `failure` for something that may be none of the head: a failed
+check whose workflow may be an ignored one, a skipped check whose workflow the base may have deleted
+(`hubfacts._place`), a gate rule or an ignored row that did not read (`withhold`). Nothing else it read is a failure.
+The task is told `UNREAD` in place of `checks`, and `checks` itself once the time of the head has passed
+(`agent_hub.automerge.store.WITHHELD_S`): unlike an outage, this may be a failure for good. Each failure found later
+takes it away (`add_failure`). Migrations that did not read are withheld the same way and have a fact of their own
+(`hubfacts.MIGRATIONS_UNREAD`)."""
 GUARD_UNREAD = "guard_unread"
-"""The kept fact, only ever `True`, of a build that could not read the gate's verdict (`rules.policy.guard_of`): `guard`
-is `failure` all the same, which holds the merge, and the task is told of it as of `WITHHELD`. Also the word of it in
-`proven`."""
+"""The entry of `UNREAD` of a build that could not read the gate's verdict (`rules.policy.guard_of`): `guard` is
+`failure` all the same, which holds the merge, and the task is told of it as of `WITHHELD`. Beside an outage nothing
+names it, as the task hears of that alone. Also the word of it in `proven`."""
 GATE_UNREAD, LIGHT_UNREAD = "gate_unread", "light_rule_unread"
 """What `rules.gate.gate_passes` and `light_passes` add to `proven` where GitHub did not answer: they hold the head, but
 not for anything they found."""
@@ -425,16 +431,23 @@ LIGHT_IDLE = "light_rule_idle"
 (`without_job`): they checked nothing."""
 
 
+def withheld(facts: Mapping[str, Any]) -> list[str]:
+    """What `UNREAD` of the `facts` names as withheld, nothing for an outage and for facts without it."""
+    found = facts.get(UNREAD)
+    return list(found) if isinstance(found, list) else []
+
+
 def add_failure(facts: dict[str, Any]) -> None:
     """Write a real failure found after the lists of checks were judged into `facts`: `checks` and `red_checks`, and no
-    `UNREAD` or `WITHHELD` any more. Every later source of a failure goes through here (the hub's own, no copy)."""
+    outage or `WITHHELD` in `UNREAD` any more. Every later source of a failure goes through here (the hub's own, no
+    copy)."""
     facts["checks"], facts["red_checks"] = "failure", True
-    for name in (UNREAD, WITHHELD, REFUSED):
-        facts.pop(name, None)
+    facts[UNREAD] = [name for name in withheld(facts) if name != WITHHELD]
+    facts.pop(REFUSED, None)
 
 
 REFUSED = "guard_refused"
-"""The kept fact, only ever `True` and only beside `UNREAD` or `WITHHELD`, that the gate's verdict is red for a reason
+"""The kept fact, only ever `True` and only beside an outage or `WITHHELD`, that the gate's verdict is red for a reason
 what did not read cannot change: one of its own (`rules.policy.refuses_itself`), or any one where every list of checks
 read (`withhold`). The task is told `guard`, not `UNREAD`."""
 
@@ -445,29 +458,35 @@ def withhold(facts: dict[str, Any]) -> None:
     that did read stays what the task is told (`REFUSED`)."""
     if facts["checks"] == "failure":
         return
-    facts[WITHHELD] = True
-    if facts.get("guard") == "failure" and facts.get(GUARD_UNREAD) is not True:
+    facts[UNREAD] = [WITHHELD, *withheld(facts)]
+    if facts.get("guard") == "failure" and GUARD_UNREAD not in facts[UNREAD]:
         facts[REFUSED] = True
+
+
+def add_guard(facts: dict[str, Any], proven: Collection[str]) -> None:
+    """Name `GUARD_UNREAD` in `facts` where the verdict of the gate did not read (`proven`) and there is no outage."""
+    if GUARD_UNREAD in proven and facts[UNREAD] is not True:
+        facts[UNREAD] = [*withheld(facts), GUARD_UNREAD]
 
 
 def add_proven(facts: dict[str, Any], proven: Collection[str]) -> None:
     """Write what the rules of the gate proved (`proven`: `rules.policy.REFUSED`, `rules.gate.LIGHT_FAILED`) into the
-    `facts` of a head with `UNREAD` or `WITHHELD`, for what its task is told alone: a light check that failed makes
-    the head `WORKFLOW_RED` and takes both away, a refusal of the gate's own is `REFUSED`. A light workflow that failed
-    without a job (`rules.gate.LIGHT_IDLE`) turns `UNREAD` into `WITHHELD`. Without the two every list read and says the
-    same itself (the hub's own, no copy)."""
-    if facts.get(UNREAD) is not True and facts.get(WITHHELD) is not True:
+    `facts` of a head with an outage or `WITHHELD`, for what its task is told alone: a light check that failed makes
+    the head `WORKFLOW_RED` and ends both, a refusal of the gate's own is `REFUSED`. A light workflow that failed
+    without a job (`rules.gate.LIGHT_IDLE`) turns an outage into `WITHHELD`. Without the two every list read and says
+    the same itself (the hub's own, no copy)."""
+    outage, named = facts.get(UNREAD) is True, withheld(facts)
+    if not outage and WITHHELD not in named:
         return
     if "guard" in proven:
         facts[REFUSED] = True
     if "checks" in proven:
         idle = LIGHT_IDLE in proven
-        if facts.pop(UNREAD, None) is True:
-            facts[WORKFLOW_RED] = True
-            if idle:
-                facts[WITHHELD] = True
+        if outage:
+            facts[WORKFLOW_RED], facts[UNREAD] = True, [WITHHELD] if idle else []
+            add_guard(facts, proven)
         elif not idle:
-            del facts[WITHHELD]
+            facts[UNREAD] = [name for name in named if name != WITHHELD]
 
 
 def workflow_red(

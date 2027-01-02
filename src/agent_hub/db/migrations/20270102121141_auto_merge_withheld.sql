@@ -3,8 +3,8 @@
 --
 -- A reason the hub holds back from the task because what makes it red may prove harmless is told in its own name ten
 -- minutes after the first report that held one of the head back (`agent_hub.automerge.store.WITHHELD_S`). `withheld`
--- keeps that time together with its head: the head key, a space and the Unix time. So the time of another head counts
--- for none, and nobody has to clear it. It is no part of `told_key`, whose form stays the one the previous hub reads.
+-- keeps that time together with its head: the head key, a space and the Unix time with its fraction. So the time of
+-- another head counts for none, and nobody has to clear it. It is no part of `told_key`, whose form stays the one the previous hub reads.
 -- Null for every row before; additive: the previous hub code starts on this schema, and its writes name their columns,
 -- so it leaves this one as it is. No default and no check: the change rewrites and reads no row.
 

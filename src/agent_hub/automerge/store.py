@@ -91,8 +91,8 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   after `checks` or `guard` was told for it, and under a key of its own, so a failure found later is still told. A
   verdict of the gate that names a reason of its own stays `guard` also then (the fact `guard_refused`).
   Another thing is a reason that is withheld (`_withheld`): `checks`, `guard` or `migrations` is `failure` for something
-  that may prove harmless - a check that may be of an ignored or a deleted workflow (`checks_withheld`), or a gate rule,
-  the gate's verdict, the migrations or an ignored row that did not read (`guard_unread`, `migrations_unread`). It is
+  that may prove harmless - a check that may be of an ignored or a deleted workflow, or a gate rule, the gate's verdict,
+  the migrations or an ignored row that did not read (the list in `checks_unread`, `migrations_unread`). It is
   told as `UNREAD` too, but this may be a failure for good: from the first report `WITHHELD_S` after the first one that
   held something of the head back (`State.withheld`, which only a new head begins anew) the reason is told in its own
   name, by the same memory of the last reason told (`was_told`), whether `UNREAD` was told or not. Facts a build of an
@@ -229,7 +229,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from functools import partial
 from typing import TYPE_CHECKING, Any, cast
 from uuid import UUID
@@ -482,8 +482,9 @@ class State:
     `BASE_MARK` with the ID of an attempt marks that the hub's own merge of the base ended it (`_outcome`), so the link
     shows `outdated` and no refusal again after another reason in between (`_ended_as`)."""
     withheld: str | None = None
-    """The head key, a space and the Unix time of the first report that held a reason of that head back (`_held_back`,
-    module docstring, "Told"). It says nothing of another head, and a hub before the column leaves it as it is."""
+    """The head key, a space and the Unix time, with its fraction, of the first report that held a reason of that
+    head back (`_held_back`, module docstring, "Told"). It says nothing of another head, and a hub before the column
+    leaves it as it is."""
 
     def values(self) -> tuple[Any, ...]:
         return (
@@ -1341,9 +1342,9 @@ def _held_back(decision: Decision, reason: str, facts: Facts, now: datetime) -> 
     state = cast(State, decision.state)
     head, _space, since = (state.withheld or "").partition(" ")
     if head != facts.head_key:
-        since = str(int(now.timestamp()))
+        since = str(now.timestamp())
         decision.state = replace(state, withheld=f"{facts.head_key} {since}")
-    if now.timestamp() >= int(since) + WITHHELD_S:
+    if (now - datetime.fromtimestamp(float(since), UTC)).total_seconds() >= WITHHELD_S:
         return reason
     decision.withheld = True
     return UNREAD if facts.tell_judged is True else None

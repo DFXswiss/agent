@@ -271,9 +271,7 @@ TOLD_BY = (
     checks.RUNNING,
     checks.WORKFLOW_RED,
     checks.UNREAD,
-    checks.WITHHELD,
     checks.REFUSED,
-    checks.GUARD_UNREAD,
 )
 """The facts of the checks the tell asks besides `checks`."""
 
@@ -281,9 +279,9 @@ TOLD_BY = (
 def unknown(seen: dict[str, Any]) -> str | None:
     """Why nobody knows whether a check of the head is red: lists that did not read (`checks.UNREAD`), or something red
     that may be none of the head (`checks.WITHHELD`), which `develop` told as `checks`; None where it is known."""
-    words = [name for name in (checks.UNREAD, checks.WITHHELD) if name in seen]
-    assert len(words) < 2  # never both
-    return words[0] if words else None
+    if seen[checks.UNREAD] is True:
+        return checks.UNREAD
+    return checks.WITHHELD if checks.WITHHELD in checks.withheld(seen) else None
 
 
 def shows(checkpoints: Checkpoints, read: Any, *, running: bool, **more: Any) -> tuple[dict[str, Any], list[Any]]:
@@ -446,7 +444,7 @@ def test_a_failed_database_notice_is_told_beside_unread_runs(
     assert (unread["checks"], unread["red_checks"], unread[checks.UNREAD]) == ("failure", False, True)
     assert tells_held(checkpoints, unread, running=running) == [told(checks.UNREAD), None]
     failed = seen("Summary")
-    assert (failed["checks"], failed["red_checks"], checks.UNREAD in failed) == ("failure", True, False)
+    assert (failed["checks"], failed["red_checks"], unknown(failed)) == ("failure", True, None)
     assert tells_held(checkpoints, failed, running=running) == [told("checks"), None]
     assert tells_held(checkpoints, seen("Summary"), running=running) == [None, None]
 
@@ -471,7 +469,7 @@ def test_an_invalid_ignore_is_told_beside_unread_runs(checkpoints: Checkpoints, 
     assert (unread["checks"], unread["red_checks"], unread[checks.UNREAD]) == ("failure", False, True)
     assert tells_held(checkpoints, unread, running=running) == [told(checks.UNREAD), None]
     refused = with_row(ignores.OWN)
-    assert (refused["checks"], refused["red_checks"], checks.UNREAD in refused) == ("failure", True, False)
+    assert (refused["checks"], refused["red_checks"], unknown(refused)) == ("failure", True, None)
     assert tells_held(checkpoints, refused, running=running) == [told("checks"), None]
     assert tells_held(checkpoints, refused, running=running) == [None, None]
 
@@ -514,14 +512,15 @@ def test_a_verdict_that_did_not_read_is_told_as_unread(checkpoints: Checkpoints,
     guard = {"guard": "failure", "guard_source": source}
     rules.unread = {checks.GUARD_UNREAD}
     seen = built(ended(), asked=False)
-    assert (seen["guard"], seen["checks"], seen[checks.GUARD_UNREAD]) == ("failure", "success", True)
+    assert (seen["guard"], seen["checks"], seen[checks.UNREAD]) == (
+        "failure", "success", [checks.GUARD_UNREAD])
     assert tells_held(checkpoints, seen, running=False, **guard) == [told(checks.UNREAD), None]
     red = ended()
     red.answers[LIGHT]["check_runs"].append(run_("lint", "failure", ident=13))
     assert shows(checkpoints, red, running=False, **guard)[1] == [None, None]
     rules.unread = set()
     seen = built(ended(), asked=False)
-    assert checks.GUARD_UNREAD not in seen
+    assert seen[checks.UNREAD] == []
     assert tells_held(checkpoints, seen, running=False, **guard) == [{**told("guard"), "guard_source": source}, None]
 
 
@@ -544,9 +543,15 @@ def test_an_ignored_row_that_did_not_read_is_told_as_unread(checkpoints: Checkpo
 @pytest.mark.parametrize(
     ("before", "after"),
     [
-        ({"checks": "success"}, {checks.WITHHELD: True}),
-        ({"checks": "success", "guard": "failure"}, {checks.WITHHELD: True, checks.REFUSED: True}),
-        ({"checks": "success", "guard": "failure", checks.GUARD_UNREAD: True}, {checks.WITHHELD: True}),
+        ({"checks": "success"}, {checks.UNREAD: [checks.WITHHELD]}),
+        (
+            {"checks": "success", "guard": "failure"},
+            {checks.UNREAD: [checks.WITHHELD], checks.REFUSED: True},
+        ),
+        (
+            {"checks": "success", "guard": "failure", checks.UNREAD: [checks.GUARD_UNREAD]},
+            {checks.UNREAD: [checks.WITHHELD, checks.GUARD_UNREAD]},
+        ),
         ({"checks": "failure"}, {}),
         ({"checks": "failure", checks.UNREAD: True}, {}),
     ],
@@ -559,27 +564,30 @@ def test_a_rule_that_did_not_read_says_so_only_where_it_alone_holds_the_head(
     checks.withhold(facts)
     assert facts == {**before, **after}
     checks.add_failure(facts)
-    assert not {checks.UNREAD, checks.WITHHELD, checks.REFUSED} & facts.keys()
+    kept = [name for name in checks.withheld({**before, **after}) if name != checks.WITHHELD]
+    assert (facts[checks.UNREAD], checks.REFUSED in facts) == (kept, False)
 
 
 @pytest.mark.parametrize(
-    ("before", "proven", "after"),
+    ("before", "proven", "after", "more"),
     [
-        (checks.UNREAD, {"checks"}, {checks.WORKFLOW_RED: True}),
-        (checks.UNREAD, {"checks", checks.LIGHT_IDLE}, {checks.WORKFLOW_RED: True, checks.WITHHELD: True}),
-        (checks.UNREAD, {"guard"}, {checks.UNREAD: True, checks.REFUSED: True}),
-        (checks.WITHHELD, {"checks"}, {}),
-        (checks.WITHHELD, {"checks", checks.LIGHT_IDLE}, {checks.WITHHELD: True}),
-        (checks.WITHHELD, {"guard"}, {checks.WITHHELD: True, checks.REFUSED: True}),
-        ("other", {"checks", "guard"}, {"other": True}),
+        (True, {"checks"}, [], {checks.WORKFLOW_RED: True}),
+        (True, {"checks", checks.GUARD_UNREAD}, [checks.GUARD_UNREAD], {checks.WORKFLOW_RED: True}),
+        (True, {"checks", checks.LIGHT_IDLE}, [checks.WITHHELD], {checks.WORKFLOW_RED: True}),
+        (True, {"guard"}, True, {checks.REFUSED: True}),
+        ([checks.WITHHELD], {"checks"}, [], {}),
+        ([checks.WITHHELD, checks.GUARD_UNREAD], {"checks"}, [checks.GUARD_UNREAD], {}),
+        ([checks.WITHHELD], {"checks", checks.LIGHT_IDLE}, [checks.WITHHELD], {}),
+        ([checks.WITHHELD], {"guard"}, [checks.WITHHELD], {checks.REFUSED: True}),
+        ([], {"checks", "guard"}, [], {}),
     ],
 )
 def test_what_the_gate_proved_decides_what_is_still_unknown(
-    before: str, proven: set[str], after: dict[str, Any]
+    before: Any, proven: set[str], after: Any, more: dict[str, Any]
 ) -> None:
-    facts: dict[str, Any] = {before: True}
+    facts: dict[str, Any] = {checks.UNREAD: before}
     checks.add_proven(facts, proven)
-    assert facts == after
+    assert facts == {checks.UNREAD: after, **more}
 
 
 def half_read(lost: str, *found: dict[str, Any]) -> Any:
@@ -671,16 +679,6 @@ DEFINITE: dict[str, dict[str, Any]] = {
     "full comparison": {"files": 2, "COMPARED": PAGE},  # fewer files than entries: a type change is two entries
     # a small pull request adds the first workflow of the repository
     "added, no listing": {"TREE": MISSING, "COMPARED": one_file(filename=GONE, status="added")},
-    "added, listing unread": {"TREE": LOST, "COMPARED": one_file(filename=GONE, status="added")},
-    "changed, listing unread": {"TREE": LOST, "COMPARED": one_file(filename=GONE, status="modified")},
-    "deleted, listing unread": {"TREE": LOST, "COMPARED": one_file(filename=GONE, status="removed")},
-    "renamed, listing unread": {
-        "TREE": LOST, "COMPARED": one_file(filename=OTHER_YML, status="renamed", previous_filename=GONE)
-    },
-    "renamed to it, listing unread": {
-        "TREE": LOST, "COMPARED": one_file(filename=GONE, status="renamed", previous_filename=OTHER_YML)
-    },
-    "many files, listing unread": {"files": 2, "TREE": LOST, "COMPARED": PAGE},
     "no workflow on the base": {"TREE": MISSING},
     "empty listing": {"TREE": []},
     "listing out of form": {"TREE": [{"name": "check.yml"}]},
@@ -697,6 +695,9 @@ OPEN: dict[str, dict[str, Any]] = {
     "another comparison": {"files": 2},
     "no jobs": {"JOBS": MISSING},
     "jobs cut": {"JOBS": {"total_count": 2, "jobs": [JOB]}},
+    # nothing more is asked after the listing, so what the comparison would prove is not known yet
+    "added, listing unread": {"TREE": LOST, "COMPARED": one_file(filename=GONE, status="added")},
+    "many files, listing unread": {"files": 2, "TREE": LOST, "COMPARED": PAGE},
 }
 """Answers that prove nothing, so a later build asks again."""
 
@@ -764,7 +765,7 @@ def test_the_status_of_the_rows_is_a_failure_only_where_no_runs_verdict_is_owed(
     read = half_read(MERGED, run_("check"))
     read.answers[STATUSES] = {"statuses": [{"context": checks.HEAVY_ROWS, "state": "failure"}], "total_count": 1}
     seen = built(read, asked=asked)
-    assert (seen["checks"], seen["red_checks"], seen.get(checks.UNREAD, False)) == ("failure", True, asked)
+    assert (seen["checks"], seen["red_checks"], seen[checks.UNREAD] is True) == ("failure", True, asked)
 
 
 def without_job(conclusion: str = "failure") -> Any:
@@ -845,7 +846,7 @@ def test_a_failed_check_is_told_while_the_statuses_of_its_commit_do_not_read(
     read.answers[status] = {**whole, "total_count": 300} if cut else GitHubAppError("unavailable", 502)
     red = conclusion == "failure"
     seen, tells = shows(checkpoints, read, running=False)
-    assert (seen["checks"], seen["red_checks"], checks.UNREAD in seen) == ("failure", True, not red)
+    assert (seen["checks"], seen["red_checks"], seen[checks.UNREAD] is True) == ("failure", True, not red)
     assert tells == [told("checks" if red else checks.UNREAD), None]
     if red:
         read.answers[status] = whole
@@ -910,20 +911,21 @@ def test_a_refusal_of_the_gates_own_is_told_beside_an_unread_list(
 
 
 BLIND = {checks.WORKFLOW_RED: False, checks.UNREAD: True}
+VERDICT_UNREAD = {checks.UNREAD: [checks.GUARD_UNREAD]}
 TURNS: dict[str, dict[str, Any]] = {
     "unread": {**HELD["checks"], **BLIND},
     "unread guard": {**HELD["guard"], **BLIND},
     "unread, running": {**HELD["checks"], **BLIND, checks.RUNNING: True},
     "red": {**HELD["checks"], "red_checks": True},
-    "withheld": {**HELD["checks"], "red_checks": True, checks.WITHHELD: True},
-    "withheld guard": {**HELD["guard"], "red_checks": True, checks.WITHHELD: True},
+    "withheld": {**HELD["checks"], "red_checks": True, checks.UNREAD: [checks.WITHHELD]},
+    "withheld guard": {**HELD["guard"], "red_checks": True, checks.UNREAD: [checks.WITHHELD]},
     # the gate refuses the head for a reason of its own, for example one several open pull requests share
     "red guard": {"guard": "failure", "guard_source": "approval"},
     "refused guard": {**HELD["guard"], **BLIND, checks.REFUSED: True},
     "migrations": {"migrations": "failure"},
     "unread migrations": {"migrations": "failure", hubfacts.MIGRATIONS_UNREAD: True},
-    "unread verdict of the guard": {"guard": "failure", "guard_source": "approval", checks.GUARD_UNREAD: True},
-    "red behind the unread guard": {**HELD["guard"], "red_checks": True, checks.GUARD_UNREAD: True},
+    "unread verdict of the guard": {"guard": "failure", "guard_source": "approval", **VERDICT_UNREAD},
+    "red behind the unread guard": {**HELD["guard"], "red_checks": True, **VERDICT_UNREAD},
 }
 """What a build finds of one head, by a name."""
 
@@ -1024,9 +1026,8 @@ def test_the_first_report_after_a_deployment_tells_no_failure_the_earlier_build_
     announce(checkpoints, CHECKS_UNREAD)
     moved(checkpoints, handed(checkpoints))
     kept = {"head_key": NEW_HEAD, "facts_key": OTHER_FACTS, **TURNS[turn]}
-    words = (checks.WITHHELD, checks.GUARD_UNREAD, hubfacts.MIGRATIONS_UNREAD)
-    earlier = {name: value for name, value in kept.items() if name not in words}
-    finished(checkpoints, facts(**earlier, **{hubfacts.TELL_CHECK: None}))
+    earlier = {name: value for name, value in kept.items() if name != hubfacts.MIGRATIONS_UNREAD}
+    finished(checkpoints, facts(**{**earlier, checks.UNREAD: None}))
     for _ in range(2):
         answer = reported(checkpoints)
         assert (answer["state"], answer["reason"], answer["tell"]) == ("waiting", before, None)
@@ -1037,7 +1038,7 @@ def test_the_first_report_after_a_deployment_tells_no_failure_the_earlier_build_
 def test_every_other_reason_is_told_from_the_facts_of_an_earlier_build(checkpoints: Checkpoints) -> None:
     moved(checkpoints, handed(checkpoints))
     found = facts(head_key=NEW_HEAD, facts_key=OTHER_FACTS, changes_requested=True)
-    finished(checkpoints, {**found, hubfacts.TELL_CHECK: None})
+    finished(checkpoints, {**found, checks.UNREAD: None})
     assert [reported(checkpoints)["tell"] for _ in range(2)] == [told("changes_requested"), None]
 
 

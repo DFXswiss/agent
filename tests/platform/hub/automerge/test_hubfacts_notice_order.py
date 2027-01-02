@@ -38,7 +38,6 @@ CHECK_FACTS = (
     checks.RUNNING,
     checks.WORKFLOW_RED,
     checks.UNREAD,
-    checks.WITHHELD,
     checks.LIGHT_ALONE,
     checks.ROWS,
     hubfacts.EVIDENCE_CHECK,

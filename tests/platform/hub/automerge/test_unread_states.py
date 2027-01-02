@@ -41,19 +41,23 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import itertools
 import json
 import random
 from collections.abc import Iterable, Iterator, Mapping
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields, replace
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
 from agent_hub.automerge import hubdecide, hubfacts, ignores, store
+from agent_hub.automerge.conditions import Conditions, Facts
 from agent_hub.automerge.rules import checks, gate, guard_config
+from agent_hub.automerge.rules.read import HOLDING
 from agent_hub.device.features import CHECKS_UNREAD
 from agent_hub.merging import policy
 from agent_hub.pulls.github_app import GitHubAppError, KeptAnswers, RestAnswer
@@ -71,7 +75,7 @@ from tests.platform.hub.automerge.test_decision import (
 )
 from tests.platform.hub.automerge.test_heavyrows import LIGHT, RUNS, STATUSES
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass
-from tests.platform.hub.automerge.test_hubdecide_again import handed, reported
+from tests.platform.hub.automerge.test_hubdecide_again import end, handed, reported
 from tests.platform.hub.automerge.test_hubfacts_build import CONFIG, MERGE, NOW, NUMBER, REPO, Rules, pull, rules, run_
 from tests.platform.hub.automerge.test_hubfacts_build import HEAD as BUILT
 from tests.platform.hub.automerge.test_own_base_merge import (
@@ -91,6 +95,7 @@ from tests.platform.hub.automerge.test_own_base_merge import (
     TIP_AT,
     TREE,
     TURNS,
+    VERDICT_UNREAD,
     announce,
     judged,
     moved,
@@ -145,10 +150,12 @@ class Hub:
 
     read: Any
     row: dict[Any, Any] = field(default_factory=dict)
+    asked: list[tuple[str, Any]] = field(default_factory=list)
 
     async def rest(self, path: str, params: Any = None, *, keep: bool = True) -> RestAnswer:
         asked = params or {}
         named = (path, asked.get("head_sha", asked.get("ref")))
+        self.asked.append(named)
         answer = self.row.get(named, self.row.get(path, COMMITS.get(path)))
         if answer is None:
             try:
@@ -193,7 +200,7 @@ def real(rules: Rules, monkeypatch: pytest.MonkeyPatch) -> Rules:
     modules = rules.modules()
 
     async def trusted(read: Any, repo: str, ref: str) -> Any:
-        if ref == TIP and CONFIGURED in read.app.row:
+        if ref in (TIP, MAIN) and CONFIGURED in read.app.row:
             return await guard_config.trusted(read, repo, ref)
         return rules.config
 
@@ -377,7 +384,7 @@ ROWS: dict[str, Row] = {
         "at once", {COMPARED: one_file(filename=GONE, status="added")}, REQUIRED_ONLY
     ),
     "comparison: it adds the workflow, no listing": (
-        "at once", {COMPARED: one_file(filename=GONE, status="added"), TREE: LOST}, REQUIRED_ONLY
+        "bound", {COMPARED: one_file(filename=GONE, status="added"), TREE: LOST}, REQUIRED_ONLY
     ),
     # the list of the workflows the base has, at a commit
     **named("list of workflows", {
@@ -501,6 +508,117 @@ def test_many_files_are_told_at_once_beside_a_read_that_never_works(real: Rules)
     assert unknown(built_at(Hub(judged(files=MANY), {RUNS: LOST}), KeptAnswers(), 0)[0]) is None
 
 
+# ------------------------------------------------------------------------ what a build asks, and the key of its facts
+
+ORDER: tuple[tuple[str, Any], ...] = (
+    (TIP_AT, None), (TREE, TIP), (COMPARED, None), (MAIN_AT, None), (CONFIGURED, MAIN), MAIN_TREE, (JOBS, None)
+)  # fmt: skip
+"""What a build asks of a skipped run whose workflow no branch has any more, in the order `develop` asks it. Where the
+default branch is the base, its tip and its list of workflows are asked once and the configuration at that tip."""
+LATE = GitHubAppError("timeout")
+EVERY = {**{name: (row, judged) for name, row in ROWS.items()},
+         **{f"elsewhere, {name}": (row, beside_main) for name, row in ELSEWHERE_ROWS.items()}}  # fmt: skip
+
+
+def placed(name: str, rules: Rules) -> tuple[Hub, list[tuple[str, Any]]]:
+    """GitHub's answers of a row of the two tables, the trusted configuration among them, and its part of `ORDER`."""
+    (_, row, lifecycle), answers = EVERY[name]
+    rules.config = {**CONFIG, "lifecycle": lifecycle}
+    near = [*ORDER[:3], (CONFIGURED, TIP), ORDER[-1]]
+    return Hub(answers(), {CONFIGURED: trusted_file(PATH), **row}), near if answers is judged else list(ORDER)
+
+
+def asks(hub: Hub, order: list[tuple[str, Any]]) -> list[tuple[str, Any]]:
+    """The reads of one build that ask for a skipped run, each once: a build that left one out reads the tips again."""
+    hub.asked.clear()
+    built_at(hub, KeptAnswers(), 0)
+    return list(dict.fromkeys(one for one in hub.asked if one in order))
+
+
+@pytest.mark.parametrize("name", EVERY)
+def test_a_build_asks_nothing_more_after_an_answer_that_does_not_read(real: Rules, name: str) -> None:
+    """Red before (Review 2 of #5589): it went on asking, so a limit of GitHub there ended a build that `develop` ends
+    with facts, and nothing was told."""
+    hub, order = placed(name, real)
+    asked = asks(hub, order)
+    assert asked == order[: len(asked)]
+    unread = [one for one in asked if isinstance(hub.row.get(one, hub.row.get(one[0])), GitHubAppError)]
+    assert unread in ([], asked[-1:])
+    for number, place in enumerate(asked):
+        for error in (LATE, LOST, REFUSED):
+            late = Hub(hub.read, {**hub.row, place: error})
+            assert asks(late, order) == asked[: number + 1]
+        for code in sorted(HOLDING):  # no fact may rest on it: the build ends and comes again
+            late = Hub(hub.read, {**hub.row, place: GitHubAppError(code)})
+            with pytest.raises(GitHubAppError, match=code):
+                built_at(late, KeptAnswers(), 0)
+
+
+APART = frozenset(
+    "review2_model_read ready_hold light_unread migrations_shown review_hold check_details lifecycle_open"
+    " ignored_checks light_alone heavy_rows_v2 checks_running workflow_red checks_unread guard_refused github_merge"
+    " after_pulls review2_after heavy_checks migrations_unread mergeable_unread changes_by changes_unread"
+    " head_at text_check evidence_check base_tip notice_owed base_state from_admin from_owner summary_both".split()
+)
+"""The facts `develop` (at 38894dfb) leaves out of its facts key (`facts_of`, `UNKEYED`): any other name changes it."""
+
+
+def key_of_develop(kept: hubfacts.Kept, conditions: Conditions) -> str:
+    """The facts key `develop` computes for `kept`, whatever release built these facts."""
+    absent = {**dict.fromkeys(("waits_for", "earlier_open", "no_change_yet", "rules_released"), False),
+              "rules_files": "none"}  # fmt: skip
+    found = {name: value for name, value in kept.facts.items() if name not in APART}
+    found = {name: value for name, value in found.items() if name not in absent or value != absent[name]}
+    found |= {"named_checks": hubfacts.named_checks(conditions.checks, kept), "criteria": found.get("criteria", True)}
+    found["merge_methods"] = found.get("merge_methods")
+    text = json.dumps({"head": kept.head_sha, "facts": found}, sort_keys=True, separators=(",", ":"))
+    return base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).rstrip(b"=").decode()
+
+
+@pytest.mark.parametrize("name", EVERY)
+@pytest.mark.parametrize("word", ["", checks.GATE_UNREAD, checks.LIGHT_UNREAD, checks.GUARD_UNREAD])
+def test_the_facts_of_every_build_have_the_key_of_develop(real: Rules, name: str, word: str) -> None:
+    """Red before (Review 2 of #5589): a build named three facts `develop` does not know."""
+    hub, _ = placed(name, real)
+    real.unread = {word}
+    kept = hubfacts.Kept(UUID(int=1), NUMBER, BUILT, built_at(hub, KeptAnswers(), 0)[0], True, ())
+    assert hubfacts.facts_of(kept, Conditions()).facts_key == key_of_develop(kept, Conditions())
+
+
+@pytest.fixture
+def previous(monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Whether the hub that decides is the previous release, which takes its own facts key."""
+    own, said = hubfacts.facts_of, {"previous": False}
+
+    def facts_of(found: hubfacts.Kept, conditions: Conditions, *, records: bool = False) -> Facts:
+        decided = own(found, conditions, records=records)
+        return replace(decided, facts_key=key_of_develop(found, conditions)) if said["previous"] else decided
+
+    monkeypatch.setattr(hubfacts, "facts_of", facts_of)
+    return said
+
+
+@pytest.mark.parametrize("ends", [False, True], ids=["it runs", "refused"])
+def test_a_rollback_and_an_upgrade_order_nothing_again_and_take_nothing_back(
+    checkpoints: Checkpoints, previous: dict[str, bool], *, ends: bool
+) -> None:
+    """Each hub decides first on the facts the other one built and then on its own. Red before (Review 2 of #5589): the
+    previous hub found another key for the same head, ordered a refused merge again and took a running attempt back."""
+    ident = handed(checkpoints)
+    if ends:
+        end(checkpoints, ident, "refused", "github_refused")
+        assert reported(checkpoints)["reason"] == "refused"
+    for back, unread in ((True, []), (True, None), (False, None), (False, [])) * 2:
+        previous["previous"] = back
+        finished(checkpoints, facts(**{checks.UNREAD: unread}))
+        hubdecide.WAITING.clear()
+        assert hub_pass(checkpoints) == 0
+        answer = reported(checkpoints)
+        assert (answer["state"], answer["reason"]) == (("waiting", "refused") if ends else ("merging", None))
+    rows = checkpoints.outbox.desk.rows("SELECT id = %s, cancel_requested, state FROM hub.merge_request", ident)
+    assert [tuple(row) for row in rows] == [(True, False, "refused" if ends else "queued")]
+
+
 # --------------------------------------------------------------------- sequences of reports over the stored state
 
 BOUND = (0, 300, 598, 600, 660)
@@ -562,13 +680,13 @@ def test_a_check_that_runs_in_between_renews_no_time(checkpoints: Checkpoints, r
 RED_GUARD = {**HELD["guard"], "red_checks": True}
 
 
-@pytest.mark.parametrize("unread", [dict[str, Any](), {checks.GUARD_UNREAD: True}], ids=["red first", "unread first"])
+@pytest.mark.parametrize("unread", [dict[str, Any](), VERDICT_UNREAD], ids=["red first", "unread first"])
 def test_a_verdict_that_reads_now_and_then_is_told_once_beside_a_red_check(
     checkpoints: Checkpoints, unread: dict[str, Any]
 ) -> None:
     """Red before (Review 2 of #5589): the red check was told in place of the verdict that did not read, so the two took
     turns, one notice for every report."""
-    link, lost = Link(checkpoints), {checks.GUARD_UNREAD: True}
+    link, lost = Link(checkpoints), VERDICT_UNREAD
     turns = [unread, {} if unread else lost] * 3
     tells = [link.turn(200 * number, **RED_GUARD, **turn) for number, turn in enumerate(turns)]
     assert tells == ([checks.UNREAD, "guard"] if unread else ["guard", None]) + [None] * 4
@@ -576,7 +694,7 @@ def test_a_verdict_that_reads_now_and_then_is_told_once_beside_a_red_check(
 
 def test_a_verdict_that_never_reads_is_told_after_the_bound_beside_a_red_check(checkpoints: Checkpoints) -> None:
     link = Link(checkpoints)
-    tells = [link.turn(after, **RED_GUARD, **{checks.GUARD_UNREAD: True}) for after in BOUND]
+    tells = [link.turn(after, **RED_GUARD, **VERDICT_UNREAD) for after in BOUND]
     assert tells == [checks.UNREAD, None, None, "guard", None]
 
 
@@ -650,6 +768,16 @@ def kept_key(checkpoints: Checkpoints) -> str:
     return str(key).removeprefix(f"{hub_key(NEW_HEAD)} ")
 
 
+@pytest.mark.parametrize("name", ["withheld checks", "unread verdict", "unread migrations"])
+def test_the_ten_minutes_are_whole_to_a_fraction_of_a_second(name: str) -> None:
+    """Red before (Review 2 of #5589): the time was cut to whole seconds, so 599.1 were enough."""
+    state, tells = None, []
+    for after in (0.9, 600, 600.899999, 600.9):
+        tell, state = told_here(state, NEW_HEAD, Step(0, name), after)
+        tells.append(tell)
+    assert tells == [checks.UNREAD, None, None, SHAPES[name].reason]
+
+
 def test_only_a_new_head_begins_another_time(checkpoints: Checkpoints) -> None:
     link, held = Link(checkpoints), TURNS["withheld"]
     assert [link.turn(after, **held) for after in (0, 500)] == [checks.UNREAD, None]
@@ -681,7 +809,7 @@ def test_an_outage_before_a_withheld_check_takes_nothing_from_its_time(checkpoin
 def test_the_previous_hub_reads_every_notice_this_one_stores(checkpoints: Checkpoints) -> None:
     """A rollback, and a way back. Red before (Review 2 of #5589): the key held a time the previous hub did not know, so
     it told `checks_unread` of the same facts again, and each change of the version did."""
-    link, key = Link(checkpoints), f"{checks.UNREAD}"
+    link, key = Link(checkpoints), checks.UNREAD
     assert link.turn(0, **TURNS["unread"]) == checks.UNREAD
     assert kept_key(checkpoints) == key  # what that hub wrote itself, so it is as silent as after its own notice
     previous_hub(checkpoints, key)
@@ -737,16 +865,16 @@ SHAPES = {
     "running": Shape({**HELD["checks"], checks.RUNNING: True}, None),
     "outage": Shape({**HELD["checks"], checks.UNREAD: True}, "checks", outage=True),
     "outage, guard": Shape({**HELD["guard"], checks.UNREAD: True}, "guard", outage=True),
-    "withheld checks": Shape({**HELD["checks"], "red_checks": True, checks.WITHHELD: True}, "checks", withheld=True),
+    "withheld checks": Shape(TURNS["withheld"], "checks", withheld=True),
     "red checks": Shape({**HELD["checks"], "red_checks": True}, "checks"),
-    "unread verdict": Shape({**RED_GUARD, checks.GUARD_UNREAD: True}, "guard", withheld=True),
+    "unread verdict": Shape({**RED_GUARD, **VERDICT_UNREAD}, "guard", withheld=True),
     "red guard": Shape(RED_GUARD, "guard"),
     "unread migrations": Shape(
         {"migrations": "failure", hubfacts.MIGRATIONS_UNREAD: True}, "migrations", withheld=True
     ),
     "red migrations": Shape({"migrations": "failure"}, "migrations"),
     "changes requested": Shape({"changes_requested": True}, "changes_requested"),
-    "an earlier build": Shape({**HELD["checks"], "red_checks": True, "tell_judged": False}, "checks", withheld=True),
+    "an earlier build": Shape({**HELD["checks"], "red_checks": True, checks.UNREAD: None}, "checks", withheld=True),
 }
 LINK = a_link(None)
 
@@ -757,7 +885,7 @@ class Step:
     `delivered` at all, to a runner that words `checks_unread` or an `older` one, decided by the `previous` hub, of a
     `new` head."""
 
-    gap: int
+    gap: float
     name: str
     delivered: bool = True
     older: bool = False
@@ -782,11 +910,19 @@ def told_by_develop(key: str | None, head: str, step: Step) -> tuple[str | None,
     return shape.reason if step.older else reason, f"{head} {reason}{mark}"
 
 
-def told_here(state: store.State | None, head: str, step: Step, after: int) -> tuple[str | None, store.State]:
+def given(head: str, **found: Any) -> Facts:
+    """A head that misses nothing but what the kept facts `found` say, as `hubfacts.facts_of` names it."""
+    names = {one.name for one in fields(Facts)} - {checks.UNREAD}
+    unread, held = found.get(checks.UNREAD, []), checks.withheld(found)
+    said = {"checks_unread": unread is True, "tell_judged": unread is not None, "workflow_red": False}
+    said |= {"checks_withheld": checks.WITHHELD in held, "guard_unread": checks.GUARD_UNREAD in held}
+    return replace(PASSING, **{**said, "head_key": head, **{name: found[name] for name in names & found.keys()}})
+
+
+def told_here(state: store.State | None, head: str, step: Step, after: float) -> tuple[str | None, store.State]:
     """What this hub tells of the report and the row it leaves, as `store.decide` goes through its parts."""
     decision, shape = store.Decision(state, []), SHAPES[step.name]
-    facts_found = {"tell_judged": True, "workflow_red": False, "head_key": head, **shape.facts}
-    store._facts(decision, LINK, replace(PASSING, **facts_found), NOW + timedelta(seconds=after))
+    store._facts(decision, LINK, given(head, **shape.facts), NOW + timedelta(seconds=after))
     assert decision.ordered is None  # no notice lets a held head pass
     tell = store._tell(decision, (None, None))
     if tell is not None and step.older and tell["reason"] == checks.UNREAD:
@@ -802,7 +938,7 @@ class Heard:
     there: int = 0
     here: int = 0
     last: str | None = None
-    owed: dict[str, int] = field(default_factory=dict)
+    owed: dict[str, float] = field(default_factory=dict)
 
 
 def broken(steps: Iterable[Step]) -> str | None:
@@ -812,7 +948,7 @@ def broken(steps: Iterable[Step]) -> str | None:
     alone: str | None = None
     state: store.State | None = None
     heads = itertools.count()
-    head, after, heard, held = NEW_HEAD, 0, Heard(), False
+    head, after, heard, held = NEW_HEAD, 0.0, Heard(), False
     for step in steps:
         after, shape = after + step.gap, SHAPES[step.name]
         if step.new:
@@ -855,7 +991,7 @@ def test_every_sequence_hears_what_develop_tells_and_at_most_one_notice_more() -
         return chosen.random() < part
 
     def one(name: str, *, older: bool) -> Step:
-        gap = chosen.choice((1, 60, 299, 300, 600, 700))
+        gap = chosen.choice((0.75, 60, 299.25, 300, 599.25, 600, 700))
         return Step(gap, name, delivered=not seldom(0.15), older=older, previous=seldom(0.15), new=seldom(0.05))
 
     long = (

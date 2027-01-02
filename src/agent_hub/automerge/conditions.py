@@ -365,7 +365,7 @@ class Facts:
     """`migrations` is `failure` because they did not read (`hubfacts.MIGRATIONS_UNREAD`): asked only by what the task
     is told (`store._withheld`), by no condition."""
     tell_judged: bool = True
-    """The build named what it withholds (`hubfacts.TELL_CHECK`): without it nobody knows whether a `failure` of
+    """The build named what it withholds (`rules.checks.UNREAD`): without it nobody knows whether a `failure` of
     `checks`, `guard` or `migrations` is one, so the task hears of it once the next build said so, or the time of the
     head has passed (`store._withheld`); asked by no condition."""
     conflict: bool = False

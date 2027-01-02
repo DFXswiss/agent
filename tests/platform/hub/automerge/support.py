@@ -19,6 +19,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import basestate, hubfacts, review_columns, store
+from agent_hub.automerge.rules import checks as check_rules
 from agent_hub.crypto.ids import uuid7
 from agent_hub.pulls import store as pulls
 from tests.platform.hub.contexts.support import Checkpoints
@@ -52,8 +53,8 @@ UNMOVED: dict[str, Any] = {
 }
 """The state of a head that contains its base as it is (`basestate.state`): nothing is taken in before its merge. The
 keys of the facts leave it out (`hubfacts.UNKEYED`)."""
-TELLS = {hubfacts.TELL_CHECK: hubfacts.TELL_VERSION}
-"""The mark of a build that named what it withholds; the keys of the facts leave it out as well."""
+TELLS: dict[str, Any] = {check_rules.UNREAD: []}
+"""What every build names of what it withholds: nothing. The keys of the facts leave it out as well."""
 
 
 def sha_of(head_key: str) -> str:
