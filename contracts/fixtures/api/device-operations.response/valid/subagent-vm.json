@@ -1,0 +1,14 @@
+{
+  "state": "accepted",
+  "child_session_id": "01930029-0000-7000-8000-000000000029",
+  "child_vm_cpus": 4,
+  "child_vm": {
+    "id": "vm-0a1b2c3d",
+    "create": {
+      "cpus": 4,
+      "memory_mib": 8192,
+      "disk_gib": 60,
+      "image": "session"
+    }
+  }
+}

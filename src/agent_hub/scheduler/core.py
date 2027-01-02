@@ -554,6 +554,9 @@ class Vm:
     """Its device reports a newer image for it: it drains, and takes a session only where no new VM can be had."""
     place: tuple[int, int] = (0, 0)
     """Its place among the VMs that take a session, smaller first (the order of ADR-1872)."""
+    restarts: bool = False
+    """It is stopped and of the workgroup's size, and its device refused no session for it a moment ago: the hub may name
+    it for a session that starts it again (`agent_hub.scheduler.vmnames`)."""
 
     def of(self, program: str) -> bool:
         """A session of `program` may share it: it holds no session of another program (ADR-3028)."""

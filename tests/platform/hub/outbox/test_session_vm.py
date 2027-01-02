@@ -7,7 +7,9 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.outbox.support import Outbox, new_vm
+from tests.platform.hub.tasks.support import hints
 
 
 def _vm_of(outbox: Outbox, session: str) -> str | None:
@@ -152,6 +154,44 @@ def test_a_device_that_chooses_vms_names_the_vm_of_each_session(outbox: Outbox) 
     outbox.ok(outbox.vm(4, second_vm, "running"))
     outbox.ok(outbox.transition(5, second, "idle", vm_id=second_vm))
     assert (_vm_of(outbox, session), _vm_of(outbox, second)) == (first_vm, second_vm)
+
+
+def _named(outbox: Outbox, session: str) -> str | None:
+    """The VM the hub names for the session (`hub.session.named_vm_id`, rule E-110)."""
+    rows = outbox.desk.rows("SELECT named_vm_id FROM hub.session WHERE id = %s", session)
+    return None if rows[0][0] is None else str(rows[0][0])
+
+
+def test_the_name_follows_the_vm_an_older_runner_took_and_the_deletion_of_it(
+    outbox: Outbox, published: MemoryPublisher
+) -> None:
+    """A runner before ADR-5880 chooses a VM itself: the hub names that one from then on. Once the device reports it
+    deleted the hub names the next one, and a late report of the deleted VM does not take that back."""
+    _choose_vms(outbox)
+    _task, session = outbox.session()
+    vm = new_vm()
+    outbox.ok(outbox.vm(1, vm, "running"), outbox.transition(2, session, "idle", vm_id=vm))
+    assert _named(outbox, session) == vm
+    published.clear()
+    outbox.ok(outbox.vm(3, vm, "deleted"))
+    following = _named(outbox, session)
+    assert following not in (None, vm)
+    assert [frame["type"] for frame in hints(published, outbox.device, "reconcile")] == ["reconcile"]
+    outbox.ok(outbox.transition(4, session, "suspended", "vm_lost", vm_id=vm))
+    assert (_vm_of(outbox, session), _named(outbox, session)) == (vm, following)
+    # a deleted VM nobody is named for wakes nobody
+    published.clear()
+    outbox.ok(outbox.vm(5, new_vm(), "deleted"))
+    assert hints(published, outbox.device, "reconcile") == []
+
+
+def test_the_name_follows_a_switched_vm_to_its_successor(outbox: Outbox) -> None:
+    _choose_vms(outbox)
+    _task, session = outbox.session()
+    old, new = new_vm(), new_vm()
+    outbox.ok(outbox.vm(1, old, "running"), outbox.transition(2, session, "idle", vm_id=old))
+    outbox.ok(outbox.vm(3, new, "running"), outbox.vm(4, old, "deleted", replaced_by=new))
+    assert _named(outbox, session) == new
 
 
 def test_a_named_vm_of_another_device_or_workgroup_is_ignored(outbox: Outbox) -> None:

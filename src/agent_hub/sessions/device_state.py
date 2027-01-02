@@ -111,6 +111,12 @@
     repositories whose responsible task it is, read in one statement driven from the open pull requests), which the
     runner hands to every start and resume of the session, so a session on a new VM is not told to open a pull request
     its task has (`agent_guest.draftpr`); runner raise `PR-2444`.
+- per session `vm {id, create}` (rule E-110, ADR-5880): the VM the device runs the session in, for a start, a start set
+  up again, a resume, a subagent and a terminal alike: the one the hub named (`hub.session.named_vm_id`,
+  `agent_hub.scheduler.vmnames`), or the VM an operator chose while the session has none yet. `create` is null for a VM
+  that exists and holds the size and the image of a new one, which the device makes under this ID unless it has it. Null
+  only without a decision: the device refuses such an entry (`decision_missing sessions.vm`). `vm_id_pref` and
+  `vm_dedicated` stay beside it for a runner that still chooses the VM itself;
 - per session, only when set: the chosen VM of its task (`vm_id_pref`, ADR-075 section 6, while it is a live VM of the
   workgroup on this device and a platform operator's choice, `agent_hub.scheduler.load.task_pin`, rule E-78; a
   subagent has no such choice), else the running session VM the hub named for the session when it placed it
@@ -215,7 +221,7 @@ from agent_hub.features import WARM_VM_POOL
 from agent_hub.models import access
 from agent_hub.operations import remote, resting
 from agent_hub.placement import density
-from agent_hub.scheduler import load, settings
+from agent_hub.scheduler import load, settings, vmnames
 from agent_hub.sessions import (
     controls,
     prompts,
@@ -538,6 +544,14 @@ def _vm(row: tuple[Any, ...], *, pinned: bool) -> dict[str, Any]:
     return {} if row[28] is None else {"vm_id_pref": row[28]}  # the VM the hub named for the session (ADR-3028)
 
 
+def _vm_order(row: tuple[Any, ...], *, pinned: bool) -> dict[str, Any] | None:
+    """`vm`, the VM the device runs the session in and no other (module docstring, rule E-110): an operator's choice
+    while the session has no VM yet, else the one the hub named."""
+    if pinned and row[10] is not None and row[31] is None:
+        return vmnames.order(row[10], True, None)
+    return vmnames.order(row[30], bool(row[32]), vmnames.sized(row[26], row[27], row[33]))
+
+
 def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[str, Any]:
     """The entry of one session of `sessions` (module docstring) from a row of `provide`'s query."""
     item: dict[str, Any] = {
@@ -567,6 +581,7 @@ def _entry(request: StateRequest, row: tuple[Any, ...], mains: _Mains) -> dict[s
         item["binding"] = {"family": row[20], "model_id": row[21]}  # ADR-791
     _retired(item, row)
     item.update(_vm(row, pinned=row[1] in mains.pinned))
+    item["vm"] = _vm_order(row, pinned=row[1] in mains.pinned)
     if row[13]:
         item["task_closed"] = True
     if row[22]:
@@ -618,7 +633,12 @@ SESSIONS_SQL = (
     " (SELECT v.id FROM hub.vm v WHERE v.id = s.join_vm_id AND v.device_id = s.device_id AND v.wg_id = s.wg_id"
     " AND v.state = 'running' AND s.vm_id IS NULL),"
     # the access kind of the session's combination, whose models a session of a further program runs (`_program`)
-    " COALESCE(sc.access_kind, (SELECT c.access_kind FROM hub.task_combination c WHERE c.task_id = s.task_id))"
+    " COALESCE(sc.access_kind, (SELECT c.access_kind FROM hub.task_combination c WHERE c.task_id = s.task_id)),"
+    # the VM the hub named (`_vm_order`), the one the session is on, whether the named one exists, and the RAM budget
+    # of the device, from which the size of a new one follows
+    " COALESCE(s.named_vm_id, s.vm_id), s.vm_id, EXISTS (SELECT 1 FROM hub.vm v"
+    " WHERE v.id = COALESCE(s.named_vm_id, s.vm_id) AND v.state <> 'deleted'),"
+    " (SELECT (dv.capacity->>'vm_memory_budget_mib')::bigint FROM hub.device dv WHERE dv.id = s.device_id)"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id"
     " LEFT JOIN hub.wg_vm_policy p ON p.wg_id = s.wg_id"

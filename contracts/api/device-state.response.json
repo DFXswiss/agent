@@ -784,6 +784,66 @@
                   }
                 ]
               },
+              "vm": {
+                "description": "rule E-110 (ADR-5880): the VM the device runs this session in, for a start, a start set up again, a resume, a subagent and a terminal; the device takes this VM and no other. Null: the hub has no decision, and the device refuses the order (decision_missing sessions.vm). Absent from an older hub",
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "$ref": "../common.json#/$defs/vm_id"
+                      },
+                      "create": {
+                        "description": "null: the VM exists. Else the size and the image of a VM the device makes under this ID unless it has it already",
+                        "anyOf": [
+                          {
+                            "type": "object",
+                            "properties": {
+                              "cpus": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "memory_mib": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "disk_gib": {
+                                "type": "integer",
+                                "minimum": 1
+                              },
+                              "image": {
+                                "type": "string",
+                                "enum": [
+                                  "session"
+                                ],
+                                "description": "session: the newest session golden the device holds"
+                              }
+                            },
+                            "required": [
+                              "cpus",
+                              "memory_mib",
+                              "disk_gib",
+                              "image"
+                            ],
+                            "additionalProperties": false
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "create"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
               "vm_new_allowed": {
                 "type": "boolean"
               },

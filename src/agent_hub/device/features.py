@@ -121,6 +121,10 @@ new VM of the child before the next device state lists it, and starts no VM of a
 answers the field only to such a device (`agent_hub.operations.register`): the parser of an older runner refuses
 unknown fields of that answer.
 
+`vm.named` (rule E-110, ADR-5880): the runner runs every session in the VM the hub names and chooses none. It reads
+`child_vm` of the registration answer of `subagent.request`, the VM of a child before the next device state lists it;
+the hub answers the field only to such a device, as `child_vm_cpus`.
+
 `review.once` (ADR-1145 as amended 2026-12-15): the runner names `review_once` in the registration of every type that
 can write a review comment (`github.comment`, `web.request`). The hub refuses such a registration without the facts
 (`params_invalid`, fail closed) only from a device that announced it (`agent_hub.operations.reviews.refusal`): a
@@ -276,6 +280,9 @@ start there, so it keeps the stored idle times."""
 VM_CPUS = "vm.cpus"
 """The runner reads `child_vm_cpus` of the registration answer of `subagent.request` (ADR-1085): the hub answers the
 field only to such a device, whose parser takes it."""
+VM_NAMED = "vm.named"
+"""The runner takes the VM the hub names in `child_vm` of the registration answer of `subagent.request` and chooses none
+itself (rule E-110, ADR-5880): the hub answers the field only to such a device, whose parser takes it."""
 REVIEW_ONCE = "review.once"
 """The runner names `review_once` in every registration of a type that can write a review comment (ADR-1145): the hub
 refuses such a registration without it only from a device that announced it (`agent_hub.operations.reviews`)."""

@@ -53,9 +53,14 @@ MOVE = "move"
 VM_READY = "vm_ready"
 """The first step of a start that names a VM."""
 SET_VM = (
-    "UPDATE hub.session s SET vm_id = %s WHERE s.id = %s AND s.device_id = %s AND NOT EXISTS (SELECT 1"
+    "UPDATE hub.session s SET (vm_id, named_vm_id) = (SELECT g.id, CASE WHEN EXISTS (SELECT 1 FROM hub.vm d"
+    " WHERE d.id = g.id AND d.state = 'deleted') THEN s.named_vm_id ELSE g.id END FROM (SELECT %s::text AS id) g)"
+    " WHERE s.id = %s AND s.device_id = %s AND NOT EXISTS (SELECT 1"
     " FROM hub.vm v WHERE v.id = %s AND (v.device_id <> s.device_id OR v.wg_id IS DISTINCT FROM s.wg_id))"
 )
+"""The VM the device reports for the session. The VM the hub names for it follows (`hub.session.named_vm_id`): a runner
+before ADR-5880 chooses one itself. A report that still names a deleted VM does not take back the one named after it
+(`agent_hub.scheduler.vmnames.follow`)."""
 FILL_VM = SET_VM + " AND s.vm_id IS NULL AND s.ended_at IS NULL RETURNING s.org_id"
 """`SET_VM` for a session without a VM alone, by its primary key. Nothing ever takes the VM of a session away, so a late
 copy of a step cannot bring a former one back with it."""

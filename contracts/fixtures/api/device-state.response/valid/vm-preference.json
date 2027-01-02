@@ -31,6 +31,10 @@
       "vm_cpus": 4,
       "vm_class": "M6",
       "vm_id_pref": "vm-0a1b2c3d",
+      "vm": {
+        "id": "vm-0a1b2c3d",
+        "create": null
+      },
       "vm_new_allowed": false
     },
     {
@@ -46,7 +50,16 @@
       "model_id_pref": "deepseek/deepseek-v4.1-flash-1017",
       "vm_cpus": 4,
       "vm_class": "M6",
-      "resume_from": "01930027-0000-7000-8000-000000000027"
+      "resume_from": "01930027-0000-7000-8000-000000000027",
+      "vm": {
+        "id": "vm-1b2c3d4e",
+        "create": {
+          "cpus": 4,
+          "memory_mib": 8192,
+          "disk_gib": 60,
+          "image": "session"
+        }
+      }
     }
   ],
   "pending_prompts": [
