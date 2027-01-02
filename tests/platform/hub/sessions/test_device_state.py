@@ -233,6 +233,7 @@ def test_children_and_unassigned_workgroups(world: World, fleet: Fleet) -> None:
             "work_start_scope": True,
             "report_vm_assignment": True,
             "report_job_disk": True,
+            "report_run_remains": True,
             "transition_resets": True,
             "starts_ahead": True,
             "start_steps_ahead": True,

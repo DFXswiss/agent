@@ -34,6 +34,11 @@ All values historised (§4, §5).
     a session VM's root from its `GET /v1/metrics`): total, used, available bytes and free inodes (`guest_root_*`, `guest_task_*`), status `disk_guest_probe`;
     a figure without a read is a gap with its reason, never a zero; the 5-minute rollups keep the peaks of used and the lowest available bytes and inodes and the bucket's coverage (`disk_probed`, `disk_missing`), and `GET /v1/monitoring/series` serves them
   - Session (sandbox unit): workspace bytes (scanner), cgroup `io.stat` read/write bytes
+- Metric (logical): Remains of ended test runs (rule E-112, [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md), contracts/changes/PR-5940.md)
+  - Device: how many things ended test runs left on it and their bytes (`run_remains`, `run_remains_bytes`, both or neither), sent only while the device state carries `report_run_remains`; zero is the normal state, and a sample without them was not measured, never zero.
+    `GET /v1/platform/fleet` serves the newest sample's pair per device, and a remainder that lasts raises `agent-runner-run-remains` (§5); the rollups keep neither
+  - VM (Lima): –
+  - Session (sandbox unit): –
 - Metric (logical): Network
   - Device (physical Mac): `netstat -ib` counters of active interfaces
   - VM (Lima): `nettop -P -L 1 -p <hostagent pid>` bytes (usernet runs in hostagent), guest `/proc/net/dev`
@@ -550,6 +555,10 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
 - Metric: `agent_runner_device_vms_broken`
   - Type: gauge (workgroup VMs set aside after a failed restart, kept for the analysis; HOT-34, `05-runner.md` §3.3)
   - Labels: –
+- Metric: `agent_runner_device_run_remains` (what ended test runs left on the device; rule E-112, zero is the normal state; alert `agent-runner-run-remains`) / `agent_runner_device_run_remains_bytes` (the disk it takes)
+  - Type: gauge
+  - Labels: –
+  - Absent while the runner did not measure it.
 - Metric: `agent_runner_process_threads` (threads of the runner daemon process as the system counts them: `/proc/self/task` on Linux, `proc_pidinfo` on macOS, else the interpreter's threads; a steady daemon holds a few hundred, macOS refuses more than 16 384 per process; `agent_runner.threads`, alert `agent-runner-threads-high`)
   - Type: gauge
   - Labels: –
@@ -983,7 +992,7 @@ Where each rule counts under §1.2:
 - Runner alerts at the device (the runner process, its store, queues, volumes and accounts; no host value and no device state of a device view):
   - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`, and by the hub's own measurement `agent-hub-device-prompts-late` and `agent-hub-device-operations-waiting`;
   - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-outbox-backlog`, `agent-runner-task-wipe-failed`;
-  - its work VM boundary and volume: `agent-runner-workvm-boundary`, `agent-runner-workvm-volume`;
+  - its work VM boundary and volume, and what ended test runs left: `agent-runner-workvm-boundary`, `agent-runner-workvm-volume`, `agent-runner-run-remains`;
   - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
 - VM and session alerts (the device in their labels is only the place):
   - inside a VM or session: `agent-runner-vm-probe-failed`, `agent-runner-vm-memory`, `agent-runner-vm-disk-low`, `agent-runner-guest-memory-high`, `agent-runner-guest-memory-growing`, `agent-runner-session-oom`, `agent-runner-agent-start-timeout`;
@@ -1023,6 +1032,9 @@ The rules:
 - Rule: `agent-runner-vm-broken` (critical)
   - Expression (sketch): `agent_runner_device_vms_broken > 0` (log line `runner.alert vm_broken` names the VM)
   - For: 0m
+- Rule: `agent-runner-run-remains` (warning, rule E-112: something of an ended test run is still on the device)
+  - Expression (sketch): `max by (server)(agent_runner_device_run_remains) > 0` (the next pass of the runner removes a remainder itself, so one that lasts is a defect)
+  - For: 5m
 - Rule: `agent-runner-admission-wait` (warning, Release 44: a request waits more than two minutes for the admission)
   - Expression (sketch): `max by (server, kind)(agent_runner_admission_wait_seconds) > 120`
   - For: 0m
@@ -1634,13 +1646,14 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   `agent-hub-pulls-read-slow` takes its threshold from the default maximum (`agent_hub.http.maximum`).
 - The hub samples these figures once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
-**The rules the hub evaluates (35).**
+**The rules the hub evaluates (36).**
 
 | Rules | Input in the hub |
 |---|---|
 | the 32 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
 | `agent-runner-hub-disconnected` | the connection of each active platform device |
 | `agent-runner-vm-broken` | the VMs set aside in the newest samples of a device |
+| `agent-runner-run-remains` | the remains of ended test runs in a device's newest sample; a device whose sample names none has no value, and without any the rule is `no_data` |
 | `agent-runner-vm-memory` | the memory alarms of a VM's newest sample |
 
 A sample counts for these rules while it is fresh; a device without one has no value.

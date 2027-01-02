@@ -76,14 +76,17 @@ def _count(directory: Path) -> int:
 
 DISK_SERIES = "20261219200000_disk_series"
 """The disk columns of the metric archives (#1865); it requires `NARROWED_BY`, so the paths here end before it."""
+RUN_REMAINS = "20270102201600_run_remains"
+"""The remains of ended test runs in the archive of the samples (rule E-112); it requires `DISK_SERIES`."""
 
 
-def disk_series_columns() -> set[tuple[str, str]]:
-    """`(archive, column)` of every column `DISK_SERIES` adds to an archive."""
-    text = (MIGRATIONS / f"{DISK_SERIES}.sql").read_text(encoding="utf-8")
+def later_columns() -> set[tuple[str, str]]:
+    """`(archive, column)` of every column `DISK_SERIES` and `RUN_REMAINS` add to an archive."""
     found: set[tuple[str, str]] = set()
-    for block in re.findall(r"ALTER TABLE hub\.(\w+_removed)\b(.*?);", text, re.S):
-        found |= {(block[0], column) for column in re.findall(r"ADD COLUMN (\w+)", block[1])}
+    for stem in (DISK_SERIES, RUN_REMAINS):
+        text = (MIGRATIONS / f"{stem}.sql").read_text(encoding="utf-8")
+        for block in re.findall(r"ALTER TABLE hub\.(\w+_removed)\b(.*?);", text, re.S):
+            found |= {(block[0], column) for column in re.findall(r"ADD COLUMN (\w+)", block[1])}
     return found
 
 
@@ -396,10 +399,10 @@ def test_a_fresh_database_runs_drop_and_restore_and_has_the_archives(
         # adds `received_through` to the rollups and their archive
         added = [row for row in found["columns"] if row[0] == "metric_rollup_removed" and row[2] == "received_through"]
         assert len(added) == 1
-        # and the disk columns `DISK_SERIES` adds after the narrowing, which it requires
-        disk = [row for row in found["columns"] if (row[0], row[2]) in disk_series_columns()]
-        assert len(disk) == len(disk_series_columns())
-        added += disk
+        # and the columns `DISK_SERIES` and `RUN_REMAINS` add after the narrowing, which they require
+        later = [row for row in found["columns"] if (row[0], row[2]) in later_columns()]
+        assert len(later) == len(later_columns())
+        added += later
         assert [row for row in found["columns"] if row not in added] == reference["columns"]
         for part in ("indexes", "rights"):
             assert found[part] == reference[part], part

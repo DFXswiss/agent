@@ -1147,6 +1147,30 @@
           ],
           "description": "contracts/changes/FLEET-HARDWARE.md: the free space of the volume the device's VMs write to, disk_limit_bytes less disk_used_bytes of the newest device sample (agent_hub.platform.fleet.disk_free); null without both, without a positive limit or when the used value exceeds it - exactly when latest.disk_share is null; absent from an older hub"
         },
+        "run_remains": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "count": {
+                  "$ref": "../common.json#/$defs/count"
+                },
+                "bytes": {
+                  "$ref": "../common.json#/$defs/count"
+                }
+              },
+              "required": [
+                "count",
+                "bytes"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "contracts/changes/PR-5940.md (rule E-112): what ended test runs left on the device by its newest sample, their number and bytes (agent_hub.platform.fleet.run_remains), 0 is the normal state; null when the runner did not measure it or that sample is stale, never zero in its place; absent from an older hub"
+        },
         "status": {
           "$ref": "#/$defs/device_status",
           "description": "contracts/changes/FLEET-STATE.md: the one state of the device the hub computed (agent_hub.platform.fleet_state.status_of) with every reason that applies; absent from an older hub"
@@ -1418,6 +1442,7 @@
             "stale": {},
             "cpu_share": {},
             "disk_free_bytes": {},
+            "run_remains": {},
             "status": {},
             "load_use": {},
             "free_shares": {},
@@ -1461,6 +1486,7 @@
             "stale": {},
             "cpu_share": {},
             "disk_free_bytes": {},
+            "run_remains": {},
             "status": {},
             "load_use": {},
             "free_shares": {},

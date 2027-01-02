@@ -12,8 +12,9 @@
   kept as long as the longest window that reads it, and removed then (`KEPT_MARGIN`, at most `PRUNED` rows per metric
   and pass). They are working values of the rules, not a history: the operator's monitoring holds that.
 - **The devices**: the connection of each active platform device (the other end of the connection its runner reports),
-  and the newest samples not older than `STALE_SECONDS` of the VMs. The connections alone (`presences`) are the input
-  of the job `alerts.connections` as well, which begins with the event of their change.
+  and the newest samples not older than `STALE_SECONDS` of the devices (the remains of ended test runs, rule E-112)
+  and of the VMs. The connections alone (`presences`) are the input of the job `alerts.connections` as well, which
+  begins with the event of their change.
 """
 
 from __future__ import annotations
@@ -45,7 +46,12 @@ PRESENCES = (
     " FROM hub.device d LEFT JOIN hub.platform_entry e ON e.seq = d.certified_seq"
     " LEFT JOIN hub.device_presence p ON p.device_id = d.id WHERE d.kind = 'platform'"
 )
-DEVICES = "SELECT entity_id FROM hub.metric_latest WHERE entity_kind = 'device' AND ts >= %s"
+DEVICES = (
+    "SELECT l.entity_id, m.run_remains FROM hub.metric_latest l LEFT JOIN hub.metric_sample m"
+    " ON m.entity_kind = l.entity_kind AND m.entity_id = l.entity_id AND m.ts = l.ts"
+    " WHERE l.entity_kind = 'device' AND l.ts >= %s"
+)
+"""The devices with a fresh newest sample and the remains of ended test runs it names (NULL: not measured)."""
 VMS = (
     "SELECT l.entity_kind, l.entity_id, l.device_id::text, l.state, cardinality(m.mem_alarms) > 0"
     " FROM hub.metric_latest l JOIN hub.metric_sample m"
@@ -179,14 +185,16 @@ def connections(found: Mapping[str, Presence], now: datetime, window: timedelta)
 def devices(connection: Any, now: datetime, connected: Mapping[str, datetime | None]) -> rules.Devices:
     """What the devices reported, with their connections as `connected` has them."""
     since = now - timedelta(seconds=STALE_SECONDS)
-    set_aside = {device: 0 for (device,) in connection.execute(DEVICES, (since,)).fetchall()}
+    reported = dict(connection.execute(DEVICES, (since,)).fetchall())
+    set_aside = dict.fromkeys(reported, 0)
+    run_remains = {device: count for device, count in reported.items() if count is not None}
     memory = {}
     for entity, vm, device, state, alarm in connection.execute(VMS, (since,)).fetchall():
         if entity == "vm" and state == "broken" and device in set_aside:
             set_aside[device] += 1
         if alarm is not None:
             memory[(device, vm, KINDS[entity])] = alarm
-    return rules.Devices(connected, set_aside, memory)
+    return rules.Devices(connected, set_aside, memory, run_remains)
 
 
 def keep(connection: Any, figures: Figures) -> None:

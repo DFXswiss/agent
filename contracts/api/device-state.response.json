@@ -288,6 +288,11 @@
           "const": true,
           "description": "JOB-DISK: this hub takes the disk record of a job in the item job_memory; the runner asks its work VMs for it and names disk only while the device state carries this field, so a newer runner never sends a field an older hub refuses"
         },
+        "report_run_remains": {
+          "type": "boolean",
+          "const": true,
+          "description": "PR-5940 (rule E-112): this hub takes the remains of ended test runs (run_remains, run_remains_bytes) in its device metric samples; the runner names them only while the device state carries this field, so a newer runner never sends a field an older hub refuses; absent from an older hub"
+        },
         "work_start_scope": {
           "type": "boolean",
           "const": true,

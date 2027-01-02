@@ -1188,6 +1188,10 @@ class MetricSample(Strict):
     """Work VM samples only (ADR-1836): what the work VM is for, by the scope the runner's own executors set."""
     assignment: VmAssignment | None = None
     """Work VM samples only (contracts/changes/FLEET-ASSIGNMENT.md): what the work VM is assigned to now."""
+    run_remains: Count | None = None
+    """Device samples only (rule E-112, contracts/changes/PR-5940.md): the remains of ended test runs on the device."""
+    run_remains_bytes: Count | None = None
+    """The bytes of `run_remains`; the two come together, and neither means not measured, never zero."""
 
     @field_validator(*REAL_SAMPLE_FIELDS)
     @classmethod
@@ -1264,7 +1268,16 @@ class MetricSample(Strict):
         if self.purpose is not None and self.entity_kind != "workvm":
             raise ValueError("only a work VM sample names its purpose")
         self._assignment_fits()
+        self._run_remains_fit()
         return self
+
+    def _run_remains_fit(self) -> None:
+        """Rule E-112: only a device sample names the remains of ended test runs, always their number and bytes."""
+        given = [value is not None for value in (self.run_remains, self.run_remains_bytes)]
+        if any(given) and self.entity_kind != "device":
+            raise ValueError("only a device sample names the remains of ended test runs")
+        if any(given) and not all(given):
+            raise ValueError("the remains of ended test runs come with their number and their bytes")
 
     def _assignment_fits(self) -> None:
         """FLEET-ASSIGNMENT: only a work VM sample names an assignment, and only a CI VM's names a check."""

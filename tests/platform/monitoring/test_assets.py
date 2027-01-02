@@ -177,6 +177,7 @@ SPEC_RULES = {
     "agent-runner-sync-fatal": "0m",
     "agent-runner-hub-disconnected": "10m",
     "agent-runner-vm-broken": "0m",  # HOT-34
+    "agent-runner-run-remains": "5m",  # rule E-112: the next pass of the runner removes a remainder itself
     "agent-runner-store-pool-timeouts": "0m",  # HOT-42
     "agent-runner-vm-start-failed": "0m",  # HOT-42
     "agent-runner-workvm-steps-failing": "0m",  # 2026-12-02: every step of the work VM passes failed for 27 minutes
@@ -463,6 +464,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-outbox-rejected") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-outbox-backlog") == "max by (server) (agent_runner_device_outbox_backlog)"
     assert evaluator("agent-runner-outbox-backlog") == {"type": "gt", "params": [50]}
+    assert expr("agent-runner-run-remains") == "max by (server) (agent_runner_device_run_remains)"
+    assert evaluator("agent-runner-run-remains") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-steps-failing") == (
         "sum by (server) (increase(agent_runner_workvm_step_failures_total[10m]))"
     )

@@ -52,6 +52,8 @@ CPU_COLUMNS = (
 """The CPU health of a VM sample (CPU-HEALTH); stored only when a test names it (else NULL)."""
 DISK_COLUMNS = read.DISK_COLUMNS
 """The disk reads and the guest's file systems of a sample (DISK-SERIES); stored only when a test names them."""
+RUN_REMAINS = ("run_remains", "run_remains_bytes")
+"""The remains of ended test runs of a device sample (rule E-112); stored only when a test names them."""
 
 
 def values(**overrides: Any) -> dict[str, Any]:
@@ -89,7 +91,7 @@ def insert_sample(
     """One raw sample (with `received_at` when given, else the column default; `session_id` for a work VM; `cpus`
     and the memory inside, columns of `read.MEMORY_COLUMNS`, for a VM or work VM)."""
     row = values(**overrides)
-    cpu = [name for name in (*CPU_COLUMNS, *DISK_COLUMNS) if name in row]
+    cpu = [name for name in (*CPU_COLUMNS, *DISK_COLUMNS, *RUN_REMAINS) if name in row]
     columns = ["entity_kind", "entity_id", "ts", "device_id", *SAMPLE_COLUMNS, *cpu]
     params: list[Any] = [kind, entity_id, ts, device_id, *(row[name] for name in (*SAMPLE_COLUMNS, *cpu))]
     if received_at is not None:
