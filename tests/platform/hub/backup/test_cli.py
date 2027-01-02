@@ -15,7 +15,8 @@ import pytest
 from agent_hub import cli as main_cli
 from agent_hub.backup import cli
 from agent_hub.db.migrate import OWNER_VARIABLE
-from tests.platform.hub.backup.support import Estate, lines
+from agent_hub.storage import blobs
+from tests.platform.hub.backup.support import Estate, lines, rows_of
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 
 CLOSED_PORT = 9
@@ -151,6 +152,57 @@ def test_export_refusals(
         "failed value_unwritable",
     ]
     assert sorted(path.name for path in tmp_path.iterdir()) == ["exists.jsonl"]
+
+
+def test_an_export_carries_the_bytes_that_lie_in_the_store(
+    estate: Estate,
+    source_env: None,
+    migrated_db: HubDatabase,
+    target: HubDatabase,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-5846 section 6: a piece whose bytes lie outside the database is exported with them, checked, as a row whose
+    bytes lie in its column, so the file needs no store and the restore none either; bytes that are missing, or such a
+    row without a store, end the export with no file."""
+    before = rows_of(estate.export(), "context_chunk")
+    assert before
+    store = blobs.DirectoryStore(Path(hub_environ()[blobs.VARIABLE]))
+    with migrated_db.admin() as connection:
+        stored = connection.execute("SELECT object_id, chunk_index, ct FROM hub.context_chunk").fetchall()
+        connection.execute("UPDATE hub.context_chunk SET place = 'store', size = octet_length(ct), ct = NULL")
+    sizes = {(str(object_id), int(index)): len(bytes(ct)) for object_id, index, ct in stored}
+    out, other = tmp_path / "org.jsonl", tmp_path / "other.jsonl"
+    assert main_cli.main(["export", "--org", estate.org, "--out", str(out)]) == 1  # the store holds none of them
+    for object_id, index, ct in stored:
+        store.put(blobs.CONTEXT.name, str(object_id), int(index), bytes(ct))
+    without = {name: value for name, value in hub_environ(migrated_db).items() if name != blobs.VARIABLE}
+    use(monkeypatch, without)
+    assert main_cli.main(["export", "--org", estate.org, "--out", str(out)]) == 1  # a process without a store
+    assert capsys.readouterr().err == "failed store\nfailed store\n"
+    assert list(tmp_path.iterdir()) == []
+    use(monkeypatch, hub_environ(migrated_db))
+    assert main_cli.main(["export", "--org", estate.org, "--out", str(out)]) == 0
+    assert main_cli.main(["export", "--org", estate.other_org, "--out", str(other)]) == 0
+    capsys.readouterr()
+    after = rows_of(out.read_bytes(), "context_chunk")
+    assert after == [{**row, "size": sizes[row["object_id"], row["chunk_index"]]} for row in before]
+    assert {row["place"] for row in after} == {"column"}
+    # a damaged file of the store is never exported
+    first = stored[0]
+    store.path(blobs.CONTEXT.name, str(first[0]), int(first[1])).write_bytes(b"x" * len(bytes(first[2])))
+    damaged = tmp_path / "damaged.jsonl"
+    exports = [main_cli.main(["export", "--org", org, "--out", str(damaged)]) for org in (estate.org, estate.other_org)]
+    assert 1 in exports  # the export of the org that owns the piece
+    assert "failed store\n" in capsys.readouterr().err
+    # the restore needs no store: the restored pieces keep their bytes in the column
+    restoring = {name: value for name, value in hub_environ(target).items() if name != blobs.VARIABLE}
+    use(monkeypatch, {**restoring, OWNER_VARIABLE: target.owner_url})
+    assert main_cli.main(["restore", "--in", str(out), "--in", str(other)]) == 0
+    with target.admin() as connection:
+        restored = connection.execute("SELECT DISTINCT place, ct IS NOT NULL FROM hub.context_chunk").fetchall()
+    assert restored == [("column", True)]
 
 
 def test_configuration_errors_exit_with_2(

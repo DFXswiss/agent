@@ -15,8 +15,10 @@ import pytest
 
 from agent_hub.agents import programs
 from agent_hub.config import (
+    BLOB_STORE_DIR,
     DEFAULT_STATIC_DIR,
     GUEST_CHANGES_MAX,
+    KNOWN_VARIABLES,
     CatalogInvalid,
     ConfigError,
     SubagentLimits,
@@ -112,6 +114,17 @@ def test_the_origin_of_the_relay() -> None:
     assert load_config(hub_environ(AGENT_HUB_RELAY_ORIGIN="")).relay_origin is None
     origin = "wss://relay.example.test"
     assert load_config(hub_environ(AGENT_HUB_RELAY_ORIGIN=origin)).relay_origin == origin
+
+
+def test_the_directory_of_the_blob_store(tmp_path: Path) -> None:
+    """ADR-5846: an existing absolute directory, else refused; without it the process has no store (`agent-hub serve`
+    then refuses to start, `tests/platform/hub/core/test_cli.py`)."""
+    assert BLOB_STORE_DIR in KNOWN_VARIABLES
+    assert load_config(hub_environ(AGENT_HUB_BLOB_STORE_DIR=str(tmp_path))).blob_store_dir == tmp_path.resolve()
+    assert load_config(hub_environ(AGENT_HUB_BLOB_STORE_DIR="")).blob_store_dir is None
+    message = "AGENT_HUB_BLOB_STORE_DIR must be the absolute path of an existing directory"
+    assert refused(hub_environ(AGENT_HUB_BLOB_STORE_DIR="relative/dir")) == message
+    assert refused(hub_environ(AGENT_HUB_BLOB_STORE_DIR=str(tmp_path / "missing"))) == message
 
 
 def test_the_data_volume_directory(tmp_path: Path) -> None:

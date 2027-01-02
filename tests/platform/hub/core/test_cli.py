@@ -12,6 +12,7 @@ import sys
 import threading
 import time
 from collections.abc import Iterator
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -125,6 +126,35 @@ def test_no_line_of_the_server_names_the_query_of_a_request() -> None:
     assert socket_line == '127.0.0.1:5 - "WebSocket /v1/stream" [accepted]'
     assert shown("uvicorn.error", "Started server process [%d]", 7) == "Started server process [7]"
     assert shown("agent_hub.scheduler", "%s", "/a?b") == "/a?b"
+
+
+def test_the_hub_does_not_start_without_its_blob_store(
+    clean_environ: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """ADR-5846: no store, no start - before the database is opened; a new piece never falls back to the database."""
+    set_environ(clean_environ, hub_environ(AGENT_HUB_BLOB_STORE_DIR=""))
+    assert cli.main(["serve"]) == cli.EXIT_CONFIG
+    assert capsys.readouterr().err == (
+        "agent-hub: AGENT_HUB_BLOB_STORE_DIR is not set: the hub stores large bytes outside the database (ADR-5846)\n"
+    )
+    set_environ(clean_environ, hub_environ(AGENT_HUB_BLOB_STORE_DIR=str(tmp_path / "missing")))
+    assert cli.main(["serve"]) == cli.EXIT_CONFIG
+    assert capsys.readouterr().err == (
+        "agent-hub: AGENT_HUB_BLOB_STORE_DIR must be the absolute path of an existing directory\n"
+    )
+
+    def read_only(_descriptor: int) -> None:
+        raise OSError(30, "Read-only file system")
+
+    monkeypatch.setattr(os, "fsync", read_only)
+    set_environ(clean_environ, hub_environ(AGENT_HUB_BLOB_STORE_DIR=str(tmp_path)))
+    assert cli.main(["serve"]) == cli.EXIT_CONFIG
+    error = capsys.readouterr().err
+    assert error == "agent-hub: AGENT_HUB_BLOB_STORE_DIR is not a directory the hub can write and sync (OSError)\n"
+    assert str(tmp_path) not in error
 
 
 def test_configuration_error(clean_environ: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
