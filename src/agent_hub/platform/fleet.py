@@ -112,6 +112,10 @@ serves it, the physical RAM of the sample and the disk sums whatever the switch 
 values: `agent_hub/features.json`), from the rows the read already has; nothing reads the switch any more, the fleet
 page of the web included (06-web.md section 7.6).
 
+Every device also carries `run_remains` (`run_remains`, rule E-112, contracts/changes/PR-5940.md): the number and the
+bytes of what ended test runs left on it, from its newest sample; null when its runner measured none or that sample is
+stale, never a zero nobody measured.
+
 **Assignments** (contracts/changes/FLEET-ASSIGNMENT.md). Every work, CI and test VM names the task of its session
 (`task_id`, an ID only) and its `assignment` (`assignment_json`): the role its runner reported and its work image (an
 index into the answer's `images`, each image named once, `shared_images`), what it does now (`activity`: `starting`,
@@ -449,6 +453,8 @@ process hold the interpreter lock (`agent_details`), so each part returns half a
 in the pull request of this change (#3020)."""
 NO_SAMPLE: tuple[Any, ...] = (None,)
 """The columns `sample_of` reads as no sample (an entity without a newest sample)."""
+RUN_REMAINS = ("run_remains", "run_remains_bytes")
+"""The columns of a device's newest sample with the remains of ended test runs, after those of `sample_select`."""
 
 
 def latest_samples_sql(kind: str) -> str:
@@ -457,9 +463,11 @@ def latest_samples_sql(kind: str) -> str:
     `sample_select`. By the key `hub.metric_latest` holds for the entity (kept by the outbox handler in the transaction
     of the samples, migration `20261219175412_metric_latest`), then that sample by the primary key of
     `hub.metric_sample`: never a search for the newest among the entity's raw samples (a backward scan of
-    `metric_sample_pkey` per device took the device read over 100 ms). No row for an entity without a sample."""
+    `metric_sample_pkey` per device took the device read over 100 ms). No row for an entity without a sample. A device's
+    row ends with the two columns of `RUN_REMAINS`."""
+    remains = "".join(f", m.{name}" for name in RUN_REMAINS) if kind == "device" else ""
     return (
-        f"SELECT k.id, {sample_select('m')} FROM unnest(%s::text[]) AS k(id)"
+        f"SELECT k.id, {sample_select('m')}{remains} FROM unnest(%s::text[]) AS k(id)"
         f" JOIN hub.metric_latest l ON l.entity_kind = '{kind}' AND l.entity_id = k.id"
         " JOIN hub.metric_sample m ON m.entity_kind = l.entity_kind AND m.entity_id = l.entity_id AND m.ts = l.ts"
         + PREVIOUS.format(kind="m.entity_kind", id="m.entity_id", ts="m.ts")
@@ -499,6 +507,13 @@ def sample_of(columns: tuple[Any, ...] | list[Any]) -> Latest | dict[str, Any] |
         values["mem_alarms"] = list(values["mem_alarms"] or ())
     values["ts"] = format_time(ts)
     return Latest(text, values)
+
+
+def run_remains(columns: tuple[Any, ...], stale: bool) -> dict[str, int] | None:
+    """The remains of ended test runs of a device's newest sample (`RUN_REMAINS`, the last of its `columns`): their
+    number and bytes, zero as zero; None without a sample, when its runner measured none and when it is stale."""
+    count, size = columns[-2:] if len(columns) > 1 else (None, None)
+    return None if stale or count is None or size is None else {"count": count, "bytes": size}
 
 
 _ENCODER = json.JSONEncoder(ensure_ascii=False, allow_nan=False, separators=(",", ":"))
@@ -642,7 +657,9 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
     for row in rows:
         capacity = Capacity.of(row[6])
         seen = row[4]
-        sample = sample_of(samples.get(row[0], NO_SAMPLE))
+        columns = samples.get(row[0], NO_SAMPLE)
+        sample = sample_of(columns)
+        stale = is_stale(view(sample), now)
         devices.append(
             {
                 "device_id": row[0],
@@ -675,9 +692,10 @@ def device_rows(connection: Connection, now: datetime, online_seconds: int, keys
                 # ADR-3033: the host name of a platform device, its own name (absent while none is known)
                 **({} if row[17] is None else {"host_name": row[17]}),
                 "latest": sample,
-                "stale": is_stale(view(sample), now),
+                "stale": stale,
                 "cpu_share": cpu_share(view(sample), capacity),
                 "disk_free_bytes": disk_free(view(sample)),
+                "run_remains": run_remains(columns, stale),
             }
         )
         devices[-1]["free_shares"] = free_shares(devices[-1])

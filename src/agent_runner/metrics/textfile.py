@@ -18,6 +18,9 @@ measured; the alert `agent-runner-threads-high` fires above 2048 for 5 minutes. 
 `agent_runner_device_loop_stalls_total` (`metrics.counters`); the alert `agent-runner-loop-stalls` fires at more than
 25 within 5 minutes.
 
+What ended test runs left on the device (`workvm.runremains`, ADR-5898 step 2): `agent_runner_device_run_remains` and
+`agent_runner_device_run_remains_bytes`, left out while not known; the alert `agent-runner-run-remains` fires above 0.
+
 The guest services of a VM (HOT-55; only when its guest reports them, `GET /v1/metrics` `services`):
 `agent_runner_vm_guest_service_memory_bytes{vm,wg,service}` and `agent_runner_vm_guest_service_threads{vm,wg,service}`
 with `service` `control` or `api`. The alerts `agent-runner-guest-memory-high` (both together above 300 MB)
@@ -218,6 +221,17 @@ def _device(snapshot: Snapshot, spend: Mapping[str, float] | None) -> list[Metri
         "Workgroup VMs set aside after a failed restart (kept for the analysis, replaced for their sessions).",
         device.vms_broken,
     )
+    if device.run_remains is not None:
+        single(
+            "agent_runner_device_run_remains",
+            "Things ended test runs left on this device that the runner could not remove (0 in the normal state).",
+            device.run_remains.count,
+        )
+        single(
+            "agent_runner_device_run_remains_bytes",
+            "Disk space what ended test runs left on this device takes, as far as it can be read.",
+            device.run_remains.bytes,
+        )
     if device.threads is not None:
         single(
             "agent_runner_process_threads",

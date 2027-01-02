@@ -28,6 +28,9 @@ The optional `cpus` of a VM or work VM sample (the configured vCPUs) is stored w
 older runner has none (NULL). Every float bound for a `real` column is rounded to 6 decimals first
 (`bodies.REAL_SAMPLE_FIELDS`), so a forged tiny value is stored as 0.0. The `free_vm_slots` of an older runner's device
 sample is accepted and dropped (contracts/changes/VM-SLOTS.md); its column keeps what was stored before.
+The remains of ended test runs a device sample names (`run_remains`, `run_remains_bytes`, rule E-112,
+contracts/changes/PR-5940.md) are stored with it, NULL where the runner measured none: the platform overview
+(`agent_hub.platform.fleet`) and the alert rules (`agent_hub.alerts.inputs`) read them.
 Rollups and pruning belong to the monitoring area (HUB-16).
 
 The optional `purpose` of a work VM sample (ADR-1836: `work`, `test_run` or `ci`, by the scope the runner's own
@@ -93,6 +96,8 @@ COLUMNS = (
     "load1",
     "cpu_probe",
     *DISK_COLUMNS,
+    "run_remains",
+    "run_remains_bytes",
 )
 
 KEY_TYPES = ("text", "text", "timestamptz", "uuid", "uuid")
@@ -129,6 +134,8 @@ COLUMN_TYPES = {
     "cpu_probe": "text",
     # DISK-SERIES (#1865, migration 20261219200000_disk_series): the two read statuses are text, the figures bigint
     **{name: "text" if name.endswith("_probe") else "bigint" for name in DISK_COLUMNS},
+    "run_remains": "bigint",
+    "run_remains_bytes": "bigint",
 }
 """The column type of each of `COLUMNS` in `hub.metric_sample`, the type its array is cast to in `INSERT`; `mem_alarms`
 (text[]) travels as its alarms joined by commas (`joined_alarms`), so a two-dimensional array is never needed."""

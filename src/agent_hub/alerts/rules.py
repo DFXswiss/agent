@@ -74,12 +74,14 @@ class NoData(Exception):
 @dataclass(frozen=True)
 class Devices:
     """What the devices reported: each active platform device with since when its connection is lost (None while it
-    stands), each device with a fresh sample and its VMs set aside, and each fresh VM (device, VM, kind) with whether
-    its memory raised an alarm."""
+    stands), each device with a fresh sample and its VMs set aside, each fresh VM (device, VM, kind) with whether its
+    memory raised an alarm, and each device whose fresh sample measured the remains of ended test runs with their
+    number."""
 
     connected: Mapping[str, datetime | None] = field(default_factory=dict)
     set_aside: Mapping[str, int] = field(default_factory=dict)
     memory: Mapping[tuple[str, str, str], bool] = field(default_factory=dict)
+    run_remains: Mapping[str, int] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -469,6 +471,14 @@ def _set_aside(inputs: Inputs) -> Series:
     return {labels_of({"device": device}): float(count) for device, count in inputs.devices.set_aside.items()}
 
 
+def _run_remains(inputs: Inputs) -> Series:
+    """The remains of ended test runs per device whose fresh sample measured them (rule E-112); a device that did not
+    report them has no series."""
+    if not inputs.devices.run_remains:
+        raise NoData(NO_SERIES)
+    return {labels_of({"device": device}): float(count) for device, count in inputs.devices.run_remains.items()}
+
+
 def _short_of_memory(inputs: Inputs) -> Series:
     """1 for a VM whose newest fresh sample raised a memory alarm, 0 for the others."""
     if not inputs.devices.memory:
@@ -691,6 +701,9 @@ RULES = (
         _counted(REDELIVERIES, HOUR, ("hook", "outcome"), ("outcome", FAILED)),
     ),
     _runner("vm-broken", "Agent runner VM set aside after a failed restart", "critical", "gt", 0, 0, _set_aside),
+    _runner(
+        "run-remains", "Agent runner keeps remains of ended test runs", "warning", "gt", 0, 5 * MINUTE, _run_remains
+    ),
     _runner("store-pool-timeouts", "Agent runner store connection requests timed out", "warning", "gt", 0, 0),
     _runner("vm-start-failed", "Agent runner VM start failed", "warning", "gt", 0, 0),
     _runner("workvm-steps-failing", "Agent runner work VM steps keep failing", "critical", "gt", 100, 0),

@@ -177,6 +177,7 @@ SPEC_RULES = {
     "agent-runner-sync-fatal": "0m",
     "agent-runner-hub-disconnected": "10m",
     "agent-runner-vm-broken": "0m",  # HOT-34
+    "agent-runner-run-remains": "5m",  # rule E-112: the next pass of the runner removes a remainder itself
     "agent-runner-store-pool-timeouts": "0m",  # HOT-42
     "agent-runner-vm-start-failed": "0m",  # HOT-42
     "agent-runner-workvm-steps-failing": "0m",  # 2026-12-02: every step of the work VM passes failed for 27 minutes
@@ -505,6 +506,13 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-github-quota-low") == {"type": "lt", "params": [0.2]}
     assert expr("agent-runner-hub-unreachable") == "max by (server, lane) (agent_runner_hub_unreachable_seconds)"
     assert evaluator("agent-runner-hub-unreachable") == {"type": "gt", "params": [600]}
+
+
+def test_any_remain_of_an_ended_test_run_is_over_its_rule() -> None:
+    """Rule E-112: zero is the normal state."""
+    data = rules(alert_doc())["agent-runner-run-remains"]["data"]
+    assert data[0]["model"]["expr"].split() == "max by (server) (agent_runner_device_run_remains)".split()
+    assert data[2]["model"]["conditions"][0]["evaluator"] == {"type": "gt", "params": [0]}
 
 
 def test_the_restart_rule_reads_what_the_hub_writes() -> None:

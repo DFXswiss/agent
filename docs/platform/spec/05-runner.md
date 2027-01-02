@@ -174,6 +174,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
   A deletion that `workvm_untaken` runs beside its pass counts for every round after its failure until that VM is gone.
+  Each round of `workvm` ends its work on test runs with the look for what ended runs left on the device (`remains_pass`): it removes what it finds, and what is still there is the device's reading `run_remains` and `run_remains_bytes` (13-work-vm.md section 12.2f).
   The start reconciliation runs once per daemon, not again after a restart of the task; a
   leftover whose step failed is tried again in the next round.
   SIGTERM: stop accepting work, mark running sessions as they are (VMs keep running), flush outbox, exit 0

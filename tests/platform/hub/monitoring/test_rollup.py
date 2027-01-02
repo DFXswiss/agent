@@ -322,6 +322,17 @@ def test_the_archives_keep_the_disk(hub: HubHarness, clock: FixedClock) -> None:
     assert archived_rollup == [(300, 600, 400, 1500, 50, 60, 7, 80, 1, 0)]
 
 
+def test_the_archive_keeps_the_remains_of_ended_test_runs(hub: HubHarness, clock: FixedClock) -> None:
+    """Rule E-66 with rule E-112: the archive trigger of migration `20270102201600_run_remains` copies both columns of a
+    pruned device sample its rollup did not take in for certain (received within `LATE_COMMIT_SECONDS`)."""
+    at = clock() - timedelta(days=91)
+    insert_sample(hub, "device", DEVICE, at, DEVICE, run_remains=2, run_remains_bytes=4096)
+    assert run(hub).samples_pruned == 1
+    with hub.pool.connection() as connection:
+        rows = connection.execute("SELECT run_remains, run_remains_bytes FROM hub.metric_sample_removed").fetchall()
+    assert rows == [(2, 4096)]
+
+
 def test_a_backlog_of_raw_samples_goes_in_batches(
     hub: HubHarness, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
 ) -> None:

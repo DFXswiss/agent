@@ -316,7 +316,7 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     watch.desk.set_capacity(watch.own, fixture["devices"][0]["capacity"])
     measured = fixture["devices"][0]["load"]
     watch.desk.measure(watch.own, measured["cpu_pct"], measured["memory_pct"])
-    watch.sample("device", watch.own.id, watch.own, age=1, cpu_ratio=9.0)
+    watch.sample("device", watch.own.id, watch.own, age=1, cpu_ratio=9.0, run_remains=0, run_remains_bytes=0)
     shown = fixture["vms"][0]
     values = {key: shown["latest"][key] for key in ("mem_used_bytes", "mem_limit_bytes", "disk_used_bytes")}
     calm = {**MEMORY, "mem_state": "ok", "mem_alarms": []}  # no alarm yet: the summary below counts none
@@ -334,7 +334,8 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
         assert own["load"][key] == fixture["devices"][0]["load"][key], key
     assert "cpu_use" not in own
     # `free_shares`: what the shares of the sample leave free, 0.75 each (FLEET-FREE-CAPACITY)
-    for key in ("capacity_low", "capacity_reasons", "memory_use", "free_shares"):
+    # `run_remains`: a measured zero is a zero (rule E-112)
+    for key in ("capacity_low", "capacity_reasons", "memory_use", "free_shares", "run_remains"):
         assert own[key] == fixture["devices"][0][key], key
     assert devices[watch.shared.id]["cpu_share"] is None  # its sample is gone from the raw retention: none
     groups = {item["vm_id"]: item["group"] for item in found["vms"]}
@@ -407,6 +408,26 @@ def test_the_fleet_serves_the_figures_of_the_shared_fixture(watch: Watch, monkey
     assert cut["summary"] == {**summary, "memory_alarms": 1}
     assert cut["hardware_total"]["devices"] == 1  # the listed devices after the cap, unlike the summary
     assert fixture["summary"]["memory_alarms"] == 1
+
+
+def test_the_fleet_names_the_remains_of_ended_test_runs_per_device(watch: Watch) -> None:
+    """Rule E-112, contracts/changes/PR-5940.md: the number and the bytes of the newest sample, zero as zero; null for
+    a device without a sample, one whose runner measured none and one whose sample is stale."""
+    reader = admin(watch)
+    own, shared = watch.own, watch.shared
+
+    def remains() -> dict[str, Any]:
+        return {item["device_id"]: item["run_remains"] for item in read(reader)["devices"]}
+
+    assert remains() == {own.id: None, shared.id: None}  # no sample at all
+    watch.sample("device", own.id, own, age=20)  # an older runner names none
+    watch.sample("device", shared.id, shared, age=600, run_remains=4, run_remains_bytes=4096)  # stale
+    assert remains() == {own.id: None, shared.id: None}
+    watch.sample("device", own.id, own, age=15, run_remains=2, run_remains_bytes=3 * 2**30)
+    watch.sample("device", shared.id, shared, age=15, run_remains=0, run_remains_bytes=0)
+    assert remains() == {own.id: {"count": 2, "bytes": 3 * 2**30}, shared.id: {"count": 0, "bytes": 0}}
+    watch.sample("device", own.id, own, age=10)  # the newest sample decides: not measured any more
+    assert remains()[own.id] is None
 
 
 def test_the_hardware_total_sums_the_cores_and_ram_of_the_listed_devices() -> None:

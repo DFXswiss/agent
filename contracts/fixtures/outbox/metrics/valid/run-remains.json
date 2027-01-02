@@ -1,0 +1,58 @@
+{
+  "samples": [
+    {
+      "entity_kind": "device",
+      "entity_id": "01930014-0000-7000-8000-000000000014",
+      "ts": "2027-01-02T12:00:00.000Z",
+      "cpu_ratio": 0.5,
+      "mem_used_bytes": 1073741824,
+      "mem_limit_bytes": 8589934592,
+      "disk_used_bytes": null,
+      "disk_limit_bytes": null,
+      "net_rx_bytes": null,
+      "net_tx_bytes": null,
+      "uptime_seconds": 120,
+      "reachable": true,
+      "state": "active",
+      "free_mem_bytes": 4294967296,
+      "run_remains": 2,
+      "run_remains_bytes": 3221225472
+    },
+    {
+      "entity_kind": "device",
+      "entity_id": "01930014-0000-7000-8000-000000000014",
+      "ts": "2027-01-02T12:00:15.000Z",
+      "cpu_ratio": 0.5,
+      "mem_used_bytes": 1073741824,
+      "mem_limit_bytes": 8589934592,
+      "disk_used_bytes": null,
+      "disk_limit_bytes": null,
+      "net_rx_bytes": null,
+      "net_tx_bytes": null,
+      "uptime_seconds": 135,
+      "reachable": true,
+      "state": "active",
+      "free_mem_bytes": 4294967296,
+      "run_remains": 0,
+      "run_remains_bytes": 0
+    },
+    {
+      "entity_kind": "device",
+      "entity_id": "01930014-0000-7000-8000-000000000014",
+      "ts": "2027-01-02T12:00:30.000Z",
+      "cpu_ratio": 0.5,
+      "mem_used_bytes": 1073741824,
+      "mem_limit_bytes": 8589934592,
+      "disk_used_bytes": null,
+      "disk_limit_bytes": null,
+      "net_rx_bytes": null,
+      "net_tx_bytes": null,
+      "uptime_seconds": 150,
+      "reachable": true,
+      "state": "active",
+      "free_mem_bytes": 4294967296,
+      "run_remains": null,
+      "run_remains_bytes": null
+    }
+  ]
+}

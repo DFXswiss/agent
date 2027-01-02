@@ -66,6 +66,12 @@
 # operator deletes its instance (runner log line runner.alert vm_broken names
 # it).
 #
+# agent-runner-run-remains (warning, 5m). Something of an ended test run is
+# still on a runner device (rule E-112): agent_runner_device_run_remains > 0.
+# Zero is the normal state; a remainder the next pass of the runner removes,
+# within a minute or two, is no alert. A device that did not measure it has no
+# series.
+#
 # agent-runner-admission-wait (warning, 0m). A request waited more than two
 # minutes in the device's admission: agent_runner_admission_wait_seconds of a
 # kind (session, work, ci) is over 120. The runner log line
@@ -1886,6 +1892,60 @@ groups:
               datasource: { type: prometheus, uid: prometheus }
               expr: >-
                 max by (server) (agent_runner_device_vms_broken)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-runner-run-remains
+        title: Agent runner keeps remains of ended test runs
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 5m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: A runner device still holds something of an ended test run
+          description: >-
+            agent_runner_device_run_remains has been above 0 for 5 minutes: a
+            test run has ended and something of it is still on the device,
+            although the runner removes it with its next pass.
+            agent_runner_device_run_remains_bytes is the disk it takes. The
+            normal state is zero.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_runner_device_run_remains)
               instant: true
               range: false
               intervalMs: 1000

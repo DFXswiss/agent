@@ -181,6 +181,29 @@ tests:
         exp_alerts:
           - exp_labels: { severity: critical, component: agent-platform, server: test-device }
 
+  # Remains of ended test runs (rule E-112): fires once a remainder has lasted 5 minutes; one the runner removes within
+  # two minutes and a device that measures zero never fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_run_remains{server="test-device"}'
+        values: '1x40'
+      - series: 'agent_runner_device_run_remains{server="short-device"}'
+        values: '2x7 0x32'
+      - series: 'agent_runner_device_run_remains{server="ok-device"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: agent-runner-run-remains
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-runner-run-remains
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device }
+      - eval_time: 9m
+        alertname: agent-runner-run-remains
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device }
+
   # Store pool timeouts (HOT-42): no `for`, fires as soon as the counter rose and clears once the increase has left the
   # 10-minute window; a device whose counter stays (also a high one after a restart) never fires.
   - interval: 15s

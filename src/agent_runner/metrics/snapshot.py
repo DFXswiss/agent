@@ -21,6 +21,7 @@ from agent_runner.store.pool import PoolStats
 from agent_runner.sync.http import LaneStats
 from agent_runner.vm.capacity import Capacity
 from agent_runner.workvm.manager import SlotState
+from agent_runner.workvm.runremains import Reading
 
 # VM states (02-data-model.md section 2.4 without `deleted`) and the ones in which the VM must answer its guest probe.
 VM_STATES = ("pool", "assigning", "running", "stopping", "stopped")
@@ -61,6 +62,10 @@ class DeviceEntry:
     """Threads of the daemon process (`threads.count`); None when not measured."""
     memory_bytes: int | None = None
     """Memory the daemon process costs its device now (`procmem.memory_bytes`); None when not measured."""
+    run_remains: Reading | None = None
+    """What ended test runs left on the device (`workvm.runremains`, ADR-5898); None while not known."""
+    reports_run_remains: bool = False
+    """The hub takes that reading in the device's sample (`report_run_remains`)."""
 
 
 @dataclass(frozen=True)

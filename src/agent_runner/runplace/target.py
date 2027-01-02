@@ -159,6 +159,15 @@ class Target:
     stopped: bool = False
     """The daemon stops (`stop`): no attempt is taken up any more."""
 
+    def __post_init__(self) -> None:
+        self.runs.held.placed = self.works_on
+
+    def works_on(self, placement: str) -> bool:
+        """Whether the files and the result of the attempt are still a task's of this daemon, or the next daemon's
+        (`runremains`)."""
+        task = self.tasks.get(placement)
+        return (task is not None and not task.done()) or placement in self.left
+
     # -- the reconcile pass --------------------------------------------------------------------------------------
 
     async def stop(self) -> None:
@@ -223,6 +232,7 @@ class Target:
                 if placement in self.before:
                     left[placement] = here
                     continue
+                self.runs.held.vms[placement] = here.vm.id  # no longer held as one of `placed_here`
                 work = self._guarded(placement, here.task_id, self._carry_on(placement, here))
                 self.tasks[placement] = asyncio.ensure_future(work)
         self.sweeping = asyncio.ensure_future(self._sweep())
@@ -300,6 +310,7 @@ class Target:
             self.log(f"runner.runplace target_failed placement_id={placement} error={type(error).__name__}")
         finally:
             self.stops.pop(placement, None)
+        self.runs.held.release(placement)  # not reached when the daemon stops: the VM may be the next one's
         await self._forget(task_id, placement)
 
     async def _forget(self, task_id: str, placement: str) -> None:
@@ -322,16 +333,20 @@ class Target:
         return lifetime.lifetime_for(policy, self.runs.workvms.allocated_at(vm.id), now=got, wall=self.runs.store.now())
 
     async def _carry_with(self, order: Mapping[str, Any], policy: lifetime.Policy | None) -> None:
-        from agent_runner.workvm.manager import RUN_SCOPE  # noqa: PLC0415
-
         placement = str(order["placement_id"])
         holder = self._holder(order)
         begun = self.clock()
         # the lease is reported from the start, also while the VM starts (a cold start may take longer than a lease)
         alive = asyncio.ensure_future(self._alive(placement))
         try:
-            vm = await self.runs.workvms.obtain(
-                holder, scope=RUN_SCOPE, cpus=int(order["cpus"]), hub_placed=True, volume_later=True
+            vm = await self.runs.held.obtain(
+                placement,
+                self.runs.workvms,
+                self.runs.store.now(),
+                holder,
+                cpus=int(order["cpus"]),
+                hub_placed=True,
+                volume_later=True,
             )
         except OperationFailed as refused:
             await _stop(alive)
@@ -346,7 +361,7 @@ class Target:
             try:
                 closed = await self._closed(vm, holder)
                 ready_ms = int((self.clock() - begun) * 1000)
-                async with bulkio.scratch_dir(self.runs.workvms.deps.scratch, holder.task_id) as scratch:
+                async with self.runs.held.scratch_dir(self.runs.workvms.deps.scratch, holder.task_id) as scratch:
                     exported = scratch / "export.tar"
                     cut, ready = await self._before_job(vm, placement, order, exported, life, closed=closed)
                     if cut:  # the lifetime ended setup: the VM goes first, the hub hears of it after (ADR-1849)
@@ -395,7 +410,7 @@ class Target:
         runs, vm, begun = self.runs, here.vm, here.begun
         attended = False  # from then on `_attend` decides what becomes of the VM
         try:
-            async with bulkio.scratch_dir(runs.workvms.deps.scratch, here.task_id) as scratch:
+            async with runs.held.scratch_dir(runs.workvms.deps.scratch, here.task_id) as scratch:
                 try:
                     order = dict(begun["order"])
                     run = self._run_of(order, begun["job"], str(begun["run_id"]))
@@ -431,6 +446,7 @@ class Target:
 
     async def _hand_on(self, placement: str, kept: Kept | None) -> None:
         """Report the end of the run and offer its result (module docstring, step 5); None: none could be sealed."""
+        self.runs.held.release(placement)  # its VM is over, the offer may take as long as the hub keeps it open
         if kept is None:
             await self._report(placement, "ended", outcome="error")
             await self._drop(placement)

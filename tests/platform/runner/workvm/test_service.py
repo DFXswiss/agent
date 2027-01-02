@@ -2122,6 +2122,23 @@ def test_the_names_and_homes_of_a_slot(tmp_path: Path) -> None:
     assert service.allocated_bytes_of(tmp_path / "missing") is None
 
 
+def test_the_bytes_of_an_instance_come_from_its_slot_or_in_self_mode_from_its_directory(tmp_path: Path) -> None:
+    class Command:
+        def allocated(self, slot: int, names: Sequence[str]) -> dict[str, int | None]:
+            return dict.fromkeys(names, 7 + slot)
+
+    cache = service.SlotAllocations(Command())  # type: ignore[arg-type]
+    of_slot = service.instance_bytes_of(cache, lambda: tmp_path)
+    assert of_slot(1, ["vm"]).get("vm") is None  # wanted now, known once the disk task asked the wrapper
+    cache.refresh()
+    assert of_slot(1, ["vm"]) == {"vm": 8}
+    (tmp_path / "vm").mkdir()
+    (tmp_path / "vm" / "diffdisk").write_bytes(b"x" * 8192)
+    own = service.instance_bytes_of(None, lambda: tmp_path)(0, ["vm", "missing"])
+    assert (own["vm"] or 0) >= 8192
+    assert own["missing"] is None
+
+
 def test_the_disk_task_s_refresh_asks_the_slot_wrappers_and_nothing_in_self_mode(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

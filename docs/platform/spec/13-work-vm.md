@@ -1796,7 +1796,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   whole output, else or when the VM cannot answer from the mirror), the log reference taken (`{bytes, kept:
   "nowhere"}`, §12.3), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
   The complete output is kept nowhere: it goes with the run's VM and its scratch directory.
-- `runner.test_run` (migration 0022) keeps every run (`running` until it ended, then its result).
+- `runner.test_run` (migration 0022) holds a run while its operation is open (`running` until it ended, then its result); once the operation is over its rows are deleted (§12.2f).
   An operation has one row per attempt since runner migration `20261226193000_test_run_taken_up`.
   After a restart the pipeline takes the operation up again ([ADR-3021](../adr/3021-a-restart-never-throws-away-a-test-run.md)): a run whose VM and job still run goes on, with its time limit and its VM's life counted over the restart.
   A run whose VM or job is gone ends `error` (`restart`) with its final event and its output so far, and the next attempt of the operation runs the command again on the same exported workspace; its output begins with a note about the lost run.
@@ -2109,6 +2109,31 @@ Example, rendered images into the workspace, the arguments of `workvm_sync` afte
   The root of the VM, so also the command, can read it until the run ends and use it from elsewhere; the limits bound that and do not prevent it.
 - What the run used is booked to its session (03-api.md, outbox item `run_usage`).
 - First use: the relay has to be switched on by an operator, which affects every session ([central-executor.md §13.8](../runbooks/central-executor.md)), and `placed_test_runs` has to be on.
+
+### 12.2f Nothing of an ended run stays on a device (rule E-112, ADR-5898 step 2)
+- Every path of a run removes what the run put on its device (§12.2 to §12.2c).
+  Below them lies one net, `agent_runner.workvm.runremains`: each round of the daemon task `workvm` (60 s) lists what lies on the device for a test run, leaves out what something still holds, removes the rest and looks once more.
+  So a remainder goes without a restart and without a person, whether its run ended normally, failed, was cancelled, ran out of time, lost its runner or its device, or ended without the runner noticing.
+- What is looked at, and what holds it:
+  - the VM of scope `run` with its instance, disk and slot: the run or the attempt that got it, a run a restart left that waits for its operation, or a start in flight; a row `deleting` is tried again by the sweep and counts meanwhile;
+  - the scratch directory `<runner home>/tmp/test-run-*`: the run that made it;
+  - the kept files of an operation in `<runner home>/run-files`: the operation while it is `accepted` or `executing`;
+  - the record and the sealed parts of a placed attempt: its task, a run a restart left, or its sealed result;
+  - the sealed result of a placed attempt (`runner.placed_result`): the device of its session, until the time the hub named;
+  - the archive of result files (§12.2c): its row, until `kept_until`.
+- A run that has no end although its operation is over gets one first (`error`, `vm_lost`, with its final event), and then the rows of `runner.test_run` of every operation that is over are deleted.
+- Two things stay for a documented function, and do not count before their time: an archive of result files until `kept_until`, because a later run of the task or `workvm_sync` may ask for it on this device (ADR-2488), and a sealed result of a placed attempt until the hub's time for it, because it is still on its way.
+  After that time they count like everything else.
+- Not counted at all: the rows of `runner.workvm` in state `deleted`, which are bookkeeping (identity, size and times) and hold no output and no file, and the records of CI checks, which are no test runs.
+- The reading is the number and the bytes of what is still there after the removal: 0 and 0 in the normal state.
+  The bytes are those allocated on the disk, as far as they can be read; a part that cannot be measured counts with 0 bytes.
+  It is not known, and never 0, before the runs of the runner before this one were judged, while the volume of the slot homes is away (§6.1, HOT-25) and after a look that failed.
+- The look runs in the daemon task alone; a request and a metrics sample only read its last result.
+- Way of the reading: the optional fields `run_remains` and `run_remains_bytes` of the device's metric sample, sent only to a hub whose device state says `report_run_remains`, so an older hub refuses no sample and an older runner is simply not known; then the device list of the Agent API and the alert `agent-runner-run-remains` ([08-monitoring.md](08-monitoring.md)).
+  The textfile gauges are `agent_runner_device_run_remains` and `agent_runner_device_run_remains_bytes`, absent while the reading is not known.
+- Log lines: `runner.testrun remain_found kind= ... bytes=` for what the look found and removes, `runner.alert run_remains kind= ... bytes=` for what is still there, and `runner.workvm step_failed step=remains_pass` with the cause.
+  `kind` is `vm`, `scratch`, `result` or `file`.
+- [runner-host-inventory.md](../runner-host-inventory.md#what-a-test-run-puts-on-a-device) lists each thing with the path that removes it.
 
 ### 12.3 Logs
 - The hub stores no full log (ADR-080, addendum of 2026-12-12): the complete output of a run, a work VM job, a job on a Mac or a CI check often holds file contents, a copy of code in the sense of the owner's decision.

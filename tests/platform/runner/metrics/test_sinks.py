@@ -41,6 +41,7 @@ from agent_runner.vm import tasks as vm_tasks
 from agent_runner.vm.capacity import Capacity
 from agent_runner.workvm import service as workvm_service
 from agent_runner.workvm.manager import Deps, StartTimes, WorkVms
+from agent_runner.workvm.runremains import Reading
 
 from .conftest import FIXTURES
 
@@ -190,6 +191,31 @@ def test_the_memory_of_the_daemon_is_exported_when_measured() -> None:
     text = textfile.render(textfile.metrics_of(found))
     gauge = "\n# TYPE agent_runner_process_memory_bytes gauge\nagent_runner_process_memory_bytes 6227702579\n"
     assert gauge in text
+
+
+def test_what_ended_test_runs_left_is_exported_when_known() -> None:
+    """ADR-5898 step 2: the alert `agent-runner-run-remains` watches the count; while it is not known both gauges are
+    left out, never reported as 0."""
+    found = snapshot()
+    assert "agent_runner_device_run_remains" not in textfile.render(textfile.metrics_of(found))
+    for left in (Reading(0, 0), Reading(2, 4096)):
+        text = textfile.render(textfile.metrics_of(replace(found, device=replace(found.device, run_remains=left))))
+        assert f"\nagent_runner_device_run_remains {left.count}\n" in text
+        assert f"\nagent_runner_device_run_remains_bytes {left.bytes}\n" in text
+
+
+@pytest.mark.parametrize("left", [Reading(0, 0), Reading(2, 4096)])
+def test_what_ended_test_runs_left_reaches_the_hub_that_takes_it(left: Reading) -> None:
+    """An older hub names no `report_run_remains` and would refuse the fields; a reading that is not known is absent."""
+    found = snapshot()
+    known = replace(found, device=replace(found.device, run_remains=left, reports_run_remains=True))
+    device, *others = outbox.samples_of(known, DEVICE_ID, known.sessions)
+    assert (device["run_remains"], device["run_remains_bytes"]) == (left.count, left.bytes)
+    assert not any("run_remains" in sample for sample in others)
+    assert SchemaSet(str(REPO / "contracts")).errors("outbox/metrics.json", {"samples": [device, *others]}) == []
+    for changes in ({"reports_run_remains": False}, {"run_remains": None}):
+        silent = replace(known, device=replace(known.device, **changes))
+        assert not {"run_remains", "run_remains_bytes"} & outbox.samples_of(silent, DEVICE_ID, [])[0].keys()
 
 
 def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:

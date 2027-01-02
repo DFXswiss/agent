@@ -368,9 +368,14 @@ def test_the_devices_count_by_their_connection_and_their_fresh_samples(watch: Wa
     found = devices()
     assert found.set_aside == {shared.id: 1}
     assert found.memory == {(shared.id, running, "agent"): True, (shared.id, work, "work"): False}
+    assert found.run_remains == {}  # its runner measured no remains of ended test runs: no value, never zero
+    for count in (0, 2):
+        hub.clock.advance(1)
+        watch.sample("device", shared.id, shared, run_remains=count, run_remains_bytes=count * 4096)
+        assert devices().run_remains == {shared.id: count}
     hub.clock.advance(SAMPLE_SECONDS)  # a device that no longer reports proves nothing
     found = devices()
-    assert (found.set_aside, found.memory) == ({}, {})
+    assert (found.set_aside, found.memory, found.run_remains) == ({}, {}, {})
 
 
 def test_a_vm_set_aside_after_a_failed_restart_fires_by_its_sample(watch: Watch, tmp_path: Path) -> None:
@@ -385,6 +390,27 @@ def test_a_vm_set_aside_after_a_failed_restart_fires_by_its_sample(watch: Watch,
         [row] = of(read(reader), "agent-runner-vm-broken")
         assert (row["state"], row["labels"], row["value"]) == expected
         watch.hub.clock.advance(60)
+
+
+def test_remains_of_ended_test_runs_fire_by_the_sample_of_the_device(watch: Watch, tmp_path: Path) -> None:
+    """Rule E-112: no value while no device measured them, in order at zero, and a remainder fires once it has lasted
+    five minutes, which the next pass of the runner does not let it."""
+    reader, device = admin(watch), watch.shared
+
+    def state(**remains: Any) -> tuple[Any, ...]:
+        watch.sample("device", device.id, device, **remains)
+        evaluate(watch, tmp_path)
+        [row] = of(read(reader), "agent-runner-run-remains")
+        watch.hub.clock.advance(60)
+        return row["state"], row["labels"], row["value"], row["reason"]
+
+    assert state() == ("no_data", {}, None, "no_series")
+    assert state(run_remains=0, run_remains_bytes=0) == ("ok", {}, 0, None)
+    named = {"device": device.id}
+    for _minute in range(5):
+        assert state(run_remains=1, run_remains_bytes=4096) == ("pending", named, 1, None)
+    assert state(run_remains=3, run_remains_bytes=8192) == ("firing", named, 3, None)
+    assert state(run_remains=0, run_remains_bytes=0) == ("ok", {}, 0, None)
 
 
 @pytest.fixture

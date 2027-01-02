@@ -1206,6 +1206,14 @@ class Deps:
     reports_assignment: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
     """The hub takes the assignment of a work VM in its metric samples (`report_vm_assignment` of the desired state,
     contracts/changes/FLEET-ASSIGNMENT.md); default: no."""
+    reports_run_remains: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
+    """The hub takes what ended test runs left here in the device's metric sample (`report_run_remains` of the desired
+    state, `runremains`); default: no."""
+    instance_bytes: Callable[[int, Sequence[str]], Mapping[str, int | None]] = field(
+        default_factory=lambda: _no_instance_bytes
+    )
+    """The allocated bytes of these instance directories of a slot (`service.instance_bytes_of`), None for one that
+    cannot be read. File work: call it in a thread."""
     reports_job_disk: Callable[[], bool] = field(default_factory=lambda: _no_purpose)
     """The hub takes the disk record of a job with its timeline (`report_job_disk` of the desired state,
     contracts/changes/JOB-DISK.md); default: no."""
@@ -1250,6 +1258,10 @@ async def _not_checkpointed(_session_ids: Sequence[str], _since: datetime | None
 
 def _readable() -> bool:
     return False
+
+
+def _no_instance_bytes(_slot: int, _names: Sequence[str]) -> Mapping[str, int | None]:
+    return {}
 
 
 def _no_guest_links() -> bool:

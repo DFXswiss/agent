@@ -27,6 +27,7 @@
 - `src/agent_runner/workvm/requests.py` | VM-54
 - `src/agent_runner/workvm/resources.py` | WV-03
 - `src/agent_runner/workvm/runkeep.py` | none - keeps the sealed files of a test run while its operation is open (WV-23 decides)
+- `src/agent_runner/workvm/runremains.py` | none - removes and counts what an ended test run left (rule E-112); the times of a kept result are the hub's
 - `src/agent_runner/workvm/service.py` | WV-02, WV-10, WV-17, WV-18, WV-20, WV-22, WV-27, WV-28, WV-29, WV-49
 - `src/agent_runner/workvm/session_state.py` | WV-24
 - `src/agent_runner/workvm/shell.py` | WV-22, WV-48, WV-49

@@ -26,6 +26,7 @@ ROUND = [
     "space_pass",
     "pool_pass",
     "run_files_pass",
+    "remains_pass",
 ]
 """The passes of one round of the task `workvm`, in their order."""
 
@@ -116,6 +117,9 @@ class FakeRuns:
     async def files_pass(self) -> int:
         self.workvms.calls.append("run_files_pass")
         return 0
+
+    async def remains_pass(self) -> None:
+        self.workvms.calls.append("remains_pass")
 
     async def untaken_pass(self) -> None:
         self.workvms.calls.append("untaken_pass")

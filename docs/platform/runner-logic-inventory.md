@@ -142,6 +142,7 @@ On 2027-01-02 two names the guard's lists had held as deciding nothing got the s
 No item and no module line was added, and the figures were counted again from the summary and the module table, which held two module lines more than the counts above said, one of them without an item: 609 items, 1096 module lines, of which 570 name no item.
 On 2027-01-02 the module lines of `src/agent_runner/jsontext.py` and `src/agent_runner/workvm/browser_rules.py`, which #5582 had added to the detail files alone, were added; neither names an item.
 The figures were counted again, with module lines no count above included: 609 items, 1101 module lines, of which 574 name no item.
+On 2027-01-02 the module line of `src/agent_runner/workvm/runremains.py` (ADR-5898 step 2), which names no item, was added: 609 items, 1102 module lines, of which 575 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -7151,6 +7152,8 @@ covers that.
   - Items: WV-47
 - Module: `src/agent_runner/workvm/runkeep.py`
   - Items: none - keeps sealed files of the open test runs over a restart (ADR-3021) and removes them once their operation ended; whether a run goes on is decided in `testrun.py`
+- Module: `src/agent_runner/workvm/runremains.py`
+  - Items: none - removes what an ended test run left on the device (rule E-112, ADR-5898 step 2) and counts what stays; when a result's time is over is the hub's (`keep_until`, `kept_until`)
 - Module: `src/agent_runner/workvm/sync.py`
   - Items: WV-34, WV-42
 - Module: `src/agent_runner/workvm/tasks.py`

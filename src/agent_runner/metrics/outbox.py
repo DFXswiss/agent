@@ -7,7 +7,8 @@
 - device: CPU from `top`, memory from `vm_stat`/`hw.memsize`, disk from `df`, network from `netstat -ib`, uptime
   from the boot time; `reachable` true, `state` `active` (`sync_fatal` while pushing is stopped); the free VM memory
   budget from the capacity; `vm_queue`, the VM start queue of the device's admission (VM-QUEUE), when the
-  snapshot has it.
+  snapshot has it; `run_remains` and `run_remains_bytes`, what ended test runs left on the device (ADR-5898), when the
+  snapshot has it and the hub takes it (`report_run_remains`).
 - vm: CPU (guest delta or VZ `%cpu`), host physical footprint (VZ and hostagent) / configured memory, disk file
   blocks / disk size, hostagent bytes, VZ elapsed time, configured vCPUs (`cpus`); `reachable` = the guest answered;
   `state` = the VM state, `broken` for a VM set aside after a failed restart (`runner.vm_broken`, HOT-34); memory
@@ -53,7 +54,7 @@ from agent_runner.metrics import guestdisk
 from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import Judged
 from agent_runner.metrics.session import SessionEntry
-from agent_runner.metrics.snapshot import Snapshot
+from agent_runner.metrics.snapshot import DeviceEntry, Snapshot
 from agent_runner.sync.runtime import SyncRuntime
 from agent_runner.vm.pool import format_time
 
@@ -138,6 +139,15 @@ def _cpus(cpus: int | None) -> dict[str, int]:
     return {} if cpus is None else {"cpus": cpus}
 
 
+def _run_remains(device: DeviceEntry) -> dict[str, int]:
+    """The two fields of what ended test runs left on the device, only while the hub takes them
+    (`report_run_remains`); left out while not known, never 0."""
+    found = device.run_remains
+    if found is None or not device.reports_run_remains:
+        return {}
+    return {"run_remains": found.count, "run_remains_bytes": found.bytes}
+
+
 def _memory(judged: Judged | None) -> dict[str, Any]:
     """The optional memory inside a VM or work VM and its light (left out while not read; 08-monitoring.md section
     1.1): an unreported part (no PSI, no `oom_kill`) is null."""
@@ -203,6 +213,7 @@ def samples_of(snapshot: Snapshot, device_id: str, sessions: Iterable[SessionEnt
             host_work_avail_bytes=None if values.work is None else values.work.avail_bytes,
             free_mem_bytes=max(capacity.budget_mib - capacity.used_mib, 0) * MIB,
             **({} if snapshot.vm_queue is None else {"vm_queue": snapshot.vm_queue}),
+            **_run_remains(device),
         )
     ]
     for vm in snapshot.vms:

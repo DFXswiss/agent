@@ -35,6 +35,7 @@ from agent_runner.store.pool import PoolStats
 from agent_runner.sync.http import LaneStats
 from agent_runner.vm.capacity import Capacity
 from agent_runner.workvm.manager import SlotState
+from agent_runner.workvm.runremains import Reading
 
 WG = "01930002-0000-7000-8000-00000000000a"
 SUBSCRIPTION = "01930099-0000-7000-8000-0000000000c1"
@@ -99,6 +100,7 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
         },
         threads=180 + step,
         memory_bytes=(400 + step) * 1024**2,
+        run_remains=Reading(0, 0),
     )
     running = VmEntry(
         vm_id=RUNNING_VM,

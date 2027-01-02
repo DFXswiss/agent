@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "a runner of the version before ignores report_run_remains and names no remains of ended test runs in its device samples"}

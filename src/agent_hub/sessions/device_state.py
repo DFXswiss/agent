@@ -33,6 +33,8 @@
   `work_vm_one_core` is on, else null, and `work_cap_scopes`, the scopes it holds for (null while off);
   `report_vm_purpose` (always true): this hub takes the purpose of a work VM in its
   metric samples.
+- `report_run_remains` (always true): this hub takes the remains of ended test runs in the metric samples of a device
+  (`agent_hub.sessions.work_cap.REPORT_RUN_REMAINS`, rule E-112, contracts/changes/PR-5940.md).
 - `work_start_scope` (always true): this hub takes the scope of a work start and names it in the orders of a placement
   (`agent_hub.sessions.work_cap.WORK_START_SCOPE`, contracts/changes/ML-18-PLACED-VM-SCOPE.md).
 - `run_vm_lifetime` (ADR-1849): the hard lifetime of a test or CI VM from its allocation and its windows for the output
@@ -727,6 +729,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "report_vm_purpose": work_cap.REPORT_VM_PURPOSE,
         "report_vm_assignment": work_cap.REPORT_VM_ASSIGNMENT,
         "report_job_disk": work_cap.REPORT_JOB_DISK,
+        "report_run_remains": work_cap.REPORT_RUN_REMAINS,
         "work_start_scope": work_cap.WORK_START_SCOPE,
         # ADR-1849: the hard lifetime of a test or CI VM (null while `run_vm_lifetime` is off)
         "run_vm_lifetime": run_lifetime.policy(request.config.features),
@@ -763,6 +766,7 @@ SECTION = Section(
         "report_vm_purpose",
         "report_vm_assignment",
         "report_job_disk",
+        "report_run_remains",
         "work_start_scope",
         "run_vm_lifetime",
         "test_run_files",

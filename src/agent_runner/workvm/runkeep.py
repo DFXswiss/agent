@@ -75,6 +75,18 @@ AGAIN_SECONDS = (0.1, 0.4, 1.5)
 after a start, loses no run, and a disk that stays broken holds the others for no more than their sum, once."""
 
 
+def operation_of(name: str) -> str | None:
+    """The operation a kept file belongs to; None for a file of another kind."""
+    found = _NAME_RE.fullmatch(name)
+    return None if found is None else found.group(1)
+
+
+def attempt_of(name: str) -> str | None:
+    """The attempt a `PLACED` record belongs to; None for a file of another kind."""
+    found = _PLACED_RE.fullmatch(name)
+    return None if found is None else found.group(2)
+
+
 def _names(root: Path, wanted: re.Pattern[str] = _NAME_RE) -> list[str]:
     try:
         return [name for name in os.listdir(root) if wanted.fullmatch(name)]

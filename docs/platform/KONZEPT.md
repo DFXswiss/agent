@@ -5158,7 +5158,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Carries [E-50](#e-50) further: the work of a session lies centrally as well and on no single device.
   Keeps [E-66](#e-66), [E-76](#e-76), [E-78](#e-78) and [E-92](#e-92) as read above.
   The sentence of [E-92](#e-92) that the hub stores no copy of code follows [E-67](#e-67) as changed here: it holds for the hub database, and the local files of a session lie in the central store.
-- **Umsetzung:** offen – [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) names the readings and ten ordered steps: step 1 is the pull request of this entry, #5898, which brings the rule texts only, and steps 2 to 10 are later pull requests.
+- **Umsetzung:** offen – [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) names the readings and ten ordered steps: step 1 is the pull request of this entry, #5898, which brings the rule texts only; step 2 is #5940, with which a test VM leaves nothing on its device and each device reports what is left; steps 3 to 10 are later pull requests.
   The built state still keeps stopped VMs on the devices and stores no local files centrally, see [Offene Abweichungen](#d-offen).
 <a id="e-113"></a>
 
@@ -5647,7 +5647,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     A session cannot order a work VM kept, and no VM is stored centrally or opened again on another device.
     The hub stores the conversation of a session as checkpoints and no local files; what git does not hold is lost with the VM and is named to the continued session.
     The Git mirror is built and not switched on, and it only reads from GitHub.
-  - Schließt: the steps 2 to 10 of [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md), each a pull request of its own and none behind a feature switch
+    A test run leaves nothing on its device (step 2, #5940) except the files it was asked to keep: they stay on the device of its session for a day ([ADR-2488](adr/2488-a-test-run-hands-over-result-files.md)), because there is no central store for them before step 4.
+  - Schließt: the steps 3 to 10 of [ADR-5898](adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md), each a pull request of its own and none behind a feature switch
 - Regel / Stelle: [E-78](#e-78), [E-113](#e-113) A runner device manages its Lima VMs and nothing inside them
   - Gebauter Stand heute (`develop` 170e69b4): The runner on the operating system of a device chooses the VM of a session on five ways (start, start set up again, resume, subagent start and terminal wake), all of which end in `VmManager.ensure_vm` (`src/agent_runner/vm/lifecycle.py`).
     It judges from the guest's figures whether one more session fits into a VM and passes VMs over (`src/agent_runner/vm/room.py`), and it holds a resume back with `vm_full`.

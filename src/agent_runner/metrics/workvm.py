@@ -54,10 +54,10 @@ from agent_runner.metrics.cpu import Cpu
 from agent_runner.metrics.memory import Judged, VmMemory, Watch, parse_proc
 from agent_runner.metrics.probes import Tools
 from agent_runner.vm.lima import Instance, LimaError, blocking
-from agent_runner.workvm import records, work_cap
+from agent_runner.workvm import records, runremains, work_cap
 from agent_runner.workvm.jobs import Shell
 from agent_runner.workvm.manager import LOGIN_SCOPE, PLACED_SCOPE, SlotState, StartTimes
-from agent_runner.workvm.service import existing
+from agent_runner.workvm.service import existing, existing_runs
 
 LIST_TIMEOUT_S = 10.0
 MIB = 1024 * 1024
@@ -146,6 +146,18 @@ async def slots(context: Any) -> SlotState | None:
     """The work VM slots held, free and waited for now (ADR-059 addendum 4); None without the daemon's work VMs."""
     workvms = existing(context)
     return None if workvms is None else await workvms.slot_state()
+
+
+def run_remains(context: Any) -> runremains.Reading | None:
+    """What the last look found left of ended test runs (`runremains.clear`); None: not known. It starts no look."""
+    runs = existing_runs(context)
+    return None if runs is None else runs.held.reading
+
+
+def reports_run_remains(context: Any) -> bool:
+    """Whether the hub takes that reading (`Deps.reports_run_remains`)."""
+    workvms = existing(context)
+    return workvms is not None and workvms.deps.reports_run_remains()
 
 
 def _start_times(context: Any) -> StartTimes:

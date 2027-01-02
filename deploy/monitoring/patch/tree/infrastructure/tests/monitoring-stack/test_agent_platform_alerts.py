@@ -46,6 +46,7 @@ UIDS = [
     "agent-hub-github-redelivery-refused",
     "agent-hub-github-redelivery-failing",
     "agent-runner-vm-broken",
+    "agent-runner-run-remains",
     "agent-runner-store-pool-timeouts",
     "agent-runner-vm-start-failed",
     "agent-runner-workvm-steps-failing",
