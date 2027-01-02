@@ -193,6 +193,8 @@ Nobody saw that these wakes changed nothing.
   An order is taken back and recorded by the task it was made for (#5303).
   When another task becomes responsible for the pull request at the same head, the next pass retires the orders nobody took yet of the former one, also while the new one works or the pull request waits for a person, and audits them on the former task.
   This holds for the pull requests of every author, since otherwise both tasks get the same work.
+  One transaction retires at most 50 of them (`store.FORMER_LIMIT`), since it holds the global audit lock for which every other writer waits (#5547).
+  While more are left, the pass orders nothing for the pull request and decides it again about a second later, so the new task gets its order only after the last of them is retired.
   What the guard orders next asks only what the responsible task was given: the starts, the refused rows (section 9) and the model of a new Review 2 (section 7) told to another task do not count for it.
   `gave_up`, `waits` and `no_task` stay once per head, and so does the lead of the head between guard and supervision (section 5).
   What a hub of an earlier release does with a retired order stands below ("A hub from before the retirement").
@@ -245,7 +247,15 @@ Nobody saw that these wakes changed nothing.
 - **A hub from before the retirement** (amendment of 2027-01-01, replaces an earlier one of that day): code from before the migration `20270101090000_core_pull_order_retired` does not read `retired_at`.
   While it serves devices on this schema, as in a deployment that starts the hubs one after another, it listed a retired order as well as the one that replaced it, and the session could get both.
   Every release finds the orders of a device by `session_id`, so the retirement moves that session to `retired_session` (migration `20270101222500_core_pull_order_retired_session`, which does the same for the orders retired before it).
-  No release lists such an order, and at most one order per session and head is on offer.
+  No release lists an order retired so, and at most one order per session and head is on offer.
+  Whether that holds depends on the release of the guard that retires the order and on the one of the hub that lists it (correction of 2027-01-02, #5547):
+  - A guard of #5420 or later: it holds for a listing of every release.
+  - A guard of #4958 or later and before #5420 sets `retired_at` alone, also after that migration: it holds for a listing of #4958 or later, which asks for `retired_at`.
+  - The same guard and a listing from before #4958: it does not hold.
+    That listing hands the retired order as well as its replacement, until either is delivered or the head changes, and no later pass moves the session, since a pass retires only what is not retired yet.
+  - A guard from before #4958 retires nothing and gives no second order while one is not taken, so at most one is on offer, which may name a step that is done.
+  The third case needs three releases at work at once: one from before #4958, one between the two and the present schema.
+  A deployment that replaces one release by the next never has it, so nothing in the code repairs it.
   The order keeps its kind, its head, its step and its session, so nothing of the record is lost.
   A late report of it at the present hub finds the session there, moves it back and counts, and the silence of the device counts as before.
   Limits, only while the older code serves a device: it answers a late report of a retired order with `404`, which the device takes as told, so that one wake is not counted.

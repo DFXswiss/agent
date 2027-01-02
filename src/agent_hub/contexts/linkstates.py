@@ -1411,6 +1411,9 @@ class Tell:
 
 
 TELL = Tell()
+MOVED = threading.Event()
+"""A pull request opened, ended or got its task by a title since the last pass of this process began to read
+(`wake_moved`): the next pass finds its links itself, so nothing else here names them."""
 
 
 @dataclass(frozen=True)
@@ -1684,6 +1687,20 @@ def _by_workgroup(rows: Sequence[tuple[Any, ...]]) -> dict[UUID, list[Key]]:
     return found
 
 
+def _moved() -> bool:
+    """Whether a pull request moved since the last call (`MOVED`)."""
+    found = MOVED.is_set()
+    MOVED.clear()
+    return found
+
+
+def _leave(tell: set[tuple[UUID, UUID]], *, moved: bool) -> None:
+    """Leave to the next pass what this one could not do: the workgroups of `TELL`, with `moved` the mark `MOVED`."""
+    TELL.add(tell)
+    if moved:
+        MOVED.set()
+
+
 class LinkStates:
     """The job `contexts.link_states` (module docstring); it remembers where its walk stopped."""
 
@@ -1694,8 +1711,9 @@ class LinkStates:
 
     def _again(self) -> None:
         """The run got no lock: no other process knows what a change of this one left to it (`SETTINGS`, `ASKED`,
-        `MARKED`, `TELL`), and no event comes when the lock is free, so the next run comes soon (`MISSED`)."""
-        if any(each.waiting() for each in (SETTINGS, ASKED, MARKED, TELL)):
+        `MARKED`, `TELL`, `MOVED`), and no event comes when the lock is free, so the next run comes soon (`MISSED`). The
+        other process may have read the links before that change."""
+        if MOVED.is_set() or any(each.waiting() for each in (SETTINGS, ASKED, MARKED, TELL)):
             next_pass(JOB, MISSED[min(self._missed, len(MISSED) - 1)])
             self._missed += 1
 
@@ -1711,7 +1729,8 @@ class LinkStates:
                 return 0
             self._missed = 0
             UNANNOUNCED.begin(context.clock)
-            tell = TELL.take()  # before the reads: a reason stored after them is the next pass's to tell
+            # before the reads: a reason stored after them is the next pass's to tell, a move after them its to look at
+            tell, moved = TELL.take(), _moved()
             decided: dict[UUID, int] = {}
             left: set[UUID] | None = None  # a pass that fails as a whole leaves every workgroup to the next one
             try:
@@ -1746,7 +1765,8 @@ class LinkStates:
                 pull_frames.send({org for org, wg in tell if wg not in failed})
                 tell = {(org, wg) for org, wg in tell if wg in failed}
             finally:
-                TELL.add(tell)  # those of a pass or of a workgroup that failed; no wake: the next pass is soon enough
+                # those of a pass or of a workgroup that failed; no wake: the next pass is soon enough
+                _leave(tell, moved=moved and left is None)
                 try:
                     connection.rollback()
                     advisory.unlock(connection, "SELECT pg_advisory_unlock(%s)", (LOCK_KEY,), key=LOCK_KEY, owner=JOB)
@@ -1951,6 +1971,14 @@ def fill(context: Any) -> int:
 def wake() -> None:
     """Begin the next pass now, after the commit of a change of a link or of its pull request."""
     wake_job(JOB)
+
+
+def wake_moved() -> None:
+    """`wake` after the commit of an opening, an end or a task's title of a pull request. The pass finds its links by
+    what the hub stored, so they are named to nobody, and a run without the lock comes again soon for them
+    (`MOVED`)."""
+    MOVED.set()
+    wake()
 
 
 def wake_to_tell(told: Iterable[tuple[UUID, UUID]]) -> None:
