@@ -23,7 +23,7 @@
 --
 -- Additive: every column is nullable and empty in the existing rows, which stay as they are. The previous hub code
 -- starts on this schema and never names the columns. The tables are locked before, together with those of the other
--- migrations of the release (20270101060005_agent_acts_lock_order).
+-- migrations of the release (20270101060002_agent_acts_lock_order).
 
 ALTER TABLE hub.agent
   ADD COLUMN approval_key_at timestamptz,
