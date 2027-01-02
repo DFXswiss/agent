@@ -285,6 +285,13 @@ Two holes, both closed:
   while the hub has nothing newer, an expired entry is no entry.
   A renewal on this device (`hand_over`) drops the
   former expiry.
+  (Amended 2027-01-02: until then only the passed `expires_at` led to this read, a refusal did not, so a device kept a
+  revoked token until the hint or the next reconcile came.
+  Now every refusal of a subscription by the provider, the owner's own or a shared one, of a main session or a
+  subagent, reads the record again at once and gives its present version to every session of the device that holds
+  another one, `model/refused_login.py`.
+  While the hub has nothing newer, it is read again at most every 60 s and at most until 300 s after the last
+  refusal.)
 - Claude Code keeps a login of its own in `$CLAUDE_CONFIG_DIR/.credentials.json`; it would win over the gateway's
   access.
   A suspended sandbox resumed in place and a session restored from its checkpoint under its own ID keep

@@ -1520,8 +1520,8 @@ covers that.
   - Risk: high
   - Verdict: removed
   - Kind: local-state, threshold, retry-policy, fallback
-  - Where: `src/agent_runner/model/operator.py` `_stale`, `_fetch`, `_shared_entry`, `refresh_shared`, `ensure`; `src/agent_runner/model/access.py` `upstream_anthropic` (182)
-  - Decides: when the device's copy of a shared record is too old to hand out (60 s margin, one fetch per 60 s), and to which upstream URL the credential goes (the device's upstream setting, else the default); no token file since 2026-12-27.
+  - Where: `src/agent_runner/model/operator.py` `_stale`, `_fetch`, `_shared_entry`, `refresh_shared`, `ensure`; `src/agent_runner/model/refused_login.py` `observe`, `_follow`; `src/agent_runner/model/access.py` `upstream_anthropic` (182)
+  - Decides: when the device's copy of a shared record is too old to hand out (60 s margin, one fetch per 60 s; for every subscription also after the provider refused it, for 300 s from the last refusal), and to which upstream URL the credential goes (the device's upstream setting, else the default); no token file since 2026-12-27.
   - Package: WP-21
 - ID: MQ-38
   - Risk: high
@@ -6213,6 +6213,8 @@ covers that.
   - Items: MQ-23, MQ-30, MQ-40
 - Module: `src/agent_runner/model/reconcile.py`
   - Items: MQ-34, MQ-38
+- Module: `src/agent_runner/model/refused_login.py`
+  - Items: MQ-27
 - Module: `src/agent_runner/notices/__init__.py`
   - Items: none - package docstring only
 - Module: `src/agent_runner/notices/delivery.py`

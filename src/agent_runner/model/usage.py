@@ -49,7 +49,9 @@ goes to `model.revocation.observe` (HOT-26): it holds the prompts of a session w
 `model_not_in_plan` for its own model) until its gateway holds a valid one - which the renewed record or the hub's
 next order brings - and decides nothing about the access. The same record goes to `quota.after_limit.observe`: after
 a `429` the quota of that access is read at once and reported with the items of the quota polls - measurement, which
-stays on this device until ADR-538 P2 (ADR-818 section 10); it marks nothing either. A `400` for a model of another
+stays on this device until ADR-538 P2 (ADR-818 section 10); it marks nothing either. And it goes to
+`model.refused_login.observe`, for main sessions and subagents: after a `401` or `403` of the provider the record that
+served the request is read from the hub again at once (ADR-092 section 5). A `400` for a model of another
 provider family than the session's access (the gateway's `model_not_allowed`, ADR-791 section 5) marks the session;
 the renewal ends it with `model_not_allowed` (`model.gateways.misbound`) - the runner's own check of what it serves,
 no choice of an access.
@@ -81,7 +83,7 @@ from psycopg import AsyncConnection
 from agent_runner.billing import state as billing
 from agent_runner.credentials import acting
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.model import access, merge, operator, orders, relay, retry, revocation, served
+from agent_runner.model import access, merge, operator, orders, refused_login, relay, retry, revocation, served
 from agent_runner.prompts import hub_queue
 from agent_runner.quota import after_limit
 from agent_runner.sessions.journal import ANSWERED, MAX_COUNT, JournalRecordInvalid, context_fact
@@ -249,6 +251,8 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     # the daily budget is no limit of the provider, so no read is brought forward for it
     if not relayed and body.get(orders.GATEWAY_REFUSAL) is not True:
         after_limit.observe(journal.env, body.get("status"), after_limit.key_of(served_by[served.FIELD]))
+        # a refused login may be one another device renewed: this device reads the record again at once (ADR-092)
+        refused_login.observe(journal.env, session.id, body, record.ts, served_by[served.FIELD])
     if session.model_access == "subscription" and not relayed:
         context = journal.env.context
         stamp = access.provisions(context).stamps.get(session.id) if context is not None else None
