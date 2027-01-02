@@ -108,7 +108,7 @@ _OWN_KEY = (
     + " END || c.owner_id::text)"
 )
 """SQL over a marked subscription record `c`: the key of its owner's own subscription (`limits.own_key`)."""
-COUNT = (
+_ASKED = (
     "WITH asked AS MATERIALIZED (SELECT key, since, n"
     " FROM unnest(%(keys)b::text[], %(since)s::timestamptz[]) WITH ORDINALITY AS k(key, since, n)),"
     # both names of a marked record: its ID and the key of its owner's own subscription
@@ -117,20 +117,45 @@ COUNT = (
     " WHERE c.id = ANY(%(records)b::text[]::uuid[]) AND c.is_primary AND c.kind IN (" + _KINDS + ")"
     " UNION ALL SELECT k.n, c.id::text FROM hub.credential c JOIN asked k ON k.key = " + _OWN_KEY + ""
     " WHERE c.owner_id = ANY(%(owners)b::text[]::uuid[]) AND c.is_primary AND c.kind IN (" + _KINDS + ")),"
-    " live AS MATERIALIZED (SELECT s.id, s.task_id, s.device_id, s.owner_id, a.kind, a.source, a.key, a.decided_at,"
-    " a.wait IS NULL AS runs, " + COUNTS + " AS counts"
-    " FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
-    " WHERE s.state NOT IN ('stopped', 'failed') AND a.applied AND s.id <> %(session)s),"
-    " held AS MATERIALIZED (SELECT l.key AS name, l.runs, l.counts, l.decided_at FROM live l WHERE l.key IS NOT NULL"
-    " UNION ALL SELECT " + limits.ACCESS_KEY.format(key="s.key", order="s") + ", false, s.counts, s.decided_at"
-    " FROM live s LEFT JOIN hub.device d ON d.id = s.device_id" + limits.PROGRAM_JOIN + ""
-    " WHERE s.key IS NULL AND s.kind = 'subscription'),"
+)
+"""The asked keys with their positions, and the names each one counts under (`COUNT`, `TOTAL`)."""
+_TASKS = "SELECT COALESCE(sum(w.tasks), 0) AS tasks FROM named m JOIN waiting w ON w.name = m.name WHERE m.n = k.n) w"
+_TRIES = "h.runs AND h.name = k.key AND h.decided_at >= k.since"
+"""Over an order `h` and an asked key `k`: a session runs on the key by an order since its probation began."""
+
+
+def _live(which: str) -> str:
+    """The live sessions with an order their runner carried out, `which` of them: everything `COUNT`, `TOTAL` and
+    `OWN` know of a session, written once."""
+    return (
+        " live AS MATERIALIZED (SELECT s.id, s.task_id, s.device_id, s.owner_id, a.kind, a.source, a.key, a.decided_at,"
+        " a.wait IS NULL AS runs, " + COUNTS + " AS counts"
+        " FROM hub.session s JOIN hub.session_access a ON a.session_id = s.id"
+        " WHERE s.state NOT IN ('stopped', 'failed') AND a.applied" + which + "),"
+    )
+
+
+def _held(ids: bool) -> str:
+    """The subscription each session of `live` holds, under the one name its order gives it; with `ids` also the
+    session (`TOTAL`, `OWN`). A session has one order, so it is one row at most."""
+    first, second = ("l.id, ", "s.id, ") if ids else ("", "")
+    return (
+        " held AS MATERIALIZED (SELECT " + first + "l.key AS name, l.runs, l.counts, l.decided_at FROM live l"
+        " WHERE l.key IS NOT NULL"
+        " UNION ALL SELECT " + second + limits.ACCESS_KEY.format(key="s.key", order="s") + ", false, s.counts,"
+        " s.decided_at"
+        " FROM live s LEFT JOIN hub.device d ON d.id = s.device_id" + limits.PROGRAM_JOIN + ""
+        " WHERE s.key IS NULL AND s.kind = 'subscription')"
+    )
+
+
+COUNT = (
+    _ASKED + _live(" AND s.id <> %(session)s") + _held(False) + ","
     " waiting AS MATERIALIZED (" + WAITING + ")"
     " SELECT k.n, h.counted, h.tried, w.tasks FROM asked k CROSS JOIN LATERAL ("
     "SELECT count(*) FILTER (WHERE h.counts) AS counted,"
-    " max(h.decided_at) FILTER (WHERE h.runs AND h.name = k.key AND h.decided_at >= k.since) AS tried"
-    " FROM named m JOIN held h ON h.name = m.name WHERE m.n = k.n) h CROSS JOIN LATERAL ("
-    "SELECT COALESCE(sum(w.tasks), 0) AS tasks FROM named m JOIN waiting w ON w.name = m.name WHERE m.n = k.n) w"
+    " max(h.decided_at) FILTER (WHERE " + _TRIES + ") AS tried"
+    " FROM named m JOIN held h ON h.name = m.name WHERE m.n = k.n) h CROSS JOIN LATERAL (" + _TASKS
 )
 """One row per asked key with its position (from 1): the sessions that count for it (`COUNTS`), the newest time since
 which a live session that runs on it holds its order, among those since its probation began (`Used.tried`), and the
@@ -138,6 +163,24 @@ tasks that wait for their first placement there (`WAITING`). Everything comes fr
 and their orders by the primary key: an ended session's order stays in `hub.session_access` for good (E-66) and is never
 read. The keys go in the binary format as in `limits._ACTIVE`; the times stay text, because mostly every one is None,
 and a binary array of nothing but None names no element type."""
+TOTAL = (
+    _ASKED + _live("") + _held(True) + ","
+    " waiting AS MATERIALIZED (" + WAITING + ")"
+    " SELECT k.n, h.counted, h.ids, h.times, w.tasks, (SELECT array_agg(m.name) FROM named m WHERE m.n = k.n)"
+    " FROM asked k CROSS JOIN LATERAL (SELECT count(*) FILTER (WHERE h.counts) AS counted,"
+    " (array_agg(h.id ORDER BY h.decided_at DESC, h.id) FILTER (WHERE " + _TRIES + "))[1:2] AS ids,"
+    " (array_agg(h.decided_at ORDER BY h.decided_at DESC, h.id) FILTER (WHERE " + _TRIES + "))[1:2] AS times"
+    " FROM named m JOIN held h ON h.name = m.name WHERE m.n = k.n) h CROSS JOIN LATERAL (" + _TASKS
+)
+"""`COUNT` over every live session, none left out, for the looks of one pass (`Placed`): per asked key the sessions
+that count, the two sessions that hold the newest orders of `Used.tried` with those times (newest first), the waiting
+tasks, and every name the key counts under (`named`, each as often as it is one). Taking one session's own row (`OWN`)
+out of this answer gives exactly what `COUNT` answers for that session: a session is one row of `held`, so it is
+counted once per name of the key that is its own, and the newest order of the others is the first of the two that is
+not its own."""
+OWN = "WITH" + _live(" AND s.id = ANY(%(sessions)s)") + _held(True) + " SELECT h.id, h.name, h.counts FROM held h"
+"""The row of `held` of each of some sessions: the name it holds a subscription under and whether it counts (`COUNTS`),
+none for a session without such an order. What `COUNT` leaves out for that session (`Placed`)."""
 
 
 @dataclass(frozen=True)
@@ -197,11 +240,65 @@ def values(
         "records": [key for key in keys if limits.RECORD_RE.fullmatch(key)],
         "owners": [limits.owned(key)[1] for key in keys if key.startswith(limits.OWN)],
         "session": session,
+        **_times(now),
+    }
+
+
+def _times(now: datetime) -> dict[str, Any]:
+    """The parameters of `COUNTS` at `now`."""
+    return {
         "retried": now - RETRIES_WITHIN,
         "started": now - timedelta(seconds=RETRY_STARTS_S),
         "paused": now - CONTINUES_WITHIN,
         "cut": CUT,
     }
+
+
+class Placed:
+    """The count of `sessions` for the looks of one piece of a pass (`agent_hub.models.access.Piece`), in two set
+    reads instead of one `COUNT` per look: the answer for every live session (`TOTAL`), read once per key, its
+    probation and the time of the pass, and the own row of each session of the piece (`OWN`), read in one statement.
+    `sent` answers from both exactly what `COUNT` answers for that session from the same rows (`TOTAL`).
+
+    Only a look uses it (`access.changes`): nothing is decided by it, a decision counts again under `ACCESS_LOCK`
+    (`COUNT`), and the pass drops it after every decision it makes and after `access.FRESH_SECONDS`, so a look never
+    counts from rows older than that."""
+
+    def __init__(self, connection: Connection, sessions: Sequence[Any], now: datetime) -> None:
+        self.now = now
+        rows = connection.execute(OWN, {"sessions": list(sessions), **_times(now)}).fetchall()
+        self._own = {str(session): (str(name), bool(counts)) for session, name, counts in rows}
+        self._totals: dict[tuple[str, datetime | None], tuple[int, list[tuple[str, datetime]], int, list[str]]] = {}
+
+    def sent(
+        self, connection: Connection, session: Any, keys: Sequence[str], probation: Mapping[str, datetime | None]
+    ) -> Callable[[], dict[str, Used]]:
+        """`sent` of the module for one of the sessions it was made for, at its time: at most one statement, for the
+        keys not asked yet."""
+        unique = list(dict.fromkeys(keys))
+        asked = [(key, probation.get(key)) for key in unique]
+        missing = [pair for pair in asked if pair not in self._totals]
+        answer = None
+        if missing:
+            names = [key for key, _since in missing]
+            answer = connection.execute(TOTAL, values(None, names, dict(missing), self.now))
+
+        def read() -> dict[str, Used]:
+            if answer is not None:
+                for position, counted, ids, times, tasks, named in answer.fetchall():
+                    newest = [(str(one), at) for one, at in zip(ids or (), times or (), strict=True)]
+                    self._totals[missing[int(position) - 1]] = (int(counted), newest, int(tasks), list(named))
+            own = self._own.get(str(session))
+            found = {}
+            for pair in asked:
+                counted, newest, tasks, named = self._totals[pair]
+                if own is not None and own[1]:
+                    counted -= named.count(own[0])
+                tried = next((at for one, at in newest if one != str(session)), None)
+                found[pair[0]] = Used(counted + tasks, tried, tasks)
+            return found
+
+        return read
 
 
 def waiting(connection: Connection, keys: Sequence[str]) -> dict[str, int]:

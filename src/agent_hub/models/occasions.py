@@ -53,7 +53,8 @@ module names the sessions of each occasion:
   first looks at each without any lock (`access.changes`: no task row, no lock of the audit chain, no
   `ACCESS_LOCK`) and decides again - under the locks, in a short transaction of its own - only for a session whose
   order would change; the platform log is verified once per pass (`access.platform_once`), and the looks of a pass
-  read each organization's subscriptions once (`Looks`). A session that fails is
+  read each organization's subscriptions once and the rows of their own sessions in sets, a piece of the sessions at
+  a time (`Looks`, `access.Piece`): every session is still looked at in every pass. A session that fails is
   logged and does not stop the others. Each pass then asks, once per organization with a waiting session and in a
   short transaction of its own, whether its subscriptions as a whole are out and tells the admins once per outage
   (`outage`): a waiting order that stays decides nothing again, so no decision would write that notice; an
@@ -70,6 +71,7 @@ go to `notices`, which the caller publishes after its commit.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
@@ -349,7 +351,7 @@ def review(context: Any) -> int:
             due = sorted({*_sessions(connection, _DUE, now), *limits.undecided(connection, now)})
         # the looks read the open holds of all of them in one statement, only when the rule asks (ADR-1148 section 4)
         verified.holds.expect(due)
-        looks = Looks(verified, now)
+        looks = Looks(verified, now, due)
         with REVIEWED.round() as pass_:
             for session in pass_.turns(due):
                 with pass_.step(session) as wait_ms:
@@ -367,21 +369,61 @@ class Looks:
     """What the looks of one pass share (`access.changes`): the prepared subscriptions of an organization are read once
     per pass, not once per session (ADR-1191). `now` is the time the pass found its sessions at, which those reads are
     kept under. A decision never uses them: it reads everything again under its locks. What commits during the pass is
-    decided by its own occasion, and the next pass looks again."""
+    decided by its own occasion, and the next pass looks again.
 
-    def __init__(self, verified: access.Pass, now: datetime) -> None:
+    `sessions`: the sessions the caller looks at, in its order. What a look reads by the session's ID alone is read
+    for the next `access.PIECE` of them in sets (`access.Piece`), not once per session; every one of them is still
+    looked at, at the same time and with the same answer. A piece is read again once it is `access.FRESH_SECONDS` old
+    and after every decision the caller made (`decided`), so a look never judges from rows older than that. A single
+    session reads by itself, as before. `shared` False: only those sets, the organizations' reads stay with each look
+    (the drain of `agent_hub.models.pending`)."""
+
+    def __init__(
+        self, verified: access.Pass, now: datetime, sessions: Sequence[UUID] = (), *, shared: bool = True
+    ) -> None:
         self.verified = verified
         self.now = now
-        self._reads: dict[Any, Any] = {}
+        self._reads: dict[Any, Any] | None = {} if shared else None
         """As `access.Pass.shared` holds them for a decision."""
+        self._sessions = list(sessions)
+        self._places = {session: place for place, session in enumerate(self._sessions)}
+        self._piece: access.Piece | None = None
+        self._read_at = 0.0
+        self._size = access.PIECE
 
     def change(self, connection: Connection, session: UUID) -> bool:
         """`access.changes` of one session."""
         self.verified.shared = self._reads
         try:
+            self.verified.piece = self._rows(connection, session)
             return access.changes(connection, session, self.now, self.verified)
         finally:
             self.verified.shared = None
+            self.verified.piece = None
+
+    def decided(self) -> None:
+        """The caller decided for a session: the looks that follow read their rows after that, in a small piece first
+        (`access.PIECE_AFTER`), which doubles while no further decision follows - a pass that decides for most of its
+        sessions reads few rows it drops again."""
+        self._piece = None
+        self._size = access.PIECE_AFTER
+
+    def _rows(self, connection: Connection, session: UUID) -> access.Piece | None:
+        """The piece that holds the rows of `session`: the one in use while it is fresh, else a new one of this
+        session and those that follow it; None for a session the caller did not name and for a single one."""
+        piece = self._piece
+        fresh = time.monotonic() - self._read_at <= access.FRESH_SECONDS
+        if piece is not None and fresh and piece.holds(session, self.now):
+            return piece
+        self._piece = None
+        place = self._places.get(session)
+        asked = [] if place is None else self._sessions[place : place + self._size]
+        if len(asked) < 2:  # one session reads its rows itself, in as many statements
+            return None
+        self._size = min(access.PIECE, 2 * self._size)
+        self._read_at = time.monotonic()
+        self._piece = access.Piece(connection, asked, self.now)
+        return self._piece
 
 
 def _review_session(context: Any, connection: Connection, session: UUID, looks: Looks, wait_ms: int) -> None:
@@ -393,6 +435,8 @@ def _review_session(context: Any, connection: Connection, session: UUID, looks: 
             # a look without locks first: a session whose order stays holds up no placement
             if not looks.change(connection, session):
                 return
+        # whatever follows may write: the next look reads its rows after it (`Looks.decided`)
+        looks.decided()
         with connection.transaction():
             turns.bound(connection, wait_ms)
             access.decide_again(
