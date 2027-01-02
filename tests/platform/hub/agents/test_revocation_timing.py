@@ -3,7 +3,7 @@ maximum, on a real PostgreSQL, and their statements do not grow with the agents.
 
 - `DELETE /v1/me/agents`, asked by one of `AGENTS` active agents of the user, each with an open device request: each of
   them is revoked, with an audit row and a notification to the user, and its request ends, audited too;
-- `DELETE /v1/me/agents/{agent_id}` revokes one of as many;
+- `DELETE /v1/me/agents/{agent_id}` revokes one of as many, and `POST /v1/session/end` the one that signs it;
 - `POST /v1/orgs/{org}/log` with the `accept` of a second user in a private organization in which `AGENTS` main sessions
   each have an orchestrator: each of them is revoked, since the organization is no longer the owner's alone.
 
@@ -160,7 +160,11 @@ def test_one_of_many_agents_is_revoked_within_the_maximum(
         assert client.delete(f"/v1/me/agents/{agent.agent_id}").json() == {}
         took = figures(caplog, "DELETE", "/v1/me/agents/{agent_id}")[0]
     assert took < maximum.DEFAULT_SECONDS
-    assert rows(hub, "SELECT count(*) FROM hub.agent WHERE state = 'revoked'") == [(2,)]
+    for agent in agents[2:4]:
+        assert agent.client(hub).post("/v1/session/end", json={}).json() == {}
+        took = figures(caplog, "POST", "/v1/session/end")[0]
+    assert took < maximum.DEFAULT_SECONDS
+    assert rows(hub, "SELECT count(*) FROM hub.agent WHERE state = 'revoked'") == [(4,)]
 
 
 @pytest.mark.timing
