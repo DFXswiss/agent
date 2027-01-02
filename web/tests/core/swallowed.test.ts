@@ -222,6 +222,12 @@ describe('swallowed', () => {
     expect(of(text)).toEqual(['a.ts this.run: request']);
   });
 
+  it('reads a file whose name holds a `#`, also with a private method', () => {
+    const text = `const save = (c) => c.request('POST', '/x'); const run = (c) => save(c).catch(() => null);
+      class Box { async #save() { await this.c.request('POST', '/x'); } run() { void this.#save().catch(() => null); } }`;
+    expect(swallowed([{ path: 'a#b.ts', text }])).toEqual(['a#b.ts run: save', 'a#b.ts this.run: #save']);
+  });
+
   it.each([
     ['write', `run() { void this.save().catch(() => null); }`, 'save'],
     ['write in a try', `async run() { try { await this.save(); } catch { return null; } }`, 'save'],
