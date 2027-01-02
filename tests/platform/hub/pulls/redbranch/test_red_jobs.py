@@ -1105,6 +1105,35 @@ def test_a_verdict_of_another_hub_on_a_branch_held_before_is_no_missed_event(
     assert missed(caplog) == []
 
 
+def test_a_branch_held_before_hides_no_missed_end_of_its_failed_ci(
+    world: World, context: Any, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """`develop` blocks by its CI alone and is held when its run ends; then a new attempt passes its check and nobody
+    announces it. Red on the old state: the branch held before explained the figure, and nothing was logged."""
+    passes = red_jobs.Passes()
+    passes.run(context)
+    world.push("a")
+    world.running("a", "in_progress")  # no verdict yet
+    world.check("a", types="failure")
+    announced(world, context, passes)
+    world.running("a", "completed")
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        announced(world, context, passes)
+    assert (state(world), blocked(world), passes.held) == (None, True, {world.id()})
+    assert passes.blocking == {world.repo: {world.id(): True}}
+    world.clock.advance(1)
+    world.running("a", "in_progress", attempt=2)
+    world.check("a", types="success")  # nobody announces it
+    passes.run(context)  # the retry; no sweep is due
+    assert (state(world), blocked(world), set(passes.finds)) == (None, False, {world.repo})
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    (line,) = missed(caplog)
+    assert f"repo={world.repo} stored as blocked or free" in line
+
+
 def test_a_figure_that_could_not_be_written_is_still_a_missed_event(
     world: World, context: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

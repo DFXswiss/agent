@@ -129,9 +129,9 @@ class Passes:
         self.blocking: dict[UUID, dict[UUID, bool]] = {}
         """The branches that blocked each repository when a pass looked last (`store.blockers`)."""
         self.back: set[notices.Key] = set()
-        """The notices the last round stepped back from; the next pass takes them."""
+        """The notices the last round stepped back from, or had to send when it failed; the next pass takes them."""
         self.backs = 0
-        """How many rounds one after the other stepped back from a notice."""
+        """How many rounds one after the other stepped back from a notice or failed."""
 
     def run(self, context: Any) -> int:
         """One pass (module docstring); the number of branches judged."""
@@ -157,11 +157,16 @@ class Passes:
     def _deliver(self, context: Any, written: Collection[notices.Key]) -> None:
         """Send the notices `written` by this pass and those left over; the next pass comes soon for one it stepped back
         from, because whoever had the turn of its branch announces nothing. It is asked for as the one next pass and not
-        as a wake of its own: a pass an event brings meanwhile asks anew, and no second row of tries begins."""
-        self.back = notices.deliver(context.pool, context.clock, {*written, *self.back})
-        if self.back:
-            next_pass(told.JOB, SOON[min(self.backs, len(SOON) - 1)])
-        self.backs = self.backs + 1 if self.back else 0
+        as a wake of its own: a pass an event brings meanwhile asks anew, and no second row of tries begins. A round
+        that fails counts as one that stepped back from all of them: one it sent already is not open, so it is not sent
+        again."""
+        self.back = {*written, *self.back}
+        try:
+            self.back = notices.deliver(context.pool, context.clock, self.back)
+        finally:
+            if self.back:
+                next_pass(told.JOB, SOON[min(self.backs, len(SOON) - 1)])
+            self.backs = self.backs + 1 if self.back else 0
 
     def _pass(self, context: Any, now: datetime, made: Made) -> int:
         """`run` from `now`, which adds to `made` what it commits as it does."""
@@ -229,12 +234,13 @@ class Passes:
         """Those of the repositories `differ`, whose stored `blocked` is wrong, where no branch says why, or one that
         began or ceased to block since the last look (`blocking` is this one) does not explain itself. One does that
         this pass changed, one that is a find of its own, and one another transaction holds or held at the pass before
-        (`held`), which may have brought its verdict - but not one that blocks by its CI alone, since no verdict brought
-        that."""
+        (`held`), which may have brought its verdict - but not one that blocks by its CI alone, or did at the last look:
+        an event of the CI brings and ends that, and announces it."""
         found = set()
         for repo in differ:
             before, after = self.blocking.get(repo, {}), blocking.get(repo, {})
-            held = {branch for branch in self.held | busy.get(repo, set()) if not after.get(branch, False)}
+            by_ci = {branch for look in (before, after) for branch, alone in look.items() if alone}
+            held = (self.held | busy.get(repo, set())) - by_ci
             turned = set(before) ^ set(after)
             if not turned or turned - made.branches - set(self.finds) - held:
                 found.add(repo)

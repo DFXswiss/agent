@@ -27,6 +27,8 @@ from agent_hub.pulls.notification_kinds import BRANCH_GREEN, BRANCH_RED, KINDS
 from agent_hub.pulls.redbranch import jobs as red_jobs
 from agent_hub.pulls.redbranch import notices, store, told
 from agent_hub.push import store as push_store
+from agent_hub.stream.bus import tell_all
+from agent_hub.stream.publish import Published
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase, contracts_registry, uuid7
 from tests.platform.hub.measuring.support import Heard
 from tests.platform.hub.measuring.support import heard as listening
@@ -1198,6 +1200,43 @@ def test_a_held_turn_uses_up_no_try_and_keeps_red_before_green(
     assert caplog.text.count("notice found by the sweep") == 1  # the red one waited longer than a pass takes
 
 
+def test_a_round_that_fails_forgets_no_notice_it_stepped_back_from(
+    world: World,
+    context: Any,
+    frames: Heard,
+    owner: psycopg.Connection[Any],
+    *,
+    timed: list[float],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The pool gives no connection for the round after the one that stepped back. Red on the old state: the notice was
+    forgotten, no next pass was asked for, and only the sweep sent it."""
+    admin = member(world, "admin")
+    world.green("a")
+    broken(world, "b", "a")
+    repaired(world, "c", "b")
+    passes, branch = red_jobs.Passes(), world.id()
+    with ThreadPoolExecutor(max_workers=1) as threads, owner.transaction():
+        assert owner.execute(notices._ORDER, (branch,)).fetchone() == (True,)
+        threads.submit(passes.run, context).result(20)
+    back = set(passes.back)
+    assert (len(back), timed) == (1, [0.25])
+
+    def fails(*_asked: Any) -> Any:
+        raise RuntimeError("invented")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(notices, "_taken", fails)
+        for _ in range(2):
+            with pytest.raises(RuntimeError, match="invented"):
+                passes.run(context)
+    assert (passes.back, timed, sent(frames)) == (back, [0.25, 0.5, 1.0], [])
+    passes.run(context)  # no sweep is due
+    assert states(world) == [("red", "sent", 1), ("green", "sent", 1)]
+    assert sent(frames) == [(BRANCH_RED, admin), (BRANCH_GREEN, admin)]
+    assert (len(timed), passes.back, passes.backs) == (3, set(), 0)
+
+
 def test_a_verdict_without_the_turn_is_written_with_its_notice_soon(
     world: World,
     context: Any,
@@ -1239,27 +1278,26 @@ def test_a_verdict_without_the_turn_is_written_with_its_notice_soon(
 def test_a_failure_at_the_second_person_sends_nobody_anything_and_the_next_try_each_person_once(
     world: World, context: Any, frames: Heard, monkeypatch: pytest.MonkeyPatch, how: str
 ) -> None:
-    """The first person's frame is handed to the transaction already when the second one's fails, is refused by the
-    database, or the process stops there: it goes back with it."""
+    """All frames go in one call. The first person's is handed to the transaction already when the second one's fails,
+    is refused by the database, or the process stops there: it goes back with it."""
     people = sorted(member(world, "admin") for _ in range(2))
     world.green("a")
     with notices.collecting() as own:
         broken(world, "b", "a")
-    tell, asked = rules.tell, list[UUID | None]()
+    asked: list[list[UUID | None]] = []
 
-    def second_failing(connection: Any, item: Any) -> None:
-        asked.append(item.audience.id)
-        if len(asked) == 2:
-            if how == "refused":
-                connection.execute("SELECT 1 / 0")
-            raise Stopped if how == "stops" else RuntimeError("invented")
-        tell(connection, item)
+    def second_failing(connection: Any, items: Sequence[Published]) -> None:
+        asked.append([item.audience.id for item in items])
+        tell_all(connection, items[:1])
+        if how == "refused":
+            connection.execute("SELECT 1 / 0")
+        raise Stopped if how == "stops" else RuntimeError("invented")
 
     with monkeypatch.context() as failing:
-        failing.setattr(rules, "tell", second_failing)
+        failing.setattr(rules, "tell_all", second_failing)
         with pytest.raises(Stopped) if how == "stops" else nullcontext():
             notices.deliver(context.pool, world.clock, own)
-    assert asked == people
+    assert asked == [people]
     assert (states(world), sent(frames)) == ([("red", "open", 1)], [])
     world.clock.advance(60)
     for _ in range(2):  # another hub, and one more round
