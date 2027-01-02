@@ -1131,6 +1131,7 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     A failed ask keeps the last answer, and an older answer never replaces a newer one; the hub deletes no row (E-66)
     Names, rights and times of a row come from one answer; where `writes_at` is not `read_at`, as after an answer a hub of before kept, or a name is neither in `writable` nor in `read_only`, nobody knows the rights.
     A delivery about an installation itself (`installation`, `installation_repositories`, `installation_target`) makes the job verify the installations again and ask GitHub at once (`agent_hub.pulls.linked.installation_told`); the ask every 300 seconds is the safety net.
+    A changed answer that ask finds without such a delivery is logged as a defect of the event path, by the number of repositories (`agent_hub.pulls.linked.UNTOLD`).
 - Table: `pr_link_watch`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`clean`, `conflict`, `checking`, `merged`, `closed`), `conflict_key` text NULL (43 b64u), `checked_at` (the newest report that read the pull request - for a link whose first report was `checking`, that report - or the hub's own write below, whichever came last),
     `polled_at` (the newest report at all or the hub's own write below, whichever came last;

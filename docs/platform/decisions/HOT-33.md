@@ -150,6 +150,7 @@ The App was used only where a session named it as `github_identity`.
     An installation that may not write contents and pull requests there counts as none: a branch whose pull request the App may not open would be the next dead end.
     The right counts only when GitHub's last answer said it; where it did not, the operation is refused until the hub knows it (#5535).
     When GitHub tells of a change of an installation, the hub asks again at once, so an organization that accepts the permissions waits for no timer (KONZEPT E-105).
+    The ask every 300 seconds stays as the safety net, and a change it finds without such a delivery is logged as a defect of the event path.
     The hub keeps no installation of another App or of another organization (E-93), so it does not name such a record by itself: the operation is refused and the session names that account as `github_identity`.
     The answer says in one field, `home`, where the branch lives: `repository`, `fork` or null where the hub decides nothing or no branch is written (#5535).
     One function of the hub decides it (`device_writer._home`), and the device concludes it from nothing else, neither from the reason nor from what a fork holds.

@@ -74,8 +74,12 @@ def fresh_budget() -> Iterator[None]:
 @pytest.fixture(autouse=True)
 def fresh_state() -> Iterator[None]:
     linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
+    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, 0, False
+    linked.TOLD.clear()
     yield
     linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
+    linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, 0, False
+    linked.TOLD.clear()
 
 
 @pytest.fixture
@@ -2772,6 +2776,62 @@ def test_a_change_of_an_installation_is_asked_for_and_kept_at_once(ops: Ops, cor
         job(ops, GitHub(), scope)
         assert (ops.desk.rows(kept), renewed) == (expected, asked)
     assert not linked.TOLD.is_set()
+
+
+@pytest.mark.parametrize("change", ["a right", "a repository"])
+@pytest.mark.parametrize("told", ["never", "before", "before an answer that lacks some", "right behind"])
+def test_a_change_of_an_installation_only_the_timed_ask_found_is_logged(
+    ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture, told: str, change: str
+) -> None:
+    """Review 2 of #5535 (KONZEPT E-105 point 6): the ask of every 300 seconds is the safety net of GitHub's deliveries
+    about an installation. A changed answer it finds without one is a defect of the event path and logged once, by
+    its number and no name; with a delivery, also one that was on its way while GitHub was asked, nothing is. Red
+    before: the change was kept silently."""
+    core_org(ops.scene.org)
+    fact = RepositoryFacts(1, False, False, "main", writes=False)
+    answers: dict[str, RepositoryFacts] = {NAME: fact}
+    partial = [False]
+    clock = [0.0]
+    scope = github_access.Scope(
+        ops.scene.org,
+        reach=lambda: (frozenset(answers), partial[0], dict(answers)),
+        clock=lambda: clock[0],
+        wall=wall_of(ops),
+    )
+
+    def timed() -> list[str]:
+        """A pass whose ask is due; what was logged of the event path so far."""
+        clock[0] += github_access.INSTALLED_SECONDS
+        ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
+        job(ops, GitHub(), scope)
+        return [record.getMessage() for record in caplog.records if "event path" in record.getMessage()]
+
+    assert timed() == []  # the first answer of the process
+    assert timed() == []  # nothing changed
+    partial[0], kept = True, dict(answers)
+    answers.clear()
+    assert timed() == []  # an answer that may lack repositories is not judged
+    partial[0] = False
+    answers.update(kept)
+    assert timed() == []
+    if change == "a right":
+        answers[NAME] = replace(fact, writes=True)
+    else:
+        answers["example-org/more"] = fact
+    if told.startswith("before"):
+        linked.installation_told()
+    if told == "before an answer that lacks some":
+        partial[0] = True
+        assert timed() == []
+        partial[0] = False
+    assert timed() == []  # judged by the next pass
+    rows = ops.desk.rows("SELECT repos, writable FROM hub.installation_reach")
+    assert rows == [([NAME], [NAME]) if change == "a right" else (sorted([NAME, "example-org/more"]), [])]
+    if told == "right behind":
+        linked.installation_told()
+    expected = [linked.UNTOLD % (ops.scene.org, 1)] if told == "never" else []
+    assert timed() == expected
+    assert timed() == expected
 
 
 STEPS = (

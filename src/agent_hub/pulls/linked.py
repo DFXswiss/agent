@@ -1225,6 +1225,13 @@ class _State:
     made: bool = False
     kept: tuple[int, int] = (0, 0)
     """The scope's `(answers, failures)` last kept in `hub.installation_reach` (`keep_installed`)."""
+    known: dict[str, bool | None] | None = None
+    """What the last complete answer of this process said of each repository (`_said`), None before the first."""
+    untold: int = 0
+    """The repositories whose change the newest pass found without a delivery: judged when the next one begins
+    (`_keep`)."""
+    owed: bool = False
+    """A delivery told of a change and no complete answer came since: the next one, whoever asks, is not untold."""
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
 
 
@@ -1238,9 +1245,17 @@ def installation_told() -> None:
     """Have the job ask GitHub at once what its installations reach and may do, after a delivery that says that one
     changed - an organization accepted further permissions, chose other repositories, suspended or removed it. The
     delivery decides nothing itself: GitHub's answer to the hub does (`Scope.refresh_installed`, `anew`). Until the
-    answer is kept, and when the delivery is lost, the timed ask is the safety net (KONZEPT E-105)."""
+    answer is kept, and when the delivery is lost, the timed ask is the safety net (KONZEPT E-105), and what that one
+    finds is logged (`_keep`, `UNTOLD`)."""
     TOLD.set()
     wake_job(JOB)
+
+
+UNTOLD = (
+    "pulls.linked org=%s: the timed ask found the reach or the rights of %d repositories changed, no delivery about an"
+    " installation told of it (a defect of the event path)"
+)
+"""The log line of a change only the timed ask found (`_keep`): the number, never a repository's name."""
 
 
 def app_of(context: Any) -> GitHubApp | None:
@@ -1280,6 +1295,49 @@ def _on(seconds: float | None) -> datetime | None:
     return None if seconds is None else datetime.fromtimestamp(seconds, UTC)
 
 
+def _said(answer: github_access.Answer) -> dict[str, bool | None]:
+    """Each repository of the answer, sorted, and whether its installation may write it: None where this very answer
+    did not say so."""
+    facts = answer.facts if answer.facts_on == answer.answered_on else {}
+    return {name: getattr(facts.get(name), "writes", None) for name in sorted(answer.installed)}
+
+
+def _changed(before: dict[str, bool | None], after: dict[str, bool | None]) -> int:
+    """How many repositories came, went or got another right; a right one of the answers did not say is no change."""
+    both = before.keys() & after.keys()
+    return len(before.keys() ^ after.keys()) + sum({before[name], after[name]} == {True, False} for name in both)
+
+
+def _keep(context: Any, scope: github_access.Scope) -> None:
+    """Ask GitHub what the installations reach and may do, at once after a delivery about one (`installation_told`) and
+    else when due, and keep a new answer (`keep_installed`).
+
+    The timed ask is the safety net of these deliveries, so a changed answer without one is a defect of the event path
+    and logged as such (`UNTOLD`, KONZEPT E-105 point 6), also when the ask of another job found it first. The pass
+    after it judges: a delivery that came by then was on its way while GitHub was asked, and nothing is logged. Not
+    judged are the first answer of a process, which takes over what changed while the hub was stopped, and one that may
+    lack a further installation (`Answer.partial`)."""
+    anew, untold = TOLD.is_set(), STATE.untold
+    TOLD.clear()  # before the ask: a change GitHub tells of meanwhile is asked for by the next pass
+    STATE.untold, STATE.owed = 0, STATE.owed or anew
+    if untold and not anew:
+        LOG.warning(UNTOLD, scope.org_id, untold)
+    if not scope.refresh_installed(anew=anew):  # GitHub's word, outside every transaction (ADR-1778)
+        TOLD.set()
+    answer = scope.answered()  # one value: an answer that arrives meanwhile is kept next pass
+    counts = (answer.answers, answer.failures)
+    if counts == STATE.kept:
+        return
+    with transaction(context.pool) as connection:
+        keep_installed(connection, scope.org_id, answer)
+    if answer.answers > STATE.kept[0] and not answer.partial:
+        said = _said(answer)
+        if STATE.known is not None and not STATE.owed:
+            STATE.untold = _changed(STATE.known, said)
+        STATE.known, STATE.owed = said, False
+    STATE.kept = counts
+
+
 def keep_installed(connection: Connection, org_id: str, answer: github_access.Answer) -> None:
     """Keep what the installation reaches as GitHub last answered in `hub.installation_reach` (migration
     `20261222193000_pr_link_pull`), the table `GET /v1/device/core-repos` answers from (KONZEPT E-93: the API answers
@@ -1294,8 +1352,7 @@ def keep_installed(connection: Connection, org_id: str, answer: github_access.An
     repository of neither is one whose rights nobody knows, and `writes_at` repeats the time of the answer: a hub of
     before moves `read_at` alone. `answer` is one value, so names, rights and times are of one answer."""
     if answer.answers > STATE.kept[0]:
-        facts = answer.facts if answer.facts_on == answer.answered_on else {}
-        said = {name: getattr(facts.get(name), "writes", None) for name in sorted(answer.installed)}
+        said = _said(answer)
         rights = ([name for name in said if said[name] is False], [name for name in said if said[name] is True])
         at = _on(answer.answered_on)
         connection.execute(_ANSWERED, (org_id, list(said), *rights, at, at, _on(answer.failed_on)))
@@ -1402,16 +1459,7 @@ def read_pass(
             work = claim(connection, scope.org_id, now, mark=mark)
             hold_reads(connection, scope.org_id, work, app, now, mark=mark, causes=causes)
         return 0
-    anew = TOLD.is_set()
-    TOLD.clear()  # before the ask: a change GitHub tells of meanwhile is asked for by the next pass
-    if not scope.refresh_installed(anew=anew):  # GitHub's word, outside every transaction (ADR-1778)
-        TOLD.set()
-    answer = scope.answered()  # one value: an answer that arrives meanwhile is kept next pass
-    counts = (answer.answers, answer.failures)
-    if counts != STATE.kept:
-        with transaction(context.pool) as connection:
-            keep_installed(connection, scope.org_id, answer)
-        STATE.kept = counts
+    _keep(context, scope)
     if not scope.known:  # before GitHub has answered once no repository is known to be out of reach: no answer yet
         with recording(context.pool, causes, news, clock=context.clock) as connection:
             unreadable(connection, scope.org_id, UNANSWERED, now, own=True, causes=causes)
