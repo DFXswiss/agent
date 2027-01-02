@@ -304,8 +304,8 @@ _PLACES = (
     " WHERE t.org_id = %(org)s AND t.repo = %(repo)s AND t.base = %(base)s AND " + holds("%(now)s::timestamptz") + ""
     " ORDER BY t.taken_at, t.id LIMIT %(limit)s"
 )
-"""The rows that hold a place of the base, the oldest first (`base_take_place`), each with the request it was ordered for
-and since when that one stood in line (primary key)."""
+"""The rows that hold a place of the base, the oldest first (`base_take_place`), each with the request it was ordered
+for and since when that one stood in line (primary key)."""
 _AHEAD = (
     "SELECT a.id, (SELECT f.facts -> '" + basestate.KEY + "' FROM hub.core_pull_facts f WHERE f.repo_id = p.repo_id"
     " AND f.number = p.number AND f.head_sha = p.head_sha), a.reason, a.place_until FROM " + IN_LINE + ""
