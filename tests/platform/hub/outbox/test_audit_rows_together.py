@@ -26,6 +26,8 @@ READ = "read.session.get_operation"
 PING = "ping.delivered"
 STEP = "subagent.finished"
 APPEND = "INSERT INTO hub.audit"
+LOOKED = ("SELECT s.id, s.org_id", "SELECT org_id, wg_id, task_id, id, device_id", "SELECT s.depth", "SELECT p.")
+"""How the reads of a session, of its actor and of open pings begin, for one item and for all of a part."""
 REFUSED = 4
 """The alert the database refuses as data in the tests of a refused row (`refusing`)."""
 
@@ -90,7 +92,7 @@ def selects(monkeypatch: pytest.MonkeyPatch) -> list[str]:
         owner = timing.CURRENT.get()
         if owner is not None and owner.route == ROUTE and options.get("fixed") is None and not options.get("command"):
             text = timing.shape_of(query).text
-            if "s.depth, m.principal_id" in text or "hub.session_ping p" in text:
+            if text.startswith(LOOKED):  # a shape is cut, so its beginning tells it
                 found.append(text)
 
     monkeypatch.setattr(timing, "statement_done", measured)
