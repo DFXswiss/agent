@@ -34,7 +34,8 @@ row versions keep of the task.
 back by `rewind` and `realign` for an `origin_seq_gap`),
 `hub_ws_last_connect`, `outbox_asked` (the number of the item the push loop asks the hub for, the first after that
 position, `asked`; removed when the hub lost items), `outbox_narrowed` (the last number of a push of several items that
-met a conflict, `narrowed`; removed when that is settled),
+met a conflict, `narrowed`; removed when that is settled), `outbox_unproven` (the numbers a stop for a missing receipt
+left open, `unproven`),
 `sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops pushing until an operator
 clears it), `outbox_numbering` (counted up by every renumbering that moved an item, `position`).
 
@@ -98,6 +99,10 @@ none. The version before stored its question there: gone back to, it reads `firs
 NARROWED = "outbox_narrowed"
 """The `sync_state` key with the last number of a push of several items that met a conflict, until the push loop knows
 which item it was (`narrowed`)."""
+UNPROVEN = "outbox_unproven"
+"""The `sync_state` key `<through> <hub>` of a stop for a missing receipt (`unproven`): the items up to `through` were
+written before it and nothing tells whether the hub has them, those behind it up to the hub's position `hub` were
+written after it and never sent."""
 NUMBERING = "outbox_numbering"
 """The `sync_state` key counted up by every renumbering that moved stored items (`position`)."""
 EVENT = "event"
@@ -493,10 +498,40 @@ async def set_narrowed(conn: AsyncConnection[Any], last: int | None) -> None:
         await set_state(conn, NARROWED, str(last))
 
 
-async def forget_questions(conn: AsyncConnection[Any]) -> None:
-    """Nothing is open about an item any more: what the hub has under its number changed, or the number did."""
+async def unproven(conn: AsyncConnection[Any], pushed: int) -> tuple[int, int]:
+    """`(through, hub)` of the last stop for a missing receipt (`UNPROVEN`), zeros once every number up to `hub` is
+    acknowledged."""
+    value = await get_state(conn, UNPROVEN)
+    if value is None:
+        return 0, 0
+    through, hub = (int(number) for number in value.split(" "))
+    return (through, hub) if hub > pushed else (0, 0)
+
+
+async def set_unproven(conn: AsyncConnection[Any], through: int, hub: int) -> None:
+    await set_state(conn, UNPROVEN, f"{through} {hub}")
+
+
+async def kinds(conn: AsyncConnection[Any], first: int, last: int) -> list[tuple[str, int]]:
+    """How many items of each kind have a number from `first` to `last`."""
+    cur = await conn.execute(
+        "SELECT item_kind, count(*) FROM runner.outbox WHERE origin_seq BETWEEN %s AND %s"
+        " GROUP BY item_kind ORDER BY item_kind",
+        (first, last),
+    )
+    return [(str(kind), int(count)) for kind, count in await cur.fetchall()]
+
+
+async def settle(conn: AsyncConnection[Any]) -> None:
+    """No question to the hub is open any more; what is known of the numbers stays (`UNPROVEN`)."""
     await delete_state(conn, ASKED)
     await delete_state(conn, NARROWED)
+
+
+async def forget_questions(conn: AsyncConnection[Any]) -> None:
+    """Nothing is open about an item any more: what the hub has under its number changed, or the number did."""
+    await settle(conn)
+    await delete_state(conn, UNPROVEN)
 
 
 async def sync_fatal(conn: AsyncConnection[Any]) -> str | None:
@@ -990,6 +1025,9 @@ async def hold(
         await conn.execute(
             "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s", (new_seq, blob, seq)
         )
+    through, hub = await unproven(conn, origin_seq - 1)
+    if through >= origin_seq:  # the items behind the moved ones have lower numbers now
+        await set_unproven(conn, through - sum(seq <= through for seq in moved), hub)
     # always: the event at `origin_seq` left the numbered items, so that number (or a later one) is given again
     await _renumbered(conn)
     return scope[0], scope[1], len(moved)

@@ -126,6 +126,8 @@ device can therefore neither cause nor avoid a charge.
   The exception is a hub that had already needed more than 10 s for an answer about this item, or whose answers had come that late 12 times, and is restored in just the last of these requests: the item may then be charged twice, because nothing tells the restore from its usual slowness, and without a limit its outbox would stand still.
   When all three are `replayed`, the receipt was deleted, and an item in conflict stops the outbox for an operator, so nothing is left out or charged twice unseen.
   Its age proves nothing: a hub whose clock was set forward for a while deletes the receipt of an item it charged minutes ago, so an item never gets a new number because a receipt is missing.
+  The same holds for the other items stored by then, as far as the hub's position reaches: the stop names all of them, and once the operator cleared it each one without a receipt counts as acknowledged and is named in the log.
+  An item written after the stop was never sent, so it gets a new number there and is charged.
   The same questions follow when a conflict of several items is narrowed, also by a later process, and a combined one of them written less than half an hour ago is `replayed` without a receipt.
   The exception is an older item there, and every item without a conflict the runner knows of: answered `replayed`, it counts as acknowledged, because a receipt may be gone for other reasons, such as an hour without a connection or a hub whose clock was wrong for a while.
   So an item stays uncharged when the hub has a foreign one under its number, the answer with that conflict was lost and the receipt was deleted before the next push.

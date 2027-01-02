@@ -793,6 +793,72 @@ def test_the_asking_ends_while_answers_keep_getting_lost(harness: Harness, every
     run(body)
 
 
+@pytest.mark.parametrize("age", [0, 4000], ids=["young", "old-when-cleared"])
+@pytest.mark.parametrize("second", ["stored", "after-the-stop"])
+@pytest.mark.parametrize("restarted", [False, True], ids=["same-process", "restarted"])
+def test_an_unproven_stop_names_every_item_and_loses_none_written_later(
+    harness: Harness, restarted: bool, second: str, age: int
+) -> None:
+    """The finding of Review 1 of #5531: the hub is at 5, the store gave the numbers from 2 on to new items, and the
+    receipts are gone. The stop at item 2 names each item stored by then. Cleared, these are done and named one by one;
+    what was written after the stop was never sent and is charged."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            for _ in range(5):
+                await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            await power_cut(env, keep=1)
+            restart(env)
+            charged = book(env)
+            stored = ["runtime", "runtime"] if second == "stored" else ["runtime"]
+            for kind in stored:
+                await env.enqueue(kind, combined_runtime(session_id=uuid()))
+            prune_at_a_conflict(env)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            await stopped(env)
+            last = 1 + len(stored)
+            named = f"runner.sync conflict_range from=2 to={last} hub=5 items=runtime:{len(stored)}\n"
+            assert named in env.log()
+            await written_ago(env, age)
+            later = [combined_runtime(session_id=uuid()) for _ in range(2)]
+            for item in later:
+                await env.enqueue("runtime", item)
+            async with env.pool.connection() as conn:
+                await outbox.clear_fatal(conn)
+            if restarted:
+                restart(env)
+            await env.sync.pusher.drain()
+            assert charged() == expected(*later)
+            log = env.log()
+            for number in range(2, 7):
+                done = f"runner.sync item_unproven origin_seq={number} item_kind=runtime\n"
+                assert log.count(done) == (1 if number <= last else 0)
+            assert log.count("runner.sync conflict_fatal ") == 1
+            assert await state(env) == (env.hub.last, None)
+            async with env.pool.connection() as conn:
+                assert await outbox.get_state(conn, outbox.UNPROVEN) is None
+
+    run(body)
+
+
+def test_the_numbers_a_stop_left_open_follow_an_item_that_leaves_them(harness: Harness) -> None:
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            await env.enqueue("event", recording())
+            for _ in range(3):
+                await env.enqueue("metrics", METRICS)
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, 2, 4)
+                await outbox.hold(conn, env.sync.storage_key, 1)
+                assert (await outbox.unproven(conn, 3), await outbox.unproven(conn, 4)) == ((1, 4), (0, 0))
+
+    run(body)
+
+
 @pytest.mark.parametrize("age", [0, 4000], ids=["young", "old"])
 @pytest.mark.parametrize("pruned", [False, True], ids=["receipt-there", "receipt-deleted"])
 @pytest.mark.parametrize("behind", [0, 1], ids=["alone", "with-another"])

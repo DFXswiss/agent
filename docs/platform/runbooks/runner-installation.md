@@ -396,10 +396,12 @@ One line per check, in fixed order, result `ok`, `warn` or `fail` with a closed 
     A conflict left by a power cut repairs itself (below) and sets the marker only as `unproven` or `unsettled`; the daemon log names the reason, `runner.sync conflict_fatal reason=…` – `after_answer` (pushes of this daemon run were answered first, or it came again after a repair:
     two devices with one identity), `hub_behind` (the hub is behind the disputed item), `too_far` (the hub is more than 500 items ahead: a store restored from an old backup), `not_contiguous` (the store has a hole after its position), `unproven` (the hub deleted its receipt of a `runtime` item before the runner knew whose it was, so nothing tells whether the hub charged the item or a part of it),
     `unsettled` (48 answers about a `runtime` item gave no decision, because requests kept failing in between or the answers contradicted each other)
-    With `unproven`, compare the item's time span with the charges of the hub before the marker is cleared: after that the hub answers the item `replayed` and charges nothing of it.
-    Another `runtime` item behind it whose receipt is gone as well can set the marker again; compare and clear that one in the same way.
+    With `unproven`, the line `runner.sync conflict_range from=… to=… hub=… items=…` names every item nothing is proven about, also those of other kinds.
+    Compare the time spans of all of them with what the hub has before the marker is cleared: after that each one whose receipt is gone counts as acknowledged and the hub charges nothing of it.
+    The log then names each (`runner.sync item_unproven origin_seq=… item_kind=…`); items written after the stop are sent and charged as usual.
     With `unsettled`, repair the connection to the hub first: once the marker is cleared, the runner asks again from the beginning.
     When the hub deleted its receipt meanwhile, the marker comes back as `unproven`; go on as named there.
+    The exception is an item of which only the first measurement met a conflict: it then counts as acknowledged (`runner.sync runtime_taken … as=unproven`).
   - Action: find the cause (store restored from an old backup? two devices with one identity?); then `agent-runner doctor --clear sync_fatal` and restart the daemon
 - Marker / symptom: log `runner.alert outbox_conflict_recovered pushed=P hub=L lost=N`, audit `runner.alert` `outbox_conflict_recovered`
   - Meaning: self-repair after a power cut: the store had lost its last `N` commits (the hub has them), the first push after the start met `origin_seq_conflict`, the hub's position confirmed a short lost tail; the runner moved its unsent items behind the hub's position and pushes on
