@@ -1535,6 +1535,12 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-113](KONZEPT.md#e-113)
+  - Bearing on the key model: A runner device manages its Lima VMs and nothing inside them ([ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)): a rule on who names the VM of a session and on what a device may refuse, not on keys.
+    The checks that protect a device against a dishonest hub stay as they are.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

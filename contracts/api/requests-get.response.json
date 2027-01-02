@@ -85,6 +85,30 @@
         }
       ]
     },
+    "waits": {
+      "description": "an automatic claude.login or program.login that waits for free memory on its device (05-runner.md section 11.3): since when, and its place in the queue, both as the hub stored them; else null. The wait does not count against expires_at. An older hub sends none: treated as null.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "since": {
+              "$ref": "../common.json#/$defs/time"
+            },
+            "place": {
+              "$ref": "../common.json#/$defs/positive"
+            }
+          },
+          "required": [
+            "since",
+            "place"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "subscription_id": {
       "description": "only for a login of a subscription, claude.login and program.login: the record the login wrote by its ID, null before its first stored write (ADR-1882, amendments of 2026-12-25 and 2026-12-28) and for the primary record of claude.login; a follow-up names the record of its root. An older hub sends none: treated as null.",
       "anyOf": [

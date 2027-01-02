@@ -352,11 +352,12 @@ def test_a_main_sessions_own_vm_is_replaced_beside_the_task_vm(world: World) -> 
     assert sorted((vm.scope, vm.cpus) for vm in live(world)) == [("session", 8), ("task", 4)]
 
 
-def test_a_repeated_call_joins_the_own_replacement_and_keeps_the_task_vm(
+def test_a_repeated_call_joins_the_own_replacement_and_the_idle_task_vm_is_deleted(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The own VM's larger replacement waits in the capacity queue, so it has no row yet: a repeated call joins it and
-    does not replace the task VM."""
+    starts no second one. The idle task VM gave its memory to the waiting start, so it is deleted (ADR-5782: never
+    kept stopped), and nothing replaces it."""
     monkeypatch.setattr(manager_module, "START_JOIN_SECONDS", 0.05)
 
     async def body(vms: WorkVms) -> tuple[list[dict[str, Any]], list[tuple[str, int]]]:
@@ -376,8 +377,8 @@ def test_a_repeated_call_joins_the_own_replacement_and_keeps_the_task_vm(
     (first, second), waiting = world.run(body)
     assert (first["state"], second["state"]) == ("starting", "starting")
     assert first["workvm_id"] == second["workvm_id"]
-    assert waiting == [("task", 4)]  # the replacement had no row when the second call came
-    assert sorted((vm.scope, vm.cpus) for vm in live(world)) == [("session", 8), ("task", 4)]
+    assert waiting == []  # the replacement had no row when the second call came
+    assert sorted((vm.scope, vm.cpus) for vm in live(world)) == [("session", 8)]
 
 
 def test_a_failed_own_replacement_is_answered_and_keeps_the_task_vm(
