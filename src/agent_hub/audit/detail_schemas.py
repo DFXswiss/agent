@@ -4613,6 +4613,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "turn_failed",
                         "turn_finished",
                         "answered",
+                        "conversation_renewed",
                     ],
                 }
             ],

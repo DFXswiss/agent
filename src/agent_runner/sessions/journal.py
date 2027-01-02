@@ -54,8 +54,9 @@ the host, 00-overview.md section 3 B4: a guest never speaks for another VM's ses
   again at once (`model.gateways.credential_missing`; KOR-02).
 - Facts of a conversation that no longer fits (ADR-064 section 1a): `guest.error context_overflow` (the provider
   refused a request as too long), a `session.hook` of `PreCompact` (a compaction started) or `PostCompact` (it
-  finished), a `session.state idle` with a `stop_error` (a failed turn) or without one (a finished turn), and a `usage`
-  with `context_answered` (the provider accepted the agent's request again, `agent_runner.model.usage`) of a session
+  finished), a `session.state idle` with a `stop_error` (a failed turn) or without one (a finished turn), a repeated
+  state that names another conversation (a person began a new one in the terminal, `renewed`), and a `usage` with
+  `context_answered` (the provider accepted the agent's request again, `agent_runner.model.usage`) of a session
   on this VM each also become the outbox audit `session.context_fact {fact, at}` (`CONTEXT_FACTS`; `at` the record's
   time, by which the hub orders them). The runner only carries them: the hub ends and starts
   again a session whose conversation stays too long (`agent_hub.sessions.overflow`, KONZEPT E-71).
@@ -117,6 +118,12 @@ TURN_FAILED = "turn_failed"
 TURN_FINISHED = "turn_finished"
 ANSWERED = "answered"
 """The fact of a `usage` record with `context_answered` (`agent_runner.model.usage`)."""
+RENEWED = "conversation_renewed"
+RENEWABLE = ("idle", "working")
+"""The states of a session, as the runner knows it, whose person can begin a new conversation (`renewed`)."""
+REPEATED = ("prompt_delivering", "working", "idle")
+"""The states the guest repeats to name another conversation (`agent_guest.transcript.tui_up`, and the thread a second
+program opened); one resumed without a prompt still waits at `prompt_delivering` while the runner has it `idle`."""
 CONTEXT_FACTS = {"PreCompact": "compaction_started", "PostCompact": "compaction_finished"}
 """The `session.context_fact` of a `session.hook` record by its event."""
 # contracts `time`: YYYY-MM-DDTHH:MM:SS.mmmZ with valid field ranges
@@ -221,6 +228,19 @@ async def context_fact(
     docstring): the hub orders the facts by it."""
     detail: dict[str, object] = {"fact": fact, "at": _ts(record, journal)}
     await _audit(journal, conn, session, action=CONTEXT_FACT, result="ok", detail=detail)
+
+
+def renewed(session: LocalSession, record: JournalRecord) -> bool:
+    """Whether the report says that a person began a new conversation in the session's terminal: the session at work or
+    at rest repeats its state and names another conversation than the known one (module docstring). The first
+    conversation of a session, the one a resume continues and the one an accepted prompt names are no such report."""
+    named = record.body.get("claude_session_id")
+    return (
+        named is not None
+        and session.claude_session_id not in (None, named)
+        and session.state in RENEWABLE
+        and record.body.get("state") in REPEATED
+    )
 
 
 async def target_moved(journal: Any, conn: AsyncConnection[Any], session: LocalSession, record: JournalRecord) -> None:
@@ -346,6 +366,8 @@ async def session_state(journal: Any, conn: AsyncConnection[Any], record: Journa
                 await target_moved(journal, conn, session, record)
                 await stopped_early(journal, conn, session, record, at)
                 await turn_checked(journal, conn, session, record)
+            elif renewed(session, record):
+                await context_fact(journal, conn, session, RENEWED, record)
     except ValueError as exc:
         deferred.forget(conn, kept)  # the outbox items of the refused report go with its savepoint
         journal.env.log(

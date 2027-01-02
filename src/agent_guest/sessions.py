@@ -654,7 +654,7 @@ def _drain_and_end(prompts: queue.Queue[tuple[str, str] | Typed | None]) -> list
     step under the queue's own mutex, as ``_put_first`` does: the stopped worker's ``get`` takes either the old head
     before the drain or the end mark after it, never a prompt from between two steps of it, so the order of the
     prompts stays (Review 2 of #1138 at d882cd2a). An end mark already waiting is dropped, as the drain never hands
-    one over. What a person typed goes with the terminal it came from, which ends with the worker."""
+    one over. What a person typed is refused in the terminal it came from (``SessionManager._refuse_typed``)."""
     with prompts.mutex:
         waiting = [prompt for prompt in prompts.queue if isinstance(prompt, tuple)]
         prompts.queue.clear()
@@ -662,12 +662,6 @@ def _drain_and_end(prompts: queue.Queue[tuple[str, str] | Typed | None]) -> list
         prompts.unfinished_tasks += 1
         prompts.not_empty.notify()
     return waiting
-
-
-def _typed_waits(prompts: queue.Queue[tuple[str, str] | Typed | None]) -> bool:
-    """Whether what a person asked for in the terminal still waits in the queue."""
-    with prompts.mutex:
-        return any(isinstance(prompt, Typed) for prompt in prompts.queue)
 
 
 @dataclass
@@ -691,6 +685,9 @@ class _CodexRunning:
     prompts: queue.Queue[tuple[str, str] | Typed | None] = field(default_factory=queue.Queue)
     queued: set[str] = field(default_factory=set)
     """The registered prompts handed to this worker that are not decided yet (``_codex_turn``)."""
+    typed: list[Typed] | None = field(default_factory=list)
+    """(Under the manager's lock.) What a person asked for in the terminal and has no answer to yet, in the queue or
+    taken by the worker; no other copy of it exists. None once this worker takes nothing more (``_refuse_typed``)."""
     settle_until: float | None = None
     """(Under the manager's lock, ``monotonic``.) A control ``interrupt`` was sent: the next registered prompt is held
     until then, counted from the end of the interrupted turn (``_settle``), because a credit or model pause interrupts
@@ -1392,13 +1389,6 @@ class SessionManager:
 
     def _open_terminal(self, session: Session, running: _CodexRunning) -> terminal_pane.SessionTerminal:
         """The pane of this launch, there from the start like the first program's; ``_launch_codex`` has it watched."""
-
-        def queued(typed: Typed) -> bool:
-            if running.stop.is_set():
-                return False
-            running.prompts.put(typed)
-            return True
-
         terminal = terminal_pane.SessionTerminal(
             session_id=session.id,
             base=self.paths.session_dir(session.id),
@@ -1409,10 +1399,42 @@ class SessionManager:
             sockets=self.paths.terminal_sockets,
             helper=(self.paths.helper_python, self.paths.helper),
             chown=self.system.chown,
-            queue=queued,
+            queue=partial(self._queue_typed, running),
         )
         terminal.open_pane()
         return terminal
+
+    def _queue_typed(self, running: _CodexRunning, typed: Typed) -> bool:
+        """Queue what a person asked for in the terminal; ``False`` when the worker takes nothing more. The check and
+        the queueing are one step under the lock a suspend, a stop and a reload tell the worker to stop under, so
+        nothing is queued behind them. It counts as open until its answer (``_CodexRunning.typed``)."""
+
+        def done(answer: dict[str, Any] | None) -> None:
+            with self._lock:
+                self._answered(running, tracked)
+            typed.done(answer)
+
+        tracked = Typed(typed.kind, typed.text, done)
+        with self._lock:
+            if running.stop.is_set() or running.typed is None:
+                return False
+            running.typed.append(tracked)
+            running.prompts.put(tracked)
+        return True
+
+    @staticmethod
+    def _answered(running: _CodexRunning, typed: Typed) -> None:
+        """(Under the lock.) ``typed`` is open no more."""
+        if running.typed is not None and typed in running.typed:
+            running.typed.remove(typed)
+
+    def _refuse_typed(self, running: _CodexRunning) -> None:
+        """The worker ``running`` takes nothing more from the terminal, and the terminal is told of everything still
+        open that it was not taken. Called before the terminal closes."""
+        with self._lock:
+            waiting, running.typed = running.typed or [], None
+            for typed in waiting:
+                typed.done(None)
 
     def _terminal_pass(self, session_id: str, terminal: terminal_pane.SessionTerminal) -> float | None:
         """One look at the pane of a session of the second program: a client the person left ends the session as the
@@ -1558,16 +1580,11 @@ class SessionManager:
                 return False
             try:
                 if self._orchestrator_listed(session_id, running, process):
-                    # a worker told to stop meanwhile hands the prompt on under the lock (`_codex_turn`, `_hand_over`)
-                    if isinstance(prompt, Typed):
-                        self._typed(session_id, protocol, prompt, running)
-                    else:
-                        self._settle(running)
-                        self._codex_turn(session_id, protocol, prompt, running)
+                    self._codex_take(session_id, protocol, prompt, running)
+                elif isinstance(prompt, Typed):
+                    prompt.done(None)  # the program ended before it got it
             finally:
-                if isinstance(prompt, tuple):
-                    with self._lock:
-                        running.queued.discard(prompt[0])
+                self._taken(running, prompt)
             if running.stop.is_set():
                 return False
             current_session = self.context.state.session(session_id)
@@ -1576,6 +1593,25 @@ class SessionManager:
             if process.poll() is not None:
                 return True
         return False
+
+    def _codex_take(
+        self, session_id: str, protocol: PipedSession, prompt: tuple[str, str] | Typed, running: _CodexRunning
+    ) -> None:
+        """Run what the worker took. One told to stop meanwhile hands the prompt on under the lock (``_codex_turn``,
+        ``_hand_over``)."""
+        if isinstance(prompt, Typed):
+            self._typed(session_id, protocol, prompt, running)
+        else:
+            self._settle(running)
+            self._codex_turn(session_id, protocol, prompt, running)
+
+    def _taken(self, running: _CodexRunning, prompt: tuple[str, str] | Typed) -> None:
+        """What the worker took waits no more."""
+        with self._lock:
+            if isinstance(prompt, Typed):
+                self._answered(running, prompt)
+            else:
+                running.queued.discard(prompt[0])
 
     def _orchestrator_listed(
         self, session_id: str, running: _CodexRunning, process: codex_runtime.RunningProcess
@@ -1691,8 +1727,9 @@ class SessionManager:
         told = running.stop.is_set() or session_id in self._stopping
         # outside the lock, as the first program's (`_ended`): the journal lookup may take a moment
         how = self._piped_end(session_id, running) if failed and not told else None
+        self._refuse_typed(running)
         if running.protocol is not None:
-            running.protocol.teardown()
+            running.protocol.teardown()  # closes the terminal's connections too
         if running.terminal is not None:
             running.terminal.close()
         ended = False
@@ -1761,10 +1798,12 @@ class SessionManager:
         return body
 
     def _codex_ready(self, session_id: str, start: _Start) -> None:
-        """A start without an initial prompt: a new conversation of the second program waits in its terminal for the
-        first one (``prompt_delivering``), as the first program's does; a resumed one rests (``idle``), as the runner
-        reports the first program's, and so does the third program, which has no terminal."""
-        state = "prompt_delivering" if start.agent == "codex" and start.resume is None else "idle"
+        """A start without an initial prompt: the second program waits in its terminal for one (``prompt_delivering``),
+        on a new conversation (``waits_fresh``) and on a resumed one (``waits_resumed``), as the first program does.
+        ``idle`` would be the end of a turn for the runner, which then drops the retries of a refused turn and ends a
+        subagent's instruction (``agent_runner.model.retry``, ``subagents.session_state``). The third program, which
+        has no terminal and continues no conversation, rests (``idle``)."""
+        state = "prompt_delivering" if start.agent == "codex" else "idle"
         with self._lock:
             session = self.context.state.session(session_id)
             if session is not None and session.state == "agent_starting":
@@ -1996,13 +2035,15 @@ class SessionManager:
         """``suspend`` of the second program (``control_routes/control.py``): from ``idle`` or ``prompt_delivering``, by
         a worker of this process; everything else is ``state_conflict``, and so is the third program, which cannot
         continue a conversation. The check and the begin of the stop are one step under the lock the worker accepts
-        (``_codex_turn``) and the routes queue (``submit_codex``) a prompt under, so no turn begins in between.
+        (``_codex_turn``) and the routes and the terminal queue (``submit_codex``, ``_queue_typed``) a prompt under, so
+        no turn begins in between and nothing is queued behind the stop.
 
-        A prompt that waits with the worker becomes the next turn, so the suspend is refused; a reload, a stop and an
-        initial prompt nobody decided yet (the runner hands that one over only once) refuse it as well. Only while an
-        ``interrupt`` settles (``settle_until``: a credit or model pause) the pause comes first, as for the first
-        program: each waiting registration is dropped (``prompts.drop``) and the runner hands it over again with the
-        resume; a text typed in the terminal goes with it."""
+        A prompt that waits with the worker becomes the next turn, so the suspend is refused, also while the worker
+        holds what a person typed before its turn (``_CodexRunning.typed``); a reload, a stop and an initial prompt
+        nobody decided yet (the runner hands that one over only once) refuse it as well. Only while an ``interrupt``
+        settles (``settle_until``: a credit or model pause) the pause comes first, as for the first program: each
+        waiting registration is dropped (``prompts.drop``) and the runner hands it over again with the resume. A text
+        typed in the terminal has no such copy: the terminal is told that it was not taken (``_refuse_typed``)."""
         with self._lock:
             session = self.context.state.session(session_id)
             running = self._codex.get(session_id)
@@ -2017,7 +2058,7 @@ class SessionManager:
             ):
                 raise SessionError("state_conflict")
             settling = running.settle_until is not None and self.monotonic() < running.settle_until
-            if not settling and (running.queued or _typed_waits(running.prompts)):
+            if not settling and (running.queued or running.typed):
                 raise SessionError("state_conflict")
             for prompt_id in sorted(running.queued):
                 prompts.drop(self.context.journal, session_id, prompt_id)
@@ -2059,13 +2100,18 @@ class SessionManager:
     def waits_resumed(self, session_id: str) -> bool:
         """The session's agent resumed an existing conversation and waits in its terminal without a prompt: state
         ``prompt_delivering``, its current run started with ``--resume`` (``run.resumed`` of the meta file, also
-        after a restart of the control process) and without an initial prompt (``run.deferred_prompt_id``), first
-        program only. Such a session is between turns like an ``idle`` one: a wake without input (``terminal_wake``,
-        ``telegram_wake``, ``platform_wake``, ADR-1495 section 7), whose runner marks it ``idle``, leaves it there
-        until a prompt comes. A true start (no ``--resume``) and a resume with a prompt of its own are never it."""
+        after a restart of the control process) and without an initial prompt (``run.deferred_prompt_id``; the second
+        program's run: ``_CodexRunning.start``). Such a session is between turns like an ``idle`` one: a wake without
+        input (``terminal_wake``, ``telegram_wake``, ``platform_wake``, ADR-1495 section 7), whose runner marks it
+        ``idle``, leaves it there until a prompt comes. A true start (no ``--resume``) and a resume with a prompt of
+        its own are never it."""
         session = self.context.state.session(session_id)
         if session is None or session.state != "prompt_delivering" or session.claude_session_id is None:
             return False
+        piped = self._codex.get(session_id)
+        if piped is not None:
+            # only `_codex_ready` makes a piped session wait like this; its first prompt makes it `working`
+            return piped.start.resume is not None
         run = self._meta(session_id).get("run")
         if not isinstance(run, dict) or run.get("resumed") is not True or run.get("deferred_prompt_id") is not None:
             return False
@@ -2085,8 +2131,7 @@ class SessionManager:
             return False
         piped = self._codex.get(session_id)
         if piped is not None:
-            # only `_codex_ready` makes a piped session wait like this; its first prompt makes it `working`
-            return piped.start.agent == "codex"
+            return piped.start.resume is None  # as in `waits_resumed`
         run = self._meta(session_id).get("run")
         if not isinstance(run, dict) or run.get("resumed") is not False or run.get("deferred_prompt_id") is not None:
             return False
@@ -2125,16 +2170,18 @@ class SessionManager:
         (``thread/resume``) with the configuration of this launch (``_write_codex_config``: the orchestrator's second
         server); the first prompt carries the notice with ``sentence``. Like the first program's: a new token, the
         state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. ``False`` when the session
-        is neither idle nor waits for its first prompt (``waits_fresh``), has no thread yet, is being stopped or its
-        worker is unknown. A thread that has had no turn has no rollout, and the program refuses to resume it (a moved
-        orchestrator, whose prompt the runner holds until the import): the new unit then starts a new thread, whose ID
-        replaces the old one (``_codex_thread``)."""
+        is neither idle nor waits for a prompt in its terminal (``waits_fresh``, ``waits_resumed``), has no thread yet,
+        is being stopped or its worker is unknown. What a person typed and no turn has yet is refused in the terminal,
+        which closes; a deadline after an ``interrupt`` (``settle_until``) goes on with the next worker, which holds
+        the prompts that waited (``_launch_next``). A thread that has had no turn has no rollout, and the program
+        refuses to resume it (a moved orchestrator, whose prompt the runner holds until the import): the new unit then
+        starts a new thread, whose ID replaces the old one (``_codex_thread``)."""
         with self._lock:
             session = self.context.state.session(session_id)
             running = self._codex.get(session_id)
             if (
                 session is None
-                or not (session.state == "idle" or self.waits_fresh(session_id))
+                or not (session.state == "idle" or self.waits_fresh(session_id) or self.waits_resumed(session_id))
                 or session_id in self._stopping
                 or running is None
                 or session.claude_session_id is None
@@ -2157,6 +2204,7 @@ class SessionManager:
             running.begin.set()
             # the prompts it has not taken yet go to the next worker (`_hand_over`), never lost with the old one
             running.handed.extend(_drain_and_end(running.prompts))
+            self._refuse_typed(running)
             protocol = running.protocol
         try:
             if protocol is not None:
@@ -2215,6 +2263,8 @@ class SessionManager:
             handed, replaced.handed = list(replaced.handed), []
             current = self._codex[session_id]
             current.interrupted = interrupted
+            # the rest of it: a pause may still follow the interrupt and comes before these prompts (`suspend_piped`)
+            current.settle_until = replaced.settle_until
             for waiting in handed:
                 current.queued.add(waiting[0])
                 current.prompts.put(waiting)
@@ -2623,6 +2673,7 @@ class SessionManager:
                 codex.stop.set()
                 codex.begin.set()
                 codex.prompts.put(None)
+                self._refuse_typed(codex)
                 if codex.protocol is not None:
                     codex.protocol.teardown()
             self._starts.pop(session_id, None)

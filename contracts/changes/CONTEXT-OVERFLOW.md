@@ -35,6 +35,9 @@ Producer: the runner; consumer: the hub.
   `at` the time of the guest's record, by which the hub orders the facts.
   Never a message or content.
   An older hub rejects that one item (`outbox.rejected`); nothing else changes.
+  Added 2027-01-02: `fact` `conversation_renewed` - a `session.state` record that repeats the state of a session at work or at rest and names another conversation: a person began a new one in the terminal.
+  The hub stores its time like the one of `compaction_finished`, so the former conversation's overflow ends nothing.
+  An older hub rejects that one item and decides as before; an older runner never sends it.
   Fixtures:
   `fixtures/audit/session.context_fact/`, `fixtures/outbox/audit/{valid/context-fact,invalid/context-fact-message}`.
 

@@ -194,6 +194,7 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
             "audit",  # provider outside allow-list
             "session_transition",  # idle
             "audit",  # session.context_fact turn_finished (the ID update after it is no turn end)
+            "audit",  # session.context_fact conversation_renewed: that update names another conversation
         ]
         audits = await found.of_kind("audit")
         assert audits[0] == {
@@ -803,6 +804,53 @@ def test_the_facts_of_a_conversation_that_no_longer_fits_reach_the_hub(rig: Rig)
         assert {(item["session_id"], item["target_id"], item["result"]) for item in audits} == {(sid, sid, "ok")}
         assert (await found.stored(sid)).state == "idle"  # the runner ends nothing
         assert (await found.transitions(sid))[-1] == ("idle", None)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("program", ["claude-code", "codex-app-server"])
+@pytest.mark.parametrize("repeated", ["idle", "prompt_delivering"])
+def test_a_new_conversation_after_an_overflow_is_a_fact_without_a_further_turn(
+    rig: Rig, program: str, repeated: str
+) -> None:
+    """A person begins a new conversation in the terminal of either program: the guest repeats the session's state (one
+    that was resumed without a prompt still waits for one) with the new ID, and the hub learns that the overflow
+    concerns the former conversation. The first ID of a session, the same one again, the one an accepted prompt or a
+    turn's end names and the one a resume brings are no new conversation."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        third = "0190aaaa-0000-4000-8000-0000000000c3"
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET agent_program = %s WHERE id = %s", (program, sid))
+
+        async def facts() -> list[str]:
+            await consume(found, reader)
+            assert reader.skipped == 0, found.lines
+            audits = [item for item in await found.of_kind("audit") if item["action"] == "session.context_fact"]
+            return [item["detail"]["fact"] for item in audits]
+
+        accepted = {"state": "prompt_accepted", "prompt_id": TASK, "at": AT}
+        found.guest.emit(sid, "session.state", state("prompt_delivering", claude_session_id=CLAUDE_ID))
+        found.guest.emit(sid, "session.state", {**accepted, "claude_session_id": CLAUDE_ID})
+        found.guest.emit(sid, "guest.error", {"code": "context_overflow"})
+        found.guest.emit(sid, "session.state", state("idle", stop_error="invalid_request", claude_session_id=CLAUDE_ID))
+        found.guest.emit(sid, "session.state", state(repeated, claude_session_id=CLAUDE_ID))
+        before = ["overflow", "turn_failed"]
+        assert await facts() == before
+        found.guest.emit(sid, "session.state", state(repeated, claude_session_id=OTHER_CLAUDE_ID))
+        assert await facts() == [*before, "conversation_renewed"]
+        local = await found.stored(sid)
+        assert (local.state, local.claude_session_id) == ("idle", OTHER_CLAUDE_ID)
+        found.guest.emit(sid, "session.state", {**accepted, "claude_session_id": third})
+        found.guest.emit(sid, "session.state", state("idle", claude_session_id=CLAUDE_ID))
+        ended = [*before, "conversation_renewed", "turn_finished"]
+        assert await facts() == ended
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'resuming' WHERE id = %s", (sid,))
+        found.guest.emit(sid, "session.state", state("prompt_delivering", claude_session_id=third))
+        assert await facts() == ended
 
     run(rig, body)
 

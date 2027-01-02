@@ -131,7 +131,12 @@ Changed 2027-01-02 by section 1b: the second agent program has a window of its o
   the hub stores each fact's guest time on the session row - so the facts keep the guest's order, also when one push
   carries several, and a late report of an older time never replaces a newer one - and its own receive time of the
   newest report.
-- The hub decides (`agent_hub.sessions.overflow`, job every 30 s): a session that is `idle`, had an overflow and whose
+  Since 2027-01-02 a new conversation a person begins in the terminal of either agent program is a fact too (`conversation_renewed`): the guest repeats the session's state with the new conversation's ID.
+  The hub stores it like a finished compaction, so the former conversation's overflow ends nothing, also when no turn follows.
+- Since 2027-01-02 the hub's rule below holds for a `suspended` session too, of either agent program.
+  A session may be paused 300 s after its turn while others wait for room (`agent_hub.device.decisions.PRESSURE_IDLE_SECONDS`), before the 600 s below have passed, and would otherwise never be ended.
+  A session paused for a reason (credit, budget, model quota, model switch) stays apart, because its device continues it.
+- The hub decides (`agent_hub.sessions.overflow`, job every 30 s): a session that is `idle` (or rests `suspended`), had an overflow and whose
   newest turn end is a failure (that failed turn may be older than the newest overflow: when the provider refuses the
   client's summary request as too long as well, the gateway reports a newer overflow, and no `PostCompact` and no new
   turn end follow; a failed turn end more than 600 s after the newest overflow failed for another reason), no

@@ -12,13 +12,17 @@ restart of the guest's API process) - and the hub's receive time of the newest o
 
 `run(context)` (job `sessions.overflow`, every `INTERVAL_SECONDS` of `agent_hub.failover.jobs`) ends a session that
 
-- is `idle` on an online device and not marked interrupted,
+- is `idle`, or `suspended` only because it rests, on an online device and not marked interrupted. While sessions wait
+  for room a device pauses a resting session after `agent_hub.device.decisions.PRESSURE_IDLE_SECONDS`, before the grace
+  below has passed. One paused for a reason of its own (a credit, budget, model-quota or model-switch pause, not in
+  `recovery.REST_PAUSES`) is left: its device continues it,
 - had an overflow and its newest turn end is a failure (`turn_failed_at` set, `turn_finished_at` absent or older).
   The failed turn may be older than the newest overflow: the agent program compacts after the failed turn, and when
   the provider refuses its summary request as too long as well, the gateway reports a newer overflow without a new
   turn end and without `PostCompact` - that conversation cannot be compacted. That failed turn end is at most
   `TURN_SPAN_SECONDS` after the newest overflow: a turn that fails much later failed for another reason,
-- has no compaction that finished after the newest overflow (`compaction_finished_at` absent or older), no turn
+- has no compaction that finished and no new conversation a person began in the terminal after the newest overflow
+  (`compaction_finished_at` absent or older; `agent_hub.contexts.outbox.FACT_COLUMNS`), no turn
   that finished without a failure after it (`turn_finished_at` absent or older) and no accepted request of the agent's
   own loop after it (`answered_at` absent or older): the agent program got past that overflow - a request refused as
   too long that the agent program retried smaller ("input length and max_tokens exceed context limit"), a too-long
@@ -72,8 +76,10 @@ TURN_SPAN_SECONDS = 600
 """The longest a failed turn end may come after the newest overflow and still count as its consequence (by the guest's
 times): the turn the provider refused as too long ends within seconds (`StopFailure`); a turn that fails much later
 failed for another reason (module docstring)."""
+_RESTING = ", ".join(f"'{reason}'" for reason in recovery.REST_PAUSES)
 DUE_SQL = (
-    "s.state = 'idle' AND s.overflow_at IS NOT NULL AND s.turn_failed_at IS NOT NULL"
+    f"(s.state = 'idle' OR (s.state = 'suspended' AND COALESCE(s.state_reason, '') IN ({_RESTING})))"
+    " AND s.overflow_at IS NOT NULL AND s.turn_failed_at IS NOT NULL"
     " AND (s.turn_finished_at IS NULL OR s.turn_finished_at < s.turn_failed_at)"
     f" AND s.turn_failed_at <= s.overflow_at + interval '{TURN_SPAN_SECONDS} seconds'"
     " AND (s.compaction_finished_at IS NULL OR s.compaction_finished_at < s.overflow_at)"
@@ -93,11 +99,12 @@ _CANDIDATES = (
 
 @dataclass(frozen=True)
 class Overflowed:
-    """A locked session whose conversation stays too long: its device and depth."""
+    """A locked session whose conversation stays too long: its device, depth and state."""
 
     id: UUID
     device_id: UUID
     depth: int
+    state: str
 
 
 def _locked(
@@ -112,13 +119,13 @@ def _locked(
     if task is None:
         return None
     found = connection.execute(
-        f"SELECT s.id, s.device_id, s.depth FROM hub.session s WHERE s.id = %s AND {DUE_SQL}"
+        f"SELECT s.id, s.device_id, s.depth, s.state FROM hub.session s WHERE s.id = %s AND {DUE_SQL}"
         " FOR NO KEY UPDATE SKIP LOCKED",
         (session_id, now - timedelta(seconds=GRACE_SECONDS)),
     ).fetchone()
     if found is None:
         return None
-    return TaskRow(*task), Overflowed(*cast(tuple[UUID, UUID, int], found))
+    return TaskRow(*task), Overflowed(*cast(tuple[UUID, UUID, int, str], found))
 
 
 def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetime, effects: Effects) -> bool:
@@ -128,7 +135,7 @@ def handle(connection: Connection, task_id: UUID, session_id: UUID, now: datetim
     if locked is None:
         return False
     task, found = locked
-    row = SessionRow(found.id, task.id, found.device_id, "idle")
+    row = SessionRow(found.id, task.id, found.device_id, found.state)
     plan = None
     if found.depth == 0:
         # the failed turn did not finish its instruction: the attempt repeats it (`recovery.planned`, `was`)

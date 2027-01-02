@@ -31,8 +31,9 @@ restore outcomes it writes the session row after the audit row of the base handl
 needs `session_id` as well.
 
 The facts of a conversation that no longer fits (ADR-064 section 1a): for `session.context_fact {fact, at}` -
-`overflow`, `compaction_started`, `compaction_finished`, `turn_failed`, `turn_finished` or `answered`, carried by the
-runner from its guest - it stores `at`, the time of the guest's record, in the session row's column of that fact
+`overflow`, `compaction_started`, `compaction_finished`, `turn_failed`, `turn_finished`, `answered` or
+`conversation_renewed` (a person began a new conversation in the terminal), carried by the runner from its guest - it
+stores `at`, the time of the guest's record, in the session row's column of that fact
 (`FACT_COLUMNS`; a later report replaces an earlier one only when its time is not older, the audit rows keep every
 one), so the facts
 are ordered as the guest saw them, also when one push carries several; and the push's receive time in
@@ -78,11 +79,14 @@ FACT_COLUMNS = {
     "overflow": "overflow_at",
     "compaction_started": "compaction_started_at",
     "compaction_finished": "compaction_finished_at",
+    "conversation_renewed": "compaction_finished_at",
     "turn_failed": "turn_failed_at",
     "turn_finished": "turn_finished_at",
     "answered": "answered_at",
 }
-"""The column of `hub.session` each fact of `session.context_fact` sets (`agent_hub.sessions.overflow`)."""
+"""The column of `hub.session` each fact of `session.context_fact` sets (`agent_hub.sessions.overflow`). A new
+conversation leaves the former one's overflow behind as a finished compaction does, so both share a column; the audit
+row tells them apart."""
 OUTCOMES = {"session.context_restored": "restored", "session.context_fallback": "fallback"}
 WORKSPACE_REASONS = {
     "partial": "workspace_partial",

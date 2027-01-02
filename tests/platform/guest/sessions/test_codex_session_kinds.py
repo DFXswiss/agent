@@ -1344,7 +1344,7 @@ def test_a_prompt_that_runs_again_after_a_restart_keeps_its_sender_line(
     line = "agent.example instruction from: a person"
     PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, " Build it.\n", line)
     if typed:
-        running.prompts.put(Typed("prompt", " Build it.\n", lambda _answer: None))
+        assert manager._queue_typed(running, Typed("prompt", " Build it.\n", lambda _answer: None))
     else:
         assert manager.submit_codex(SESSION, FOLLOW_UP, " Build it.\n") is True
     assert held.wait(5)
@@ -1428,7 +1428,7 @@ def test_a_first_turn_that_was_answered_but_not_recorded_runs_again_on_a_new_con
     wait_for(lambda: state_of(context) == "prompt_delivering")
     hold_the_turn(launcher, monkeypatch, answered=True, recorded=False)
     answered = threading.Event()
-    manager._codex[SESSION].prompts.put(Typed("prompt", "Build it.", lambda _answer: answered.set()))
+    assert manager._queue_typed(manager._codex[SESSION], Typed("prompt", "Build it.", lambda _answer: answered.set()))
     assert answered.wait(5)
     assert manager._meta(SESSION)[sessions.UNUSED_THREAD] == THREAD
     again = restarted(manager, launcher)
@@ -1682,7 +1682,7 @@ def test_the_start_up_hook_touches_nothing_of_a_worker_that_came_meanwhile(
     assert Path(again._turn_file(SESSION)).exists()
     assert again._reloading == {}
     assert again._codex[SESSION].stop.is_set() is False
-    wait_for(lambda: state_of(context) == "idle")
+    wait_for(lambda: state_of(context) == "prompt_delivering")
 
 
 def test_the_start_up_hook_clears_what_the_former_process_left_under_the_lock(
@@ -1735,7 +1735,7 @@ def test_a_resumed_session_takes_no_prompt_for_the_worker_of_the_former_process(
     assert (raised.value.code, again._reloading) == ("state_conflict", {})
     assert again.start(SESSION) is True
     wait_for(partial(opened_again, launcher, 2))
-    wait_for(lambda: state_of(context) == "idle")
+    wait_for(lambda: state_of(context) == "prompt_delivering")
 
 
 def test_a_session_resumed_during_its_reload_takes_no_prompt_for_the_worker_before(
@@ -1759,7 +1759,7 @@ def test_a_session_resumed_during_its_reload_takes_no_prompt_for_the_worker_befo
     assert (state_of(context), manager._reloading) == ("sandbox_ready", {})
     assert manager.start(SESSION) is True
     wait_for(partial(opened_again, launcher, 2))
-    wait_for(lambda: state_of(context) == "idle")
+    wait_for(lambda: state_of(context) == "prompt_delivering")
 
 
 # -- threads that cannot start, for both programs ---------------------------------------------------------------------

@@ -8,11 +8,13 @@ ends it `failed`/`context_overflow` only when no compaction finished within `GRA
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta
 from uuid import UUID
 
 import pytest
 
+from agent_hub.device.decisions import PRESSURE_IDLE_SECONDS
 from agent_hub.failover import jobs as failover_jobs
 from agent_hub.sessions import overflow, recovery
 from agent_hub.sessions.effects import Effects
@@ -110,6 +112,69 @@ def test_a_session_of_the_second_program_is_ended_by_the_same_facts(desk: Desk, 
     assert run(desk) == (0 if compacted else 1)
     found = desk.session(first)
     assert (found["state"], found["state_reason"]) == (("idle", None) if compacted else ("failed", "context_overflow"))
+
+
+@pytest.mark.parametrize("program", [None, "codex-app-server"])
+@pytest.mark.parametrize("reason", [None, "vm_lost", "credit_exhausted", "model_quota_exhausted"])
+def test_a_session_paused_for_room_within_the_grace_is_still_ended(
+    desk: Desk, published: MemoryPublisher, program: str | None, reason: str | None
+) -> None:
+    """Both timers together: while sessions wait for room the device pauses a resting session after
+    `PRESSURE_IDLE_SECONDS`, half of the grace. The hub ends it all the same once the grace passed and starts the next
+    attempt, of either agent program; one paused for a reason of its own is its device's to continue."""
+    task, first, at = too_long(desk)
+    if program is not None:
+        desk.execute(
+            "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
+            " created_at) VALUES (%s, %s, 'openai', 'subscription', 'model-1', %s)",
+            first,
+            program,
+            at,
+        )
+    assert PRESSURE_IDLE_SECONDS < GRACE
+    desk.hub.clock.advance(PRESSURE_IDLE_SECONDS)
+    desk.transition(first, "suspended", reason, device=placed(desk, first))
+    desk.hub.clock.advance(GRACE - PRESSURE_IDLE_SECONDS - 1)
+    keep_online(desk)
+    assert run(desk) == 0
+    desk.hub.clock.advance(1)
+    keep_online(desk)
+    published.clear()
+    if reason in ("credit_exhausted", "model_quota_exhausted"):
+        assert run(desk) == 0
+        assert [row[1:3] for row in mains(desk, task)] == [("suspended", reason)]
+        return
+    assert run(desk) == 1
+    found = mains(desk, task)
+    assert found[0][1:3] == ("failed", "context_overflow")
+    assert found[1][1:] == ("requested", None, "context_overflow")
+    assert reconciled(published) == [desk.session(first)["device_id"]]
+
+
+def test_a_paused_session_whose_conversation_fits_again_is_left(desk: Desk) -> None:
+    _task, first, at = too_long(desk)
+    facts(desk, first, compaction_finished_at=at + timedelta(seconds=40))
+    desk.hub.clock.advance(PRESSURE_IDLE_SECONDS)
+    desk.walk(first, "suspended", device=placed(desk, first))
+    desk.hub.clock.advance(GRACE * 3)
+    keep_online(desk)
+    assert run(desk) == 0
+    assert desk.session(first)["state"] == "suspended"
+
+
+def test_the_look_at_paused_sessions_keeps_the_statements_plan(desk: Desk) -> None:
+    """The same plan as the statement that looked at idle sessions only: the state is a filter in both, no index of
+    its own; the one that differs is the filter's text and the estimate."""
+    too_long(desk)
+    now = desk.hub.clock()
+    before = re.sub(r"\(s\.state = 'idle' OR .*?\)\)\)", "s.state = 'idle'", overflow._CANDIDATES, count=1)
+    assert before != overflow._CANDIDATES
+    assert "suspended" not in before
+    plans = []
+    for statement in (before, overflow._CANDIDATES):
+        rows = desk.rows(f"EXPLAIN (COSTS OFF) {statement}", now, now)
+        plans.append([str(line) for (line,) in rows if "Filter:" not in str(line) and "Cond:" not in str(line)])
+    assert plans[0] == plans[1]
 
 
 def test_a_compaction_that_started_gets_its_own_grace(desk: Desk) -> None:

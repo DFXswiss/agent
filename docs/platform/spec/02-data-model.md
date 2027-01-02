@@ -939,6 +939,7 @@ The facts of a conversation that no longer fits (ADR-064 section 1a, hub migrati
 `session.context_fact`, and `context_fact_received_at`, the hub's receive time of the newest report; the audit rows
 keep every report.
 `agent_hub.sessions.overflow` ends a session from them.
+`compaction_finished_at` also takes the time of `conversation_renewed`, a new conversation begun in the terminal: both leave the overflow behind.
 
 The end of a turn that was checked (ADR-4681 section 7, hub migration `20261231220800_session_turn_checked`):
 `session.checked_turn_seq` integer NULL is the `seq` of the newest `idle` transition of a main session whose final text

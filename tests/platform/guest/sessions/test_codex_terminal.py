@@ -313,6 +313,9 @@ class Seen:
     def send(self, payload: bytes) -> None:
         self.sent.append(json.loads(payload))
 
+    def flush(self) -> None:
+        """What it was sent is with it at once."""
+
     def close(self) -> None:
         self.closed = True
 
@@ -1206,6 +1209,55 @@ def test_a_worker_told_to_stop_takes_nothing_more_from_the_terminal(window: Runn
     assert answers == [None, None]
     window.manager.stop(SESSION)
     assert running.terminal.submit(Typed("prompt", "x", answers.append)) is False
+
+
+@pytest.mark.parametrize("end", ["suspend", "reload", "the program ended"])
+def test_a_person_is_told_of_a_text_that_was_not_taken(
+    window: Running, monkeypatch: pytest.MonkeyPatch, end: str
+) -> None:
+    """The worker holds the text while the session waits for its tools; the terminal that closes says first that it was
+    not taken, so the client keeps the text."""
+    held, ended = threading.Event(), threading.Event()
+
+    def listed(_session_id: str, running: sessions._CodexRunning, _process: Any) -> bool:
+        held.set()
+        while not running.stop.is_set() and not ended.wait(0.01):
+            pass
+        return not ended.is_set()
+
+    monkeypatch.setattr(window.manager, "_orchestrator_listed", listed)
+    screen = window.screen()
+    text = [{"type": "text", "text": "Typed."}]
+    screen.send({"id": 1, "method": "turn/start", "params": {"threadId": THREAD, "input": text}})
+    assert held.wait(5)
+    if end == "suspend":
+        window.manager._codex[SESSION].settle_until = window.manager.monotonic() + 60  # a pause after an interrupt
+        window.manager.suspend_piped(SESSION)
+    elif end == "reload":
+        assert window.manager.reload(SESSION, (), "The tools changed.")
+    else:
+        ended.set()
+    while (answer := screen.message()).get("id") != 1:
+        pass
+    assert answer["error"]["message"] == codex_terminal.BUSY
+    screen.close()
+
+
+def test_a_screen_that_does_not_read_holds_no_close_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codex_terminal, "POLL_SECONDS", 0.05)
+    left, right = socket.socketpair()
+    client = Client(left, 1)
+    client.flush()  # nothing was said
+    client.send(b"x")
+    client.flush()  # nobody writes it out
+    assert client._size == 1
+    writer = threading.Thread(target=client.write_loop, daemon=True)
+    writer.start()
+    client.flush()
+    assert Screen(right).frame() == (1, b"x")
+    client.close()
+    writer.join(5)
+    right.close()
 
 
 def test_the_second_program_takes_the_longest_prompt_of_the_platform(window: Running) -> None:

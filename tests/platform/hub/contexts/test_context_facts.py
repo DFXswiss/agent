@@ -36,10 +36,34 @@ def stored(checkpoints: Checkpoints, session: str) -> dict[str, Any]:
 
 def test_every_fact_of_the_contract_has_its_column() -> None:
     """Each fact the runner may carry (`contracts/audit/session.context_fact.json`, among them `answered`) is stored in
-    a column of its own, which `agent_hub.sessions.overflow` reads."""
+    a column `agent_hub.sessions.overflow` reads, of its own but for a new conversation: it leaves the overflow behind
+    as a finished compaction does."""
     schema = json.loads((Path(__file__).parents[4] / "contracts/audit/session.context_fact.json").read_text("utf-8"))
     assert set(handlers.FACT_COLUMNS) == set(schema["properties"]["fact"]["enum"])
     assert handlers.FACT_COLUMNS["answered"] == "answered_at"
+    assert len(set(handlers.FACT_COLUMNS.values())) == len(handlers.FACT_COLUMNS) - 1
+    assert handlers.FACT_COLUMNS["conversation_renewed"] == handlers.FACT_COLUMNS["compaction_finished"]
+
+
+def test_a_new_conversation_ends_the_former_ones_overflow(checkpoints: Checkpoints) -> None:
+    """A conversation that is too long, then a new one begun in the terminal and no further turn: the hub leaves the
+    session alone, also when the facts come in one push. An overflow of the new conversation counts again."""
+    outbox, desk = checkpoints.outbox, checkpoints.outbox.desk
+    _task, session = outbox.session()
+    items = [
+        fact(checkpoints, 1, session, "overflow", FIRST),
+        fact(checkpoints, 2, session, "turn_failed", FIRST),
+        fact(checkpoints, 3, session, "conversation_renewed", LATER),
+    ]
+    due = f"SELECT {overflow.DUE_SQL} FROM hub.session s WHERE s.id = %s"
+    desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
+    assert [status for _seq, status, _error in outbox.statuses(*items[:2])] == ["ok", "ok"]
+    assert desk.rows(due, desk.hub.clock(), session) == [(True,)]
+    assert [status for _seq, status, _error in outbox.statuses(items[2])] == ["ok"]
+    assert desk.rows(due, desk.hub.clock(), session) == [(False,)]
+    again = [fact(checkpoints, 4, session, "overflow", LAST), fact(checkpoints, 5, session, "turn_failed", LAST)]
+    assert [status for _seq, status, _error in outbox.statuses(*again)] == ["ok", "ok"]
+    assert desk.rows(due, desk.hub.clock(), session) == [(True,)]
 
 
 def test_each_fact_stores_the_guests_time_and_the_receive_time(checkpoints: Checkpoints) -> None:
