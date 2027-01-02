@@ -280,9 +280,10 @@ def test_platform_fleet_says_the_sums_of_the_hub(tool: Tool, hub: HubFake, accou
     sums = {"cpu_vms_cores": 4.5, "cpu_platform_cores": 2.0, "cpu_rest_cores": 2.5, "cpu_split_devices": 2}
     none = {**dict.fromkeys(sums), "cpu_split_devices": 0}
     told: list[Any] = []
+    answer: dict[str, Any] = {"devices": [], "vms": [], "orgs": [], "summary": {"devices": 3}}
+    hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request: (200, answer)
     for total in ({"devices": 3, **sums}, {"devices": 3, **none}, {"devices": 3}):
-        answer = {"devices": [], "vms": [], "orgs": [], "summary": {"devices": 3}, "hardware_total": total}
-        hub.hooks[("GET", "/v1/platform/fleet")] = lambda body, request, answer=answer: (200, answer)
+        answer["hardware_total"] = total
         shown = tool.run("platform", "fleet")[1]
         assert shown["hardware_total"] == total
         told.append(shown.get("host_cpu_total"))

@@ -394,8 +394,7 @@ const latestOf = (value: unknown): MetricSample | null | undefined =>
 const isShareOrNull = (value: unknown): value is number | null =>
   value === null || (typeof value === 'number' && value >= 0 && value <= 1);
 
-const isCores = (value: unknown): value is number =>
-  typeof value === 'number' && Number.isFinite(value) && value >= 0;
+const isCores = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 
 /** The three parts of a CPU figure in cores; null while the hub has none, from an older hub or when one is malformed (no
  *  part is shown without the others). */

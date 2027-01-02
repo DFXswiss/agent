@@ -4715,7 +4715,7 @@ describe('platform overview: the installed hardware in the information of the de
     expect(screen.queryByTestId('platform-fleet.total')).toBeNull();
   });
 
-  it("names the hub's sums of what used the CPU with the devices counted, and \"not measured\" while none counts", async () => {
+  it('names the sums of what used the CPU with the devices counted, and "not measured" while none counts', async () => {
     const cores = { cpu_vms_cores: 4.5, cpu_platform_cores: 2, cpu_rest_cores: 2.5 };
     const none = { cpu_vms_cores: null, cpu_platform_cores: null, cpu_rest_cores: null };
     const line = async (split: Record<string, unknown>) => {
@@ -4729,9 +4729,7 @@ describe('platform overview: the installed hardware in the information of the de
     const sums = 'CPU in use: VMs 4.50 · Platform 2.00 · Rest of the host 2.50 cores';
     expect(await line({ ...cores, cpu_split_devices: 3 })).toBe(sums);
     expect(await line({ ...cores, cpu_split_devices: 2 })).toBe(`${sums} (reported by 2 of 3 devices)`);
-    expect(await line({ ...none, cpu_split_devices: 0 })).toBe(
-      'CPU in use: Not measured (reported by 0 of 3 devices)',
-    );
+    expect(await line({ ...none, cpu_split_devices: 0 })).toBe('CPU in use: Not measured (reported by 0 of 3 devices)');
     // an older hub sends no such sums: no line
     expect(await line({})).toBeUndefined();
   });
