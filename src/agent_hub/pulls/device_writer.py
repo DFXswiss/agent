@@ -39,14 +39,15 @@ the first that applies:
 - `chosen`: a pull request of a chosen account from a branch the hub knows in the repository: GitHub lets it open one,
   nothing needs another account, and the device looks for no fork; and a commit, a push or a new branch of a chosen
   account where `unread` would hold another one. A choice for the session, the task or by a default never says where a
-  branch is (Review 2 of #4995);
+  branch is (Review 2 of #4995), so with `missing` the answer stays `unread` for it as well;
 - `author`: no account of the workgroup opened the pull request to change (another person's, the acting account's own
   from its fork, or one neither the hub nor the device knows);
 - `no_writer`: the workgroup has no company account that could write the repository. A commit, a push or a new branch
   then has the fork for its `home`, the only place the acting account can write; a new pull request has the repository,
   where the hub knows its head there;
-- `unread`: the hub does not know whether one of them could: GitHub never answered what the platform's App reaches, or
-  the workgroup may use another App, of whose installation the hub keeps nothing;
+- `unread`: the hub does not know whether one of them could: GitHub never answered what the platform's App reaches, its
+  last answer may lack the repositories of this owner (`partial_at`, as `github_access.Seen.decides`), or the workgroup
+  may use another App, of whose installation the hub keeps nothing;
 - `unknown`: nothing the hub keeps says whether the head of a new pull request is in the repository, or, outside the
   core repositories, where the head of the acting account's open pull request is. Only a pull request needs a branch
   that exists; a commit or a push makes it;
@@ -132,15 +133,14 @@ _ENABLED: LiteralString = (
     " WHERE e.wg_id = s.wg_id AND c.owner_id = s.org_id"
 )
 """The company records with a GitHub App the session's workgroup may use."""
-_MOVED: LiteralString = "coalesce(b.pushed_at, b.at)"
-"""When GitHub took the push or the deletion of the place `b`, by its own time, else when it was delivered."""
 _DELETED: LiteralString = (
-    "CASE WHEN b.judged_at = b.at THEN b.deleted_until WHEN b.present THEN NULL"
-    " WHEN b.present IS NULL THEN greatest(b.pushed_at, b.at) ELSE coalesce(b.pushed_at, b.at) END"
+    "greatest(b.deleted_until, CASE WHEN b.judged_at = b.at OR b.present THEN NULL"
+    " WHEN b.present IS NULL THEN greatest(b.pushed_at, b.at) ELSE coalesce(b.pushed_at, b.at) END)"
 )
 """The latest time the branch of the place `b` can have been deleted in the repository, also where it is there again. A
-row a hub of before the bounds wrote last (`judged_at`, `handoff.PLACE`) has only the time of the newest delivery: where
-that hub did not know the order, the later of its two times counts, and of one that is there it kept no deletion."""
+row a hub of before the bounds wrote last (`judged_at`, `handoff.PLACE`) adds the time of the newest delivery: where
+that hub did not know the order, the later of its two times counts, and of one that is there it kept no deletion. A
+bound known before that hub wrote stays one (Review 2 of #5535)."""
 _GONE: LiteralString = f"CASE WHEN b.present THEN NULL ELSE {_DELETED} END"
 """`_DELETED` while the branch is not proven to be there."""
 _BEGAN: LiteralString = (
@@ -150,7 +150,11 @@ _BEGAN: LiteralString = (
 heard of it, which a report held back on a device moves past a deletion the write came before."""
 _LOST = f"CASE WHEN r.id IS NOT NULL THEN {losses.newest('r.github_id', "'push'")} END"
 """When GitHub sent the newest push the hub never stored: it may have made or deleted the branch."""
-_SINCE: LiteralString = f"GREATEST({_GONE}, CASE WHEN b.present IS NULL OR l.at >= {_MOVED} THEN l.at END)"
+_KEPT: LiteralString = "b.present IS NOT NULL AND coalesce(l.at < b.pushed_at, l.at IS NULL)"
+"""Whether the place `b` still holds: by GitHub's own time it is later than the newest lost push. A delivery without
+that time can have been received long after it was made, so it says nothing against a lost push before it, whichever of
+several came last (Review 2 of #5535)."""
+_SINCE: LiteralString = f"GREATEST({_GONE}, CASE WHEN {_KEPT} THEN NULL ELSE l.at END)"
 """Since when a write proves the branch in the repository: its latest possible deletion, or a lost push after the kept
 place, whichever is the latest; NULL where none is known. While the place is not proven every lost push counts: the
 newest delivery may be a push that says nothing about the time between. By GitHub's time: a deletion delivered late
@@ -175,9 +179,11 @@ READ = (
     "   AND (z.owned IS NULL OR n.began >= z.owned) END, false)),"
     " w.id, w.slug, coalesce(i.writes_at = i.read_at AND %(name)s = ANY (i.writable), false),"
     " (w.id IS NOT NULL AND (i.read_at IS NULL OR i.writes_at IS DISTINCT FROM i.read_at"
-    "  OR (%(name)s = ANY (i.repos) AND %(name)s <> ALL (i.writable || i.read_only))))"
+    "  OR (%(name)s = ANY (i.repos) AND %(name)s <> ALL (i.writable || i.read_only))"
+    "  OR (coalesce(i.partial_at = i.read_at, false) AND NOT EXISTS (SELECT 1 FROM unnest(i.repos) AS n(name)"
+    "   WHERE split_part(n.name, '/', 1) = split_part(%(name)s, '/', 1)))))"
     f" OR EXISTS (SELECT 1{_ENABLED} AND a.app_id <> %(app)s),"
-    f" o.id, o.slug, CASE WHEN l.at IS NULL OR l.at < {_MOVED} THEN b.present END, z.owned,"
+    f" o.id, o.slug, CASE WHEN {_KEPT} THEN b.present END, z.owned,"
     "  EXISTS (SELECT 1 FROM hub.core_head_write h WHERE h.repo_id = r.id AND h.branch = %(branch)s"
     "   AND (z.since IS NULL OR h.at >= z.since)),"
     " CASE WHEN z.owned IS NULL OR t.began >= z.owned THEN t.began END,"

@@ -257,6 +257,9 @@ class Answer:
     failed_on: float | None = None
     answers: int = 0
     failures: int = 0
+    ended: str | None = None
+    """The account whose installation GitHub called removed or suspended at the last ask, empty where the account is not
+    known (`Scope`, `ended`); None with every answer and after a failure that says nothing of it."""
     asked: int = 0
     """The number of the ask this is the result of (`Scope.refresh_installed`)."""
     facts: Mapping[str, Any] = field(default_factory=dict)
@@ -333,8 +336,11 @@ class Scope:
         clock: Callable[[], float] = time.monotonic,
         wall: Callable[[], float] = time.time,
         renew: Callable[[], bool] | None = None,
+        ended: Callable[[], str | None] | None = None,
     ) -> None:
         self.org_id = org_id
+        self._ended = ended
+        """Why an ask has no answer: the account whose installation ended (`Answer.ended`)."""
         self._renew = renew
         """Verify the installations again, whatever age the verification in force has (`refresh_installed`, `anew`);
         whether GitHub said something definite."""
@@ -429,7 +435,8 @@ class Scope:
 
         With `anew`, because GitHub told of a change of an installation, it asks at once, after the installations were
         verified again (`renew`): the permissions in force may be older than the change. False only when GitHub gave no
-        definite answer to that, so the caller asks anew at its next pass."""
+        definite answer to that, so the caller asks anew at its next pass; that the installation is removed or suspended
+        is one (`Answer.ended`), and the names and facts of the last answer stay as after a failure."""
         sourced = self._source is not None or self._reach is not None
         verified = not anew or self._renew is None or self._renew()
         now = self._clock()
@@ -437,8 +444,9 @@ class Scope:
             asked = self._number()
             found = self._ask()
             if found is None:
-                self._publish(asked, now, None)
-                return verified and not anew
+                ended = None if self._ended is None else self._ended()
+                self._publish(asked, now, None, ended=ended)
+                return verified and (not anew or ended is not None)
             self._publish(asked, now, (found[0], found[1]), facts=found[2])
         return verified
 
@@ -455,6 +463,7 @@ class Scope:
         found: tuple[frozenset[str], bool] | None,
         *,
         facts: Mapping[str, Any] | None = None,
+        ended: str | None = None,
     ) -> None:
         """Put the result of ask number `asked`, begun at `now`, in place of the last one (None: a failed ask, which
         keeps GitHub's last answer); a result that comes after the one of a later ask is dropped. `facts` are what the
@@ -467,7 +476,8 @@ class Scope:
             if asked < last.asked:
                 return
             if found is None:
-                self._answer = replace(last, failed_at=now, failed_on=wall, failures=last.failures + 1, asked=asked)
+                failures = last.failures + 1
+                self._answer = replace(last, failed_at=now, failed_on=wall, failures=failures, ended=ended, asked=asked)
                 return
             self._answer = Answer(
                 installed=found[0],
@@ -875,6 +885,14 @@ def _provider_renew() -> bool:
     return provider is not None and provider.renew()
 
 
+def _provider_ended() -> str | None:
+    """`DfxAppProvider.ended` of the process's provider."""
+    from agent_hub.dfx_app import shared  # noqa: PLC0415 - the provider imports this module
+
+    provider = shared.current()
+    return None if provider is None else provider.ended()
+
+
 def _shared_reader(config: Any) -> bool:
     """Whether the hub reads through the one App of DFX Agent (`AGENT_HUB_DFX_APP_*` with its organization, ADR-1759
     section 7): the reader App of ADR-1137 is then never configured (no parallel credentials)."""
@@ -892,7 +910,9 @@ def _made(config: Any) -> None:
         if installation is not None:
             _Process.scope = Scope(installation.org_id, InstalledRepositories(installation))
         elif _shared_reader(config):
-            _Process.scope = Scope(str(config.core_repos_org), reach=_provider_reach, renew=_provider_renew)
+            _Process.scope = Scope(
+                str(config.core_repos_org), reach=_provider_reach, renew=_provider_renew, ended=_provider_ended
+            )
         else:
             _Process.scope = None
         _Process.config = config

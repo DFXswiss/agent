@@ -3022,6 +3022,8 @@ def bounds(writer: Connection, branch: str = "work") -> tuple[Any, ...]:
 @pytest.mark.parametrize(
     ("deliveries", "expected"),
     [
+        # two pushes, one of them without GitHub's time: no deletion is in doubt, so the branch is there
+        (((True, 5, 5), (True, None, 9)), (True, 5, 9, None, None)),
         # an untimed push beside a proven deletion, and the later push that proves the branch again
         (((False, 10, 10), (True, None, 20)), (None, None, 20, 10, 10)),
         (((False, 10, 10), (True, None, 20), (True, 15, 15)), (True, 15, 20, 10, 10)),
@@ -3058,20 +3060,20 @@ def test_a_delivery_without_githubs_time_counts_from_when_the_hub_received_it(wr
 @pytest.mark.parametrize(
     ("kept", "pushed", "delivery", "expected"),
     [
-        (None, 10, (True, 15, 30), (None, 15, 20, None, 20)),
-        (None, 10, (True, 21, 30), (True, 21, 21, None, 20)),
+        (None, 10, (True, 15, 30), (None, 15, 20, 1, 20)),
+        (None, 10, (True, 21, 30), (True, 21, 21, 1, 20)),
         (None, 10, (False, 21, 30), (False, None, 20, 21, 21)),
         (True, 10, (False, 11, 30), (False, 10, 10, 11, 11)),
         (True, None, (False, 15, 30), (None, None, 20, 15, 15)),
         (False, 10, (True, 11, 30), (True, 11, 11, 10, 10)),
-        (False, None, (True, 15, 30), (None, 15, 15, None, 20)),
+        (False, None, (True, 15, 30), (None, 15, 15, 1, 20)),
     ],
 )
 def test_the_first_delivery_after_a_hub_of_before_the_bounds_takes_them_from_its_row(
     writer: Connection, kept: bool | None, pushed: int | None, delivery: Delivery, expected: tuple[Any, ...]
 ) -> None:
     """A hub of before writes `present`, `at` and `pushed_at` alone, also over a row that had bounds (a release in
-    steps): they are taken from it, never from what the row had before."""
+    steps): they are raised by it, and what the row proved before stays (Review 2 of #5535)."""
     listed(writer)
     delivered(writer, (False, 1, 1))
     delivered(writer, (True, None, 2))

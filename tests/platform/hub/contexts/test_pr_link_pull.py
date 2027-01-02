@@ -2738,6 +2738,65 @@ def test_the_rights_an_installation_has_in_its_repositories_are_kept_with_its_an
     assert keep(said, 120, facts_seconds=60) == ([], [], True)
 
 
+def test_an_answer_that_may_lack_repositories_is_kept_as_one(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #5535: the row says so with the answer's own time, and the next full answer takes it back."""
+    core_org(ops.scene.org)
+    partial, clock = [True], [0.0]
+    scope = github_access.Scope(
+        ops.scene.org, reach=lambda: (frozenset({NAME}), partial[0], {}), clock=lambda: clock[0], wall=wall_of(ops)
+    )
+    kept = "SELECT partial_at = read_at FROM hub.installation_reach"
+    job(ops, GitHub(), scope)
+    assert ops.desk.rows(kept) == [(True,)]
+    partial[0], clock[0] = False, 1000.0
+    ops.hub.clock.advance(1000)
+    job(ops, GitHub(), scope)
+    assert ops.desk.rows(kept) == [(None,)]
+
+
+@pytest.mark.parametrize("account", [NAME.partition("/")[0], ""], ids=["its account is known", "after a start"])
+def test_an_installation_github_ended_is_no_writer_any_more(ops: Ops, core_org: CoreOrg, account: str) -> None:
+    """Review 2 of #5535: a failure of GitHub keeps the rights of the last answer, the word that the installation is
+    removed or suspended takes them back at once, and it is asked no faster for it. Where the account is not known, and
+    for another account's repositories, nobody knows the right. The next answer brings them back."""
+    core_org(ops.scene.org)
+    fact = RepositoryFacts(1, False, False, "main", writes=True)
+    other = "another-org/tool"
+    answers, ended, clock, asked = [True], list[str | None]([None]), [0.0], list[int]()
+
+    def reach() -> tuple[Any, ...] | None:
+        asked.append(1)
+        return (frozenset({NAME, other}), False, {NAME: fact, other: fact}) if answers[0] else None
+
+    scope = github_access.Scope(
+        ops.scene.org,
+        reach=reach,
+        clock=lambda: clock[0],
+        wall=wall_of(ops),
+        renew=lambda: True,
+        ended=lambda: ended[0],
+    )
+
+    def told() -> tuple[Any, ...]:
+        clock[0] += github_access.INSTALLED_SECONDS
+        ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
+        linked.installation_told()
+        job(ops, GitHub(), scope)
+        return tuple(ops.desk.rows("SELECT repos, read_only, writable FROM hub.installation_reach")[0])
+
+    both = sorted([NAME, other])
+    assert told() == (both, [], both)
+    answers[0] = False
+    assert told() == (both, [], both)
+    ended[0] = account
+    assert told() == (both, [NAME] if account else [], [])
+    asks = len(asked)
+    job(ops, GitHub(), scope)
+    assert len(asked) == asks
+    answers[0] = True
+    assert told() == (both, [], both)
+
+
 def test_a_change_of_an_installation_is_asked_for_and_kept_at_once(ops: Ops, core_org: CoreOrg) -> None:
     """Review 2 of #5300: an organization accepts the right to write. GitHub's delivery makes the next pass verify the
     installation again and ask it at once; a check GitHub gave no definite answer to is made again by the pass after
@@ -2776,6 +2835,41 @@ def test_a_change_of_an_installation_is_asked_for_and_kept_at_once(ops: Ops, cor
         job(ops, GitHub(), scope)
         assert (ops.desk.rows(kept), renewed) == (expected, asked)
     assert not linked.TOLD.is_set()
+
+
+def test_an_answer_that_arrives_while_one_is_kept_is_kept_by_the_next_pass(
+    ops: Ops, core_org: CoreOrg, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5300: GitHub's next answer arrives between the read of the last one and its row. The row holds the
+    names, rights and time of the one answer, never the older rights with the newer time, which no later pass of the
+    same answer would correct; the next pass keeps the newer answer."""
+    core_org(ops.scene.org)
+    fact = RepositoryFacts(1, False, False, "main")
+    more = "example-org/more"
+    answers = [
+        (frozenset({NAME}), False, {NAME: replace(fact, writes=False)}),
+        (frozenset({NAME, more}), False, {NAME: replace(fact, writes=True), more: replace(fact, writes=False)}),
+    ]
+    clock = [0.0]
+    scope = github_access.Scope(ops.scene.org, reach=lambda: answers.pop(0), clock=lambda: clock[0], wall=wall_of(ops))
+    keep = linked.keep_installed
+
+    def overtaken(connection: Any, org_id: str, answer: github_access.Answer) -> None:
+        if answers:
+            clock[0] += github_access.INSTALLED_SECONDS + 1
+            ops.hub.clock.advance(1)
+            scope.refresh_installed()
+        keep(connection, org_id, answer)
+
+    monkeypatch.setattr(linked, "keep_installed", overtaken)
+    kept = "SELECT repos, read_only, writable, read_at, writes_at FROM hub.installation_reach"
+    first = at(ops)
+    job(ops, GitHub(), scope)
+    assert answers == []
+    assert ops.desk.rows(kept) == [([NAME], [NAME], [], first, first)]
+    second = at(ops)
+    job(ops, GitHub(), scope)
+    assert ops.desk.rows(kept) == [([more, NAME] if more < NAME else [NAME, more], [more], [NAME], second, second)]
 
 
 @pytest.mark.parametrize("change", ["a right", "a repository"])

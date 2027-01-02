@@ -1517,5 +1517,16 @@ def test_a_renewal_takes_a_new_grant_at_once_and_says_whether_github_answered(
     assert scope.answered().facts_on == scope.answered_on
     world.failing.append("gifts")
     assert made.renew()
+    assert made.ended() is None
     world.own.installation_status = 404
     assert made.renew()
+    assert made.ended() == "dfxswiss"
+    world.own.installation_status = 200
+    assert made.renew()
+    assert made.ended() is None
+    world.own.installation["suspended_at"] = "2027-01-02T00:00:00Z"
+    assert made.renew()
+    assert made.ended() == "dfxswiss"
+    fresh = _provider(world, key)
+    assert fresh.renew()
+    assert fresh.ended() == ""  # no verification named the account

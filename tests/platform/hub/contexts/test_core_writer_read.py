@@ -327,6 +327,8 @@ def test_history_the_device_could_not_read_names_no_place(ops: Ops, core_org: Co
     other = record(ops, app=OTHER_APP, slug="other-app")
     for ask in asks:
         assert error(client.get(ask)) == none("unread")
+        assert error(client.get(f"{ask}&chosen=1")) == none("unread")  # a choice does not say where the branch is
+        assert error(client.get(f"{ask}&chosen=1&named=1")) == none("fork")
     ops.desk.execute("DELETE FROM hub.github_enablement WHERE identity_id = %s", other)
     record(ops)
     placed(ops, repo_id, present=True, at=5)
@@ -360,16 +362,22 @@ def test_the_head_of_a_new_pull_request_nobody_wrote_in_the_repository_is_unknow
     assert error(client.get(path(session, act="pull", branch="other"))) == named(writer)
 
 
-def placed(ops: Ops, repo_id: str, *, present: bool | None, at: float, branch: str = "feature") -> None:
-    """The last delivered push or deletion of `branch`, `at` seconds after the hub's time."""
+def placed(
+    ops: Ops, repo_id: str, *, present: bool | None, at: float, branch: str = "feature", timed: bool = False
+) -> None:
+    """The last delivered push or deletion of `branch`, `at` seconds after the hub's time, as a hub of before the bounds
+    keeps it; `timed`: GitHub named the same time."""
+    when = ops.hub.clock() + timedelta(seconds=at)
     ops.desk.execute(
-        "INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at) VALUES (%s, %s, %s, %s, %s)"
-        " ON CONFLICT (repo_id, name) DO UPDATE SET present = EXCLUDED.present, at = EXCLUDED.at",
+        "INSERT INTO hub.core_branch_place AS b (repo_id, name, org_id, present, at, pushed_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (repo_id, name) DO UPDATE SET present = EXCLUDED.present,"
+        " at = EXCLUDED.at, pushed_at = coalesce(EXCLUDED.pushed_at, b.pushed_at)",
         repo_id,
         branch,
         ops.scene.org,
         present,
-        ops.hub.clock() + timedelta(seconds=at),
+        when,
+        when if timed else None,
     )
 
 
@@ -545,7 +553,7 @@ def test_a_push_the_hub_never_stored_makes_the_kept_place_unknown(ops: Ops, core
     client = ops.fleet.client(ops.device)
     task, session = ops.session()
     ops.desk.execute("UPDATE hub.core_repo SET github_id = 70 WHERE id = %s", repo_id)
-    placed(ops, repo_id, present=present, at=20)
+    placed(ops, repo_id, present=present, at=20, timed=True)
     ask = path(session, act="pull", branch="feature")
     kept_place = named(writer) if present else none("fork")
     for repository, event, at, closed in (
@@ -572,8 +580,60 @@ def test_a_push_the_hub_never_stored_makes_the_kept_place_unknown(ops: Ops, core
     assert error(client.get(path(session, branch="feature"))) == named(writer)  # a write makes the branch
     wrote(ops, repo_id, task, at=31)
     assert error(client.get(ask)) == named(writer)
-    placed(ops, repo_id, present=present, at=35)
+    placed(ops, repo_id, present=present, at=35, timed=True)
     assert error(client.get(ask)) == kept_place
+
+
+@pytest.mark.parametrize("order", [(10, 20), (20, 10)], ids=["in order", "the older one last"])
+def test_pushes_without_githubs_time_prove_nothing_against_a_lost_one(
+    ops: Ops, core_org: CoreOrg, order: tuple[int, int]
+) -> None:
+    """Review 2 of #5535: two pushes received at 10 and 20, neither with GitHub's time, and one lost at 15. Both may
+    have been made before it, so the place is not known, whichever is handed on last. Red before: the newest one handed
+    on decided it."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    ops.desk.execute("UPDATE hub.core_repo SET github_id = 70 WHERE id = %s", repo_id)
+    ask = path(session, act="pull", branch="feature")
+    for seconds in order:
+        received = ops.hub.clock() + timedelta(seconds=seconds)
+        place = {"full_name": REPO.lower(), "name": "feature", "present": True, "pushed": None, "received": received}
+        with storing(ops.hub.pool) as connection:
+            connection.execute(handoff.PLACE, place)
+    assert error(client.get(ask)) == named(writer)
+    lost(ops, 70, "push", at=15)
+    assert error(client.get(ask)) == none("unknown")
+    assert error(client.get(path(session, branch="feature"))) == named(writer)  # a write makes the branch
+
+
+def test_a_deletion_known_before_an_older_hub_wrote_stays_known(ops: Ops, core_org: CoreOrg) -> None:
+    """Review 2 of #5535: written by the task in its fork at 10 and in the repository at 20, deleted there at 30, and
+    made again by somebody else at 40, which a hub of before the bounds kept during a release. The write of 20 is not
+    the one that made the branch, by that row and after the next delivery. Red before: the deletion was forgotten."""
+    repo_id = core(ops, core_org)
+    writer = record(ops)
+    client = ops.fleet.client(ops.device)
+    task, session = ops.session()
+    now = ops.hub.clock()
+
+    def delivered(present: bool, at: int) -> None:
+        when = now + timedelta(seconds=at)
+        place = {"full_name": REPO.lower(), "name": "feature", "present": present, "pushed": when, "received": when}
+        with storing(ops.hub.pool) as connection:
+            connection.execute(handoff.PLACE, place)
+
+    forked = f"{path(session, branch='feature')}&fork=1&wrote={written(ops, 10)}"
+    wrote(ops, repo_id, task, at=20)
+    delivered(present=False, at=30)
+    assert error(client.get(forked)) == none("fork")
+    placed(ops, repo_id, present=True, at=40, timed=True)
+    assert error(client.get(forked)) == none("fork")
+    delivered(present=True, at=50)
+    assert error(client.get(forked)) == none("fork")
+    wrote(ops, repo_id, task, at=60)
+    assert error(client.get(forked)) == named(writer)
 
 
 def test_a_lost_push_counts_also_where_the_hub_keeps_no_place(ops: Ops, core_org: CoreOrg) -> None:
@@ -691,6 +751,23 @@ def test_an_app_whose_right_to_write_the_kept_answer_does_not_say_is_a_gap(ops: 
         assert error(client.get(ask)) == none("unread"), change
     ops.desk.execute("UPDATE hub.installation_reach SET read_at = now(), writes_at = now(), writable = repos")
     assert error(client.get(ask)) == named(writer)
+
+
+def test_an_answer_that_may_lack_repositories_refuses_no_writer(ops: Ops) -> None:
+    """Review 2 of #5535: a further installation could not be verified, so the kept list does not name its repositories.
+    That is no word that nobody writes them. An owner the list names is complete, and so is a later full answer. Red
+    before: `no_writer`, and the branch went to a fork."""
+    record(ops)
+    client = ops.fleet.client(ops.device)
+    _task, session = ops.session()
+    reach(ops, "example-org/one")
+    missing, listed = path(session, "someone-else/tool"), path(session, "example-org/two")
+    assert [error(client.get(ask)) for ask in (missing, listed)] == [none("no_writer")] * 2
+    ops.desk.execute("UPDATE hub.installation_reach SET partial_at = read_at")
+    assert [error(client.get(ask)) for ask in (missing, listed)] == [none("unread"), none("no_writer")]
+    moved = "read_at = read_at + interval '1 second', writes_at = writes_at + interval '1 second'"
+    ops.desk.execute(f"UPDATE hub.installation_reach SET {moved}")
+    assert error(client.get(missing)) == none("no_writer")
 
 
 @pytest.mark.parametrize("cause", ["a deletion", "a lost push"])

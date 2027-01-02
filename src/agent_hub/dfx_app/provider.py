@@ -450,6 +450,10 @@ def listed_facts(repos: frozenset[str]) -> Mapping[str, RepositoryFacts]:
     return dict(getattr(repos, "facts", {}))
 
 
+ENDED = frozenset({"installation_missing", "installation_suspended"})
+"""The refusals in which GitHub itself said that the provider's own installation may do nothing now."""
+
+
 class Reached(NamedTuple):
     """One answer of `DfxAppProvider.reach_answer`: the repositories, whether the answer may lack those of a further
     installation, and the facts of exactly these repositories, each from the ask that named it."""
@@ -993,6 +997,15 @@ class DfxAppProvider:
         with contextlib.suppress(DfxAppError):
             self.verify_further()
         return True
+
+    def ended(self) -> str | None:
+        """The account, in lower case, whose installation GitHub said is removed or suspended (`ENDED`), from memory;
+        empty where no verification named the account before, None while there is no such word: a failure of GitHub,
+        or a binding the hub refuses, says nothing of the installation's rights."""
+        with self._lock:
+            if self._refusal not in ENDED:
+                return None
+            return "" if self._account is None else self._account.login.lower()
 
     def _fresh(self) -> Verified:
         with self._lock:
