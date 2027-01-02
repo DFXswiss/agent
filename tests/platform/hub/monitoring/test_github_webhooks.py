@@ -511,6 +511,7 @@ def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
     woken: list[str] = []
     monkeypatch.setattr(linked, "wake_job", woken.append)
     linked.TOLD.take()
+    monkeypatch.setattr(relay, "SEEN", relay._Seen())
     secret = secret_of(create_app(admin(watch)))
     bind(watch, BOUND)
     assert post(watch, gh.deliver("push", app_push("DFX-Org", BOUND), secret)).status_code == 200
@@ -520,6 +521,39 @@ def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
     assert post(watch, gh.deliver("installation", accepted, secret)).status_code == 200
     assert (relayed(watch), woken) == (1, ["pulls.linked"])
     assert linked.TOLD.take() == (("right", "gained", "dfx-org"),)
+    renamed = {**app_push("DFX-Org", BOUND), "action": "renamed"}
+    renamed["changes"] = {"repository": {"name": {"from": "before"}}}
+    assert post(watch, gh.deliver("repository", renamed, secret)).status_code == 200
+    assert (relayed(watch), woken) == (1, ["pulls.linked"] * 2)
+    now = renamed["repository"]["full_name"].lower()
+    assert linked.TOLD.take() == (("name", "lost", "dfx-org/before"), ("name", "gained", now))
+    assert post(watch, gh.deliver("repository", {**renamed, "action": "edited"}, secret)).status_code == 200
+    assert (relayed(watch), woken, linked.TOLD.take()) == (1, ["pulls.linked"] * 2, None)
+
+
+@pytest.mark.parametrize("more", [False, True], ids=["nothing waits", "another delivery waits"])
+def test_a_change_of_an_installation_outlives_the_process_that_relayed_it(
+    watch: Watch, monkeypatch: pytest.MonkeyPatch, *, more: bool
+) -> None:
+    """Review 2 of #5698: the process that relayed the delivery stops right after its commit, or is the old one of a
+    rollout. The next pass of another process asks GitHub, once. Red before: only the relaying process knew of it."""
+    secret = secret_of(create_app(admin(watch)))
+    bind(watch, BOUND)
+    accepted = installation_event("installation", BOUND, "DFX-Org")
+    assert post(watch, gh.deliver("installation", accepted, secret)).status_code == 200
+    with monkeypatch.context() as stopped:
+        stopped.setattr(linked, "installation_told", lambda _changes: (_ for _ in ()).throw(RuntimeError("stopped")))
+        with pytest.raises(RuntimeError, match="stopped"):
+            relayed(watch)
+    monkeypatch.setattr(relay, "SEEN", relay._Seen())  # the memory of another process
+    linked.TOLD.take()
+    if more:
+        assert post(watch, gh.deliver("push", app_push("DFX-Org", BOUND), secret)).status_code == 200
+    assert (relayed(watch), linked.TOLD.take()) == (int(more), (linked.UNSAID,))
+    assert (relayed(watch), linked.TOLD.take()) == (0, None)
+
+
+NEW = {"full_name": "DFX-Org/New"}
 
 
 @pytest.mark.parametrize(
@@ -560,6 +594,30 @@ def test_a_change_of_an_installation_has_the_hub_ask_github_at_once(
         ("installation_repositories", {"repositories_removed": [{"full_name": "DFX-Org/Gone"}]}, ()),
         ("installation_target", {"action": "of_tomorrow", "changes": {"login": {"from": "Old-Org"}}}, ()),
         ("installation_repositories", {"action": "added", "repositories_added": None}, ()),
+        ("repository", {"action": "created", "repository": NEW}, (("name", "gained", "dfx-org/new"),)),
+        ("repository", {"action": "deleted", "repository": NEW}, (("name", "lost", "dfx-org/new"),)),
+        (
+            "repository",
+            {"action": "renamed", "repository": NEW, "changes": {"repository": {"name": {"from": "Old"}}}},
+            (("name", "lost", "dfx-org/old"), ("name", "gained", "dfx-org/new")),
+        ),
+        ("repository", {"action": "renamed", "repository": NEW}, (("name", "gained", "dfx-org/new"),)),
+        (
+            "repository",
+            {"action": "transferred", "repository": NEW, "changes": {"owner": {"from": {"user": {"login": "Ann"}}}}},
+            (("name", "lost", "ann/new"), ("name", "gained", "dfx-org/new")),
+        ),
+        (
+            "repository",
+            {
+                "action": "transferred",
+                "repository": NEW,
+                "changes": {"owner": {"from": {"organization": {"login": "Old-Org"}}}},
+            },
+            (("name", "lost", "old-org/new"), ("name", "gained", "dfx-org/new")),
+        ),
+        ("repository", {"action": "archived", "repository": NEW}, ()),
+        ("repository", {"action": "deleted"}, ()),
     ],
 )
 def test_an_installation_delivery_tells_only_of_what_it_names(
@@ -648,9 +706,9 @@ def test_a_stored_delivery_of_an_unknown_hook_is_relayed_as_an_owner_hook_s(watc
     raw = store.Raw("unknown-1", UUID(uuid7()), "ping", None, None, None, {}, body, store.body_digest(body))
     with watch.hub.pool.connection() as connection, connection.transaction():
         store.store_raw(connection, raw, watch.now())
-        position, found = store.next_step(connection)
+        position, installation, found = store.next_step(connection)
     assert found is not None
-    assert (position, found.delivery_id, found.kind) == (0, "unknown-1", store.OWNER)
+    assert (position, installation, found.delivery_id, found.kind) == (0, 0, "unknown-1", store.OWNER)
 
 
 @pytest.mark.parametrize(("kind", "owner_kind"), [("github", "user"), ("claude_subscription", "org")])

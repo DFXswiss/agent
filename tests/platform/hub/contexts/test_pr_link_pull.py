@@ -76,10 +76,12 @@ def fresh_budget() -> Iterator[None]:
 def fresh_state() -> Iterator[None]:
     linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
     linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, frozenset(), ()
+    linked.STATE.doubt = frozenset()
     linked.TOLD.take()
     yield
     linked.STATE.app, linked.STATE.scope, linked.STATE.made, linked.STATE.kept = None, None, False, (0, 0)
     linked.STATE.known, linked.STATE.untold, linked.STATE.owed = None, frozenset(), ()
+    linked.STATE.doubt = frozenset()
     linked.TOLD.take()
 
 
@@ -3051,7 +3053,7 @@ def test_a_delivery_about_something_else_hides_no_missed_change(
         ("same read other", 0),
         ("other read same", 0),
         ("read same other", 0),
-        ("read other same", 0),
+        ("read other same", 1),
     ],
 )
 def test_every_order_of_both_ways_and_the_timed_ask(
@@ -3069,7 +3071,9 @@ def test_every_order_of_both_ways_and_the_timed_ask(
     and one of the `other` way, as `added` for `removed`, come before it, right behind it or never. The change is logged
     unless the last delivery before the ask, or any right behind it, tells of its very way. What an `other` one right
     behind tells of may have happened after the ask, which the next answer then shows, or long before: neither is logged
-    a second time. Red before: `other` took the warning away."""
+    a second time. Where `other` came before `same`, the next answer decides: when the change was taken back, the two
+    came in the wrong order; when it stands, one of its way before `other` was never told. Red before: `other` took the
+    warning away."""
     core_org(ops.scene.org)
     more = "example-org/more"
     there = [way == "lost"]
@@ -3107,8 +3111,85 @@ def test_every_order_of_both_ways_and_the_timed_ask(
             linked.installation_told(((what, way if name == "same" else opposite, whom),))
         if returns:
             there[0] = way == "lost"
-        logged += missed
+        logged += 0 if returns and order == "read other same" else missed
         assert [timed(), timed(), timed()] == [logged] * 3
+
+
+@pytest.mark.parametrize("what", ["the right", "another name"])
+def test_what_was_told_waits_for_an_answer_github_confirmed(
+    ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture, what: str
+) -> None:
+    """Review 1 of #5698: GitHub tells of a right, and its check of the installation fails for a moment while the list
+    is read, so that answer has the old right; the next one shows the new right, and nothing is logged, since it was
+    told. What that answer shows all the same is told by then: the same name taken away later without a word is logged.
+    Red before: the old answer used up what was told."""
+    core_org(ops.scene.org)
+    fact = RepositoryFacts(1, False, False, "main", writes=False)
+    answers = {NAME: fact}
+    more, clock, definite = "example-org/more", [0.0], [True]
+    scope = github_access.Scope(
+        ops.scene.org,
+        reach=lambda: (frozenset(answers), False, dict(answers)),
+        clock=lambda: clock[0],
+        wall=wall_of(ops),
+        renew=lambda: definite[0],
+    )
+
+    def timed() -> int:
+        clock[0] += github_access.INSTALLED_SECONDS
+        ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
+        job(ops, GitHub(), scope)
+        return sum("event path" in record.getMessage() for record in caplog.records)
+
+    assert timed() == 0
+    definite[0] = False
+    if what == "the right":
+        linked.installation_told((("right", "gained", "example-org"),))
+        assert timed() == 0
+        definite[0], answers[NAME] = True, replace(fact, writes=True)
+        assert [timed(), timed(), timed()] == [0, 0, 0]
+        return
+    linked.installation_told((("name", "gained", more), ("name", "lost", more), ("name", "gained", more)))
+    answers[more] = fact
+    assert timed() == 0
+    definite[0] = True
+    del answers[more]
+    assert [timed(), timed(), timed()] == [0, 1, 1]
+
+
+@pytest.mark.parametrize("when", ["before", "right behind"])
+def test_a_change_another_process_was_told_of_is_not_called_untold(
+    ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture, when: str
+) -> None:
+    """Review 2 of #5698: the relay of another process was told, so this one asks anew and knows only that something
+    was told (`UNSAID`): it logs nothing of that answer, and the next missed change all the same."""
+    core_org(ops.scene.org)
+    fact = RepositoryFacts(1, False, False, "main", writes=False)
+    answers = {NAME: fact}
+    clock = [0.0]
+    scope = github_access.Scope(
+        ops.scene.org,
+        reach=lambda: (frozenset(answers), False, dict(answers)),
+        clock=lambda: clock[0],
+        wall=wall_of(ops),
+    )
+
+    def timed() -> int:
+        clock[0] += github_access.INSTALLED_SECONDS
+        ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
+        job(ops, GitHub(), scope)
+        return sum("event path" in record.getMessage() for record in caplog.records)
+
+    assert timed() == 0
+    answers[NAME] = replace(fact, writes=True)
+    if when == "before":
+        linked.installation_told((linked.UNSAID,))
+    assert timed() == 0
+    if when == "right behind":
+        linked.installation_told((linked.UNSAID,))
+    assert [timed(), timed()] == [0, 0]
+    answers[NAME] = fact
+    assert [timed(), timed(), timed()] == [0, 1, 1]
 
 
 def test_a_delivery_at_any_moment_of_a_pass_is_asked_for(ops: Ops, core_org: CoreOrg) -> None:

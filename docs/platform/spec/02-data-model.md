@@ -1134,8 +1134,8 @@ A session a person stopped is `stopping` before it fails, so its turn never coun
     Names, rights and times of a row come from one answer; where `writes_at` is not `read_at`, as after an answer a hub of before kept, or a name is neither in `writable` nor in `read_only`, nobody knows the rights.
     While `partial_at` is `read_at`, a repository of an owner the answer names nowhere is not known to be out of reach.
     Once GitHub says that the installation is removed or suspended, `writable` is emptied and the repositories of its account join `read_only`, until a later answer.
-    A delivery about an installation itself (`installation`, `installation_repositories`, `installation_target`) makes the job verify the installations again and ask GitHub at once (`agent_hub.pulls.linked.installation_told`); the ask every 300 seconds is the safety net.
-    A changed answer that ask finds without such a delivery is logged as a defect of the event path, by the number of repositories (`agent_hub.pulls.linked.UNTOLD`).
+    A delivery about an installation itself (`installation`, `installation_repositories`, `installation_target`) or about a new, deleted, renamed or transferred repository (`repository`) makes the job verify the installations again and ask GitHub at once (`agent_hub.pulls.linked.installation_told`); the ask every 300 seconds is the safety net.
+    A change that ask finds and no delivery told of is logged as a defect of the event path, by the number of repositories (`agent_hub.pulls.linked.UNTOLD`): one about another account, another repository, another kind of change or the opposite one does not count.
 - Table: `pr_link_watch`
   - Columns: (`wg_id`,`epoch`,`tag`) PK → `pr_link` on delete cascade, `state` text (`clean`, `conflict`, `checking`, `merged`, `closed`), `conflict_key` text NULL (43 b64u), `checked_at` (the newest report that read the pull request - for a link whose first report was `checking`, that report - or the hub's own write below, whichever came last),
     `polled_at` (the newest report at all or the hub's own write below, whichever came last;
@@ -2525,7 +2525,8 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: every GitHub delivery the hub accepted, of every event, completely and in the clear for every repository (rule E-94, ADR-1937 section 4.4, hub migration `20261221213000_github_delivery_raw`): GitHub's delivery headers with the signature, the body byte for byte, the owner and repository it names;
     append-only (E-66: the writer may only read and insert, the triggers refuse every change); the body keeps PostgreSQL's default storage (pglz), the figures of other storages are in `measurements/github-webhooks.md`; not exported (another owner's texts and code; who may read a body is step 2 of E-94)
 - Table: `github_delivery_relay`
-  - Columns: `id` smallint PK (= 1), `seq` bigint (the newest stored delivery handed on), `relayed_at` NULL
+  - Columns: `id` smallint PK (= 1), `seq` bigint (the newest stored delivery handed on), `relayed_at` NULL,
+    `installation_seq` bigint (the newest of them that told of a change of an installation, 0 before the first, hub migration `20270102070000_github_delivery_installation`: every process of the hub asks GitHub again for it, also when the one that relayed it stopped)
   - Notes: the one position of the relay `webhooks.relay` in `github_delivery_raw` (ADR-1937 section 4.5), seeded at 0 by its migration and only moved forward; not exported
 - Table: `gh_hook_health` **(new, ADR-2032 S1a)**
   - Columns: `hook` text PK (`<kind>:<key>`: `app:<App ID>`; `owner:<login>/<hook ID>` reserved for an owner's webhook of decision O-3), `kind` (`app`, `owner`, the key's prefix), `created_at`, `updated_at`, `lease_until` NULL, `lease_holder` uuid NULL (the pass holding the lease), `compared_through` NULL, `compared_at` NULL;

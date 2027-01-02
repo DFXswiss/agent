@@ -231,15 +231,25 @@ _LISTED_ACTIONS: Mapping[str | None, tuple[str, str]] = {
     "removed": ("repositories_removed", LOST),
 }
 """The list an action of `installation_repositories` names, and which way its repositories changed."""
+_REPOSITORY_ACTIONS = frozenset({"created", "deleted", "renamed", "transferred"})
+"""The actions of a `repository` delivery that change which names an installation reaches. GitHub sends no installation
+event for a renamed repository, nor for every new one of an installation of all repositories."""
+
+
+def changes_installation(event: str, action: str | None) -> bool:
+    """Whether a delivery says that what an installation reaches or may do changed, so the hub asks GitHub again."""
+    return event in INSTALLATION_EVENTS or (event == "repository" and action in _REPOSITORY_ACTIONS)
 
 
 def installation_tells(event: str, payload: Mapping[str, Any]) -> tuple[tuple[str, str, str], ...]:
-    """The changes a delivery of `INSTALLATION_EVENTS` tells of, each as what changed (`RIGHT`, `NAME`), which way
+    """The changes a delivery of `changes_installation` tells of, each as what changed (`RIGHT`, `NAME`), which way
     (`GAINED`, `LOST`) and of whom, in lower case: an account, for all its repositories, or one repository `owner/name`,
-    which `installation_repositories` lists. A renamed account lost its repositories by the old name and gained them by
-    the new one. Nothing for an action the hub does not know, of whichever event: a change is rather logged as untold
-    than taken for told (`linked.UNTOLD`)."""
+    which `installation_repositories` lists and a `repository` delivery is about. A renamed account or repository, and
+    one that moved to another account, lost the old name and gained the new one. Nothing for an action the hub does not
+    know, of whichever event: a change is rather logged as untold than taken for told (`linked.UNTOLD`)."""
     action = action_of(payload)
+    if event == "repository":
+        return _repository_tells(action, payload)
     if event == "installation_repositories":
         if action not in _LISTED_ACTIONS:
             return ()
@@ -253,6 +263,29 @@ def installation_tells(event: str, payload: Mapping[str, Any]) -> tuple[tuple[st
     if ways and event == "installation_target" and isinstance(before, str) and _OWNER_RE.fullmatch(before.lower()):
         told.insert(0, (NAME, LOST, before.lower()))
     return tuple(told)
+
+
+def _repository_tells(action: str | None, payload: Mapping[str, Any]) -> tuple[tuple[str, str, str], ...]:
+    """`installation_tells` of a `repository` delivery: the payload names the repository as it is now, and in `changes`
+    the old name of a renamed one or the old owner of a transferred one."""
+    name = repo_of(payload)
+    if name is None or action not in _REPOSITORY_ACTIONS:
+        return ()
+    if action == "deleted":
+        return ((NAME, LOST, name),)
+    changes = _obj(payload.get("changes"))
+    owner, _, short = name.partition("/")
+    before: object = None
+    if action == "renamed":
+        before = _obj(_obj(changes.get("repository")).get("name")).get("from")
+        before = f"{owner}/{before}" if isinstance(before, str) else None
+    elif action == "transferred":
+        source = _obj(_obj(changes.get("owner")).get("from"))
+        before = _obj(source.get("organization") or source.get("user")).get("login")
+        before = f"{before}/{short}" if isinstance(before, str) else None
+    was = repo_of({"repository": {"full_name": before}})
+    gained = (NAME, GAINED, name)
+    return (gained,) if was is None else ((NAME, LOST, was), gained)
 
 
 def _items(value: object) -> list[Any]:

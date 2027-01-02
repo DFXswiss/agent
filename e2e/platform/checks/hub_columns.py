@@ -925,7 +925,7 @@ github_delivery: webhooks | seq:number delivery_id:code hook_id:uuid event:code 
 github_delivery_count: webhooks | day:time outcome:code reason:code count:number
 github_delivery_raw: webhooks | seq:number delivery_id:code hook_id:uuid event:code action:code owner:code
   repository:code headers:clear body:bytes size:number digest:bytes received_at:time
-github_delivery_relay: webhooks | id:number seq:number relayed_at:time
+github_delivery_relay: webhooks | id:number seq:number relayed_at:time installation_seq:number
 github_held_total: metrics | resource:code seconds:number start:time held:number
 github_hook: webhooks | id:uuid owner:code secret:bytes created_at:time created_by:uuid retired_at:time kind:code
   app_id:number

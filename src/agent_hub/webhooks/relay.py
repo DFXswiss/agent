@@ -40,9 +40,12 @@ that commit, in the order of arrival, from the relay's position (`hub.github_del
   off), whatever its event, is named to the Git mirror's signal in one call (`agent_hub.gitmirror.signal.note`,
   ADR-4717): it signals a covered repository whose refs changed from a thread of its own; in memory, without a
   statement, and nothing of it reaches the step.
-- after its commit a delivery about an installation itself (`deliveries.INSTALLATION_EVENTS`), of either hook, wakes the
-  job `pulls.linked` to ask GitHub again at once what the installations reach and may do
-  (`agent_hub.pulls.linked.installation_told`): the delivery is only the occasion, GitHub's answer decides.
+- after its commit a delivery about an installation itself, or about a new, deleted, renamed or transferred repository
+  (`deliveries.changes_installation`), of either hook, wakes the job `pulls.linked` to ask GitHub again at once what the
+  installations reach and may do (`agent_hub.pulls.linked.installation_told`): the delivery is only the occasion,
+  GitHub's answer decides. Its `seq` is kept with the position (`installation_seq`), which every pass reads anyway: a
+  process that sees a newer one than it was told of (`SEEN`) asks as well, so no ask is lost when the process that
+  relayed the delivery stops before it, or is the old one of a rollout.
 
 One delivery is one transaction: the feed row, the hand-off and the move of the position commit together, so each
 stored delivery is handed on exactly once. A relay holds the try lock `store.RELAY_LOCK` and never waits for another
@@ -130,9 +133,11 @@ class Step:
     """The delivery's event, action and repository, for the signal to the Git mirror; None for one that is not
     `trusted`."""
     installation: tuple[tuple[str, str, str], ...] | None = None
-    """What it tells of an installation of the App (`deliveries.installation_tells`), None for a delivery of no event of
-    `deliveries.INSTALLATION_EVENTS`; also of one that is not `trusted`: it only has the hub ask GitHub itself
+    """What it tells of an installation of the App (`deliveries.installation_tells`), None for a delivery that changes
+    none (`deliveries.changes_installation`); also of one that is not `trusted`: it only has the hub ask GitHub itself
     (`agent_hub.pulls.linked.installation_told`)."""
+    before: int = 0
+    """The newest delivery before it that told of an installation (`store.next_step`, `_seen`)."""
 
 
 def trusted(stored: store.Stored) -> bool:
@@ -322,9 +327,30 @@ BUSY = Step(0, False)
 
 @dataclass(frozen=True)
 class Idle:
-    """What `relay_one` answers when no stored delivery waits: the relay's position it read (`store.next_step`)."""
+    """What `relay_one` answers when no stored delivery waits: the relay's position it read (`store.next_step`), and the
+    newest delivery up to it that told of an installation (`_seen`)."""
 
     position: int
+    before: int = 0
+
+
+@dataclass
+class _Seen:
+    """The newest delivery about an installation this process was told of, by its `seq`; 0 at its start."""
+
+    seq: int = 0
+
+
+SEEN = _Seen()
+
+
+def _seen(before: int) -> None:
+    """Have the job ask GitHub when another process relayed a delivery about an installation: that one may have stopped
+    before it asked, and its memory is not this one's. What the delivery told is not known here (`linked.UNSAID`). The
+    first pass of a process asks for the same reason where there ever was such a delivery."""
+    if before > SEEN.seq:
+        SEEN.seq = before
+        linked.installation_told((linked.UNSAID,))
 
 
 def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) -> Step | Idle:
@@ -332,21 +358,20 @@ def relay_one(connection: Any, now: datetime, *, count_contained: bool = False) 
     when another relay runs. `count_contained`: the switch `task_todos` (`_hand_on`)."""
     if not store.relay_lock(connection):
         return BUSY
-    position, stored = store.next_step(connection)
+    position, before, stored = store.next_step(connection)
     if stored is None:
-        return Idle(position)
+        return Idle(position, before)
     told: list[UUID] = []
+    installed = deliveries.changes_installation(stored.event, stored.action)
     try:
         fed, reads, arrival = _hand_on(connection, stored, now, count_contained=count_contained, told=told)
-        store.advance(connection, stored.seq, now)
+        store.advance(connection, stored.seq, now, installation=installed)
     except Exception as exc:  # the step rolls back whole: the position stays, the next pass hands it on again
         LOG.warning("webhooks.relay seq=%d event=%s failed (%s)", stored.seq, stored.event, type(exc).__name__)
         raise
     named = (stored.event, stored.action, stored.repo) if trusted(stored) else None
-    installation = None
-    if stored.event in deliveries.INSTALLATION_EVENTS:
-        installation = deliveries.installation_tells(stored.event, _payload(stored.body) or {})
-    return Step(stored.seq, fed, reads, arrival, stored.received_at, told, named, installation)
+    installation = deliveries.installation_tells(stored.event, _payload(stored.body) or {}) if installed else None
+    return Step(stored.seq, fed, reads, arrival, stored.received_at, told, named, installation, before)
 
 
 def _platform_devices(connection: Any) -> list[UUID]:
@@ -386,6 +411,7 @@ def drain(
                 step = relay_one(connection, now_of(), count_contained=counted)
             if isinstance(step, Idle):
                 position = step.position
+                _seen(step.before)
                 break
             if step is BUSY:
                 if busy is not None:
@@ -397,7 +423,9 @@ def drain(
             handoff.enqueue(step.reads)
             if step.named is not None:
                 signal.note(context, *step.named)
+            _seen(step.before)
             if step.installation is not None:
+                SEEN.seq = max(SEEN.seq, step.seq)
                 linked.installation_told(step.installation)
             told.update(dict.fromkeys(step.told))
             _echo("arrived", functools.partial(github_echo.ECHO.arrived, step.seq, step.received_at, step.arrival))
