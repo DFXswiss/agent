@@ -109,13 +109,17 @@
 # Order without a cancelled check: no run of this workflow is in a shared concurrency group, so GitHub cancels none of
 # them; a superseded run that GitHub cancelled would leave a cancelled check run on the newest staging commit, and
 # that commit would be red without any failure. The script keeps the order itself: a judging run first waits until no
-# older judging run of this workflow is queued or running, and a run that finds a newer judging run - at its start or
+# older judging run of this workflow runs, and a run that finds a newer judging run - at its start, while it waits, or
 # before any status it posts - stops at once and ends green ("superseded; run N judges"). So the newest run judges
 # last and only it posts after a newer one started; a judging run is one whose job `release gate run` was not skipped.
+# Two runs for one head are normal: the release automation dispatches one, and GitHub does not always hold the
+# `opened` run. The older one yields within seconds, so the newer one gives the verdict. An older run that still runs
+# after ORDER_WAIT_SECONDS holds nothing back: each of its verdicts follows a look for a newer run, and that look and
+# the post end within POST_SECONDS, which is shorter than the wait.
 # A re-run keeps the ID of its run, so a re-run of an older run ends as superseded: the newest run is the one to re-run.
-# A run that breaks anywhere - an API error, or a wait longer than ORDER_WAIT_SECONDS for an older run - sets the
-# overall status of its commit to pending before it ends red (fail closed), so an older run it superseded never leaves
-# an older `success` standing. A run whose time runs out sets the same `pending`, whose text names the time limit, and
+# A run that breaks anywhere, such as on an API error, sets the overall status of its commit to pending before it ends
+# red (fail closed), so an older run it superseded never leaves an older `success` standing; when a newer run judges,
+# it posts nothing and ends green as superseded. A run whose time runs out sets the same `pending`, whose text names the time limit, and
 # ends green; its log names the call or check that was ended.
 # JUDGE_SECONDS bounds the checks of the two lists and every call of GitHub together: what hangs then is ended, and
 # nothing more is judged. The last fifth of it (PUBLISH_SECONDS) is kept for what follows the verdict: the statuses of
@@ -226,8 +230,8 @@ jobs:
           PULL_NUMBER: ${{ github.event.pull_request.number || inputs.pr }}
           PULL_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
           SERVER: ${{ github.server_url }}
-          # Bound the wait for older judgments: longer than a healthy one takes, and short enough that the verdict still
-          # has time in JUDGE_SECONDS. An undecided head stays pending until this check runs again.
+          # Bound the wait for older judgments: longer than a post of theirs can take (POST_SECONDS), and short enough
+          # that the verdict still has time in JUDGE_SECONDS. After it this run judges.
           ORDER_WAIT_SECONDS: "60"
           # The script has to end so many seconds after its start, the wait above, the checks of both lists and
           # every call of GitHub included; the last fifth is kept for the post. What is left up to the job's limit
@@ -245,7 +249,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          import hashlib, json, os, re, signal, subprocess, sys, tempfile, time
+          import contextlib, hashlib, json, os, re, signal, subprocess, sys, tempfile, time
 
           STARTED = time.monotonic()
           JUDGE_SECONDS = float(os.environ.get("JUDGE_SECONDS", "120"))
@@ -254,6 +258,12 @@ jobs:
           # the part of JUDGE_SECONDS kept for the steps after the verdict: the verdict has to stand before
           PUBLISH_SECONDS = JUDGE_SECONDS / 5
           ends_at = STARTED + JUDGE_SECONDS - PUBLISH_SECONDS
+          # what the look for a newer run before a post and the post have together. ORDER_WAIT_SECONDS is longer, so a
+          # newer run that waited that long knows that no older run posts a verdict any more
+          POST_SECONDS = 30
+          # what a look for a newer run has that does not decide: while the checks of the lists run, and before the
+          # `pending` of a run that broke, which needs the rest of CLOSING_SECONDS
+          LOOK_SECONDS = 5
           CONTEXT = "release gate"
           # The light workflows of the agent row of stage 3 (file -> workflow name); every job of each must succeed.
           # Only the overall `release gate` is created as a status; every item is a row of the job summary (an item
@@ -327,14 +337,28 @@ jobs:
               return seconds
 
 
+          @contextlib.contextmanager
+          def within(seconds):
+              """Let the calls of the block end after `seconds` together, and never later than the run's own limit."""
+              global ends_at
+              kept = ends_at
+              ends_at = min(kept, time.monotonic() + seconds)
+              try:
+                  yield
+              finally:
+                  ends_at = kept
+
+
           def close(error):
-              """After the judgement broke with `error`: the time to post `pending`, and the text of that status."""
+              """After the judgement broke with `error`: the time to post `pending`, and the text of that status. It names
+              the run's time limit only when that ran out, not when a call reached the shorter limit of `within`."""
               global ends_at
               limit = ends_at - STARTED
+              out_of_time = isinstance(error, subprocess.TimeoutExpired) and time.monotonic() >= ends_at
               ends_at = STARTED + JUDGE_SECONDS + CLOSING_SECONDS
               if isinstance(error, WrongPull):
                   return WRONG_PULL
-              return OUT_OF_TIME.format(limit) if isinstance(error, subprocess.TimeoutExpired) else NOT_JUDGED
+              return OUT_OF_TIME.format(limit) if out_of_time else NOT_JUDGED
 
 
           def mark(text):
@@ -398,21 +422,23 @@ jobs:
               its description and its link - a run or comment link, so a status never keeps the link of a run that no
               longer decides. An entry that links this evaluation's own run (the overall status) compares only the
               link's fragment, the digest of every item, since every evaluation is another run. Before it posts, a run
-              that is superseded stops (`ordered`); the fail-closed `pending` of a broken run is posted without that
-              check, since the hub never merges on a pending status."""
+              that is superseded stops (`ordered`), and that look and the post end within POST_SECONDS together; the
+              fail-closed `pending` of a broken run is posted without that check, since the run looked just before
+              (`yield_to_newer`) and has to post also when that look got no answer."""
               own = wanted["url"].partition("#")[0] == os.environ.get("RUN_URL", "")
               have = current.get(wanted["context"])
               if have is not None and have[:2] == (wanted["state"], wanted["description"]) and (
                   have[2].partition("#")[2] == wanted["url"].partition("#")[2] if own else have[2] == wanted["url"]
               ):
                   return
-              if ordered:
-                  check_superseded(repo)
-              gh(
-                  "api", "-X", "POST", f"repos/{repo}/statuses/{sha}",
-                  "-f", f"state={wanted['state']}", "-f", f"context={wanted['context']}",
-                  "-f", f"description={wanted['description']}", "-f", f"target_url={wanted['url']}",
-              )
+              with within(POST_SECONDS):
+                  if ordered:
+                      check_superseded(repo)
+                  gh(
+                      "api", "-X", "POST", f"repos/{repo}/statuses/{sha}",
+                      "-f", f"state={wanted['state']}", "-f", f"context={wanted['context']}",
+                      "-f", f"description={wanted['description']}", "-f", f"target_url={wanted['url']}",
+                  )
 
 
           def statuses(repo, sha):
@@ -576,25 +602,41 @@ jobs:
                       raise Superseded(run["id"])
 
 
+          def yield_to_newer(repo):
+              """`check_superseded` where the look does not decide: without an answer in LOOK_SECONDS the run goes on,
+              since a verdict is posted only after a look that got one (`post`)."""
+              try:
+                  with within(LOOK_SECONDS):
+                      check_superseded(repo)
+              except Superseded:
+                  raise
+              except Exception as error:
+                  print(f"release gate: the look for newer runs got no answer: {error}")
+                  sys.stdout.flush()
+
+
           def wait_for_older(repo):
-              """Wait until no older run of this workflow is queued or running with a job that was not skipped, so the
-              newest judging run judges last; past ORDER_WAIT_SECONDS the run breaks (fail closed)."""
+              """Wait until no older run of this workflow runs with a job that was not skipped, so the newest judging run
+              judges last. A queued one is not waited for: it looks for a newer run first and finds this one. An older
+              run that runs finds this one within seconds as well; past ORDER_WAIT_SECONDS this run judges all the same,
+              since a verdict an older run began to post before it could see this run has landed by then
+              (POST_SECONDS), and every later post of it looks first."""
               own = own_run()
               deadline = time.monotonic() + int(os.environ.get("ORDER_WAIT_SECONDS", "600"))
               while True:
                   busy = []
-                  # only queued and running runs can still judge; each status is listed on its own, so a busy hour
-                  # with more than 100 newer runs never pushes an older judging run off the page
-                  for status in ("queued", "in_progress"):
-                      for run in gate_runs(repo, f"status={status}&per_page=100"):
-                          if run["id"] < own and can_judge(run):
-                              job = gate_job(repo, run)
-                              if job is not None and job.get("status") != "completed":
-                                  busy.append(run["id"])
+                  # the runs of this status alone, so a busy hour with more than 100 newer runs never pushes an older
+                  # judging run off the page
+                  for run in gate_runs(repo, "status=in_progress&per_page=100"):
+                      if run["id"] < own and can_judge(run):
+                          job = gate_job(repo, run)
+                          if job is not None and job.get("status") != "completed":
+                              busy.append(run["id"])
                   if not busy:
                       return
                   if time.monotonic() >= deadline:
-                      raise RuntimeError(f"older runs {sorted(busy)} still judge; the order of the runs cannot be kept")
+                      print(f"release gate: the older runs {sorted(busy)} still run; this run judges")
+                      return
                   print(f"release gate: waiting for the older runs {sorted(busy)}")
                   sys.stdout.flush()
                   time.sleep(poll_seconds())
@@ -669,6 +711,18 @@ jobs:
                   process.wait()
 
 
+          def finish(repo, done):
+              """Wait for a check of the lists. They take the longest, so this run looks for a newer one meanwhile and
+              stops at once: a newer run waits for it, and its verdict would not count."""
+              while True:
+                  try:
+                      done.wait(timeout=min(poll_seconds(), left(done.args)))
+                      return
+                  except subprocess.TimeoutExpired:
+                      left(done.args)
+                  yield_to_newer(repo)
+
+
           def list_item(repo, head, lists, name, kind, script, path):
               """The item of one of the two lists, the file `path` of exactly this head: the results of the heavy tests
               or the response times, from the check that `start_lists` started. A head that could not be read is pending,
@@ -676,7 +730,7 @@ jobs:
               A check that is not done in time ends the judgement, and the run posts `pending` before its job is killed."""
               url = f"{os.environ.get('SERVER', 'https://github.com')}/{repo}/blob/{head}/{path}"
               done, answer = lists[name]
-              done.wait(timeout=left(done.args))
+              finish(repo, done)
               if done.returncode not in (0, 1, 2) or not os.path.exists(answer):
                   raise RuntimeError(f"the {name} check broke: {content(f'{answer}.err')[-2000:]}")
               mark(f"the check of the {name} ended")
@@ -905,7 +959,8 @@ jobs:
               """One judging run: keep the order of the runs and judge the pull request that started it, at the commit
               of its event; it starts no suite and no test. A run that breaks sets the overall status of that commit to
               pending (fail closed) before it raises, so an older run it superseded never leaves an older `success`
-              standing; a superseded run stops without a post."""
+              standing; a superseded run stops without a post, also when it broke: its `pending` could hide the verdict
+              of the newer run."""
               number, head = own_pull()
               directory, lists = None, {}
               try:
@@ -924,6 +979,8 @@ jobs:
                   raise
               except Exception as error:
                   wanted = item(CONTEXT, CONTEXT, "pending", close(error), os.environ.get("RUN_URL", ""))
+                  print(f"release gate: this run broke: {error}")
+                  yield_to_newer(repo)
                   try:
                       post(repo, head, wanted, {}, ordered=False)
                   except subprocess.SubprocessError as unposted:
