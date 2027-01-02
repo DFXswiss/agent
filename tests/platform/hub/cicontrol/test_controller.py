@@ -783,13 +783,19 @@ def test_the_statements_that_take_a_head_stay_within_100_ms(scene: Scene, migrat
         device,
     )
     scene.desk.execute("UPDATE hub.ci_check SET url = %s, base_url = %s, url_at = now()", LINK, BASE_LINK)
-    heads = iter([row[0] for row in scene.desk.rows("SELECT id FROM hub.ci_head")])
+    scene.desk.execute("UPDATE hub.ci_head SET base_sha = %s", MERGE_BASE)
+    heads = [row[0] for row in scene.desk.rows("SELECT id FROM hub.ci_head")]
+    given_up: list[Any] = []
 
     def renewed() -> None:
+        given_up.append(heads[len(given_up)])
         with scene.hub.pool.connection() as connection:
-            assert store._renew_base(connection, next(heads), now) == [device, device]
+            assert store._renew_base(connection, given_up[-1], now) == [device, device]
 
     _each_call("the merge base of a head whose two checks wait on a device with their links, given up", renewed)
+    cleared = {row[0] for row in scene.desk.rows("SELECT id FROM hub.ci_head WHERE base_sha IS NULL")}
+    assert given_up
+    assert cleared == set(given_up)
 
 
 def test_a_judgement_stands_for_a_while_when_the_next_round_gets_no_lock(
@@ -1333,6 +1339,31 @@ def test_a_head_from_before_its_ground_was_kept_is_booked_as_it_was_accepted(sce
     scene.turn()
     kept = [(row[3]["stage"], row[3]["basis"]) for row in audit_rows(scene.desk, "ci.job")]
     assert kept == [(stage, "repository_task") for stage in ("accepted", "ended", "ended")]
+
+
+@pytest.mark.parametrize("taken_over", [True, False])
+def test_a_head_from_before_its_ground_was_kept_without_its_acceptance_is_booked_as_the_pull_request_stands(
+    scene: Scene, migrated_db: HubDatabase, *, taken_over: bool
+) -> None:
+    """Who is responsible for the pull request changes while its checks run, and no audit row names the head."""
+    if taken_over:
+        nobody_leads(scene)
+    else:
+        scene.review()
+    scene.turn()
+    scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
+    with migrated_db.admin() as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")
+        other = "UPDATE hub.audit SET target_id = 'ci:' || repeat('0', 24) WHERE action = 'ci.job'"
+        assert admin.execute(other).rowcount == 1
+    if taken_over:
+        scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
+    scene.set(responsible_task=scene.task if taken_over else None)
+    assert scene.carry() == ["checks", "format"]
+    scene.turn()
+    kept = [(row[3]["stage"], row[3]["basis"]) for row in audit_rows(scene.desk, "ci.job")]
+    before, stands = ("repository_task", "pull_request") if taken_over else ("pull_request", "repository_task")
+    assert kept == [("accepted", before), ("ended", stands), ("ended", stands)]
 
 
 def test_a_held_head_is_let_go_without_a_review_only_while_the_hub_leads(scene: Scene) -> None:
