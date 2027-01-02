@@ -217,6 +217,10 @@ from agent_runner.sync.outbox import event_draft
 from agent_runner.sync.seal import Sealer, check_draft
 
 TARGET = "/v1/device/operations"
+ANSWER_TARGET = "/v1/device/operations/answer"
+"""Where the decision of a registration is asked for that the hub answered `queued` (ADR-5802)."""
+ASK_EVERY_S = 0.25
+"""The pause between two asks; the hub holds an ask for a moment itself."""
 INVALID_TYPE = "invalid.type"
 CHILD_TYPES = frozenset({"subagent.request", "subagent.instruct"})
 """The types whose `triggered_by` becomes the person of a child's instruction (module docstring)."""
@@ -1143,6 +1147,21 @@ def _refusal(reason: str | None) -> dict[str, Any] | None:
     return None if reason is None else {"refused": reason}
 
 
+def hub_answers_later(desired: Mapping[str, Any] | None) -> bool:
+    """The hub takes `later` in a registration (ADR-5802): its desired state says `operation_answers_later: true`."""
+    return desired is not None and desired.get("operation_answers_later") is True
+
+
+def _queued(data: Any) -> bool:
+    """The hub took the registration and has not decided it yet (`{queued: <operation_id>}`)."""
+    if not isinstance(data, Mapping) or "queued" not in data:
+        return False
+    if set(data) != {"queued"}:
+        raise ValueError("decision")
+    _uuid(data["queued"])
+    return True
+
+
 class Registrar:
     def __init__(
         self,
@@ -1152,19 +1171,49 @@ class Registrar:
         sleep: Callable[[float], Awaitable[None]],
         random: Callable[[], float],
         log: Callable[[str], None],
+        later: Callable[[], bool] = lambda: False,
     ) -> None:
+        """`later`: whether the hub's newest desired state lets a registration be answered later."""
         self.client = client
         self.clock = clock
         self.sleep = sleep
         self.random = random
         self.log = log
+        self.later = later
+
+    async def _ask(self, operation_id: str, body: Mapping[str, Any], deadline: float) -> Any:
+        """One registration up to the hub's answer: with `later` the hub may answer `queued`, and the decision is asked
+        for until it is there or `deadline` passed (then the last answer, still `queued`). A hub that no longer holds
+        the registration (404: it restarted) gets it again with the next try, as after a lost answer."""
+        if not self.later():
+            return await self.client.request("POST", TARGET, dict(body))
+        try:
+            answer = await self.client.request("POST", TARGET, {**body, "later": True})
+        except HubRefusal as exc:
+            if exc.status != 400 or exc.code != "request_invalid":
+                raise
+            # a hub put back to a version before `later`; a body it refuses for another reason is refused again
+            return await self.client.request("POST", TARGET, dict(body))
+        while _queued(answer) and self.clock() < deadline:
+            await self.sleep(min(ASK_EVERY_S, max(0.0, deadline - self.clock())))
+            try:
+                answer = await self.client.request("POST", ANSWER_TARGET, {"operation_id": operation_id})
+            except HubRefusal as exc:
+                if exc.status != 404:
+                    raise
+                raise HubTransportError("registration_not_held") from exc
+        return answer
 
     async def send(self, operation_id: str, body: Mapping[str, Any], deadline: float) -> Decision | None:
         """The hub's decision, or None when `deadline` (pipeline clock) passed without one."""
         backoff = Backoff(random=self.random)
         while True:
             try:
-                return parse_decision(await self.client.request("POST", TARGET, dict(body)))
+                answer = await self._ask(operation_id, body, deadline)
+                if _queued(answer):
+                    self.log(f"runner.operations register_retry operation_id={operation_id} reason=queued")
+                    return None
+                return parse_decision(answer)
             except HubTransportError as exc:
                 delay, reason = backoff.next(), exc.reason
             except HubRefusal as exc:

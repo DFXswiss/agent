@@ -501,7 +501,14 @@ class Pipeline:
         """Session ID -> the GitHub quota wait last reported to the hub (`_report_wait`)."""
         self.notify = notify
         self.sleep = sleep
-        self.registrar = register.Registrar(client, clock=env.clock, sleep=sleep, random=random, log=env.log)
+        self.registrar = register.Registrar(
+            client,
+            clock=env.clock,
+            sleep=sleep,
+            random=random,
+            log=env.log,
+            later=lambda: register.hub_answers_later(self.env.desired),
+        )
         self.client = client
         """The hub, also for its list of core repositories at the end of a write (`involvement.core_known`)."""
         self.trigger = asyncio.Event()

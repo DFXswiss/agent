@@ -66,6 +66,7 @@ from agent_hub.mirror.standin import HubJobs
 from agent_hub.notifications import kinds as notification_kinds
 from agent_hub.notifications import preferences
 from agent_hub.notifications import signals as notification_signals
+from agent_hub.operations import later as registration_answers
 from agent_hub.operations import limits as operation_limits
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import fleet_store
@@ -380,6 +381,7 @@ def create_app(
             await _shutdown_begun(context, stream)
             dfx_socket_key.stop()  # a pending key delivery ends now, not at its deadline (ADR-1759 section 5)
             await log_answers.stop()  # the accepted log queries record their outcome while the pool is open
+            await registration_answers.stop()  # the accepted registrations end while the pool is open
             await runner.stop()
             _merging_stopped(installed=installed)
             await read_log.stop()

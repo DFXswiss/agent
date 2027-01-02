@@ -107,6 +107,7 @@ SECTION_FIELDS: Mapping[str, Callable[[], Any]] = {
     "transition_resets": lambda: OMIT,  # always provided by the sessions area (`sessions.device_state`)
     "starts_ahead": lambda: OMIT,  # ADR-048: always provided by the sessions area (`sessions.device_state`)
     "start_steps_ahead": lambda: OMIT,  # ADR-048: always provided by the sessions area (`sessions.device_state`)
+    "operation_answers_later": lambda: OMIT,  # ADR-5802: always provided by the sessions area (`device_state`)
     "test_run_files": lambda: OMIT,  # ADR-2488: always provided by the sessions area (`sessions.run_files`)
     "review2_models": lambda: OMIT,  # ADR-1882: always provided by the sessions area (`sessions.review2`)
     "review2_fallbacks": lambda: OMIT,  # ADR-1882 amendment of 2026-12-23: by the sessions area (`sessions.review2`)

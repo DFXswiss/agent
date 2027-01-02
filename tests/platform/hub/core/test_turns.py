@@ -5,14 +5,27 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 import psycopg
 import pytest
 
 from agent_hub.audit.chain import AUDIT_LOCK, AuditHeld
+from agent_hub.audit.turns import Line
 from agent_hub.jobs import turns
-from agent_hub.jobs.turns import AGAIN_MAX_S, AGAIN_S, HOLDING_MS, PASS_WAIT_MS, REFUSALS, WAITS_MS, Turns, bound
+from agent_hub.jobs.turns import (
+    AGAIN_MAX_S,
+    AGAIN_S,
+    HOLDING_MS,
+    PASS_WAIT_MS,
+    PLACES_MS,
+    REFUSALS,
+    WAITS_MS,
+    Turns,
+    bound,
+)
 from tests.platform.hub.held_lock import TAKE, brief, held
 
 KEY = 4_716_000_001
@@ -76,20 +89,65 @@ def test_a_pass_ends_after_its_refusals_and_what_is_left_comes_first(woken: list
     assert found.left() == {}
 
 
-def test_long_waits_end_a_pass_before_its_third_refusal(woken: list[float]) -> None:
-    """Steps that were refused often wait longer, so fewer of them fit into a pass: it ends once their waits reach
-    `PASS_WAIT_MS` together."""
+def test_long_waits_end_a_pass_before_its_third_refusal(woken: list[float], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Steps that were refused often also wait for a place in the line, so fewer of them fit into a pass: it ends once
+    their waits reach `PASS_WAIT_MS` together."""
+    now = [0.0]
+    places: list[int] = []
+
+    @contextmanager
+    def in_line(wait_ms: int) -> Iterator[None]:
+        places.append(wait_ms)
+        now[0] += wait_ms / 1000  # no place comes in that time
+        yield
+
+    monkeypatch.setattr(turns, "monotonic", lambda: now[0])
+    monkeypatch.setattr(turns, "in_line", in_line)
     found: Turns[int] = Turns("test.turns")
     due, sizes = [1, 2, 3], []
-    for _ in range(9):
+    for _ in range(12):
+        places.clear()
         waits = [wait_ms for _key, wait_ms in one_pass(found, due, set(due))]
-        assert sum(waits[:-1]) < PASS_WAIT_MS
-        assert len(waits) == REFUSALS or sum(waits) >= PASS_WAIT_MS
+        longest = [max(wait, place) for wait, place in zip(waits, places, strict=True)]
+        assert sum(longest[:-1]) < PASS_WAIT_MS
+        assert len(waits) == REFUSALS or sum(longest) >= PASS_WAIT_MS
         sizes.append(len(waits))
     assert sizes[:4] == [3, 3, 3, 3]
-    assert sizes[4] == 2  # 640 ms each
+    assert sizes[4] == 2  # 640 ms each for a place
     assert sizes[-1] == 1
     assert set(found.left()) == set(due)
+
+
+def test_no_statement_of_a_step_waits_as_long_as_a_request_may_take() -> None:
+    """ADR-4525: whatever is longer is waited for in the line, before the transaction and without a lock request."""
+    assert max(WAITS_MS) < 500
+    assert HOLDING_MS < max(WAITS_MS)
+    assert len(PLACES_MS) > len(WAITS_MS)
+
+
+def test_a_step_refused_often_runs_with_a_place_and_without_one_when_none_comes(
+    woken: list[float], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    line = Line(1)
+    monkeypatch.setattr(turns, "LINE", line)
+    monkeypatch.setattr(turns, "PLACES_MS", (0, 20))
+    found: Turns[int] = Turns("test.turns")
+    busy: list[int] = []
+
+    def look(fail: bool) -> None:
+        with found.round() as pass_, pass_.step(1):
+            busy.append(line._busy)
+            if fail:
+                raise AuditHeld
+
+    look(fail=True)
+    look(fail=True)
+    with line.within(0):  # another writer has the only place
+        look(fail=True)
+    assert line._busy == 0
+    look(fail=False)
+    assert busy == [0, 1, 1, 1]
+    assert (found.left(), line._busy) == ({}, 0)
 
 
 def test_only_the_audit_lock_is_waited_for_long_and_first(hub_pool: Any) -> None:

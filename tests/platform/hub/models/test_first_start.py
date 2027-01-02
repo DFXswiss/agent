@@ -382,7 +382,7 @@ def test_the_net_waits_longer_after_each_pass_that_did_not_get_the_lock(
         holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
         with caplog.at_level(logging.WARNING, logger=first_start.LOG.name):
             assert [first_start.run(keys.hub) for _ in range(4)] == [0] * 4
-    assert waits == [80, 320, 2000, 2000]
+    assert waits == [80, 320, 400, 400]  # none longer than a statement may take
     assert _lines(caplog) == 4 * [f"first_start.held session={child} age_seconds=0.0 path=queue" for child in children]
     assert first_start.run(keys.hub) == 2
     assert first_start.REFUSALS.wait_ms() == 80

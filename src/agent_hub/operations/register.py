@@ -458,6 +458,8 @@ class RegistrationRequest(Strict):
     params_event: dict[str, Any]
     github_identity: Uuid7 | None = None
     triggered_by: Uuid7 | None = None
+    later: bool | None = None
+    """True: the device takes the decision later (`agent_hub.operations.later`); it changes nothing of the decision."""
     child_profile: Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,39}$")] | None = None
     child_model: ModelId | None = None
     """For `subagent.request`: the model the request asked for (ADR-818 section 5); the hub decides the child's access

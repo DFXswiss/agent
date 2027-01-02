@@ -18,8 +18,9 @@ Each one is started by `agent_hub.sessions.child_retry.begin` in a transaction o
 whether the start is still missing: whoever comes second finds it done and changes nothing. No child holds up another
 one: a failure is rolled back, the row of a task is waited for at most `agent_hub.audit.chain.BRIEF_WAIT_MS`, and either
 leaves the child to the next pass while this one goes on. The audit lock every start needs is waited for by the passes
-in a row that did not get it (`WAITS_MS`): PostgreSQL grants it in the order of the waits, so under a load where each
-wait takes a second a pass that only waited briefly would never start anything. A pass that did not get it ends there,
+in a row that did not get it (`WAITS_MS`), none longer than a statement may take, and from the third pass on behind a
+place in the line of its writers (`PLACES_MS`): PostgreSQL grants it in the order of the waits, so under load a pass
+that only waited briefly would never start anything. A pass that did not get it ends there,
 since no other child of it would.
 
 The pass at the hub's start also binds the configuration an access decision needs (`agent_hub.scheduler.settings.bind`),
@@ -57,8 +58,10 @@ JOB_SECONDS = 5.0
 """The period of the job."""
 GRACE_SECONDS = 3.0
 """How long a placed child may be without an order before it counts as missed."""
-WAITS_MS = (BRIEF_WAIT_MS, 320, 2000)
+WAITS_MS = (BRIEF_WAIT_MS, 320, turns.WAITS_MS[-1])
 """The wait for the audit lock by how many passes in a row did not get it, the last one for every further pass."""
+PLACES_MS = (0, 0, 2000)
+"""The wait for a place in the line of its writers before that (`agent_hub.jobs.turns.in_line`), by the same count."""
 QUEUE, MISSING = "queue", "missing"
 """The path that left the child (module docstring)."""
 
@@ -87,6 +90,9 @@ class Refusals:
 
     def wait_ms(self) -> int:
         return WAITS_MS[min(self.count, len(WAITS_MS) - 1)]
+
+    def place_ms(self) -> int:
+        return PLACES_MS[min(self.count, len(PLACES_MS) - 1)]
 
 
 REFUSALS = Refusals()
@@ -135,7 +141,7 @@ def _start(context: Any, child: UUID, path: str, since: datetime) -> bool:
     read then: the wait for the locks, which may take seconds (`WAITS_MS`), is a part of it."""
     effects = Effects()
     try:
-        with transaction(context.pool) as connection:
+        with turns.in_line(REFUSALS.place_ms()), transaction(context.pool) as connection:
             brief_audit_lock(connection, REFUSALS.wait_ms())
             turns.bound(connection, BRIEF_WAIT_MS)  # the locks after it
             started = child_retry.begin(connection, child, context.clock(), effects)

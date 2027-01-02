@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-operations-answer.response.json",
+  "title": "POST /v1/device/operations/answer response",
+  "description": "the decision as the registration itself answers it, or queued again while it is not there (03-api.md section 8.3, ADR-5802)",
+  "$ref": "device-operations.response.json"
+}

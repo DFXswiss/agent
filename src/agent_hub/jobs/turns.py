@@ -12,8 +12,11 @@ pool all that time, so a few such jobs left no thread for the others. A job that
   then runs again after `AGAIN_S` to `AGAIN_MAX_S` (`agent_hub.jobs.wake`), not only after its interval.
 - The steps left over come first in the next pass, in the order they were refused, and each refusal lengthens the wait
   of that step's next try (`WAITS_MS`). PostgreSQL grants a lock in the order of the waits, and a refused wait loses its
-  place, so a step gets its turn once its wait outlasts the holds of the writers that queue before it: up to the longest
-  of `WAITS_MS` together.
+  place, so a step gets its turn once its wait outlasts the holds of the writers that queue before it.
+- No statement waits longer than the last of `WAITS_MS`, which lies below the maximum of a statement (ADR-4525). A step
+  that was refused more often waits for a place in the line of the device calls first (`PLACES_MS`,
+  `agent_hub.audit.turns.LINE`), before its transaction and so without a lock request: then few writers are ahead of it
+  in the database. Without a place it tries all the same.
 - Only the global audit lock is waited for longer than `HOLDING_MS`, and only as the first lock of the transaction
   (`bound`), so a step that waits long holds no row another transaction, and with it a request, could wait for.
 
@@ -33,11 +36,15 @@ from typing import Any
 import psycopg
 
 from agent_hub.audit.chain import BRIEF_WAIT, AuditHeld, wait_audit_lock
+from agent_hub.audit.turns import LINE
 from agent_hub.jobs.runner import wake
 
-WAITS_MS = (80, 80, 160, 320, 640, 1280, 2560)
-"""The longest wait of a step for a lock by how often it was refused before, the last one for every further try. They
-double, so a step soon outlasts a queue of several writers, and end where one step would hold a thread too long."""
+WAITS_MS = (80, 80, 160, 320, 400)
+"""The longest wait of a step for a lock by how often it was refused before, the last one for every further try: below
+the maximum of a statement (ADR-4525)."""
+PLACES_MS = (0, 0, 0, 0, 640, 1280, 2560)
+"""How long such a step waits for a place in the line of the writers of the audit lock (`agent_hub.audit.turns.LINE`)
+before its transaction, by the same count; 0: it asks for none."""
 HOLDING_MS = 320
 """The longest wait for a lock of a step that may hold another one already (`bound`)."""
 REFUSALS = 3
@@ -69,6 +76,17 @@ def bound(connection: psycopg.Connection[Any], wait_ms: int) -> None:
         connection.execute(BRIEF_WAIT, (f"{wait_ms}ms",))
         wait_audit_lock(connection)
     connection.execute(BRIEF_WAIT, (f"{min(wait_ms, HOLDING_MS)}ms",))
+
+
+@contextmanager
+def in_line(wait_ms: int) -> Iterator[None]:
+    """The block with a place in the line of the writers of the audit lock, waited for at most `wait_ms` without a
+    lock request; it runs without one when none came in that time, and with 0 it asks for none."""
+    if wait_ms <= 0:
+        yield
+        return
+    with LINE.within(wait_ms / 1000):
+        yield
 
 
 class Turns[K: Hashable]:
@@ -175,7 +193,8 @@ class Round[K: Hashable]:
         counts = wait_ms > WAITS_MS[0] and not repeats
         self._began = began if counts else None
         try:
-            yield wait_ms
+            with in_line(PLACES_MS[min(tries, len(PLACES_MS) - 1)]):
+                yield wait_ms
         except REFUSED:
             self.refusals += 1
             self.waited_ms += max(wait_ms, (monotonic() - began) * 1000)

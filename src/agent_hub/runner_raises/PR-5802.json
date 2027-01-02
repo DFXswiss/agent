@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner keeps the registration of an operation open until the hub decided it, so under load the request stands longer than the maximum of its endpoint"}
