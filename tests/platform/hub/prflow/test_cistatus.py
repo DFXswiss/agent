@@ -676,7 +676,7 @@ def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.Mo
     """The baseline carry (ADR-1525) keeps Review 1 for a head the reader has no review of."""
     row = [ORG, uuid7(), 7, REPO, None, HEAD, "develop", "feature", [], False, False, None, None, None, False, 70, "x"]
     row += [None, None, None, None, None, None, None, 0, None, None, False, False, None, None, None]
-    row += ["no_defect", True, None, None, None, None, None]
+    row += ["no_defect", True, None, None, None, None, None, False]
     monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
     found = cistatus._eligible(row, CHAIN[REPO])
     assert found is not None
@@ -695,6 +695,59 @@ def test_a_carried_review_is_read_from_the_review_columns(monkeypatch: pytest.Mo
     found = cistatus._eligible(row, CHAIN[REPO])
     assert found is not None
     assert found.start is None
+
+
+@pytest.mark.parametrize(
+    ("reviews", "rows_only", "review1", "carried"),
+    [
+        ([None, False, None, False, None, None, None], False, "missing", False),
+        ([None, False, None, False, None, None, None], None, "missing", False),
+        ([None, False, None, False, None, None, None], True, "clean", False),  # owed none: no review is carried
+        (["defects", True, None, False, None, None, None], True, "defects", False),  # given all the same: it holds
+        (["no_defect", True, None, None, None, None, None], True, "clean", True),  # a review that is there, as before
+    ],
+    ids=["another head", "unread", "rows alone", "rows alone with a blocker", "rows alone, reviewed"],
+)
+def test_a_head_of_result_rows_alone_reads_as_reviewed_unless_its_review_1_names_a_blocker(
+    monkeypatch: pytest.MonkeyPatch, reviews: list[Any], review1: str, *, rows_only: bool | None, carried: bool
+) -> None:
+    """`_eligible`: the last column of the row (`result_rows.KEPT`) stands for the Review 1 nobody gives, so the head is
+    due for the start of its light checks; only exactly true does, and a Review 1 with a merge blocker stays.
+
+    Red on the old state: the review columns alone decided, so such a head read as `missing`."""
+    row = [ORG, uuid7(), 7, REPO, None, HEAD, "develop", "feature", [], False, False, None, None, None, False, 70, "x"]
+    row += [None, None, None, None, None, None, None, 0, None, None, False, False, None, None, None]
+    row += [*reviews, rows_only]
+    monkeypatch.setattr(light, "LIGHT", {REPO: ("ci.yml",)})
+    found = cistatus._eligible(row, CHAIN[REPO])
+    assert found is not None
+    assert (found.review1, found.carried, found.due) == (review1, carried, review1 == "clean")
+
+
+def test_the_entry_of_a_head_of_result_rows_alone_names_its_start_and_no_review(
+    hub_pool: Pool, owner: Connection, clock: FixedClock, repo: UUID
+) -> None:
+    """The statement of the heads reads the kept fact with the facts it joins anyway: a head whose whole change is
+    result rows of test runs names the start of its light checks, by the facts of exactly its head against its base
+    whose build did not fail; every other head waits as before.
+
+    Red on the old state: the entry stayed on the wait for a review that nobody gives."""
+    now, task = clock(), _task(owner, repo)
+    works = _kept_state(clock, step=machine.OBSERVE, wait_reason=machine.WORK_RUNNING)
+    _coordinated(owner, task, works, state="off")
+    assert _shown(hub_pool, now)[1] == cistatus.ON_PLATFORM
+    _facts(owner, repo, rows_only=True)
+    assert _shown(hub_pool, now)[1] == "the start is due"
+    _facts(owner, repo, head=NEXT, rows_only=True)  # the facts of another head say nothing of this one
+    assert _shown(hub_pool, now)[1] == cistatus.ON_PLATFORM
+    _facts(owner, repo, rows_only=True)
+    assert _shown(hub_pool, now)[1] == "the start is due"
+    owner.execute("UPDATE hub.core_pull_facts SET failure = 'moved'")  # a failed build keeps the facts from before
+    assert _shown(hub_pool, now)[1] == cistatus.ON_PLATFORM
+    owner.execute("UPDATE hub.core_pull_facts SET failure = NULL, base_ref = 'staging'")  # built for another base
+    assert _pass(hub_pool, now, Posting()) == {}
+    owner.execute("UPDATE hub.core_pull_facts SET base_ref = 'develop'")
+    assert _shown(hub_pool, now)[1] == "the start is due"
 
 
 OWN_ROW: dict[str, Any] = {"check_details": {"ignores": [["hub/pull request flow", "ignore_own_task"]]}}

@@ -48,10 +48,10 @@ LOG_QUERIES = 50_000
 APART = 61.0
 """Seconds between two timed requests: each one finds the bounds of a minute free (`service.MAX_PER_MINUTE_TASK`)."""
 HUB_LINE = re.compile(
-    r"hub\.request method=POST route=/v1/device/loki/query kind=plain status=\d+ ms=([0-9.]+) budget=\w+"
-    r" statements=(\d+) db_ms=([0-9.]+)"
+    r"hub\.request method=POST route=/v1/device/loki/query kind=plain status=\d+ ms=([0-9.]+) max_ms=[0-9.]+"
+    r" budget=(?P<budget>\w+) statements=(\d+) db_ms=([0-9.]+)"
 )
-"""The hub's line of one request (`agent_hub.http.timing.RequestClock`)."""
+"""The hub's line of one request (`agent_hub.http.timing.RequestClock`); `budget` is `ok` or `over`."""
 
 _LOG_QUERIES = """
 INSERT INTO hub.log_query (operation_id, attempt, org_id, wg_id, task_id, session_id, owner_id, device_id, logql,
@@ -125,16 +125,14 @@ def test_a_log_query_answers_within_the_maximum_at_production_volume(
             for name, found in figures.items()
         )
     )
-    hub = [
-        (float(found.group(1)), int(found.group(2)), float(found.group(3)))
-        for record in caplog.records
-        if (found := HUB_LINE.search(record.getMessage())) is not None
-    ]
+    lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
+    hub = [(float(line.group(1)), int(line.group(3)), float(line.group(4))) for line in lines]
     print(
         f"\nE-87 hub POST /v1/device/loki/query: {max(item[0] for item in hub):.1f} ms;"
         f" every call (ms, statements, db ms) {hub}"
     )
     assert len(hub) == 2 * TRIES
+    assert [line["budget"] for line in lines] == ["ok"] * len(lines), [line.group(0) for line in lines]
     assert all(item[0] < BOUND * 1000 for item in hub), hub
     assert all(max(found) < BOUND for found in figures.values()), figures
 
@@ -157,10 +155,10 @@ def test_no_request_of_an_accepted_query_waits_for_the_store(
             asked += 1
             time.sleep(0.05)
         assert answer["outcome"] == "ok"
-    found = [
-        float(line.group(1)) for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None
-    ]
+    lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
+    found = [float(line.group(1)) for line in lines]
     print(f"\nE-87 hub POST /v1/device/loki/query, accepted: {max(found):.1f} ms the slowest of {len(found)} requests")
     assert len(store.requests) == TRIES
     assert len(found) == asked > 2 * TRIES
+    assert [line["budget"] for line in lines] == ["ok"] * len(lines), [line.group(0) for line in lines]
     assert max(found) < maximum.DEFAULT_MS, found

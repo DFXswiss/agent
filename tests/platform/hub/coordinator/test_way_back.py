@@ -18,6 +18,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import try_audit_lock, wait_audit_lock
+from agent_hub.autofix import jobs as autofix_jobs
 from agent_hub.coordinator import failing, figurestore, jobs, machine, noted, store, withdraw
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
@@ -28,6 +29,7 @@ from agent_hub.notices import pull as pull_notice
 from agent_hub.openpulls import jobs as guard_jobs
 from agent_hub.openpulls import store as guard
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.prompts import PLATFORM_TURN
 from agent_hub.sessions.taskstate import HUB, lock_task
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.coordinator.support import lead
@@ -111,6 +113,17 @@ def _withdraw(ops: Ops) -> int:
 
 
 def _guard(ops: Ops, now: datetime) -> dict[str, int]:
+    """One pass of the guard once the hub built the facts of every pull request's newest change, which the guard waits
+    for first (`agent_hub.openpulls.jobs`); that wait has tests of its own (`openpulls/test_openpulls_events.py`)."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_facts (repo_id, number, org_id, head_sha, base_ref, facts, checks_read, built_at,"
+        " source_read_at) SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.base, %s, true, %s,"
+        " GREATEST(p.read_at, p.changed_at) FROM hub.core_pull p WHERE p.org_id = %s ON CONFLICT (repo_id, number)"
+        " DO UPDATE SET head_sha = EXCLUDED.head_sha, source_read_at = EXCLUDED.source_read_at",
+        Jsonb({"checks": "pending", "light_missing": False, "red_checks": False, "heavy_rows_v2": "success"}),
+        now,
+        ops.desk.org,
+    )
     return guard_jobs.sweep(_context(ops, now))
 
 
@@ -374,6 +387,74 @@ def test_a_task_a_pass_had_to_leave_is_lost_only_without_a_signal(
     assert len(_lost_tasks(caplog)) == (0 if signalled else 1)
 
 
+def _second_workgroup(ops: Ops) -> UUID:
+    other = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, false, 0)", other, ops.desk.org
+    )
+    return UUID(other)
+
+
+@pytest.mark.parametrize("when", ["before the pass", "during the pass"])
+def test_a_signal_of_another_workgroup_hides_no_loss(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, when: str
+) -> None:
+    """Red on the old state: one count of the signals held for the whole process, so the signal of the other workgroup
+    counted for the task of this one, and the loss was never logged."""
+    other, own = _second_workgroup(ops), UUID(ops.desk.wg)
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    assert _withdraw(ops) == 0  # the first pass after a start
+    lead(ops.desk, enabled=False)  # without the route, so its own signal is lost
+    if when == "before the pass":
+        withdraw.signal(other)
+        assert _withdraw(ops) == 1
+        assert withdraw.STATE.signals == {}
+    else:
+        real = withdraw._switch_off
+
+        def switched(*args: Any) -> bool:
+            withdraw.signal(other)
+            return real(*args)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(withdraw, "_switch_off", switched)
+            assert _withdraw(ops) == 1
+        assert withdraw.STATE.signals == {other: 1}  # the next pass may still read what it followed
+    [named] = _lost_tasks(caplog)
+    assert task in named
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    lead(ops.desk, enabled=False)
+    withdraw.signal(own)
+    withdraw.signal(other)
+    assert _withdraw(ops) == 1
+    assert _lost_tasks(caplog) == []  # its own signal announced it
+    assert withdraw.STATE.signals == {}  # nothing stays of a workgroup whose signal a pass followed
+
+
+def test_a_task_left_beside_a_signal_of_another_workgroup_is_still_a_loss(
+    ops: Ops, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red on the old state: the other workgroup's signal excused the task for the passes after it too."""
+    other = _second_workgroup(ops)
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    assert _withdraw(ops) == 0  # the first pass after a start
+    lead(ops.desk, enabled=False)
+    with transaction(ops.hub.pool) as holder:
+        holder.execute("SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", (UUID(task),))
+        withdraw.signal(other)
+        assert _withdraw(ops) == 0
+    assert withdraw.STATE.left == frozenset()
+    assert _withdraw(ops) == 1
+    assert len(_lost_tasks(caplog)) == 1
+
+
 def test_the_switches_wake_the_jobs_that_follow_them(ops: Ops, woken: list[tuple[str, float]]) -> None:
     """Red on the old state: the setting off woke nothing, since nothing followed it."""
     assert _put(ops, True)[0] == 200
@@ -531,6 +612,216 @@ def test_a_person_s_switch_off_and_on_starts_the_machine_over(ops: Ops) -> None:
     _off(ops, task)
     _mode_on(ops, task)
     assert not _driver(ops, task)
+
+
+# ------------------------------------------------------------------------------------------------- a conflict job
+
+
+MINUTE = timedelta(minutes=1)
+OUT = pytest.mark.parametrize("way", ["setting", "person", "closed"])
+"""How the task leaves the machine."""
+ANSWER = {"setting": ["ordered"], "person": ["ordered"], "closed": ["blocked"]}
+"""What auto-fix makes of the conflict once nothing holds it back: a closed task is no responsible one (`no_task`)."""
+
+
+def _created(ops: Ops, task: str, repo: str) -> None:
+    """The task opened the pull request, so auto-fix counts it as the responsible one."""
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, operation_id, role, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, 'created', 'operation', now())",
+        str(uuid7()),
+        ops.desk.org,
+        repo,
+        NUMBER,
+        task,
+        str(uuid7()),
+    )
+    _set(ops, repo, mergeable="conflict", mergeable_base_sha="b" * 40)
+
+
+def _auto_fix(ops: Ops, at: datetime) -> list[str]:
+    """One pass of auto-fix at `at`; the states of all orders it ever made."""
+    autofix_jobs.sweep(_context(ops, at))
+    return [row[0] for row in ops.desk.rows("SELECT state FROM hub.pr_fix ORDER BY ordered_at, id")]
+
+
+def _conflict(ops: Ops, *, delivered: bool = True) -> tuple[str, str, str, datetime]:
+    """A task the hub enrolled whose pull request got its conflict job: task, session, repository and the time."""
+    lead(ops.desk)
+    task, session = ops.session()
+    repo = _pull(ops, task)
+    _created(ops, task, repo)
+    _session(ops, session, "idle")
+    now = _now(ops)
+    _sweep(ops, now)
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.leads) == ("conflict", True)
+    if delivered:
+        assert _post(ops, str(order.id), session).status_code == 200
+    assert _auto_fix(ops, now) == []
+    return task, session, repo, now
+
+
+def _out_of(ops: Ops, task: str, way: str) -> None:
+    if way == "closed":
+        _close(ops, task)
+    else:
+        _leave(ops, task, way)
+
+
+def _job_turn(ops: Ops, session: str, began: datetime, ended: datetime | None = None) -> None:
+    """The session began a turn with a platform prompt, as with a job, and ended it at `ended` if given."""
+    _session(ops, session, "working")
+    ops.desk.execute(
+        "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at) SELECT %s,"
+        " COALESCE(max(seq), 0) + 1, 'working', %s, %s, %s FROM hub.session_transition WHERE session_id = %s",
+        session,
+        PLATFORM_TURN,
+        began,
+        began,
+        session,
+    )
+    if ended is not None:
+        _ended(ops, session, "idle", ended)
+
+
+@OUT
+def test_auto_fix_orders_nothing_beside_the_session_that_fixes_the_conflict(ops: Ops, way: str) -> None:
+    """The end of the turn without a new head gives the conflict to auto-fix. Red on the old state: auto-fix ordered a
+    second fix of the same conflict at the same head as soon as the mode was off or the task closed."""
+    task, session, _repo, now = _conflict(ops)
+    _out_of(ops, task, way)
+    _job_turn(ops, session, now + SECOND)
+    for minutes in (1, 30, 300):
+        assert _auto_fix(ops, now + minutes * MINUTE) == []
+    _ended(ops, session, "idle", now + 301 * MINUTE)
+    assert _auto_fix(ops, now + 302 * MINUTE) == ANSWER[way]
+
+
+@OUT
+def test_an_undelivered_conflict_job_holds_auto_fix_back_for_nothing(ops: Ops, way: str) -> None:
+    task, _session_id, _repo, now = _conflict(ops, delivered=False)
+    _out_of(ops, task, way)
+    assert _jobs(ops) == []
+    assert _auto_fix(ops, now + MINUTE) == ANSWER[way]
+
+
+@pytest.mark.parametrize("end", ["stopped", "failed"])
+def test_a_conflict_job_ends_with_its_session(ops: Ops, end: str) -> None:
+    task, session, _repo, now = _conflict(ops)
+    _leave(ops, task, "person")
+    _job_turn(ops, session, now + SECOND)
+    assert _auto_fix(ops, now + MINUTE) == []
+    _ended(ops, session, end, now + MINUTE)
+    assert _auto_fix(ops, now + 2 * MINUTE) == ["ordered"]
+
+
+def test_a_conflict_job_holds_only_its_own_head(ops: Ops) -> None:
+    task, session, repo, now = _conflict(ops)
+    _leave(ops, task, "setting")
+    _job_turn(ops, session, now + SECOND)
+    assert _auto_fix(ops, now + MINUTE) == []
+    _set(ops, repo, head_sha=NEXT_HEAD)
+    assert _auto_fix(ops, now + MINUTE) == ["ordered"]
+
+
+@pytest.mark.parametrize(
+    ("state", "rested", "bound"),
+    [
+        ("working", 0, machine.CHECKS_WAIT),  # a turn whose end never came
+        ("idle", 0, machine.REVIEW_IDLE),  # the hub saw no turn of the job
+        ("suspended", 0, machine.REVIEW_IDLE),
+        ("idle", 1, 2 * machine.REVIEW_IDLE),  # a job the machine had given again
+    ],
+)
+def test_a_conflict_job_never_holds_auto_fix_for_good(ops: Ops, state: str, rested: int, bound: timedelta) -> None:
+    task, session, _repo, now = _conflict(ops)
+    _leave(ops, task, "setting")
+    _session(ops, session, state)
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order,rested}', %s) WHERE task_id = %s",
+        Jsonb(rested),
+        task,
+    )
+    assert _auto_fix(ops, now + bound - SECOND) == []
+    assert _auto_fix(ops, now + bound) == ["ordered"]
+
+
+@pytest.mark.parametrize("work", ["subagent", "operation", "wait"])
+def test_a_conflict_job_lasts_while_its_work_goes_on(ops: Ops, work: str) -> None:
+    """The job's turn ended, but a subagent or an operation works for it, or the session waits for a known time."""
+    task, session, _repo, now = _conflict(ops)
+    _leave(ops, task, "person")
+    _job_turn(ops, session, now + SECOND, now + 2 * SECOND)
+    later, released = now + 20 * MINUTE, now + 21 * MINUTE
+    if work == "subagent":
+        helper = _helper(ops, session, now + SECOND)
+    elif work == "operation":
+        operation = str(uuid7())
+        ops.desk.execute(
+            "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+            " created_at) SELECT %s, s.org_id, s.wg_id, s.task_id, s.id, %s, s.owner_id, 'github.push', 'executing', %s"
+            " FROM hub.session s WHERE s.id = %s",
+            operation,
+            ops.device.id,
+            now + SECOND,
+            session,
+        )
+    else:
+        ops.desk.execute("UPDATE hub.session SET wait_until = %s WHERE id = %s", later + SECOND, session)
+    assert _auto_fix(ops, later) == []
+    if work == "subagent":
+        _session(ops, helper, "idle")
+    elif work == "operation":
+        ops.desk.execute(
+            "UPDATE hub.operation SET state = 'succeeded', finished_at = %s WHERE id = %s", later, operation
+        )
+        assert _auto_fix(ops, released) == []  # the hub may not have read the head it pushed yet
+        released = later + machine.REVIEW_IDLE
+    assert _auto_fix(ops, released) == ["ordered"]
+
+
+def test_a_turn_from_before_the_conflict_job_is_not_its_end(ops: Ops) -> None:
+    """Another platform prompt's turn ended seconds before the machine gave the job."""
+    task, session, _repo, now = _conflict(ops)
+    _job_turn(ops, session, now - 30 * SECOND, now - 10 * SECOND)
+    _leave(ops, task, "person")
+    assert _auto_fix(ops, now + MINUTE) == []
+
+
+def test_a_conflict_job_kept_beside_the_newest_pull_request_counts_too(ops: Ops) -> None:
+    task, session, _repo, now = _conflict(ops)
+    _leave(ops, task, "person")
+    kept = _driver(ops, task)
+    newest = {**kept, "number": NUMBER + 1, "head": NEXT_HEAD, "order": None}
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s",
+        Jsonb({**newest, store.OTHERS: {store.key_of(REPO, NUMBER): kept}}),
+        task,
+    )
+    _job_turn(ops, session, now + SECOND)
+    assert _auto_fix(ops, now + MINUTE) == []
+    _ended(ops, session, "idle", now + MINUTE)
+    assert _auto_fix(ops, now + 2 * MINUTE) == ["ordered"]
+
+
+def test_a_conflict_job_counts_beside_another_driving_task(ops: Ops, shared: tuple[str, str, str]) -> None:
+    """The task with the job left the mode, and the other task in the mode drives the pull request in a workgroup whose
+    setting is off: its conflicts are auto-fix's, but not this one yet."""
+    _other, driving, repo = shared
+    _created(ops, driving, repo)
+    _set(ops, repo, responsible_task=driving)
+    now = _now(ops)
+    _sweep(ops, now)
+    [job] = _jobs(ops)
+    assert _post(ops, job["id"], job["session_id"]).status_code == 200
+    _off(ops, driving)
+    lead(ops.desk, enabled=False)
+    _job_turn(ops, job["session_id"], now + SECOND)
+    assert _auto_fix(ops, now + MINUTE) == []
+    _ended(ops, job["session_id"], "idle", now + MINUTE)
+    assert _auto_fix(ops, now + 2 * MINUTE) == ["ordered"]
 
 
 # ------------------------------------------------------------------------------------------------- the rows and figures

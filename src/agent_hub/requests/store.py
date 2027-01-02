@@ -268,6 +268,11 @@ class RequestRow:
         return cast(str, json.loads(self.envelope)["header"]["follows"])
 
     @property
+    def sender(self) -> UUID:
+        """The `user` header field: the user, or the user's own-identity agent that signed the envelope."""
+        return UUID(cast(str, json.loads(self.envelope)["header"]["user"]))
+
+    @property
     def root(self) -> UUID:
         """The root of the request's chain."""
         return UUID(self.follows) if self.follows else self.id
@@ -367,6 +372,25 @@ def fail_device(connection: Connection, device_id: UUID) -> list[RequestRow]:
     return rows
 
 
+def fail_agents(connection: Connection, user_id: UUID, agent_ids: Collection[UUID]) -> list[RequestRow]:
+    """Lock the active requests these agents of the user signed and set them `failed`, without their audit rows (the
+    revocation of the agents, `agent_hub.agents.revocation`, which writes them with `audit_state` after its other
+    locks, as `fail_device`); the failed requests as they were."""
+    rows = [
+        _row(record)
+        for record in connection.execute(
+            f"SELECT {_COLUMNS} FROM hub.device_request WHERE user_id = %s AND state IN ('pending', 'delivered')"
+            " AND envelope::jsonb #>> '{header,user}' = ANY(%s::text[]) ORDER BY created_at, id FOR UPDATE",
+            (user_id, [str(agent) for agent in agent_ids]),
+        )
+    ]
+    if rows:
+        ids = [row.id for row in rows]
+        connection.execute("UPDATE hub.device_request SET state = %s WHERE id = ANY(%s::uuid[])", (FAILED, ids))
+        connection.execute("DELETE FROM hub.request_picture WHERE request_id = ANY(%s::uuid[])", (ids,))
+    return rows
+
+
 def audit_state(
     connection: Connection, row: RequestRow, state: str, *, now: datetime, actor: Actor, error_code: str | None = None
 ) -> None:
@@ -432,12 +456,29 @@ def expire_next(connection: Connection, now: datetime, *, user_id: UUID | None =
     return len(end_chain(connection, _row(record).root, EXPIRED, now=now, actor=HUB))
 
 
+_ACTIVE_SENDERS = "SELECT id FROM hub.agent WHERE id = ANY(%s::uuid[]) AND state = 'active'"
+
+
+def active_senders(connection: Connection, rows: Collection[RequestRow]) -> set[UUID]:
+    """The senders among those of `rows` that may still ask a device for something: every user, and an agent while it
+    is active. No statement when no agent sent one of them."""
+    users = {row.user_id for row in rows}
+    agents = {row.sender for row in rows} - users
+    if not agents:
+        return users
+    return users | {found[0] for found in connection.execute(_ACTIVE_SENDERS, (list(agents),))}
+
+
 def serves(connection: Connection, device_id: UUID, row: RequestRow, root_key: bytes) -> bool:
-    """The device still serves the request: for an admin's request about an organization's subscription (ADR-1892) a
-    device that holds the organization's credential key (`org_device`) while the sender is still an active admin of
+    """The device still serves the request: its sender may still ask (`active_senders`: from the commit of an agent's
+    revocation on, no device is served or answers a request the agent signed, also one it stored at the same moment,
+    ADR-4880), and the device may still take it: for an admin's request about an organization's subscription (ADR-1892)
+    a device that holds the organization's credential key (`org_device`) while the sender is still an active admin of
     it - the rule
     `create_request` admitted the device by (`_require_device`) -, for every other request a device eligible for the
     user's `CK`. The device end of a VNC tunnel asks the same (`agent_hub.vnc.routes.addressed`)."""
+    if row.sender not in active_senders(connection, [row]):
+        return False
     org = request_org(connection, row.id) if row.kind in ORG_KINDS else None
     if org is not None:
         return rights.can(connection, row.user_id, rights.ORG_ADMIN, org_id=org) and org_device(
@@ -1109,8 +1150,11 @@ def active_for_device(
         org_owners_held(connection, device_id, {org for org, _admin in orgs.values()}, root_key)[1] if orgs else set()
     )
     users = eligible_users(connection, device_id)
+    senders = active_senders(connection, rows)
 
     def served(row: RequestRow) -> bool:
+        if row.sender not in senders:
+            return False
         if row.id in orgs:
             org, admin = orgs[row.id]
             return bool(admin) and org in held
@@ -1130,7 +1174,11 @@ def authorizes_write(
 
     A request authorizes exactly one owner (`_owner_of`): a request of `ORG_SUBSCRIPTION_KINDS` that names an
     organization writes only that organization's record, while its sender is still an active admin of it - never the
-    sender's own record, also for a device that holds both keys; any other request writes only its sender's own."""
+    sender's own record, also for a device that holds both keys; any other request writes only its sender's own.
+
+    A request an agent signed authorizes nothing once the agent is revoked (`active_senders`, ADR-4880), also when the
+    device fetched it before and its row is still open: a session's end or a recovery leaves the row to the job
+    `requests.expire`, and a request stored at the moment of the revocation is open as well."""
     row = load(connection, request_id)
     return (
         row is not None
@@ -1139,4 +1187,5 @@ def authorizes_write(
         and row.active(now)
         and kind in CREDENTIAL_KINDS.get(row.kind, frozenset())
         and (row.kind != TELEGRAM_LINK or hosted.newest_main_device(connection, owner_id) == device_id)
+        and row.sender in active_senders(connection, [row])
     )

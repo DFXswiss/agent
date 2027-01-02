@@ -55,6 +55,7 @@ does a row you cannot renew for such a reason.
 
 1. Enter what the real run gave.
 2. Assign who repairs it with `task.capture`: a task or pull request that already works on it, else a new task.
+   The hub starts the new task at once, and a named one without a session after an hour; nobody else has to.
    When the operation is refused, name the missing task in your last answer.
 3. Ignore the row with its list's script: `--ignore "<name>" <time>`, at most 30 days ahead (`2027-01-10T00:00:00Z`).
    A new or longer time of a test run of DFXswiss/agent is `--ignore "<name>" <time> <task ID>`, at most 3 days ahead.

@@ -13,9 +13,11 @@ import pytest
 
 from agent_hub.failover import watchdog
 from agent_hub.outbox import ahead
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import Outbox, item, sample
+from tests.platform.hub.tasks.support import frames
 
 BEHIND = 40
 """The older items of the device the hub has not seen when the steps come."""
@@ -128,6 +130,30 @@ def test_the_second_copy_of_a_step_brings_no_former_vm_back(outbox: Outbox, star
     assert [state for state, _ahead in start.stored()] == ["requested", "vm_assigning", "vm_ready"]
 
 
+@pytest.mark.parametrize(
+    ("state", "answer"), [("vm_ready", "ok"), ("sandbox_ready", "replayed"), ("failed", "replayed")]
+)
+def test_the_second_copy_names_the_pool_vm_the_first_could_not(
+    outbox: Outbox, start: Start, published: MemoryPublisher, state: str, answer: str
+) -> None:
+    """Review 1 of #5128: a VM from the pool belongs to no workgroup at the hub until its own item of the queue comes,
+    so the step ahead of that item names no VM. Its copy behind the item does, also once the session has gone on, and
+    the page hears of it; an ended session stays as it is."""
+    outbox.desk.execute("UPDATE hub.device SET features = '{vm.choice}' WHERE id = %s", start.device.id)
+    pool, taken = outbox.vm(1, "vm-0000e001", wg=None), outbox.vm(2, "vm-0000e001")
+    assert start.queue(pool) == [(1, "ok", None)]
+    start.ahead()
+    if state != "vm_ready":
+        outbox.desk.transition(start.session, state, "stalled" if state == "failed" else None, device=start.device)
+    assert (start.state, outbox.desk.session(start.session)["vm_id"]) == (state, None)
+    published.clear()
+    assert start.queue(taken, *start.items(first=3)) == [(2, "ok", None), (3, "replayed", None), (4, answer, None)]
+    named = [] if state == "failed" else ["vm-0000e001"]
+    assert [frame["session"]["vm_id"] for frame in frames(published, "session")] == named
+    assert outbox.desk.session(start.session)["vm_id"] == (named[0] if named else None)
+    assert start.state == state
+
+
 def test_the_victim_of_a_deadlock_runs_once_more_and_stores_each_step_once(
     outbox: Outbox, start: Start, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -196,7 +222,7 @@ def test_only_the_steps_of_one_start_may_come_ahead(outbox: Outbox, start: Start
         "sessions": [first, {**second, "body": {**second["body"], "session_id": outbox.session()[1]}}],
         "order": [{**second, "origin_seq": BEHIND + 1}, {**first, "origin_seq": BEHIND + 2}],
         "twice": [first, {**first, "origin_seq": BEHIND + 2}],
-        "state": [outbox.transition(BEHIND + 1, start.session, "sandbox_ready")],
+        "state": [outbox.transition(BEHIND + 1, start.session, "idle")],
         "resync": [outbox.transition(BEHIND + 1, start.session, "vm_ready", resync=True)],
         "numbers": [{**first, "origin_seq": BEHIND + 2}, {**second, "origin_seq": BEHIND + 1}],
     }[case]

@@ -25,7 +25,7 @@ from agent_hub.attention.derive import BEFORE_4759
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.http import maximum
-from agent_hub.openpulls import store, wakes
+from agent_hub.openpulls import jobs, store, wakes
 from agent_hub.records import kinds
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
@@ -354,6 +354,63 @@ def test_the_open_pull_notices_stay_below_the_maximum(
     assert late == [(taken_back["session_id"], None, True)]
 
 
+USED_UP = (
+    "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, ordered_at)"
+    " SELECT gen_random_uuid(), o.org_id, o.repo_id, o.number, o.head_sha, o.task_id, 'limit',"
+    " GREATEST(o.ordered_at, now()) + interval '1 second' FROM hub.core_pull_order o"
+    " WHERE o.repo_id = %s AND o.kind = 'notice'"
+)
+"""After every order its `limit`: of the `ORDERS` measured tasks and of the `ENDED_ORDERS` others. Also after the push
+of each task, which has the database's own time: work the task brought after its `limit` ends it (`wakes.limited`)."""
+REFRESHED = 50
+"""The tasks one call of the reports closes and derives at most."""
+
+
+@pytest.mark.timing
+def test_the_lookups_of_used_up_wakes_stay_below_the_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """The record asks of every task whether the wakes of a pull request are used up (`wakes.limited`), in the one
+    statement behind every refresh (`attention.store._INPUTS`), and the minute job looks for the failed tasks whose
+    record does not say so (`attention.jobs._PULLED`): both beside `ENDED_ORDERS` such orders of other tasks, for tasks
+    that have one each, half of them failed."""
+    repo = _orders(ops, owner)
+    tasks = [
+        UUID(str(task))
+        for (task,) in ops.desk.rows(
+            "SELECT p.task_id FROM hub.core_pull_task p WHERE p.repo_id = %s ORDER BY p.number", repo
+        )
+    ]
+    failed = tasks[: ORDERS // 2]
+    owner.execute("UPDATE hub.task SET state = 'failed' WHERE id = ANY(%s)", (failed,))
+    # the scene writes its tasks without a record: the hub's own job derives each before the wakes are used up, so the
+    # record of a failed task does not say so, which is what `_PULLED` looks for
+    attention_jobs.backfill(ops.hub.app.state.hub)
+    owner.execute(USED_UP, (repo,))
+    quiet(migrated_db, *(f"hub.{table}" for table in (*ORDERS_SEEDED, "task", "task_attention", "session")))
+    pool, now = ops.hub.pool, _now(ops) + LATER
+
+    def inputs() -> None:
+        with transaction(pool) as connection:
+            found = attention_store.read_inputs_all(connection, tasks[:REFRESHED], now)
+            assert all(each.inputs.pulls_unfinished for each in found.values())
+
+    def looked_for() -> None:
+        with transaction(pool) as connection:
+            rows = connection.execute(attention_jobs._PULLED, (list(attention_jobs.PULL_REASONS),)).fetchall()
+            assert set(failed) == {task_id for task_id, reason in rows if reason == attention_jobs._UNSAID}
+
+    for name, call in ((f"attention inputs ({REFRESHED})", inputs), ("attention.recheck _PULLED", looked_for)):
+        spent: list[float] = []
+        for _ in range(CALLS):
+            started = time.perf_counter()
+            call()
+            spent.append(time.perf_counter() - started)
+        spent.sort()
+        print(f"\n{name}: median {spent[CALLS // 2] * 1000:.1f} ms, max {spent[-1] * 1000:.1f} ms over {CALLS} calls")
+        assert spent[-1] < BOUND_S, f"{name} took {spent[-1] * 1000:.1f} ms"
+
+
 RECORDS = 200_000
 """Notice records of other pull requests of the measured pull request's repository in `hub.pull_record` (the notice
 record's timing test)."""
@@ -576,6 +633,64 @@ def test_the_reads_of_a_recorded_silence_stay_below_the_maximum(
             ("attention inputs (silent)", inputs([one[0] for one in silent]), [one[2] for one in silent]),
             ("attention inputs (ended)", inputs([one[0] for one in ended]), [None] * len(ended)),
             (f"attention.recheck ({ORDERS} records)", recheck, {one[0] for one in ended}),
+        ),
+    )
+
+
+WAITS = 20_000
+"""The kept waits of other pull requests, beside the one of each measured pull request (`_free`)."""
+
+
+def _free(ops: Ops, owner: psycopg.Connection[Any], repo: str) -> None:
+    """The kept wait of every pull request of the repository, ended after its notice was on offer for five minutes, and
+    `WAITS` such rows of other pull requests."""
+    row = "INSERT INTO hub.core_pull_wait (pull_id, org_id, head_sha, awaited, since, offered_seconds)"
+    owner.execute(
+        f"{row} SELECT gen_random_uuid(), %s, lpad(to_hex(n), 40, '0'), %s, now(), 300 FROM generate_series(1, %s) n",
+        (ops.desk.org, wakes.FREE, WAITS),
+    )
+    owner.execute(
+        f"{row} SELECT p.id, p.org_id, p.head_sha, %s, now(), 300 FROM hub.core_pull p WHERE p.repo_id = %s"
+        " ON CONFLICT (pull_id) DO UPDATE SET awaited = EXCLUDED.awaited, since = EXCLUDED.since,"
+        " outdated_since = NULL, offered_seconds = EXCLUDED.offered_seconds",
+        (wakes.FREE, repo),
+    )
+
+
+@pytest.mark.timing
+def test_an_ended_wait_and_the_failed_tasks_of_a_pass_stay_below_the_maximum(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
+) -> None:
+    """What a pass writes to the kept wait of a pull request that has ended (`_free`): the time on offer that begins
+    anew with an order (`wakes._ORDERED`) and another state (`wakes._KEEP`). And the read of a full pass of
+    `openpulls.step` (`jobs._NOTED`), by keys and by tasks, that finds the failed tasks whose wakes are used up by their
+    orders `limit`, beside `ENDED_ORDERS` such orders of other tasks."""
+    repo = _orders(ops, owner)
+    _free(ops, owner, repo)
+    found = ops.desk.rows("SELECT task_id FROM hub.core_pull_task WHERE repo_id = %s ORDER BY number", repo)
+    failed = [UUID(str(task)) for (task,) in found][: jobs.PASS_LIMIT]
+    keys = [(UUID(repo), number) for number in range(1, jobs.PASS_LIMIT + 1)]
+    owner.execute("UPDATE hub.task SET state = 'failed' WHERE id = ANY(%s)", (failed,))
+    attention_jobs.backfill(ops.hub.app.state.hub)  # each record without what the orders `limit` below would say
+
+    def resting(connection: Any) -> object:
+        return {task for pull in jobs._read(connection, keys, failed) for task in pull.resting}
+
+    with ops.hub.pool.connection() as connection:
+        assert resting(connection) == set()
+    owner.execute(USED_UP, (repo,))
+    quiet(migrated_db, *(f"hub.{name}" for name in (*ORDERS_SEEDED, "task", "task_attention", "session")))
+    now = _now(ops) + LATER
+    [(first, org, head)] = ops.desk.rows(
+        "SELECT id, org_id, head_sha FROM hub.core_pull WHERE repo_id = %s AND number = 1", repo
+    )
+    kept = (first, org, head, wakes.FREE, now, None, 300)
+    _within_the_maximum(
+        ops.hub.pool,
+        (
+            ("_ORDERED", lambda connection: connection.execute(wakes._ORDERED, (now, first)).rowcount, 1),
+            ("_KEEP", lambda connection: connection.execute(wakes._KEEP, kept).rowcount, 1),
+            (f"_NOTED ({len(failed)} failed tasks)", resting, set(failed)),
         ),
     )
 

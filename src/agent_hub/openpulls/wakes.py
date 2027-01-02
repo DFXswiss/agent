@@ -34,8 +34,12 @@ the base brings that wait, and the same step follows it. Where the hub knows no 
 **Since when it runs** (`seen`). A check run says when it began. Every other wait is dated by the guard itself: the row
 `hub.core_pull_wait` of the pull request keeps the head, what is awaited there (`awaited`) and when a pass first saw
 exactly that. Only another head or another awaited thing moves that time, and a wait that ended and comes back starts
-anew. No pass looks at a closed pull request, so one that was opened again since starts anew as well. Every pass asks
-for it, also while the task works or its turn just ended. No other time of the hub serves: a push to the base
+anew. The row then says since when nothing is awaited any more (`FREE`), which the silence of a device asks for. It also
+keeps how long that held before the last wait or outdated moment (`offered_seconds`), so short waits add up instead of
+starting the time on offer anew: for the newest notice alone (`ordered`) and up to `GUARD_AFTER`, which is all anyone
+asks for. A first wait has no row before it, so the time on offer before that one is not counted.
+No pass looks at a closed pull request, so one that was opened again since starts anew as well. Every pass asks
+for it, also while the task works or its turn just ended. No other time of the hub serves: a push to the base moves
 the newest change of the pull request (`hub.core_pull.changed_at`) and the times of the field `work` that come from it,
 and the task's last turn says nothing of a step that began just now. Since every push to the base
 also sends a finished head back to GitHub's merge state, the end of the work - that state, Ready and the merge by the
@@ -68,9 +72,9 @@ silence begins with the latest of the first notice it did not take since it last
 head: a head somebody else moves does not make the device less silent), the end of the session's own wait, the end of
 its last turn (`turn_ended`) and the last time the pull request was opened again (`reopened`): while it is closed, its
 notice is not on offer. It is recorded only once the notice of the present head was on offer for
-`store.GUARD_AFTER`, so a device that is back takes that one first. It ends once the session works again or the notice
-was handed; a device that is silent again after such a turn is recorded again. The record shows only an order of the
-present head.
+`store.GUARD_AFTER`, so a device that is back takes that one first; where waits kept the notice back (`offer`), the
+times between them count together (`Known.free`). It ends once the session works again or the notice was handed; a
+device that is silent again after such a turn is recorded again. The record shows only an order of the present head.
 
 This module imports nothing of the guard, since the attention record reads `limited` and `silent`.
 """
@@ -153,6 +157,8 @@ HELD = ("release", MERGE)
 """The steps at which only the merge is open, so a condition may hold it (`Known.hold`)."""
 _END = frozenset(STEPS[STEPS.index(_MERGE_STATE) :])
 """The steps after the last work on the head, whose waits are one (module docstring, "Since when it runs")."""
+FREE = "free"
+"""The word of `hub.core_pull_wait.awaited` after a wait ended: `since` is when a pass first saw nothing awaited."""
 
 
 @dataclass(frozen=True)
@@ -176,6 +182,9 @@ class Known:
     """The ID of the session or operation its field `work` names, None where the hub, GitHub or nobody has the step."""
     waited: datetime | None = None
     """When a pass of the guard first saw what the next step waits for now (`seen`), None while nothing is awaited."""
+    free: datetime | None = None
+    """When a pass of the guard first saw that what the next step waited for had ended (`FREE`), moved back by the time
+    the newest notice was on offer before (`offered_seconds`); None while it waits and where no wait ended."""
     outdated: datetime | None = None
     """Since when the passes of the guard see no present row of it (`seen`), None while the row is present."""
     again: bool = False
@@ -208,7 +217,7 @@ _KNOWN = (
     " s.work -> 'by' ->> 'id', s.changed_at = coalesce(p.changed_at, p.read_at), p.org_id, p.head_sha,"
     " w.head_sha, w.awaited, w.since, w.outdated_since, s.merge_hold ->> 'kind',"
     " EXISTS (SELECT 1 FROM hub.core_pull_change h WHERE h.repo_id = p.repo_id AND h.number = p.number"
-    " AND h.kind = 'reopened' AND h.at > LEAST(w.since, w.outdated_since)), s.pull_id"
+    " AND h.kind = 'reopened' AND h.at > LEAST(w.since, w.outdated_since)), s.pull_id, w.offered_seconds"
     " FROM hub.core_pull_shown s JOIN hub.core_pull p ON p.id = s.pull_id"
     " LEFT JOIN hub.core_pull_facts k ON k.repo_id = p.repo_id AND k.number = p.number AND k.head_sha = p.head_sha"
     " LEFT JOIN hub.core_pull_wait w ON w.pull_id = p.id WHERE s.pull_id = ANY(%s)"
@@ -217,12 +226,28 @@ _KNOWN = (
 (`agent_hub.coordinator.store.CHECK_RUNS` says which of them run), and the index `core_pull_change_cycle` for whether
 the pull request was opened again since the kept wait began."""
 _KEEP = (
-    "INSERT INTO hub.core_pull_wait (pull_id, org_id, head_sha, awaited, since, outdated_since)"
-    " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (pull_id) DO UPDATE SET head_sha = EXCLUDED.head_sha,"
-    " awaited = EXCLUDED.awaited, since = EXCLUDED.since, outdated_since = EXCLUDED.outdated_since"
+    "INSERT INTO hub.core_pull_wait (pull_id, org_id, head_sha, awaited, since, outdated_since, offered_seconds)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (pull_id) DO UPDATE SET head_sha = EXCLUDED.head_sha,"
+    " awaited = EXCLUDED.awaited, since = EXCLUDED.since, outdated_since = EXCLUDED.outdated_since,"
+    " offered_seconds = EXCLUDED.offered_seconds"
 )
-Kept = tuple[str, str | None, datetime | None, datetime | None]
-"""The head, what is awaited there, since when, and since when no present row was seen (`hub.core_pull_wait`)."""
+_ORDERED = (
+    f"UPDATE hub.core_pull_wait SET since = CASE WHEN awaited = '{FREE}' THEN %s ELSE since END, offered_seconds = 0"
+    f" WHERE pull_id = %s AND (awaited = '{FREE}' OR offered_seconds > 0)"
+)
+Kept = tuple[str, str | None, datetime | None, datetime | None, int]
+"""The head, what is awaited there, since when, since when no present row was seen, and for how many seconds the newest
+notice was on offer before (`hub.core_pull_wait`)."""
+
+
+def _offered(before: Kept, now: datetime) -> int:
+    """For how many seconds the newest notice was on offer once the state `before` ends at `now`, at most `GUARD_AFTER`:
+    the kept ones and, when nothing was awaited, those since then, without the time the row was outdated."""
+    _head, what, since, outdated, kept = before
+    if what != FREE or since is None:
+        return kept
+    spent = max((outdated or now) - since, timedelta(0))
+    return int(min(timedelta(seconds=kept) + spent, GUARD_AFTER).total_seconds())
 
 
 def _dated(row: Sequence[Any], now: datetime) -> tuple[Known, Kept, Kept]:
@@ -243,16 +268,24 @@ def _dated(row: Sequence[Any], now: datetime) -> tuple[Known, Kept, Kept]:
         hold=row[15],
     )
     head = str(row[10])
-    nothing: Kept = (head, None, None, None)
-    stored: Kept = nothing if row[11] is None else (row[11], row[12], row[13], row[14])
+    nothing: Kept = (head, None, None, None, 0)
+    stored: Kept = nothing if row[11] is None else (row[11], row[12], row[13], row[14], row[18])
     before = nothing if row[16] is True else stored
     if row[8] is True:
         what = awaited(found)
-        same = before[:2] == (head, what)
-        kept: Kept = (head, what, None if what is None else before[2] if same else now, None)
+        if what is None and before[1] is not None:  # whatever the head: another one is no new end of the wait
+            what = FREE
+        # an outdated moment keeps the notice back (`offer`), so the time on offer goes on after it
+        same = before[3] is None if before[1] == what == FREE else before[:2] == (head, what)
+        since = None if what is None else before[2] if same else now
+        kept: Kept = (head, what, since, None, before[4] if same else _offered(before, now))
     else:
-        kept = (*before[:3], before[3] or now)
-    return replace(found, waited=kept[2] if kept[3] is None else None, outdated=kept[3]), kept, stored
+        kept = (*before[:3], before[3] or now, before[4])
+    dated = kept[2] if kept[3] is None else None
+    waited, free = dated, None
+    if kept[1] == FREE:
+        waited, free = None, None if dated is None else dated - timedelta(seconds=kept[4])
+    return replace(found, waited=waited, free=free, outdated=kept[3]), kept, stored
 
 
 def seen(connection: Connection, pull_id: UUID, now: datetime) -> Known | None:
@@ -264,9 +297,15 @@ def seen(connection: Connection, pull_id: UUID, now: datetime) -> Known | None:
     if row is None:
         return None
     found, kept, stored = _dated(row, now)
-    if kept[1:] != stored[1:] or (kept[1] is not None and kept[0] != stored[0]):
+    if kept[1:] != stored[1:] or (kept[1] not in (None, FREE) and kept[0] != stored[0]):
         connection.execute(_KEEP, (pull_id, row[9], *kept))
     return found
+
+
+def ordered(connection: Connection, pull_id: UUID, now: datetime) -> None:
+    """A new notice of the pull request is on offer from `now` on: what an earlier one had of that time counts no more
+    (module docstring, "Since when it runs"). By the primary key, once per order."""
+    connection.execute(_ORDERED, (now, pull_id))
 
 
 def look(connection: Connection, pulls: Mapping[UUID, datetime]) -> dict[UUID, Known]:
