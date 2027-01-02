@@ -739,8 +739,13 @@ class Subagents:
 
     async def _ended(self, child: LocalSession) -> None:
         """Ping once per daemon; a child that ended before a restart is pinged again with the same stable ping ID,
-        which the guest recognises."""
-        if child.id in self.notified or not await self.settled(child):
+        which the guest recognises. Before the ping the result text of a child stopped within its turn is kept
+        (`turns.Turns.keep_ended`; tried again each tick while the store failed)."""
+        if child.id in self.notified:
+            if child.id in self.turns.unkept:
+                await self.turns.keep_ended(child)
+            return
+        if not await self.settled(child):
             return
         # refused for capacity before it started, or withdrawn because its start did not end: the hub's decision, kept
         # with the session (`retries`) - an attempt pings on its own, no end while the hub has not decided, and without
@@ -755,6 +760,7 @@ class Subagents:
         if retries.waits(child, self.env.desired):
             return
         self.notified.add(child.id)
+        await self.turns.keep_ended(child)
         await self._notify(child)
 
     async def _notify(self, child: LocalSession) -> None:

@@ -7089,7 +7089,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   The one exception is the hub's order: a `stopping` child listed with `end_keeps_jobs` is ended because its job is done, and that end ends no running job.
   The reconcile hands such a child to `Turns.end_ordered`, which asks under the child's lock what the end for a move asks (`Turns._ends_with`, §3.6 step 0): a job the hub names below the child on any device, a job or a call that may start one for the child or a session below it here, a job in a work VM the end deletes, and besides a test run of one of those sessions that has not ended.
   While one of them runs the child stays as it is, and every later reconcile asks again.
-  The device writes `end_kept child_session_id=… reason=job` once, sends no transition and refuses a further instruction for the child as for an ended one (`not_found`), by the hub's listing also before its first look at the jobs.
+  The device writes `end_kept child_session_id=… reason=job` once, sends no transition for the kept end and refuses a further instruction for the child as for an ended one (`not_found`), by the hub's listing also before its first look at the jobs.
+  It neither suspends such a child after its idle time nor resumes it (`Turns.ends`); the end of its running turn is still handled.
+  Before the first device state of a restarted daemon nothing says whether the hub ends a child, so an instruction waits for that state and is handed over or refused by it.
   Once nothing runs the child is stopped like every child (`end_ordered child_session_id=… stopped=…`), and no job starts for the sessions that end with it from the look on (`WorkVms.end_begins`).
   A child whose own stop began (`stopping` in the runner store) goes on as every stop.
   The device decides nothing by it (E-76): which end keeps the jobs is the hub's word, and a stop without the field - `subagent.stop`, a person's stop, the parent's end, the close of the task - is carried out at once.
@@ -7113,7 +7115,12 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   another device from its session.output events and its turn marks in the inbox (below), a few seconds later.
   When the end of the turn is handled, the device that answers keeps the text with the instruction (`runner.subagent_instruction.final_text`, ADR-088 amendment PR-5819): cut to the 64 KiB of the answer and sealed with the key of the child's task (`taskseal.wrap_text`), on the child's device by `Turns._turn_ended` and on the parent's device of a child elsewhere by `Remote.tick`.
   Every later answer reads it from there, so the text is the same after the outbox items were pruned (§2.3), after the kept events of a child elsewhere were dropped, after the child ended and after its device removed it; the wipe of the closed task deletes the row and destroys the key (§9, ADR-776).
-  A turn that ended without a message keeps nothing and is read as before, and so is an instruction from before the column.
+  A child stopped before the end of its turn was handled keeps the text as well: on its own device once its end settled (`Turns.keep_ended`, before the end's ping, tried again each tick while the store fails).
+  For a child elsewhere the parent's device keeps it when it drops the kept events, in the same transaction (`remote.keep_dropped`).
+  While those events are held, the answer is the fuller one of the kept text and the events, so a record of the same message that arrives after the turn was closed still counts, and the text kept last holds it.
+  Three cases keep no text: a turn without a message, an instruction the child never accepted, and a local child whose device came back more than an hour after the child ended (`store.RECENT_S`).
+  A record of a local child that the runner reads later than `SETTLE_MAX_S` after the end, or one of a child elsewhere that arrives after its events were dropped, is not part of the kept text.
+  A turn that ended without a message is read as before, and so is an instruction from before the column.
   A `failed` child answers no `final_text`: that form of the answer has no such field.
 - **Older guests.**
   A child whose VM runs a guest before ADR-088 (golden guest version < 0.3.0) keeps the one-shot

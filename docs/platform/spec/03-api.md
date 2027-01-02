@@ -9718,7 +9718,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): prompt 1–32768 chars; runner pre-check: `session_id` is a child of the requesting session in the same task that has not ended (else `rejected` `not_found`; the hub cannot read the parameters); a suspended child is resumed, so the measured room of its VM is checked (`limit_exceeded`; no number of running children, ADR-075 addendum 2) (ADR-088 §1)
   - Dedupe fields: – (idempotency key only)
   - Window: –
-  - Result: `{session_id,instruction_id}` once the child's guest registered the prompt (`prompt_id` = operation ID, the child's sender line); instructions of one child are handed over one at a time in the order of their creation, one per turn (the next waits until the previous one was accepted and its turn ended); a suspended child is resumed first; a child that ended meanwhile ⇒ `not_found`
+  - Result: `{session_id,instruction_id}` once the child's guest registered the prompt (`prompt_id` = operation ID, the child's sender line); instructions of one child are handed over one at a time in the order of their creation, one per turn (the next waits until the previous one was accepted and its turn ended); a suspended child is resumed first; a child that ended meanwhile ⇒ `not_found`, and so does a child the hub ends because its job is done while a running job still holds that end (`end_keeps_jobs`, 05-runner.md §13)
 - Type: `subagent.stop`
   - Params: `{session_id}`
   - Formal checks (runner): runner pre-check as `subagent.instruct` (without the limits) (ADR-088 §1)

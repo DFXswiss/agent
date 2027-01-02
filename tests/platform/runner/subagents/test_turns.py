@@ -652,6 +652,44 @@ def test_a_child_with_an_attached_terminal_is_not_suspended_and_its_turn_still_e
     run(rig, body)
 
 
+def test_a_child_whose_end_is_held_is_neither_suspended_nor_resumed(rig: Rig) -> None:
+    """ADR-088 amendment PR-5819: the hub holds a child whose job is done `stopping` while a job keeps its end, and
+    refuses its `suspended` and `resuming`. The idle suspension leaves it alone, by the hub's listing and by what this
+    daemon found itself; the end of its turn is still handled, and a wake does nothing."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        found.controller.idle_seconds = 60
+        _parent, child, first = await full_child(found)
+        turns_of = found.controller.turns
+        kept_end = {"session_id": child, "state": "stopping", "end_keeps_jobs": True}
+        found.service.env.desired = deciding({"sessions": [kept_end]})
+        await turn_ends(found, child)
+        await settle_turn(found)
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, first)]
+        found.env.clock.now += 3600
+        await found.tick()
+        await turns_of._suspend(await found.stored(child))  # one the tick decided before the order came
+        found.service.env.desired = deciding()
+        turns_of.end_waits = {child}
+        await found.tick()
+        await turns_of.rest_waiting(await found.stored(child))
+        assert controls(found) == []
+        assert (await found.stored(child)).state == "idle"
+        # no end is ordered any more: suspended as every idle child
+        turns_of.end_waits = set()
+        await found.tick()
+        assert controls(found) == [(child, "suspend")]
+        assert (await found.stored(child)).state == "suspended"
+        turns_of.end_waits = {child}
+        calls = len(found.guest.calls)
+        assert await turns_of.wake_child(child) is None
+        assert len(found.guest.calls) == calls
+        assert (await found.stored(child)).state == "suspended"
+
+    run(rig, body)
+
+
 def test_a_suspended_child_is_woken_for_a_terminal(rig: Rig) -> None:
     """A window opened on a suspended child resumes it without an instruction (`Turns.wake_child`), with the child's
     limits and harness line as its next instruction would; nothing else is woken."""
@@ -1283,6 +1321,68 @@ def test_the_result_of_a_handled_turn_outlasts_the_outbox_the_daemon_and_the_chi
     run(rig, body)
 
 
+def test_a_child_stopped_within_its_turn_keeps_its_text(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A child stopped before the end of its turn was handled: its text is kept once its end settled, so the answer
+    outlasts the outbox drafts. A store that fails then holds back neither the ping nor the next try."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, first = await full_child(found)
+        await found.output(child, "So far.", "msg_a")
+        assert (await stop(found, parent, child)).state == "succeeded"
+        assert (await found.stored(child)).state == "stopped"
+        real = results.final
+        calls: list[int] = []
+
+        async def failing_once(*args: Any, **kwargs: Any) -> tuple[str, str | None]:
+            calls.append(1)
+            if len(calls) == 1:
+                raise RuntimeError("store busy")
+            found_result: tuple[str, str | None] = await real(*args, **kwargs)
+            return found_result
+
+        monkeypatch.setattr(results, "final", failing_once)
+        await found.tick()
+        assert await kept_text(found, first) is None  # its last records may still come
+        found.env.clock.now += SETTLE_S
+        await found.tick()
+        assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, first)]
+        assert any(f"result_not_kept child_session_id={child} error=RuntimeError" in line for line in found.lines)
+        assert found.controller.turns.unkept == {child}
+        assert await kept_text(found, first) is None
+        for _ in range(2):  # kept by the next tick, once
+            await found.tick()
+        assert found.controller.turns.unkept == set()
+        assert len(calls) == 2
+        assert len(found.pinged) == 1
+        sealed = await kept_text(found, first)
+        assert sealed is not None
+        assert "So far" not in sealed
+        await drafts_pruned(found)
+        found.controller.turns.texts.clear()
+        ended = await result(found, parent, child)
+        assert (ended["state"], ended["final_text"], ended["instruction_id"]) == ("stopped", "So far.", first)
+
+    run(rig, body)
+
+
+def test_a_child_stopped_before_it_accepted_its_instruction_keeps_no_text(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        child = uuid7()
+        op = await found.subagent(parent, child=child)
+        assert (await stop(found, parent, child)).state == "succeeded"
+        await found.tick()
+        found.env.clock.now += SETTLE_S
+        await found.tick()
+        assert len(found.pinged) == 1
+        assert await kept_text(found, op.id) is None
+        assert found.controller.turns.unkept == set()
+
+    run(rig, body)
+
+
 def test_a_turn_that_ended_without_a_message_keeps_no_text_and_a_long_one_is_cut(rig: Rig) -> None:
     """A turn without a message has no result to keep, so its answer is read as before (and a message the guest
     writes late is still found); a kept text is cut to the 64 KiB of the answer before it is sealed."""
@@ -1410,6 +1510,35 @@ def test_an_instruction_for_a_child_that_ended_while_it_waited_fails_not_found(r
         assert (await result(found, parent, child))["state"] == "failed"
         async with env.pool.connection() as conn:
             assert (await instructions.newest(conn, [child]))[child].operation_id == first
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("ends", [False, True])
+def test_an_instruction_waits_for_the_first_device_state(rig: Rig, ends: bool) -> None:
+    """A restarted daemon has no device state yet, so it cannot tell whether the hub ends the child (E-76): the
+    instruction waits and never fails for it. The first device state decides: handed over, or refused for a child whose
+    end is held."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await full_child(found)
+        await turn_ends(found, child)
+        found.service.env.desired = None
+        slept = len(found.env.clock.sleeps)
+        waiting = asyncio.ensure_future(instruct(found, parent, child))
+        await until(lambda: len(found.env.clock.sleeps) > slept + 3, "the wait for the device state")
+        assert not waiting.done()
+        assert guest(found).registered() == []
+        kept_end = {"session_id": child, "state": "stopping", "end_keeps_jobs": True}
+        found.service.env.desired = deciding({"sessions": [kept_end]} if ends else {})
+        op = await waiting
+        if ends:
+            assert (op.state, op.error_code) == ("failed", "not_found")
+            assert guest(found).registered() == []
+        else:
+            assert op.state == "succeeded"
+            assert [prompt_id for _s, prompt_id, _t, _l in guest(found).registered()] == [op.id]
 
     run(rig, body)
 

@@ -83,7 +83,7 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   session), and when the runtime setting (§2) is reached (`failed` `runtime_exceeded`).
   (Amended 2027-01-02, amendment PR-5819:) the hub may also end a child because its job is done (#5806).
   Only that end keeps the jobs: the device state names it to the child's device (`end_keeps_jobs` on the `stopping` child), and the device stops the child only once no job runs or starts that its end would end - in a work VM the end deletes, for a session below the child, or as a test run of one of them.
-  Until then the child stays as it is and takes no further instruction.
+  Until then the child stays as it is: it takes no further instruction and is neither suspended nor resumed.
   Which end keeps the jobs is the hub's word and never the device's (E-76): `subagent.stop`, a person's stop, the parent's end and the close of the task are carried out at once as before, also when they meet a child whose end is kept.
   The hub sees the kept end in the device's heartbeats, which name the child in the state it rests in while the hub holds it `stopping`.
   So the hub's watchdog, which ends any other stop after ten minutes (`stalled`), leaves such an end alone for as long as the job runs ([ADR-371](371-stuck-tasks-the-platform-repairs-itself.md), eighth addendum).
@@ -100,7 +100,8 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   lives and until an hour after it ended).
   (Amended 2027-01-02, amendment PR-5819:) the result text is kept with the instruction on the device that answers - the child's device, and for a child on another device its parent's - when the end of the turn is handled, cut to the 64 KiB of the answer and sealed with the key of the child's task.
   It is the same at any later time, also after the child ended and was removed from its device, and the wipe of the closed task destroys it (ADR-776).
-  Only a turn that ended without a message, or an instruction from before this amendment, is still read from the outbox and may answer an empty `final_text` later.
+  A child stopped before the end of its turn was handled keeps its text when its end settled, and for a child on another device at the latest when the parent's device drops the kept events.
+  Only these may still answer an empty `final_text` later: a turn without a message, an instruction the child never accepted or from before this amendment, and a child whose device came back more than an hour after the child ended.
   A `failed` child answers no `final_text`, as before: the form of that answer has no such field, and the guests in the field validate the answer against it.
   (Superseded for the target design, 2027-01-02, [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md):) this replaces "a turn read an hour or more after it ended answers an empty `final_text`": the final text is kept with the instruction and stays readable after the end of the child (step 3).
 - **Rights** are the parent's (A1): the instructing human of a child's turn is the acting user of the instruction that
