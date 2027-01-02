@@ -4,11 +4,13 @@
 // entries of each opened level with one link to that list.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import type { PlatformConfig } from '../../src/core/config/check';
 import type { DeviceNode, MonitoredSession, VmNode } from '../../src/core/monitoring/overview';
 import { HubError } from '../../src/core/net/signedFetch';
 import { createInvite } from '../../src/core/org/invites';
 import { pageTotal } from '../../src/core/org/pages';
 import type { DeviceRow, HubDevice } from '../../src/core/org/devices';
+import { setConfig } from '../../src/core/store/slices/config';
 import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { AllDevicesScreen } from '../../src/ui/screens/devices/AllDevicesScreen';
 import { detailRows } from '../../src/ui/screens/devices/DeviceDetail';
@@ -346,6 +348,28 @@ describe('one device', () => {
     expect(await screen.findByTestId('devices.vms.none')).toBeInTheDocument();
     const read = w.client.of('GET /v1/monitoring/overview').map((call) => call.target);
     expect(read.some((target) => target.includes('part=device') && target.includes(`device=${dev1}`))).toBe(true);
+  });
+
+  it('shows what the retirement of the device affected once the page has it no more (ADR-5845)', async () => {
+    const { w, dev1 } = await world();
+    setConfig(w.store, { features: { device_retirement: true } } as unknown as PlatformConfig);
+    const mark = { at: '2026-12-01T10:00:00.000Z', by: w.me.id, reason: 'sold' };
+    let row = hubDevice(dev1);
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [row], next_before: null }));
+    w.client.on(`POST /v1/platform/devices/${dev1}/retire`, () => {
+      row = hubDevice(dev1, { online: false, retired: mark });
+      const owed = { platform_decertify: false, org_removal: [w.org] };
+      const counts = { sessions: 1, vms: 4 };
+      return { device_id: dev1, changed: true, retired: mark, kind: 'org', owner_org: w.org, owed, ...counts };
+    });
+    mount(w, dev1);
+    fireEvent.click(await screen.findByTestId('devices.item.menu.more'));
+    fireEvent.click(await screen.findByTestId('devices.item.retire'));
+    fireEvent.change(screen.getByTestId('platform-fleet.retire.reason'), { target: { value: 'sold' } });
+    fireEvent.click(screen.getByTestId('platform-fleet.retire.understood'));
+    fireEvent.click(screen.getByTestId('platform-fleet.retire.dialog.confirm'));
+    expect(await screen.findByTestId('devices.device.not-found')).toBeInTheDocument();
+    expect(screen.getByTestId('platform-fleet.retired.vms')).toHaveTextContent('VMs affected: 4');
   });
 
   it.each(['unknown', 'unknown/vms'])(

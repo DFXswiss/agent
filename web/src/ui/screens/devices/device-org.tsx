@@ -7,6 +7,7 @@
 // limit); it reads again when it is shown. A re-read covers the pages loaded so far. A list whose last read failed is
 // read again at the same pace also where no presence is shown, so one failure never stays on the page.
 import '../../../core/i18n/lazy/devices';
+import '../../../core/i18n/lazy/platform-fleet';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { keyRing, submitBatch } from '../../../core/org/batch';
 import { labelUnnamedDevicesOnce } from '../../../core/org/device-names';
@@ -24,17 +25,21 @@ import {
   unassignPlan,
   unpairPlan,
 } from '../../../core/org/devices';
+import { DEVICE_RETIREMENT, type Retired } from '../../../core/platform/fleet';
 import { pullOnce } from '../../../core/tasks/pull';
+import { featureOn } from '../../../core/work/features';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { ActionDialog } from '../members/ActionDialog';
+import { Dialog } from '../members/Dialog';
 import { type PagedList, usePagedList } from '../members/usePagedList';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { AddDeviceDialog } from './AddDevice';
 import type { CardContext, Open } from './DeviceCard';
 import { AssignOrgDialog, AssignPlatformDialog, AssignToWorkgroupDialog, RenameDialog } from './dialogs';
 import { deviceName } from './parts';
+import { RetireDialog, RetiredCounts } from './RetireDialog';
 
 /** Presence is re-read this often (the hub's online window is 30 s). */
 export const POLL_MS = 15_000;
@@ -104,9 +109,21 @@ export function useDeviceOrg(org: string, label = false) {
   const member = state !== null && userId !== null && state.member(userId) !== null;
   const admin = member && canManageDevices(state, userId!);
   const toOrg = admin && canAssignToOrg(state!, keyRing(app.store, org));
+  const retirement = useStore((s) => featureOn(s.config.config, DEVICE_RETIREMENT), app.store);
+  const retire = admin && retirement;
   const names = directory.workgroups;
-  const context = useMemo((): CardContext => ({ admin, toOrg, names, onOpen: setOpen }), [admin, toOrg, names]);
-  return { org, state, head: state?.head ?? null, directory, labels, verified, member, admin, context, open, setOpen };
+  const context = useMemo(
+    (): CardContext => ({ admin, toOrg, retire, names, onOpen: setOpen }),
+    [admin, toOrg, retire, names],
+  );
+  // a retirement changes the hub's lists and not the log: with each one of this page its lists are read again at once
+  const [retirements, setRetirements] = useState(0);
+  const onRetired = useCallback((name: string, result: Retired) => {
+    setRetirements((n) => n + 1);
+    setOpen({ kind: 'retired', name, result });
+  }, []);
+  const head = state === null ? null : `${state.head}/${retirements}`;
+  return { org, state, head, directory, labels, verified, member, admin, context, open, setOpen, onRetired };
 }
 
 export type DeviceOrg = ReturnType<typeof useDeviceOrg>;
@@ -233,6 +250,34 @@ export function DeviceDialogs({ view }: { readonly view: DeviceOrg }) {
         >
           <p>{t('devices.unpair.body')}</p>
         </ActionDialog>
+      );
+    case 'retire': {
+      const name = deviceName(t, open.row);
+      return (
+        <RetireDialog
+          device={open.row.id}
+          kind={open.row.kind}
+          name={name}
+          onRetired={(result) => view.onRetired(name, result)}
+          onClose={onClose}
+        />
+      );
+    }
+    case 'retired':
+      return (
+        <Dialog
+          title={t(open.result.changed ? 'platform-fleet.retired.done' : 'platform-fleet.retired.already', {
+            name: open.name,
+          })}
+          testId="devices.retire.result"
+          onClose={onClose}
+          dismiss={t('devices.close')}
+        >
+          <RetiredCounts result={open.result} />
+          {open.result.owed.org_removal.length > 0 && (
+            <p data-testid="devices.retire.result.owed">{t('platform-fleet.retired.org')}</p>
+          )}
+        </Dialog>
       );
   }
 }

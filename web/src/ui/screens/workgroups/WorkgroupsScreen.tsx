@@ -11,7 +11,7 @@
 // render a bounded number of choices (`lists/Picker.tsx`). A VM of the workgroup that its device reports outdated
 // shows why it waits (or that it moves when its sessions are paused, `vmholds.tsx`) and offers "Switch now" with a preview of the
 // paused sessions that move along (`POST /v1/workgroups/{wg}/vms/{vm}/switch`, ADR-093; the hub refuses members without
-// administration rights). A device a platform operator retired (ADR-1006 C6, marked in the hub's device list) is in no
+// administration rights). A retired device (ADR-1006 C6, marked in the hub's device list) is in no
 // device count of a row and no device choice of the create dialog; the default device and the composer read the
 // workgroup's devices from the hub, which lists only active devices.
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
@@ -133,7 +133,7 @@ interface CreateProps {
   readonly state: OrgState;
   readonly userId: string;
   readonly directory: Directory;
-  /** The devices a platform operator retired: no choice (ADR-1006 C6). */
+  /** The retired devices: no choice (ADR-1006 C6). */
   readonly retired: ReadonlySet<string>;
   readonly onClose: () => void;
 }
@@ -729,7 +729,7 @@ export function WorkgroupsScreen() {
   const [open, setOpen] = useState<Open | null>(null);
   const [version, setVersion] = useState(0);
   const [requested, setRequested] = useState<Readonly<Record<string, string>>>(NONE_REQUESTED);
-  // the devices a platform operator retired are in no count and no choice (ADR-1006 C6)
+  // the retired devices are in no count and no choice (ADR-1006 C6)
   const retired = useRetiredDevices(org, state === null ? null : state.head);
   // rebuilt only when the verified log, the user, the names or the retired devices change, not on every render
   const rows = useMemo(

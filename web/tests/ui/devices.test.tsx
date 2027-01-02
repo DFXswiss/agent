@@ -7,12 +7,14 @@ import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import figures from '../../../contracts/fixtures/api/org-devices.response/valid/capacity-figures.json';
 import m6Fixture from '../../../contracts/fixtures/api/org-devices.response/valid/capacity-reasons.json';
+import type { PlatformConfig } from '../../src/core/config/check';
 import { createI18n } from '../../src/core/i18n';
 import type { Entry } from '../../src/core/log/entries';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { DeviceRow, HubDevice } from '../../src/core/org/devices';
+import { setConfig } from '../../src/core/store/slices/config';
 import { putEvents } from '../../src/core/store/slices/events';
 import { orgEntry, setLog, setPlatform } from '../../src/core/store/slices/orgs';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -1910,7 +1912,8 @@ describe('retired devices (ADR-1006)', () => {
       'Remove each device so that it cannot read new content.',
     );
     expect(infoTexts('devices.retired.info', notice)).toEqual([
-      'The platform operator retired these devices: they no longer connect and are not listed.',
+      'A platform operator or an admin of this organization retired these devices: they no longer connect and are not ' +
+        'listed.',
     ]);
     expect(
       screen
@@ -2015,6 +2018,120 @@ describe('retired devices (ADR-1006)', () => {
     expect(await screen.findByTestId('devices.empty')).toBeVisible();
     expect(within(screen.getByTestId('devices.retired')).getAllByTestId('devices.retired.item')).toHaveLength(2);
     expect(screen.queryAllByTestId('devices.item')).toHaveLength(0);
+  });
+});
+
+describe('retiring an own device (ADR-5845)', () => {
+  const offered = (w: OrgWorld, on = true) =>
+    setConfig(w.store, { features: { device_retirement: on } } as unknown as PlatformConfig);
+  const more = (device: string) => within(opened(deviceRow(device)!));
+  const ready = async (device: string) => {
+    await waitFor(() => expect(deviceRow(device)).toBeDefined());
+    fireEvent.click(more(device).getByTestId('devices.item.retire'));
+    fireEvent.change(screen.getByTestId('platform-fleet.retire.reason'), { target: { value: 'sold' } });
+    fireEvent.click(screen.getByTestId('platform-fleet.retire.understood'));
+    return screen.getByTestId('platform-fleet.retire.dialog.confirm');
+  };
+
+  it('lets an admin retire an online device of the organization and reads the lists again at once', async () => {
+    const { w, devices } = await deviceWorld();
+    offered(w);
+    const { dev1 } = w.others;
+    label(w, dev1.id, 'Office Mac');
+    const mark = { at: '2026-12-12T10:15:30.123Z', by: w.me.id, reason: 'sold' };
+    const route = `POST /v1/platform/devices/${dev1.id}/retire`;
+    w.client.on(route, () => {
+      devices[0] = hubRow(dev1.id, { online: false, retired: mark });
+      return {
+        device_id: dev1.id,
+        changed: true,
+        retired: mark,
+        kind: 'org',
+        owner_org: w.org,
+        owed: { platform_decertify: false, org_removal: [w.org] },
+        sessions: 3,
+        vms: 2,
+      };
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    const confirm = await ready(dev1.id);
+    const dialog = screen.getByTestId('platform-fleet.retire.dialog');
+    expect(dialog).toHaveTextContent('Retire Office Mac for good');
+    expect(within(dialog).getByTestId('platform-fleet.retire.ends')).toHaveTextContent('connection ends at once');
+    fireEvent.click(confirm);
+    const result = await screen.findByTestId('devices.retire.result');
+    expect(w.client.of(route).map((call) => call.body)).toEqual([{ reason: 'sold', confirm: dev1.id }]);
+    expect(result).toHaveTextContent('Office Mac is retired.');
+    expect(within(result).getByTestId('platform-fleet.retired.sessions')).toHaveTextContent('Sessions affected: 3');
+    expect(within(result).getByTestId('platform-fleet.retired.vms')).toHaveTextContent('VMs affected: 2');
+    expect(within(result).getByTestId('devices.retire.result.owed')).toHaveTextContent('must still remove the device');
+    // without a poll: the device left the list and stands among the retired ones, whose list no poll reads
+    await waitFor(() => expect(deviceRow(dev1.id)).toBeUndefined());
+    expect((await screen.findByTestId('devices.retired.item')).dataset.device).toBe(dev1.id);
+    fireEvent.click(screen.getByTestId('devices.retire.result.dismiss'));
+    expect(screen.queryByTestId('devices.retire.result')).toBeNull();
+  });
+
+  it('says a repeat that owes nothing as what it is', async () => {
+    const { w } = await deviceWorld();
+    offered(w);
+    const { dev2 } = w.others;
+    w.client.on(`POST /v1/platform/devices/${dev2.id}/retire`, () => ({
+      device_id: dev2.id,
+      changed: false,
+      retired: { at: '2026-12-12T10:15:30.123Z', by: w.me.id, reason: 'sold' },
+      kind: 'org',
+      owner_org: w.org,
+      owed: { platform_decertify: false, org_removal: [] },
+      sessions: 0,
+      vms: 0,
+    }));
+    mount(w, at, `/o/${w.org}/devices`);
+    fireEvent.click(await ready(dev2.id));
+    const result = await screen.findByTestId('devices.retire.result');
+    expect(result).toHaveTextContent('was already retired.');
+    expect(within(result).queryByTestId('platform-fleet.retired.counts')).toBeNull();
+    expect(within(result).queryByTestId('devices.retire.result.owed')).toBeNull();
+  });
+
+  it('offers it for own devices alone, to no member who is no admin, and not while the hub does not', async () => {
+    const own = await deviceWorld({ private: true });
+    offered(own.w);
+    mount(own.w, at, `/o/${own.w.org}/devices`);
+    await waitFor(() => expect(deviceRow(own.pdev.id)).toBeDefined());
+    expect(more(own.w.others.dev1.id).getByTestId('devices.item.retire')).toHaveTextContent('Retire');
+    expect(more(own.pdev.id).getByTestId('devices.item.unpair')).toBeVisible();
+    expect(more(own.pdev.id).queryByTestId('devices.item.retire')).toBeNull();
+    cleanup();
+    const member = await deviceWorld({ as: 'bob' });
+    offered(member.w);
+    mount(member.w, at, `/o/${member.w.org}/devices`);
+    await waitFor(() => expect(deviceRow(member.w.others.dev1.id)).toBeDefined());
+    expect(more(member.w.others.dev1.id).queryByTestId('devices.item.retire')).toBeNull();
+    cleanup();
+    const off = await deviceWorld();
+    offered(off.w, false);
+    mount(off.w, at, `/o/${off.w.org}/devices`);
+    await waitFor(() => expect(deviceRow(off.w.others.dev1.id)).toBeDefined());
+    expect(more(off.w.others.dev1.id).getByTestId('devices.item.unpair')).toBeVisible();
+    expect(more(off.w.others.dev1.id).queryByTestId('devices.item.retire')).toBeNull();
+  });
+
+  it('says who may retire a device when the hub refuses, and keeps the device', async () => {
+    const { w } = await deviceWorld();
+    offered(w);
+    const { dev1 } = w.others;
+    w.client.on(`POST /v1/platform/devices/${dev1.id}/retire`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    mount(w, at, `/o/${w.org}/devices`);
+    fireEvent.click(await ready(dev1.id));
+    expect(await screen.findByTestId('platform-fleet.retire.dialog.error')).toHaveTextContent(
+      'Only a platform operator or an admin of the organization that owns the device can retire it.',
+    );
+    fireEvent.click(screen.getByTestId('platform-fleet.retire.dialog.cancel'));
+    expect(screen.queryByTestId('platform-fleet.retire.dialog')).toBeNull();
+    expect(deviceRow(dev1.id)).toBeDefined();
   });
 });
 

@@ -78,7 +78,7 @@ describe('workgroup rows and devices', () => {
     expect(assignableDevices(plain.w.world.state, null).length).toBe(2);
   });
 
-  it('leaves the devices a platform operator retired out of the counts and the choices (ADR-1006 C6)', async () => {
+  it('leaves the retired devices out of the counts and the choices (ADR-1006 C6)', async () => {
     const { w, a, one } = await setup({ private: true });
     const platform = w.store.getState().orgs.platform!.state;
     const ids = (list: { id: string }[]) => list.map((d) => d.id);

@@ -1,4 +1,4 @@
-// The devices of an org a platform operator retired (ADR-1006 C6) for screens that build device choices or counts from
+// The retired devices of an org (ADR-1006 C6) for screens that build device choices or counts from
 // the verified log (the workgroups): the IDs the hub's device list marks (`retiredDeviceIds`), read when the screen
 // opens and again whenever the verified log changes (`head`). Display only: until the list is read, and after a failed
 // read, the set is empty (nothing is hidden on a guess); a failed read keeps the set read before.

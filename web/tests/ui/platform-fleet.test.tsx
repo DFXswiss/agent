@@ -2485,10 +2485,12 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     }
   });
 
-  it('stands at the end of the page, disabled with its reason for an online device', async () => {
+  it('stands at the end of the page, and retires an online device with the sessions and VMs it affected', async () => {
     const w = await adminWorld();
     switchedOn(w);
-    mount(w, at, `/platform/fleet/${DEVICE}`);
+    w.client.on(GET, () => fleetBody(w, { devices: [deviceJson({ online: true })] }));
+    w.client.on(`POST /v1/platform/devices/${DEVICE}/retire`, () => retiredJson({ sessions: 3, vms: 2 }));
+    const { router } = mount(w, at, `/platform/fleet/${DEVICE}`);
     const section = await screen.findByTestId('platform-fleet.retire');
     // after every value and every group of VMs: the last part of the page
     expect(section.parentElement!.lastElementChild).toBe(section);
@@ -2496,10 +2498,42 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
       Node.DOCUMENT_POSITION_PRECEDING,
     );
     const open = within(section).getByTestId('platform-fleet.retire.open');
-    expect(open).toBeDisabled();
-    expect(open).toHaveAccessibleDescription('Only an offline device can be retired. This device is online.');
+    expect(open).toBeEnabled();
+    expect(section).not.toHaveTextContent(/online|offline/i);
     fireEvent.click(open);
-    expect(screen.queryByTestId('platform-fleet.retire.dialog')).toBeNull();
+    // the warning stands in the dialog itself
+    expect(screen.getByTestId('platform-fleet.retire.ends')).toHaveTextContent(
+      "The device's connection ends at once. Its running sessions and VMs end there",
+    );
+    fireEvent.change(reason(), { target: { value: 'sold' } });
+    fireEvent.click(understood());
+    fireEvent.click(confirm());
+    await waitFor(() => expect(router.state.location.pathname).toBe('/platform/fleet'));
+    const notice = await screen.findByTestId('platform-fleet.retired');
+    expect(within(notice).getByTestId('platform-fleet.retired.sessions')).toHaveTextContent('Sessions affected: 3');
+    expect(within(notice).getByTestId('platform-fleet.retired.vms')).toHaveTextContent('VMs affected: 2');
+  });
+
+  it('names only the counts the hub sends, and none for a repeat', async () => {
+    const shown = async (extra: Record<string, unknown>) => {
+      await readyToRetire(() => retiredJson({ device_id: OTHER_DEVICE, ...extra }));
+      fireEvent.click(confirm());
+      return within(await screen.findByTestId('platform-fleet.retired'));
+    };
+    // an older hub counts nothing
+    expect((await shown({})).queryByTestId('platform-fleet.retired.counts')).toBeNull();
+    cleanup();
+    const one = await shown({ sessions: 0 });
+    expect(one.getByTestId('platform-fleet.retired.sessions')).toHaveTextContent('Sessions affected: 0');
+    expect(one.queryByTestId('platform-fleet.retired.vms')).toBeNull();
+    cleanup();
+    const other = await shown({ vms: 1 });
+    expect(other.queryByTestId('platform-fleet.retired.sessions')).toBeNull();
+    expect(other.getByTestId('platform-fleet.retired.vms')).toHaveTextContent('VMs affected: 1');
+    cleanup();
+    expect(
+      (await shown({ changed: false, sessions: 0, vms: 0 })).queryByTestId('platform-fleet.retired.counts'),
+    ).toBeNull();
   });
 
   it('asks for a valid reason and the box before it retires, and says what stays owed for the kind', async () => {
@@ -2509,11 +2543,10 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     mount(w, at, `/platform/fleet/${OTHER_DEVICE}`);
     const open = await screen.findByTestId('platform-fleet.retire.open');
     expect(open).toBeEnabled();
-    expect(screen.queryByTestId('platform-fleet.retire.online')).toBeNull();
     fireEvent.click(open);
     const dialog = screen.getByTestId('platform-fleet.retire.dialog');
     expect(dialog).toHaveTextContent('Retire Device without a readable name · no. 1 for good');
-    expect(dialog).toHaveTextContent('disappears from every list, its sessions end and it can never connect again');
+    expect(dialog).toHaveTextContent('disappears from every list and can never connect again');
     expect(dialog).toHaveTextContent('Nothing is deleted');
     expect(screen.getByTestId('platform-fleet.retire.owed')).toHaveTextContent(
       'an admin of its organization must still remove it',
@@ -2623,13 +2656,12 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
 
   it('says every refusal in a sentence, its code on request, and stays on the page', async () => {
     const cases: [HubError, string, string][] = [
-      [new HubError('forbidden', 403), 'forbidden', 'Only a platform operator can retire a device.'],
-      [new HubError('not_found', 404), 'not_found', 'The hub does not know this device'],
       [
-        new HubError('conflict', 409, { reason: 'device_online' }),
-        'device_online',
-        'The device is online again. Only an offline device can be retired.',
+        new HubError('forbidden', 403),
+        'forbidden',
+        'Only a platform operator or an admin of the organization that owns the device can retire it.',
       ],
+      [new HubError('not_found', 404), 'not_found', 'The hub does not know this device'],
       [new HubError('request_invalid', 400), 'request_invalid', 'did not accept the reason or the confirmation'],
       [new HubError('unavailable', 503), 'unavailable', 'The device could not be retired. Try again later.'],
     ];

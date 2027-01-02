@@ -20,7 +20,14 @@ export function DeviceScreen() {
   const { row, code } = useOneDevice(view, device);
   const context = useMemo(() => ({ ...view.context, whole: true }), [view.context]);
   if (view.state === null || !view.member) return <DevicesClosed view={view} />;
-  if (row === null) return <DeviceGone />;
+  // the dialogs stay: what the retirement of this device affected is shown once the device is gone
+  if (row === null)
+    return (
+      <>
+        <DeviceGone />
+        <DeviceDialogs view={view} />
+      </>
+    );
   const back = (
     <Link className={BUTTON} to={devicesPath(org)} data-testid="devices.device.back">
       {t('devices.title')}
