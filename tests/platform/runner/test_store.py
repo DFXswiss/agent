@@ -1063,7 +1063,7 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
     orchestrator, whose row is deleted. The one with a checkpoint due is of an organization the verified log calls not
     private, so `20270102052000_former_orchestrators` leaves its request. Red before for the running VM, also with a
     request `dropped` before."""
-    early =tmp_path / "early"
+    early = tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
         if path.name < "20270102005317_":

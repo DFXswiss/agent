@@ -13,7 +13,8 @@ Follow-up of #5176, pull request #5301, [ADR-4681](../../docs/platform/adr/4681-
 - A main session the runner itself ends in the middle of its turn is reported as well: `unknown` at once, and with an answer once its guest gave one.
   The device asks no session that ended by a time of its own.
 - Runner migration `20270102005317_rest_commits`: no new column.
-  It marks the checkouts of commits that were never pushed, marks the rest of each main session that ended in the middle of its turn, has each resting session reported again, and each that did not end checked before.
+  It marks the checkouts of commits that were never pushed, marks the rest of each main session that ended in the middle of its turn, and has each resting session reported again.
+  One that did not end and whose VM still exists is checked before that report, or behind it where `20270101234653_rest_modes_proof` took its answer back.
   A session that ended before the update is reported as `unknown` until its VM is deleted, unless its checkpoint was due already.
   Runner migration `20270102052000_former_orchestrators` ends such a due checkpoint where the session may have been the main orchestrator.
 - A session that is or was the main orchestrator (`runner.orchestrator_session`) is never asked for a checkpoint, also not after a push or when a request of it is dropped late.
