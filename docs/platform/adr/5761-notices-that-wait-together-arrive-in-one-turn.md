@@ -28,15 +28,18 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
 3. **Every other prompt keeps its place.**
    The first prompt that may not share a turn ends the group, so a person's prompt between two notices is handed over between them, and a prompt registered with `first` goes ahead as before.
 4. **What may share a turn is a notice: nobody's instruction, and its turn is read by nothing.**
-   - Shared: the notices of the conflict watch (conflict, text of a pull request, outcome of auto-merge), the wakes of a finished subagent, operation or step, the wake of a working mode's driver, and the hub's kinds `pull`, `supervision` and `note` (`agent_runner.notices.delivery.SHARED`).
+   - Shared: the notices of the conflict watch (conflict, text of a pull request, outcome of auto-merge), the wakes of a finished subagent, operation or step, the wake of a working mode's driver, and of the hub's notices those of the guard of open pull requests, the wakes of its supervision and the notes of other tasks.
    - A turn of its own, because its answer or its end is read: a job of the coordinator, the answer to a moved target and the continuation of an early stop, and what a monitor found.
-   - A turn of its own, because it is an order or goes on with one: the priority-1 order to fix a conflict, the continuation after a pause or a refusal of the model provider, and the owed reviews of a merged pull request.
+   - A turn of its own, because it is an order or goes on with one: the priority-1 order to fix a conflict, the orders to repair a red branch or an ignored row of a list (with the word that the cause of the red branch is over), the continuation after a pause or a refusal of the model provider, whether the runner or the hub gives it, and the owed reviews of a merged pull request.
    - A turn of its own always: the instruction of a person and of a parent session.
+   - The hub marks those of its notices that may share a turn (`shared` of `GET /v1/device/notices`, `agent_hub.notices.routes._shared`), and the runner follows the mark alone.
+     The kind cannot tell them apart: the orders of a repair travel as `note` and the hub's continuation as `supervision`, so that an older runner hands them too.
+     A notice without the mark, as every one of an older hub, has a turn of its own: that order of deployment costs a turn and never mixes an order into others.
 5. **The session can tell them apart.**
    The text says how many notices it holds, and each stands complete under `Notice k of n:` in the order of arrival.
-   A notice whose own text has a line of that form goes alone.
-   One turn takes at most 50 notices and 65,536 characters; the rest follows in the next one.
-   The hook context names the sender line of every notice, each different one once.
+   A notice whose own text has a line of that form goes alone, also when other or invisible characters disguise it.
+   One turn takes at most 50 notices, and its text at most 65,536 characters with its own lines; the rest follows in the next one.
+   The hook context names the sender line of every notice, each different one once, and at its end the numbers of its notices.
 6. **Each notice stays its own.**
    It keeps its registration, its prompt ID and its attempt, and its source learns its outcome from its own `prompt_accepted` or `prompt_refused`.
    The guest accepts all notices of a text in one transaction, or none of them.
@@ -53,10 +56,12 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
 - The number of turns no longer grows with the number of notices; how many notices there are is the matter of their sources.
 - The turn of several notices is attributed to the person of them when it is the same one, else to nobody, as for every turn with several accepted prompts ([ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)).
 - A guest before the change `NOTICES-ONE-TURN` gets no mark and hands each notice over in a turn of its own.
+- A hub from before the mark sets none, so each of its notices has a turn of its own until it is updated; an older runner ignores the mark.
 - There is no feature switch: the change holds on every device whose guest and runner have it.
 
 ## Rejected
 
 - Joining on the runner: it does not know what the guest already holds, and a joined prompt would need an outcome for each of its sources.
+- A list of the hub's kinds on the runner: two kinds carry notices and orders alike, and telling them apart by their text or sender line would be a guess.
 - Waiting a moment to collect more: it would delay every notice, also the one that is alone.
 - Putting several notices into the tool answers of a running turn: the agent would be told of work in the middle of a step, and no acceptance would say that it read them.

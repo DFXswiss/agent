@@ -78,8 +78,8 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
   process that started meanwhile; the piped programs' worker names the IDs itself (``members``). ``decide`` accepts all
   of them in one transaction while every one of their rows is unused - each row used, counted and journaled
   ``prompt_accepted`` with its own ``prompt_id`` and attempt, in their order - and none of them otherwise. The answer
-  carries their sender lines, each different one once. ``part_bundle`` ends the kept text when it could not be
-  delivered: the rows stay, and each notice goes on alone.
+  carries their sender lines, each different one once with the numbers of its notices (``bundles.senders``).
+  ``part_bundle`` ends the kept text when it could not be delivered: the rows stay, and each notice goes on alone.
 """
 
 from __future__ import annotations
@@ -93,7 +93,7 @@ import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import replace
 
-from agent_guest import journalseal
+from agent_guest import bundles, journalseal
 from agent_guest.clock import iso_ms, uuid7
 from agent_guest.journal import Journal
 from agent_guest.policy import BLOCK_REASON
@@ -521,8 +521,7 @@ class PromptRegistry:
                 body = prompt_record("prompt_refused", refused, at, attempt, "unregistered")
                 self.journal.insert(db, "session.state", body, session_id)
                 return False, None
-            lines = [line for line in (self._opened(session_id, row[1]) for row in rows) if line is not None]
-            speaker = "\n\n".join(dict.fromkeys(lines)) or None
+            speaker = bundles.senders([self._opened(session_id, row[1]) for row in rows])
             if stage is not None:
                 stage(speaker)
             self.journal.insert(db, "session.hook", {"event": "UserPromptSubmit", "decision": "allow"}, session_id)

@@ -441,7 +441,8 @@ def test_a_registration_once_more_without_the_mark_never_brings_back_an_accepted
 def test_the_notices_of_a_common_text_are_accepted_together_each_with_its_own_record(
     context: ControlContext, prompts: PromptRegistry
 ) -> None:
-    """ADR-5761: one decision, one record per notice with its own attempt, each counted; the sender lines once each."""
+    """ADR-5761: one decision, one record per notice with its own attempt, each counted; each different sender line once
+    with the numbers of its notices."""
     _start(context, 3)
     later = "01a1ee56-6000-7003-8f1b-340691d99f14"
     prompts.register(session_id(), PROMPT_ID, "One.", SPEAKER, attempt=ATTEMPT)
@@ -450,7 +451,11 @@ def test_the_notices_of_a_common_text_are_accepted_together_each_with_its_own_re
     members = [PROMPT_ID, PROMPT_ID_2, later]
     prompts_module.keep_bundle(context.journal, session_id(), "All three.", members)
     assert prompts.decide(session_id(), "Other text.", delivering=True) == (False, None)  # kept: still to come
-    assert prompts.decide(session_id(), "All three.", delivering=True) == (True, f"{SPEAKER}\n\n{OTHER_SPEAKER}")
+    told = (
+        f"{SPEAKER} (This is the sender of notice 1, 3 of 3.)\n\n"
+        f"{OTHER_SPEAKER} (This is the sender of notice 2 of 3.)"
+    )
+    assert prompts.decide(session_id(), "All three.", delivering=True) == (True, told)
     taken = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
     assert [(body["prompt_id"], body.get("attempt")) for body in taken] == [
         (PROMPT_ID, ATTEMPT),

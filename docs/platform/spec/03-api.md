@@ -7894,7 +7894,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Audited `pr.ci_start {event, state, reason, checks}` (actor the device); while the switch is off the route does not exist (`404`).
 - Endpoint: `GET /v1/device/notices` **(ADR-1316 P4)**
   - Right: device:any
-  - Request → Response: → `{notices:[{id,kind,session_id,prompt_id,text,line,covers}]}`: the open notices the calling device is to hand to sessions it runs, with the hub's text: the device writes no text (rule E-88).
+  - Request → Response: → `{notices:[{id,kind,session_id,prompt_id,text,line,covers,shared?}]}`: the open notices the calling device is to hand to sessions it runs, with the hub's text: the device writes no text (rule E-88).
+    `shared` true marks a notice that may share its turn with others that wait for the session ([ADR-5761](../adr/5761-notices-that-wait-together-arrive-in-one-turn.md)): a `pull`, a wake of the supervision, notes of other tasks; never an order of a repair, a continuation or any other notice, whatever its `kind`.
     `kind` `monitor`: the notices of the owner's monitors to the owner's hosted orchestrator (ADR-940 §7), for the owners whose orchestrator's newest main session is live on the device.
     They are one prompt per session naming each task's number and its latest event (`text`, ending with the line that it is a notice of the platform), keyed by its newest notice (`id`); `covers` lists the newest undelivered notice of each task that the prompt carries.
     `prompt_id` is the same for every hand-over of the same notice (a UUIDv7 with the key's time and bits of SHA-256 over `monitor.notice:<id>`), `line` the sender line the device shows with it.

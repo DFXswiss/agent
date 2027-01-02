@@ -18,7 +18,8 @@ Every request:
    - ``UserPromptSubmit``: ``prompt.check`` (registry, journal, ``prompt_accepted`` / ``prompt_refused``) -> ``{}`` or
      the block; an accepted prompt whose registration carries a sender line (ADR-083 section 1) answers it as
      ``hookSpecificOutput.additionalContext`` - part of the decision, not an addon: it comes first (notices of the
-     platform that share the turn bring their different lines, ADR-5761), addon texts follow after a blank line
+     platform that share the turn bring their different lines, each with the numbers of its notices, ADR-5761), addon
+     texts follow after a blank line
      (``mcp/objects.json#/$defs/speaker_context``), and an addon text that would break the answer is dropped without
      touching the line
    - every other event: journal ``session.hook {event, tool?, decision: "none"}`` and answer ``{}``;

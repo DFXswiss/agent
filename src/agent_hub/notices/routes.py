@@ -94,6 +94,13 @@ async def get_notices(context: Context, principal: ActiveDevice) -> dict[str, An
     return {"notices": listed}
 
 
+def _shared(notices: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """These notices may share a turn with others that wait for the session (ADR-5761 no. 4). The mark belongs to the
+    source, not to the kind: the orders of a repair travel as `note` and the continuation after a refusal of the model
+    provider as `supervision`, and each of them keeps a turn of its own, as does every source without the mark."""
+    return [{**notice, "shared": True} for notice in notices]
+
+
 def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) -> list[dict[str, Any]]:
     # KONZEPT E-89: a notice is new work, and a device below the minimum runner version gets none; it still reports
     # the outcome of a notice it was handed before
@@ -119,11 +126,11 @@ def _listed(connection: Any, device: UUID, switches: Switches, now: datetime) ->
         continued=now if switches.enabled(WORK_THROUGH) else None,
         triage=switches.enabled(COORDINATOR_CHECK_TRIAGE),
     )
-    found += pull.listed(connection, device, LIST_MAX - len(found), switches, now)
-    found += supervision.listed(connection, device, LIST_MAX - len(found), now)
+    found += _shared(pull.listed(connection, device, LIST_MAX - len(found), switches, now))
+    found += _shared(supervision.listed(connection, device, LIST_MAX - len(found), now))
     found += moved_target.listed(connection, device, LIST_MAX - len(found), now)
     found += early_stop.listed(connection, device, LIST_MAX - len(found), now, switches)
-    found += note.listed(connection, device, LIST_MAX - len(found))
+    found += _shared(note.listed(connection, device, LIST_MAX - len(found)))
     found += repair.listed(connection, device, LIST_MAX - len(found))
     found += row_repair.listed(connection, device, LIST_MAX - len(found))
     # the hub's continuations after a refusal of the model provider (ADR-4686), of the kind `supervision`, the room left

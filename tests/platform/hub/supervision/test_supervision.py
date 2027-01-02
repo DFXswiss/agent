@@ -286,6 +286,7 @@ def test_the_incident_wakes_the_session_once_for_both_changed_drafts(ops: Ops, p
     assert [str(item.audience.id) for item in published.items() if item.frame == NOTICE_HINT] == [str(ops.device.id)]
     assert notice["session_id"] == scene.session
     assert notice["line"] == texts.LINE
+    assert notice["shared"] is True  # it may share its turn (ADR-5761)
     assert notice["covers"] == [notice["id"]]
     assert notice["prompt_id"] == str(prompt_id(_uuid(notice["id"]), _uuid(scene.session)))
     text = notice["text"]

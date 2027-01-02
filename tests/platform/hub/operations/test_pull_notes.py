@@ -316,6 +316,7 @@ def test_the_responsible_task_gets_its_notes_once_its_turn_ended(ops: Ops, repo:
         "prompt_id": str(prompt_id(UUID(keys[-1]), UUID(owner))),
         "line": note_notice.LINE,
         "covers": keys,
+        "shared": True,  # it may share its turn (ADR-5761)
     }
     assert f"{REPO}#{NUMBER}: merge_blocker, head {HEAD[:12]}" in text
     assert "pull.note_list" in text

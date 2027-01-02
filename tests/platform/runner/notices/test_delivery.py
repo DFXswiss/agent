@@ -153,16 +153,31 @@ async def rest(_context: Any, _session_id: str) -> bool:
 
 
 RESULTS: list[bool] = []
+PROVIDER_REFUSED = "your last turn ended because the model provider refused a request, and the work continues."
+"""The hub's sender line of a continuation (`agent_hub.notices.model_wake`), which travels as `supervision`."""
 
 
 @pytest.mark.parametrize(
-    ("kind", "shared"),
-    [("pull", True), ("supervision", True), ("note", True), ("monitor", False), ("moved_target", False)],
+    ("item", "shared"),
+    [
+        ({"kind": "pull", "shared": True}, True),
+        ({"kind": "supervision", "shared": True}, True),
+        ({"kind": "note", "shared": True}, True),
+        # an order and a continuation under the same kinds, as the hub lists them: without the mark
+        ({"kind": "note", "line": "a branch of a repository is red and this task repairs it."}, False),
+        ({"kind": "note", "line": "this task repairs an ignored row of a repository's lists."}, False),
+        ({"kind": "supervision", "line": PROVIDER_REFUSED}, False),
+        ({"kind": "note", "shared": False}, False),
+        ({"kind": "note", "shared": "true"}, False),
+        ({"kind": "monitor"}, False),
+        ({"kind": "moved_target"}, False),
+    ],
 )
-def test_only_a_notice_whose_turn_nothing_reads_may_share_it(
-    monkeypatch: pytest.MonkeyPatch, kind: str, shared: bool
+def test_only_a_notice_the_hub_marks_may_share_its_turn(
+    monkeypatch: pytest.MonkeyPatch, item: dict[str, Any], shared: bool
 ) -> None:
-    """ADR-5761 no. 4; a job of the coordinator and the continuation of an early stop are bound to their own turn."""
+    """ADR-5761 no. 4: red before for the orders of a repair and the continuation after a refusal of the model provider,
+    because the runner went by the kind. A hub from before the mark sets none, so its notices go alone."""
     marked: list[bool] = []
 
     async def deliver(*_args: Any, **given: Any) -> bool:
@@ -171,11 +186,10 @@ def test_only_a_notice_whose_turn_nothing_reads_may_share_it(
 
     monkeypatch.setattr(drivers, "deliver", deliver)
     monkeypatch.setattr(delivery, "rests", rest)
-    notice = delivery.notice_of({**NOTICE, "kind": kind})
+    notice = delivery.notice_of({**NOTICE, **item})
     assert notice is not None
     asyncio.run(delivery.hand(context(), notice))
     assert marked == [shared]
-    assert delivery.SHARED.isdisjoint({"coordinator", *delivery.TURN_BOUND, *delivery.IDLE_ONLY})
 
 
 def test_a_notice_is_read_only_in_its_form() -> None:

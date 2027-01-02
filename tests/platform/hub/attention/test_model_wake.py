@@ -118,6 +118,7 @@ def test_the_hub_continues_a_refused_session_once(situation: Situation, publishe
     [notice] = _notices(situation)
     assert (notice["kind"], notice["session_id"], notice["covers"]) == ("supervision", session, [notice["id"]])
     assert notice["text"] == notices.TEXT.format(cause="a rate limit")
+    assert "shared" not in notice  # a continuation has a turn of its own, also as this kind (ADR-5761 no. 4)
     assert _notices(situation) == [notice]  # the same prompt until it is delivered, also after a restart of the runner
     assert _post(situation, notice["id"], session, "held").json() == {"state": "open"}
     assert _post(situation, notice["id"], new_id()).status_code == 404

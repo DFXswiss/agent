@@ -46,11 +46,6 @@ wake of the hub's supervision of a task's pull requests is a notice about its br
 ADR-1490; so are the notes of other tasks about its pull requests, ADR-2925; so is the hub's answer of the moved-target
 check, ADR-1316 P9b, as the runner's own answer was before, and the hub's continuation of an early stop, #2194, which
 continues the same instruction as that answer does)."""
-SHARED = frozenset({"pull", "supervision", "note"})
-"""The kinds whose notices may share a turn with the other notices that wait for the session (ADR-5761,
-`speaker.register`): the hub learns of each that it was accepted, and nothing reads the turn it began. A job of the
-coordinator is judged by its own turn, the kinds of `TURN_BOUND` answer one turn's end, and what a monitor found is the
-one thing its turn is about: each keeps a turn of its own."""
 REPORT_UNLISTED = frozenset({"coordinator", "moved_target", "early_stop", "note", "pull"})
 """The kinds whose `delivered` is reported until the hub took it, also once the hub no longer lists the notice: the
 hub lists a moved-target answer only while its session has ended its turn, so after the session took the prompt a
@@ -144,6 +139,10 @@ class Notice:
     turn: int | None = None
     """Only a notice of the kind `early_stop` whose case names it (#2310): the turn the continuation answers, in this
     runner's count of the session's turns (`records.turn_of`); None when the hub names none."""
+    shared: bool = False
+    """The hub marked it as a notice that may share its turn with others that wait for the session (ADR-5761,
+    `speaker.register`). One without the mark has a turn of its own, as every notice of a hub that sets none: the kind
+    does not tell, since an order and a continuation travel as `note` and `supervision` too."""
 
     @property
     def key(self) -> tuple[str, str]:
@@ -292,8 +291,8 @@ def notice_of(value: object) -> Notice | None:
         return None
     if not isinstance(line, str) or not line.strip() or "\n" in line or not _turn_valid(value, kind):
         return None
-    turn = value.get("turn")
-    return Notice(str(ident), str(kind), str(session), str(prompt), text, line, covers, turn)
+    turn, shared = value.get("turn"), value.get("shared") is True
+    return Notice(str(ident), str(kind), str(session), str(prompt), text, line, covers, turn, shared)
 
 
 async def fetch(context: Any) -> list[Notice] | None:
@@ -401,7 +400,7 @@ async def hand(context: Any, notice: Notice) -> str:
         return HELD
     elif notice.kind in COVERS_KEPT:
         extra.update(_keeping(context, notice))
-    if notice.kind in SHARED:
+    if notice.shared:
         extra["shared"] = True
     line = speaker.check(speaker.PLATFORM + notice.line)
     try:

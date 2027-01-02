@@ -5692,6 +5692,7 @@ the conflict watch's tick (`events.TICK_S`).
 The answer is `{notices: [{id, kind, session_id, prompt_id, text, line, covers}]}`, only of sessions this device runs:
 `text` the hub's prompt, handed unchanged; `line` the hub's sender line, shown after the platform's mark; `prompt_id`
 the same for every hand-over of the notice to its session; `covers` the stored notices the one prompt carries.
+An item with `shared` true may share its turn with others that wait for the session (ADR-5761); the hub alone decides that, and the device hands every other one in a turn of its own.
 A notice that is malformed, or of a kind the device does not know, hands nothing and is logged with its ID only; a hub
 without the route (an older one) is logged once.
 The notice goes through the wake of working modes (an instruction of a person goes first, a paused session is resumed),

@@ -59,11 +59,12 @@ produce it.
   note).
 - **Notices that may share a turn** (`register` with `shared`, ADR-5761): the guest hands a shared notice and the shared
   ones waiting directly behind it over in one turn, each complete, and the session gets their sender lines, each
-  different one once. Shared are the notices that are nobody's instruction and whose turn nothing reads: those of the
-  conflict watch (`github.watch`), the wakes of a finished subagent, operation or step (`pings.wake`) and of a
-  working mode's driver (`modes.drivers.wake`), and the hub's notices of `notices.delivery.SHARED`. Every other prompt
-  has a turn of its own: an instruction of a person, a job of the coordinator, the answer to the end of one turn, a
-  continuation, the owed reviews of a merged pull request, the priority-1 order and what a monitor found.
+  different one once with the numbers of its notices. Shared are the notices that are nobody's instruction and whose
+  turn nothing reads: those of the conflict watch (`github.watch`), the wakes of a finished subagent, operation or step
+  (`pings.wake`) and of a working mode's driver (`modes.drivers.wake`), and the hub's notices that the hub marks
+  (`notices.delivery.Notice.shared`). Every other prompt has a turn of its own: an instruction of a person, a job of
+  the coordinator, the answer to the end of one turn, a continuation, the owed reviews of a merged pull request, the
+  priority-1 order, the order of a repair and what a monitor found.
 - **Older guest** (`register`, `unsupported`): a guest whose golden does not know the field refuses it with
   `400 request_invalid` (the line passed the contract, so nothing else can be meant). The registration is sent once
   more without it; this is logged (`runner.prompts speaker_unsupported ...`) and reported once per VM and daemon as
