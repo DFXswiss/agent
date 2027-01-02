@@ -123,7 +123,7 @@ class App:
             self.entries[path, ref] = (mode, digit * 40)
 
     async def rest(self, path: str, params: Mapping[str, str] | None = None, *, keep: bool = True) -> RestAnswer:
-        key = path.removeprefix(f"/repos/{self.repo}/") + (f"@{params['ref']}" if params else "")
+        key = path.removeprefix(f"/repos/{self.repo}/") + (f"@{params['ref']}" if params and "ref" in params else "")
         self.asked.append(key)
         asked = key
         if key not in self.answers:
@@ -231,15 +231,45 @@ def test_a_review_read_against_a_side_branch_lapses_once_the_pull_request_goes_i
     """Reviewed against a side branch, then retargeted to develop, which it takes in: both heads hold the same change
     against develop, the side branch's unreviewed commits included, so only GitHub's history tells it."""
     for event in ("BaseRefChangedEvent", "BaseRefForcePushedEvent"):  # another branch, or the same name rewritten
-        app.retargets = [{"__typename": event}]
+        app.retargets = [rebased(event)]
         assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
     kinds = ("BASE_REF_CHANGED", "AUTOMATIC_BASE_CHANGE_SUCCEEDED", "BASE_REF_FORCE_PUSHED", "BASE_REF_DELETED")
     assert all(f"{kind}_EVENT" in review_carry.RETARGETS for kind in kinds)
-    app.retargets = None  # no list: nothing is proven
-    assert judge(app) == Judged(reason="unreadable")
+    unusable: tuple[Any, ...] = (None, [None], [{"__typename": "BaseRefChangedEvent"}], [{"createdAt": "soon"}])
+    for answer in unusable:  # no list, or a change without its time: nothing is proven
+        app.retargets = answer
+        assert judge(app) == Judged(reason="unreadable")
     app.retargets = []
     assert judge(app).proof == "patch"
     assert app.asked[-1] == "retargets"  # read last, so a change of the base during the comparison is seen
+
+
+def rebased(event: str = "BaseRefForcePushedEvent") -> dict[str, Any]:
+    """A change of the base branch at `NOW`, as GitHub names it."""
+    return {"__typename": event, "createdAt": NOW.isoformat().replace("+00:00", "Z")}
+
+
+def test_a_review_that_began_after_the_change_of_the_base_keeps(app: App) -> None:
+    """ADR-2930 point 29: its session was created later, so it read the change against develop. One that began before,
+    or within the time the clocks may differ by, or whose session the hub does not know, lapses."""
+    app.retargets = [rebased()]
+    compared = asyncio.run(review_carry.compare(app, item()))  # type: ignore[arg-type]
+    assert (compared.proof, compared.rebased) == ("patch", NOW)
+    lapsed = Judged(None, "retargeted", OLD_BASE, MAIN)
+    for begun, kept in (
+        (NOW + review_carry.CLOCKS + timedelta(seconds=1), True),
+        (NOW + review_carry.CLOCKS, False),
+        (NOW - LATER_ON, False),
+        (None, False),
+    ):
+        found = review_carry.of_review(replace(item(), begun=begun), compared)
+        assert found == (Judged("patch", None, OLD_BASE, MAIN) if kept else lapsed), begun
+    # the reason of another own change stands as well, with the tip a reduced review needs
+    app.answers[f"compare/develop...{MAIN}"]["base_commit"] = {"sha": LATER}
+    app.compared(HEAD, MAIN, file("src/new.py", status="added"))
+    later = replace(item(), begun=NOW + LATER_ON)
+    found = review_carry.of_review(later, asyncio.run(review_carry.compare(app, later)))  # type: ignore[arg-type]
+    assert found == Judged(None, "own_change", OLD_BASE, MAIN, LATER)
 
 
 def test_the_comparison_keeps_the_tip_of_the_base_it_read_before_the_history(app: App) -> None:
@@ -250,7 +280,7 @@ def test_the_comparison_keeps_the_tip_of_the_base_it_read_before_the_history(app
     assert judge(app) == Judged("patch", None, OLD_BASE, MAIN, LATER)
     app.answers[f"compare/develop...{HEAD}"]["files"] = []
     assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN, LATER)
-    app.retargets = [{"__typename": "BaseRefForcePushedEvent"}]
+    app.retargets = [rebased()]
     assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
     app.retargets = []
     unusable: tuple[Any, ...] = (None, [], {}, {"sha": None}, {"sha": "develop"})
@@ -281,7 +311,7 @@ def test_another_own_change_lapses(app: App, files: tuple[dict[str, Any], ...]) 
         app.content("src/a.py", ref, text)
     assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
     assert app.asked[-1] == "retargets"  # `own_change` says as well that the base never changed (ADR-3099)
-    app.retargets = [{"__typename": "BaseRefForcePushedEvent"}]
+    app.retargets = [rebased()]
     assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
 
 
@@ -330,7 +360,7 @@ def test_a_head_without_a_change_lapses_before_the_hub_counted_its_files(app: Ap
     app.answers[f"compare/develop...{MAIN}"]["base_commit"] = {"sha": MAIN}
     assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)  # no tip kept: no reduced review
     assert app.asked[-1] == "retargets"
-    app.retargets = [{"__typename": "BaseRefChangedEvent"}]
+    app.retargets = [rebased("BaseRefChangedEvent")]
     assert judge(app) == Judged(None, "retargeted", OLD_BASE, MAIN)
 
 
@@ -615,6 +645,47 @@ def test_a_file_the_base_changed_too_needs_one_place_for_the_change(app: App) ->
     assert judge(app).reason == "own_change"
 
 
+def test_a_clean_merge_of_a_file_both_sides_changed_keeps_the_review(app: App) -> None:
+    """Git merged develop by itself where blank lines alone stand between the two changes, in a file of any kind: a
+    review, and the hub's own merge, stand at the new head. A line by hand in it ends both."""
+    old, own, new, conflict = MERGES["a paragraph above and one below"]
+    assert not conflict
+    merged = "one\n\nown\n\ntwo\n\nbase\n\nthree\n\n"
+    app.compared(HEAD, MAIN, file(patch=PATCH.replace(" a", " base")))
+    held(app, old, own, new, merged)
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
+    assert automatic(app)
+    held(app, old, own, new, merged + "by hand\n")
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    assert not automatic(app)
+    held(app, old, own, old.replace("one\n", "one\n\nbase\n"), merged)  # a conflict, resolved for both
+    assert judge(app).reason == "own_change"
+
+
+def test_a_change_develop_made_as_well_keeps_the_review_of_the_rest(app: App) -> None:
+    """Of the two reviewed files the new head changes one alone, because develop holds the change of the other."""
+    app.compared(OTHER, OLD_BASE, file(), file("src/b.py"))
+    app.compared(HEAD, MAIN, file("src/b.py"))
+    held(app, CODE, OWN, OWN, OWN)
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
+    assert automatic(app)
+    held(app, CODE, OWN, MERGED, MERGED)  # develop changed more of it
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
+    theirs = CODE.replace("four", "four base")
+    held(app, CODE, OWN, theirs, theirs)  # the merge dropped the reviewed change
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+    assert not automatic(app)
+
+
+def test_a_renamed_file_develop_changed_keeps_the_review(app: App) -> None:
+    for sha, base in ((OTHER, OLD_BASE), (HEAD, MAIN)):
+        app.compared(sha, base, moved("src/b.py", "src/a.py"))
+    app.blobs(("src/a.py", OLD_BASE, "1"), ("src/b.py", OTHER, "1"), ("src/a.py", MAIN, "3"), ("src/b.py", HEAD, "3"))
+    assert judge(app) == Judged("patch", None, OLD_BASE, MAIN)
+    app.blobs(("src/b.py", HEAD, "4"))
+    assert judge(app) == Judged(None, "own_change", OLD_BASE, MAIN)
+
+
 def test_a_patch_cut_inside_its_last_line_proves_nothing(app: App) -> None:
     """Both patches end in the middle of the last added line, so they are the same and hold every line GitHub counts;
     the rest of that line is another one at the new head."""
@@ -733,7 +804,7 @@ def test_all_files_of_a_comparison_share_its_steps(app: App, monkeypatch: pytest
             app.content(name, ref, text)
             app.blobs((name, ref, str(at)))
     work = own_change.budget()
-    assert own_change.automatic(CODE, OWN, CODE + "x\n", OWN + "x\n", work)
+    assert own_change.clean(CODE, OWN, CODE + "x\n", OWN + "x\n", work)
     each = own_change.MAX_TOTAL_WORK - work[0]
     assert each > 0
     for most, proof in ((6 * each, "patch"), (6 * each - 1, None)):
@@ -1316,6 +1387,27 @@ def test_a_pass_compares_both_runs_at_once_and_carries_them(
     assert [found.run for found in store.head_records(writer, scene.org, scene.repo, NUMBER, HEAD)] == [1, 2]
     assert hub.judge(app, scene, pace, review_carry.PASS_SECONDS) == set()
     assert len(app.asked) == 8
+
+
+def test_a_pass_asks_of_each_review_whether_it_began_after_the_change_of_the_base(
+    writer: psycopg.Connection[Any], scene: Scene, app: App, told: list[Any]
+) -> None:
+    """Both runs share the comparison; the session of Review 1 was created before develop was rewritten, that of
+    Review 2 after it."""
+    for run, begun in ((1, NOW - LATER_ON), (2, NOW + LATER_ON)):
+        made = replace(scene, session=uuid7())
+        writer.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, depth, state, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, 0, 'working', %s)",
+            (made.session, scene.task, scene.org, scene.wg, uuid7(), begun),
+        )
+        decide(writer, review(made, run=run, head=OTHER))
+    assert [found.begun for found in review_carry.due(writer, [scene.repo])] == [NOW - LATER_ON, NOW + LATER_ON]
+    app.retargets = [rebased()]
+    assert Hub(writer).judge(app, scene, Pace()) == {scene.org}
+    assert app.asked.count("retargets") == 1
+    reasons = writer.execute("SELECT run, proof, reason FROM hub.pull_record_comparison ORDER BY run").fetchall()
+    assert reasons == [(1, None, "retargeted"), (2, "patch", None)]
 
 
 def test_a_pass_carries_both_reviews_to_a_head_that_only_adds_rows(

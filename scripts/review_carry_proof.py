@@ -187,20 +187,105 @@ def settled(file: Any, places: tuple[str, str, str, str], work: list[int]) -> st
     return proof if gone else None
 
 
+def directory(tree: str) -> dict[str, tuple[str, str]]:
+    """The entries of a directory, their modes as `own_change` names them."""
+    found = {}
+    for line in git("ls-tree", "-z", tree).split("\0")[:-1]:
+        fields, name = line.split("\t", 1)
+        mode, _kind, blob = fields.split(" ")
+        found[name] = (mode.lstrip("0"), blob)
+    return found
+
+
+def by_trees(parent: str, merged: str, commit: str) -> list[str] | None:
+    """The files a merge commit keeps although they are not the merge of both sides, where its trees prove that it holds
+    nothing else (`own_change.trees`), None where they do not; as `_by_trees` in the hub."""
+    olds = git("merge-base", "--all", merged, parent).split()
+    if len(olds) == 2:
+        olds += git("merge-base", "--all", *olds).split()
+    if len(olds) not in (1, 3):
+        return None
+    roots = [git("rev-parse", f"{sha}^{{tree}}").strip() for sha in (*olds, parent, merged, commit)]
+    steps = own_change.trees(roots[:-3], *roots[-3:])
+    left = None
+    try:
+        wanted = next(steps)
+        while True:
+            wanted = steps.send({tree: directory(tree) for tree in wanted})
+    except StopIteration as done:
+        left = done.value
+    return None if left is None else of_left(left, (olds[0], parent, merged, commit))
+
+
+def of_left(left: Any, places: tuple[str, str, str, str]) -> list[str] | None:
+    """`by_trees` for the files the trees leave open, by their texts."""
+    work = own_change.budget()
+    open_files, came = list(left.files), list(left.came)
+    for lost in left.gone:
+        for renamed in own_change.renames(lost, came):
+            if of_texts(renamed, work) == own_change.AUTOMATIC:
+                came = [item for item in came if item.file.name != renamed.file.name]
+                break
+        else:
+            open_files.append(lost)
+    conflicts = []
+    for item in (*open_files, *came):
+        proof = of_texts(item, work)
+        if proof == own_change.CONFLICT and dropped(item, places):
+            conflicts.append(item)
+        elif proof != own_change.AUTOMATIC:
+            return None
+    settled_files = [item.file for item in conflicts if own_change.both_hold(item.entries)]
+    if settled_files and not_by_default(settled_files, places, work):
+        return None
+    return [*left.lists, *(item.file.name for item in conflicts)]
+
+
+def of_texts(item: Any, work: list[int]) -> str | None:
+    """What the texts of a file the trees leave open say of it."""
+    if None not in item.entries and not own_change.merged_modes(item.entries):
+        return None
+    texts = [None if blob is None else output("cat-file", "blob", blob[1]) for blob in item.entries]
+    if any(text is not None and (b"\0" in text or len(text) > MAX_TEXT_BYTES) for text in texts):
+        return None
+    decoded = [None if text is None else text.decode("utf-8", "surrogateescape") for text in texts]
+    proof: str | None = own_change.resolved(item.file, decoded, item.entries, work)
+    return proof
+
+
+def dropped(item: Any, places: tuple[str, str, str, str]) -> bool:
+    """Whether a side that no longer has a file in conflict removed it and did not rename it."""
+    if item.entries[0] is None:
+        return True
+    gone = [places[at] for at in (1, 2) if item.entries[at] is None]
+    return all(
+        any((change.name, change.status) == (item.file.name, "removed") for change in changes(places[0], place))
+        for place in gone
+    )
+
+
 def judge(reviewed: str, head: str, base: str) -> dict[str, Any]:
     answer: dict[str, Any] = {"reviewed_head": reviewed, "head": head, "valid": False}
     try:
         reason, own, merges = walk(reviewed, head, base)
     except Unproven as error:
         return {**answer, "reason": str(error)}
-    if reason is not None:
-        return {**answer, "reason": reason}
     kept = set(own or ())
+    if reason == "too_many" and merges:  # the new head as the one merge of the newest merged commit
+        proved = by_trees(reviewed, merges[-1][1], head)
+        if proved is None:
+            return {**answer, "reason": reason}
+        kept, merges = kept | set(proved), []
+    elif reason is not None:
+        return {**answer, "reason": reason}
     work = own_change.budget()  # of all merges together
     for parent, merged, commit in merges:
         found = compared(parent, merged, commit, work)
         if "reason" in found:
-            return {**answer, "merge": commit, **found}
+            proved = by_trees(parent, merged, commit)
+            if proved is None:
+                return {**answer, "merge": commit, **found}
+            found = {"kept": proved}
         kept |= set(found["kept"])
     if not changes(git("merge-base", base, head).strip(), head):  # nothing is left of what was reviewed, as in the hub
         return {**answer, "reason": "own_change", "files": []}
