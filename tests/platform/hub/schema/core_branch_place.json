@@ -5,7 +5,12 @@
     ["org_id", "uuid"],
     ["present", "boolean"],
     ["at", "timestamp with time zone"],
-    ["pushed_at", "timestamp with time zone"]
+    ["pushed_at", "timestamp with time zone"],
+    ["pushed_from", "timestamp with time zone"],
+    ["pushed_until", "timestamp with time zone"],
+    ["deleted_from", "timestamp with time zone"],
+    ["deleted_until", "timestamp with time zone"],
+    ["judged_at", "timestamp with time zone"]
   ],
   "primary_key": ["repo_id", "name"],
   "plaintext_allowed": [
@@ -24,7 +29,8 @@
     "columns": [
       "whether a branch is in a core repository after its last delivered push or deletion (HOT-33 addendum of",
       "2026-12-31, migration 20270101060000_core_branch_place); `present` null where the deliveries do not prove which",
-      "was later (migration 20270101150500_core_branch_place_unknown)"
+      "was later (migration 20270101150500_core_branch_place_unknown); the bounds of the last push and of the last",
+      "deletion (migration 20270102005500_core_branch_place_bounds), `judged_at` the `at` they were written with"
     ],
     "plaintext_allowed": [
       "the name of a branch at GitHub, as `hub.core_branch.name`, no text",

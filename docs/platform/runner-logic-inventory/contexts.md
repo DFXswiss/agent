@@ -10,7 +10,6 @@
 `src/agent_runner/contexts/gittree.py` | CT-24
 `src/agent_runner/contexts/gitpart.py` | CT-08, CT-09
 `src/agent_runner/contexts/offload.py` | CT-02
-`src/agent_runner/contexts/pace.py` | CT-45
 `src/agent_runner/contexts/prlinks.py` | CT-21
 `src/agent_runner/contexts/involvement.py` | CT-22
 `src/agent_runner/contexts/outcomes.py` | CT-23
@@ -694,19 +693,6 @@
   The hub should order "hand this instruction to this session now" (as GB-47 for a conflict); checking that the session's VM runs and delivering stay on the device.
 - adr538: none (the timing of a notice, as GB-47)
 - risk: medium
-
-### CT-45  The size of the pieces a checkpoint is uploaded in
-- where: `src/agent_runner/contexts/pace.py` `Pace.piece_bytes`, `Pace.answered`; called by `src/agent_runner/contexts/checkpoint.py`
-- names: `agent_runner.contexts.pace:FAST_SECONDS`, `agent_runner.contexts.pace:SLOW_SECONDS`, `agent_runner.contexts.pace:HOLD_SECONDS`
-- kind: measure-decide, threshold, local-state
-- decides: whether a checkpoint is cut into pieces of 256 KiB or of 1 MiB, by the fastest of the last 16 answers to small pieces (0.125 s) and of the last 4 to large ones (0.3 s), and that it stays with small ones for an hour after large ones were slow.
-- inputs: the time from sending a piece to its answer, measured by this runner since its start.
-- hub knows today: the size of each piece it receives; not how fast the device's link is before a checkpoint is cut.
-- two devices differ: only in the number of requests for the same content; each checkpoint keeps the pieces it was sealed with.
-- verdict: stays
-- why: a mechanic of reaching the hub over the device's own link, whose speed only the device can measure; both sizes lie within the limit the hub sets for a chunk.
-- adr538: none
-- risk: low
 
 ## Notes
 
