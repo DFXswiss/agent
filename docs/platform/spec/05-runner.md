@@ -987,6 +987,7 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   A suspended session and one being resumed are left alone; every other session of the VM that has not ended fails `guest_unreachable`.
   An idle one fails too: its agent ends with the VM, and suspended it could leave a turn unanswered whose prompt is reported accepted only afterwards.
   The VM runs again with its own disk: a session its guest had suspended resumes there at its next prompt or instruction.
+  When the VM stays `stopped` (a second failure, or a restart that fails or finds no room), its sessions are handled once more after the stop, by the same rule: one resumed in between fails too.
   A VM left `stopped` is started again by that prompt or instruction.
   For one that is set aside (next item) that prompt continues a main session on another VM from its newest checkpoint, and a suspended child fails `vm_start_failed` at its next instruction.
 - Restart of a stopped workgroup VM fails (`limactl start` twice, e.g. `lima_timeout` both times, or a guest that

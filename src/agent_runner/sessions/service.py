@@ -26,7 +26,8 @@ of `sessions.extensions`.
   the next prompt or instruction of a session of it. A session its guest had suspended (the idle rule, a pause) is
   still `suspended` there and is resumed on that VM with its own conversation. A VM whose restart failed is set aside
   and never started again (HOT-34): the next prompt of a main session of it continues on another VM from the newest
-  checkpoint, and a child of it fails `vm_start_failed` at its next instruction (`prompts.resume`).
+  checkpoint, and a child of it fails `vm_start_failed` at its next instruction (`prompts.resume`). When the VM stays
+  stopped, the VM manager calls this once more after the stop: a session resumed since the first call fails as well.
 - `vms_lost()` (task `guestlink`, once after the startup reconciliation of the VM area, ADR-087 section 3.7): a
   session that has not ended and ran in a VM whose instance is gone (a host reboot or a deleted instance: its row is
   `deleted` or missing) fails with `guest_unreachable`, so the hub places a successor instead of showing the task
@@ -289,9 +290,9 @@ class SessionService:
                 yield conn, session
 
     async def vm_unreachable(self, row: VmRow) -> None:
-        """The VM's guest failed its health probes (VM-02; `VmManager` stops the VM and starts it again once): a
-        suspended session and one being resumed right now are left as they are, every other one fails
-        `guest_unreachable` (module docstring)."""
+        """The VM's guest failed its health probes (VM-02; `VmManager` stops the VM and starts it again once, and calls
+        this again when the VM stays stopped): a suspended session and one being resumed right now are left as they
+        are, every other one fails `guest_unreachable` (module docstring)."""
         env = self.env
         failed: list[str] = []
         async for conn, session in self._each(row.id):

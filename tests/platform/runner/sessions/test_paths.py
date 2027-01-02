@@ -12,6 +12,8 @@ import asyncio
 from types import TracebackType
 from typing import Any
 
+import pytest
+
 from agent_runner.guestlink.client import GuestClient, Health
 from agent_runner.prompts.resume import Resumer
 from agent_runner.sessions.service import SessionService
@@ -220,11 +222,27 @@ def test_a_guest_that_answers_no_more_restarts_the_vm_and_fails_no_suspended_ses
     run(rig, harness, body)
 
 
-def test_a_vm_left_stopped_after_a_second_failure_leaves_no_turn_waiting(rig: Rig, harness: Any) -> None:
+def resumed_after_the_report(manager: VmManager, env: Any, sids: list[str]) -> None:
+    """The sessions `sids` work right after the next report of the VM, before it is stopped."""
+    report = manager.on_unreachable
+    waiting = list(sids)
+
+    async def on_unreachable(row: VmRow) -> None:
+        await report(row)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'working' WHERE id = ANY(%s)", (waiting,))
+        waiting.clear()
+
+    manager.on_unreachable = on_unreachable
+
+
+@pytest.mark.parametrize("resumed", ["before the report", "after the report"])
+def test_a_vm_left_stopped_after_a_second_failure_leaves_no_turn_waiting(rig: Rig, harness: Any, resumed: str) -> None:
     """The guest fails its probes again after the one restart, so the VM stays stopped and no guest reports anything of
-    its sessions any more: the working main session and the idle one have failed already (the hub repeats a turn), the
-    suspended main session and the suspended child are as they were, and the child's next instruction starts the
-    stopped VM again, where both are resumed."""
+    its sessions any more: the two sessions that run have failed (the hub repeats a turn), also a main session and a
+    child that were still suspended when the failure was reported and ran before the VM was stopped. The suspended
+    main session and the suspended child are as they were, and the child's next instruction starts the stopped VM
+    again, where both are resumed."""
 
     async def body(env: Any, found: Any, manager: VmManager, starter: Starter) -> None:
         wired(found, manager, env)
@@ -248,10 +266,17 @@ def test_a_vm_left_stopped_after_a_second_failure_leaves_no_turn_waiting(rig: Ri
         await fails()
         assert [await state_of(env, sid) for sid in ids] == ["suspended"] * 4
         assert ((await vm_records.get(env.pool, vm_id)) or row).state == "running"  # restarted once
-        # two of them were resumed on the VM that runs again when its guest stops answering a second time
-        async with env.pool.connection() as conn:
-            for sid, state in zip(ids[1:3], ("idle", "working"), strict=True):
-                await conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (state, sid))
+        # two of them are resumed on the VM that runs again, before or while its second failure is handled
+        if resumed == "before the report":
+            async with env.pool.connection() as conn:
+                for sid, state in zip(ids[1:3], ("idle", "working"), strict=True):
+                    await conn.execute("UPDATE runner.session SET state = %s WHERE id = %s", (state, sid))
+        else:
+            async with env.pool.connection() as conn:
+                await conn.execute(
+                    "UPDATE runner.session SET depth = 1, parent_id = %s WHERE id = %s", (ids[0], ids[2])
+                )
+            resumed_after_the_report(manager, env, ids[1:3])
         before = {sid: len(await found.transitions(sid)) for sid in ids}
         await fails()
         stopped = await vm_records.get(env.pool, vm_id)
@@ -280,25 +305,33 @@ def test_a_vm_left_stopped_after_a_second_failure_leaves_no_turn_waiting(rig: Ri
 def test_a_suspended_child_of_a_vm_set_aside_ends_at_its_next_instruction(rig: Rig, harness: Any) -> None:
     """The restart after the failed probes does not come up, so the VM is set aside (HOT-34) and never started again:
     the suspended child, whose conversation exists only there, is left as it is and ends `vm_start_failed` when its
-    next instruction resumes it, instead of waiting for that VM."""
+    next instruction resumes it, instead of waiting for that VM. A main session and a child resumed after the failure
+    was reported and before the VM was stopped fail `guest_unreachable`: no guest reports their end."""
 
     async def body(env: Any, found: Any, manager: VmManager, starter: Starter) -> None:
         wired(found, manager, env)
-        assert (await starter.start(desired(1))).started
-        sid = desired(1).session_id
+        for n in (1, 2, 3):
+            assert (await starter.start(desired(n))).started
+        ids = [desired(n).session_id for n in (1, 2, 3)]
+        sid = ids[0]
         vm_id = (await found.stored(sid)).vm_id
         assert vm_id is not None
+        assert {(await found.stored(other)).vm_id for other in ids} == {vm_id}
         async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET state = 'suspended', depth = 1 WHERE id = %s", (sid,))
+            await conn.execute("UPDATE runner.session SET state = 'suspended' WHERE id = ANY(%s)", (ids,))
+            await conn.execute("UPDATE runner.session SET depth = 1 WHERE id = ANY(%s)", ([sid, ids[2]],))
         row = await vm_records.get(env.pool, vm_id)
         assert row is not None
+        resumed_after_the_report(manager, env, ids[1:])
         harness.fake.farm.halt(row.lima_name)
         harness.fake.dead.add(row.lima_name)  # its guest never answers again
         for _ in range(UNHEALTHY_LIMIT):
             await manager.health_pass()
         assert ((await vm_records.get(env.pool, vm_id)) or row).state == "stopped"
         assert await vm_records.is_broken(env.pool, vm_id)
-        assert await state_of(env, sid) == "suspended"
+        assert [await state_of(env, other) for other in ids] == ["suspended", "failed", "failed"]
+        for ran in ids[1:]:
+            assert (await found.transitions(ran))[-1] == ("failed", "guest_unreachable")
         found.session_env.desired = deciding({"sessions": [wire(desired(1, state="suspended", depth=1))]})
         assert await Resumer(found.session_env).resume(await found.stored(sid)) == "vm_start_failed"
         assert (await found.transitions(sid))[-1] == ("failed", "vm_start_failed")

@@ -131,6 +131,9 @@ a start transition waits at most for the current page's commit.
     An `idle` session is not spared, because its agent ends with the VM: the guest of the VM that runs again would report it `failed` with `agent_exited` anyway.
     Suspending it would also risk its next turn: the hub repeats a turn only once its session failed, so a prompt reported accepted after the suspension would stay unanswered when the VM stays stopped.
     The VM is stopped and started again with its own disk, so a session its guest had suspended is still `suspended` there and its next prompt or instruction resumes it on that VM.
+    When the VM does not run after that (a second failure, no room for the restart, a restart that failed), the VM manager calls it once more after the stop.
+    A session resumed between the two calls then fails `guest_unreachable` too: its agent ended with the VM, and no guest reports that.
+    One still `suspended` or `resuming` stays; a resume that does not get through is tried again at most ten times and then fails, and the hub's watchdog ends a `resuming` session, also a child's, after 20 minutes.
     A VM that stays `stopped` (a second failure, no room for the restart) is started again by the next prompt or instruction of a suspended session of it.
     Without room for any VM that resume fails `capacity_exhausted`: the hub places the next attempt of a main session with the prompt, and a child ends with it.
     A VM whose restart failed is set aside and never started again (HOT-34): the next prompt of a main session of it continues on another VM from the newest checkpoint, and a suspended child of it fails `vm_start_failed` at its next instruction, because its conversation exists only there.

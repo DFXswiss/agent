@@ -333,7 +333,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-16  The device decides whether sessions of a lost or stopped VM are suspended or failed
-- where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (291-368)
+- where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (292-369)
 - names: agent_runner.sessions.service:SessionService.vm_unreachable, agent_runner.sessions.service:SessionService.vm_lost, agent_runner.sessions.service:SessionService.vms_lost, agent_runner.sessions.service:SessionService.vms_stopped, agent_runner.sessions.service:RESTING, agent_runner.sessions.service:STRANDED, agent_runner.sessions.service:STRANDED_START,
   agent_runner.sessions.service:DEVICE_RESTART, agent_runner.sessions.service:VM_LOST
 - kind: fallback, policy-check
