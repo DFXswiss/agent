@@ -6,6 +6,7 @@ left to the reader, and the Ready waited without a word until a person merged th
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from typing import Any
 
@@ -88,6 +89,58 @@ def test_the_facts_of_an_ordered_ready_are_built_at_once_also_with_a_failed_chec
     assert lane(red, red_built(), scarce=scarce) == 1
     assert woken.count(hubdecide.READY_JOB) == 1
     assert lane(red, scarce=scarce) == 0  # nothing changed since: the order alone asks for no build (E-93)
+
+
+def read_pass(scene: Scene, *builds: Any) -> int:
+    """One call of the reader's builder (`build_due`), the changes first."""
+    scene.builds = list(builds)
+    app: Any = scene.reader.app
+    repos = {scene.repo.id: scene.repo.org_id}
+    return asyncio.run(hubfacts.build_due(scene.context, app, repos, urgent=True))
+
+
+def test_the_ready_begins_as_well_where_the_reader_kept_the_facts_first(red: Scene, woken: list[str]) -> None:
+    """Review 2 of #5550: the job `pulls.ready` then finds nothing due, and the order waited for the timer."""
+    order(red)
+    assert read_pass(red, red_built()) == 1
+    assert woken.count(hubdecide.READY_JOB) == 1
+    assert lane(red) == 0
+
+
+@pytest.mark.parametrize("builder", [lane, read_pass], ids=["pulls.ready", "reader"])
+def test_an_order_recorded_while_the_facts_are_built_begins_after_them(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, woken: list[str], builder: Any
+) -> None:
+    """The build was taken before the order, whose own pass found the old facts: the kept ones begin the next pass."""
+    scene = told_scene(checkpoints, monkeypatch)
+    _row(scene, support.NUMBER, **RED_DRAFT)
+    plain = hubfacts.build
+
+    async def build(*args: Any, **named: Any) -> hubfacts.Built:
+        order(scene)
+        assert hubdecide.READY_JOB not in woken
+        return await plain(*args, **named)
+
+    monkeypatch.setattr(hubfacts, "build", build)
+    assert builder(scene, red_built()) == 1
+    assert woken.count(hubdecide.READY_JOB) == 1
+
+
+@pytest.mark.parametrize("builder", [lane, read_pass], ids=["pulls.ready", "reader"])
+def test_facts_that_were_not_kept_or_are_of_no_draft_begin_no_ready(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, woken: list[str], builder: Any
+) -> None:
+    monkeypatch.setattr("agent_hub.pulls.told.AGAIN_S", (60.0,))
+    scene = told_scene(checkpoints, monkeypatch)
+    _row(scene, support.NUMBER, **RED_DRAFT)
+    order(scene)
+    assert builder(scene, hubfacts.Moved()) == 1
+    assert hubdecide.READY_JOB not in woken
+    TOLD.clear()
+    _row(scene, support.NUMBER, **FINISHED)
+    changed(scene, title="Another title")
+    assert builder(scene, built()) == 1
+    assert hubdecide.READY_JOB not in woken
 
 
 def test_a_failed_build_for_an_ordered_ready_is_tried_once_more(

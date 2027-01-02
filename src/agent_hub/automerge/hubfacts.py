@@ -3994,7 +3994,7 @@ after a repeated one (`REPEATS`); it decides nothing about the build."""
 _DUE = (
     f"SELECT p.repo_id, p.number, r.full_name, GREATEST(p.read_at, p.changed_at), {_COORDINATED},"
     f" COALESCE(p.changed_at, p.read_at), {_LAGGING}, f.repo_id IS NULL,"
-    f" {_FIRST}, {_TRIGGER}, {_ORDERED}"
+    f" {_FIRST}, {_TRIGGER}, p.draft"
     + _DUE_BODY
     # by `_RANK`: every change before every rebuild of facts that merely aged (incidents of 2026-12-22 and 2026-12-24)
     + f" ORDER BY {_RANK}, f.built_at ASC NULLS FIRST, p.repo_id, p.number LIMIT %(limit)s"
@@ -4060,8 +4060,8 @@ class Due:
     kept facts are older than it and no build failed since (`_LAGGING`) rather than only aged, and `unbuilt` whether it
     has no build at all, for the lag (`_take`); `first` whether it comes first on either turn (`_FIRST`);
     `trigger` why it is due, in the words of `buildhours`, for the count of the builds and to know a repeated one
-    (`REPEATS`); `ordered` whether a Ready the hub ordered waits for the facts (`_ORDERED`), so the job that writes it
-    begins right after the build (`build_told`)."""
+    (`REPEATS`); `draft` whether it is a draft by the reader's row, whose ordered Ready may wait for the facts
+    (`_kept_after`)."""
 
     repo_id: UUID
     number: int
@@ -4074,7 +4074,7 @@ class Due:
     unbuilt: bool = False
     first: bool = False
     trigger: str = buildhours.CHANGED
-    ordered: bool = False
+    draft: bool = False
 
 
 def _why(trigger: str, *, renew: bool, asked: bool) -> str:
@@ -5108,10 +5108,20 @@ def _decide_again(key: tuple[UUID, int]) -> None:
 def _kept_after(job: _Job, now: datetime, *, kept: bool) -> None:
     """After the commit of the facts of `job`, kept or failed, at the reader's time `now` read after that commit:
     decide it again (`_decide_again`) and, where facts were kept (`kept`), count their lag (`_lagged`). Never before
-    the commit, so a transaction that rolls back counts nothing (Review 2 of #5132)."""
+    the commit, so a transaction that rolls back counts nothing (Review 2 of #5132).
+
+    The kept facts of a draft also begin the next pass of the job that writes the hub's Ready, whichever job built them,
+    the reader (`build_due`) or `pulls.ready` (`build_told`), and also where no build was needed (`_renewed`): an
+    ordered Ready may have waited for them, and no other event would end that wait before the job's own period (Review 2
+    of #5550). For every draft, not only where an order waited when the build was taken: one recorded while the build
+    ran found the old facts. Without an order the pass reads the pending ones and ends."""
+    from agent_hub.automerge import hubdecide  # noqa: PLC0415 - it imports the store, which imports this module
+
     _decide_again((job.pull.repo_id, job.pull.number))
     if kept:
         _lagged(job, now)
+        if job.pull.draft:
+            wake(hubdecide.READY_JOB)
 
 
 def _renewed(state: _Pass, job: _Job, now: datetime, *, waited: bool, finished: bool) -> None:
@@ -5509,7 +5519,7 @@ async def build_told(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], 
             state.now_at.discard(key)
             _IN_LANE.discard(key)
         if state.kept > before:
-            if key in state.asked or job.pull.ordered:
+            if key in state.asked:
                 wake(hubdecide.READY_JOB)  # a recorded Ready may have waited for these facts
             repaired = not missed and (key in state.asked or job.pull.trigger in REPEATS)
             _decide(context, state, job, patient=True)
