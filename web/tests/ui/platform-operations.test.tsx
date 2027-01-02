@@ -376,11 +376,7 @@ describe('the operations page', () => {
       ]),
     );
     await open(w);
-    const ages = () => [
-      ...rows().map((row) => text(row, 'age')),
-      text(rows()[0]!, 'last'),
-      text(rows()[1]!, 'since'),
-    ];
+    const ages = () => [...rows().map((row) => text(row, 'age')), text(rows()[0]!, 'last'), text(rows()[1]!, 'since')];
     expect(ages()).toEqual(['5 min ago', '5 min ago', '1 h ago', '1 h ago']);
     act(() => void vi.setSystemTime(NOW + step));
     await pass(60_000);
@@ -411,11 +407,11 @@ describe('the operations page', () => {
     const w = await world();
     const future = NOW + 7_200_000;
     const times = { measured_at: formatTime(future), stale_at: formatTime(NOW) };
-    const alert = { kind: 'alert', ref: 'rule-a', name: 'Rule A', state: 'firing', value: { since: times.measured_at } };
+    const firing = { kind: 'alert', ref: 'rule-a', name: 'Rule A', state: 'firing' };
     w.client.on(ROUTE, () =>
       answer([
         item('a', 'grey', { ...times, state: 'offline', value: { last_seen_at: times.measured_at } }),
-        item('b', 'grey', { ...times, ...alert }),
+        item('b', 'grey', { ...times, ...firing, value: { since: times.measured_at } }),
         item('c', 'green', { measured_at: formatTime(NOW + 1_000) }),
       ]),
     );

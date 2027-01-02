@@ -7,7 +7,8 @@ ADR-027 section 3 (additive), ADR-4753.
 - New endpoint: `GET /v1/platform/operations` (`platform-operations`), right `platform:admin`: the items of the operations page as their writers stored them, `order=state` (the worst first) or `order=kind`, at most `limit` (1 to 500) of them, with the kept number of items per colour (`summary`), the hub's clock (`as_of`) and `truncated`.
   A colour holds until the item's `stale_at`; a reader shows the item grey from then on.
   An item dated more than one second in the future, as after the hub's clock was set back, is grey; up to one second is the difference two clocks may have.
-  Its `stale_at` is `as_of`, or the time at which a writer found it so. An item that follows from several times is such a one when any of them is, though its `measured_at` is the oldest.
+  Its `stale_at` is `as_of`, or the time at which a writer found it so.
+  An item that follows from several times is such a one when any of them is, though its `measured_at` is the oldest.
   `changed_at` of an item that ended is that end, also of one that was grey before it.
   `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
 - New endpoint: `POST /v1/platform/operations/search` (`platform-operations-search`), right `platform:admin`: the same answer over the items that hold `q`, chosen among all stored ones before `limit` cuts.

@@ -31,9 +31,9 @@ is stored, without an event.
 **Reading.** A colour holds from `measured_at` until `stale_at`; every writer and reader compares both with the clock
 (`holds`). A measurement dated more than `AHEAD_SECONDS` after now (`ahead`), also in a part of it (`latest_at`), is no
 current one: the clock was set back since (08-monitoring.md section 8.5). It counts as ended now, and the first pass of
-any writer stores that end, so it stays the same from then on. `read` serves a row that does not hold grey and orders it among the grey ones, and
-the summary not at all. That compares stored times with the clock, as the fleet does for its stored answer (`outdated`);
-it derives no state. `stale_at` is part of the answer, so a page that stays open turns grey at the same moment without
+any writer stores that end, so it stays the same from then on. `read` serves a row that does not hold grey and orders it
+among the grey ones, and the summary not at all. That compares stored times with the clock, as the fleet does for its
+stored answer (`outdated`); it derives no state. `stale_at` is part of the answer, so a page that stays open turns grey at the same moment without
 asking. A search (`Search`) selects among all stored rows before the limit cuts them, and the cut takes what the text
 names exactly (`EXACT_SQL`) last. The summary and the items are two statements: the caller reads both from one snapshot
 (`agent_hub.db.snapshot.read`).

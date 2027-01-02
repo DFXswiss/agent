@@ -10,8 +10,8 @@ is judged here.
 - `alerts`: the evaluation itself, so "nothing fires" is never confused with "nobody looked". Only the rules the hub
   measures (`Rule.measure`) decide it, each by its own row, and it is as old as the oldest of these rows: one rule
   evaluated again never makes the others look current. The newest of them goes with it (`Item.latest_at`), so the line
-  no longer holds once the clock is set back to before one of them. It is green `ok` only while the row of every measured rule
-  holds, each was judged and nothing fires. It is grey `unknown` when one of these rows does not hold - it has ended or
+  no longer holds once the clock is set back to before one of them. It is green `ok` only while the row of every
+  measured rule holds, each was judged and nothing fires. It is grey `unknown` when one of these rows does not hold - it has ended or
   is dated in the future -, and while there is none. It is grey `not_judged` while they hold and a measured rule has no
   row yet or a listed one that is `no_data`, for whatever reason - its figures were too old, it has no series or no
   history yet: such a rule was not judged, so nobody knows that it does not fire. `value` then says how many of how many

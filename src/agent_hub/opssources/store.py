@@ -256,12 +256,11 @@ LISTED = (
 retired source comes without its passed tests, so only the live ones, at most `MAX_LIVE`, add to the answer's size."""
 
 
-def _item(
-    row: Mapping[str, Any], now: datetime, measured: Any, stale: Any, changed: datetime, received: Any
-) -> dict[str, Any]:
-    """A stored result as it is answered at `now`. One that arrived at a time that is now in the future has ended now:
-    the clock was set back since, so nobody knows how old it is, whatever its reporter says (`agent_hub.ops.store.ahead`,
-    08-monitoring.md section 8.3)."""
+def _item(row: Mapping[str, Any], now: datetime, times: Sequence[Any]) -> dict[str, Any]:
+    """A stored result as it is answered at `now`; `times` are those of `LISTED`. One that arrived at a time that is now
+    in the future has ended now: the clock was set back since, so nobody knows how old it is, whatever its reporter says
+    (`agent_hub.ops.store.ahead`, 08-monitoring.md section 8.3)."""
+    measured, stale, changed, received = times
     if ahead(received, now):
         stale, changed = min(stale, now), min(changed, now)
     ended = {"state": OUTDATED, "colour": GREY} if stale is not None and stale <= now else {}
@@ -281,7 +280,7 @@ def listed(connection: Any, now: datetime) -> dict[str, Any]:
     rows = connection.execute(LISTED, (MAX_LISTED + 1,)).fetchall()
     sources = []
     for source, kind, name, origin, log_store, interval, created, retired, results, *times_of in rows[:MAX_LISTED]:
-        items = [_item(row, now, *times) for row, *times in zip(results, *times_of, strict=True)]
+        items = [_item(row, now, times) for row, *times in zip(results, *times_of, strict=True)]
         sources.append(
             {
                 "id": str(source),
