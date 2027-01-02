@@ -18,6 +18,9 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    within the raw retention are locked without waiting (`claim_workvms`, WORKVM-CAP):
    the push ends before the first new item that names a work VM another push holds now, or that would take the part
    over 256 work VMs; it is answered as after a reseal (`acked_through` = the item before, no later result).
+   A `metrics` item that finds a work VM open only at its own read locks it itself, and while another push holds it
+   the part is rolled back and the push ends before that item the same way (`WorkvmHeld`, `stop`): no sample is
+   acknowledged that another push may turn out not to store.
 2. **Consecutive parts, each complete in one transaction** (`part_of`). Every append of a workgroup waits for the
    transaction that holds its scope head, so no item may wait for a lock - the audit lock above all, which the writers
    of every other scope hold - while the push holds a head. A part that holds events and items therefore takes the
@@ -98,7 +101,8 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    acknowledges the item as `rejected` with the error code (`request_invalid` when the refusal is no `HubError`; a
    `session_transition` the state machine refused also names the hub's state of the session, `state`, and is logged
    with both states, HOT-44); the sequence continues. The step of a start the hub took before, ahead of the queue
-   (`agent_hub.outbox.ahead`), is acknowledged `replayed` with its receipt and changes nothing. A single item's
+   (`agent_hub.outbox.ahead`), is acknowledged `replayed` with its receipt and changes nothing but a missing or former
+   VM of the session (`agent_hub.outbox.handlers_session`). A single item's
    content never fails the whole push; a failure of the hub's own state (any other exception, also a plain
    `ValueError`) always does. The route runs a part first without these savepoints (`bare`): each costs two
    statements while the part holds the audit lock that the pushes of all devices wait for, and it is needed only for
@@ -119,11 +123,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    those items took, before the scope heads. Settled per step they were most of the statements of a part, and the whole
    hub waits for that lock.
    **No state a transition brought is skipped** (`_settles_first`): before a transition that takes a session of such a
-   task to another state than the transitions that left it, before a step of an operation of such a task, and before an
-   item whose handler may read the derived task, the tasks left so far are settled. So a task whose turn ended, or whose
-   working session is held, is at rest or waits before its accepted operation puts it to work again; a turn that began
-   and ended within one part still ends for the people who wait for it, and a task its agent reported done is booked
-   before its next turn.
+   task to another state than the transitions that left it, or to `working`, before a step of an operation of such a
+   task, and before an item whose handler may read the derived task, the tasks left so far are settled. So a task whose
+   turn ended, or whose working session is held, is at rest or waits before its accepted operation or another session of
+   it puts it to work again; a turn that began and ended within one part still ends for the people who wait for it, and
+   a task its agent reported done is booked before its next turn.
 3c. **Audit rows together.** In a part without savepoints that holds the audit lock, the rows of its `audit` items are
    kept (`agent_hub.audit.chain.held`, `agent_hub.outbox.handlers_audit`) and appended in one append after its last
    item, before the tasks are settled: one lock statement, one read of the chain's head and one insert for all of them
@@ -507,6 +511,9 @@ def claim_workvms(push: PushContext, planned: list[Planned]) -> list[Planned]:
     never hold that device's pushes back. `now` is from before the push waited, and the rollup may have pruned the
     samples behind such a newest row since: the item that finds its work VM open at its own read takes the lock
     itself before it writes (`handlers_metrics.hold`), so it skips the IDs locked here (`PushContext.claimed`).
+    A lock taken here is no claim yet: the push may still drop its samples of that work VM in its checks, be refused
+    or be rolled back. So a push that meets it never takes it for a stored sample: it ends before its item, here or
+    at the item's own lock (`WorkvmHeld`), and reads what was committed with its next push.
     Returns the items to process."""
     connection, now = push.connection, push.now
     ids: set[str] = set()
@@ -952,10 +959,11 @@ is derived from, so `_settles_first` asks for that one all the same."""
 
 
 def _settles_first(push: PushContext, item: RawItem) -> bool:
-    """The tasks the transitions so far left are settled before this item (rule 3b): a transition to another state of a
-    session of one of them, a step of an operation of one of them, or an item whose handler may read the derived task -
-    of the audit rows every one but a session's read of the platform. A session left `working` is no exception for the
-    step: one that is held, interrupted or without an access waits all the same (`agent_hub.sessions.work`)."""
+    """The tasks the transitions so far left are settled before this item (rule 3b): a transition of a session of one of
+    them to another state or to `working`, a step of an operation of one of them, or an item whose handler may read the
+    derived task - of the audit rows every one but a session's read of the platform. A session left `working` is no
+    exception for the step or for another session that begins to work: one that is held or interrupted waits all the
+    same, and one without an access rests (`agent_hub.sessions.work`)."""
     if not push.owed:
         return False
     if item.item_kind == "operation_transition":
@@ -968,7 +976,7 @@ def _settles_first(push: PushContext, item: RawItem) -> bool:
         return True
     session = handlers_session.session_of(item)
     left = None if session is None else push.owed.get(push.tasks.get(session, session))
-    return left is not None and left.state != item.body.get("state")
+    return left is not None and (left.state != item.body.get("state") or left.state == "working")
 
 
 FREE_KINDS = frozenset({"event", "job_memory", "metrics", "runtime", "usage"}) | REPORTS
@@ -1268,6 +1276,15 @@ def _without_own_rows(planned: Sequence[Planned]) -> int:
     return len(planned)
 
 
+def _before(planned: Sequence[Planned], stop: int | None) -> list[Planned]:
+    """The items of `planned` before the new item `stop`, where the push ends (`WorkvmHeld`); all of them without one,
+    and when another push of the device stored that item meanwhile, which makes it a resend."""
+    for at, entry in enumerate(planned):
+        if stop is not None and not entry.resend and entry.origin_seq == stop:
+            return list(planned[:at])
+    return list(planned)
+
+
 def _taken(planned: Sequence[Planned], limit: int | None, *, audited: bool) -> int:
     """How many of `planned` the part takes after what its earlier runs found (`process`: `limit`, `audited`)."""
     size = len(planned) if limit is None else _shortened(planned, limit)
@@ -1335,6 +1352,7 @@ def process(
     before: Outcome | None = None,
     clock: Clock | None = None,
     spent: bool = False,
+    stop: int | None = None,
 ) -> Outcome:
     """Apply the next part of a push (rule 2) in the caller's transaction (module docstring): the first, or the one
     behind `before`, what the parts so far left; `Outcome.following` says where the next one begins. `online_seconds`
@@ -1351,7 +1369,10 @@ def process(
     of the part. `clock`: `PushContext.clock`. With `spent` the push has run its `PARTS` and the part is stored only
     if it is quiet (`Outcome.quiet`): `PartsSpent` before its first item when it holds an event or an item that may
     take the audit lock, and before the audit row of a refused item (`PushContext.spent`); the caller rolls it back
-    and ends the push."""
+    and ends the push. It may raise `WorkvmHeld` (rule 1) from a `metrics` item whose work VM another push holds: the
+    caller rolls the part back and runs it again with `stop`, the `origin_seq` of that item, before which the part
+    and the push then end; an item before it may raise it again, never the same one, so no part runs again without
+    end."""
     begun = 0 if before is None or before.following is None else before.following
     rest = items[begun:]
     found = seen(connection, device, rest)
@@ -1398,7 +1419,8 @@ def process(
         lambda item: _unlogged(parsed[item.origin_seq]),
     )
     size = _taken(planned[:size], limit, audited=audited)
-    planned = claim_workvms(push, planned[:size])
+    # a part that ends before a held work VM (`stop`) is shorter than `size`, so no part follows it
+    planned = claim_workvms(push, _before(planned[:size], stop))
     fresh = [entry for entry in planned if not entry.resend]
     unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
     new = [entry for entry in fresh if entry.origin_seq not in unlogged]

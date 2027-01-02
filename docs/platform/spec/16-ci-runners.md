@@ -2571,6 +2571,7 @@ The source's signal is its own: `ci_place` of the device state comes with `ci_pl
    The central builds are placed by the same room (§18.8); no number of free VMs is asked.
    These are every `placed` check and every `running` one claimed after the sample (`store.SAMPLED_SQL`: the device's own measurement time less 60 s, else when the hub stored the capacity), since the target claims a check before its VM exists (step 3) and the sample shows that VM only from the device's next report after the claim.
    The controller's own device is one candidate like every other, ordered by occupancy (ADR-1452).
+   A device whose runner is delayed (`03-api.md` §4.6.2 point 9, `agent_hub.scheduler.core.delayed`) comes after every other one and takes the check only when no other device has room; the central builds (§18.8) and the measuring VMs (§18.1b) keep the same order.
    Among devices of equal occupancy the order is that of every other placement since ML-22 (ADR-2020 D-2020-15, `agent_hub.scheduler.core.free_ordered`, `core.free_key`): while the switch `placement_free_figure` is on and every device with room has a stored free figure, the freer device first; else, and always while the switch is off, the lower load score first, as before.
 2. **Hand-over**: The controller reads the head's short-lived download link at GitHub (`GET /repos/{repo}/tarball/<sha>` with the redirect not followed: a codeload link that carries GitHub's own grant for that one archive for a few minutes; the installation token stays with the controller) and names it with `check` as `fetch.url`.
    The area seals the order - the key, the owner, the check, the head and the link - under the workgroup key (04-crypto.md section 4.11e) and hands it to the hub (`POST /v1/device/ci-placements`), which only stores the request (`requested`) and answers it.
@@ -3034,7 +3035,13 @@ merge") and its conflict watch wait for nothing.
 The place of that link stays the creator's: the creator's `created` row takes it over in the same transaction, from
 whatever session or task (`agent_hub.contexts.store.take_adopted`), and under another epoch the creator has a link of
 its own.
-A link of the creator that comes before that row is answered `404 not_found` while the adoption holds the place, which
+The link of a session that only brought the base in (`github.merge_base`) is the creator's in the same way, where its
+row came before the creator's.
+A session's `created` row counts no more once it adopted a pull request of another ID of GitHub under the same tag (a
+repository made anew under the name): it neither keeps that session's link nor takes another's, also where it comes only
+after the adoption.
+The rows of a session count under every link the hub holds of the pull request, also those the request does not name.
+A link of the creator that comes before that row is answered `404 not_found` while such a link holds the place, which
 every runner asks again, and takes the link over itself where the row is there already.
 The runner also keeps a link due that a hub answered `id_conflict` before it took the row
 (`contexts.prlinks.register`), and the row makes the link due at once (`contexts.involvement._registered`).
@@ -3059,14 +3066,21 @@ of the device read, `contracts/changes/PR-LINK-OPENED-AS.md`): an undecided find
 to be the session's creation after a key rotation is registered again under the new key, and later work on the pull
 request (`github.merge_base`) makes a link under the new key as well.
 A link whose session only adopted the pull request or worked on it by the hub's rows names no creator; without that
-answer a link counts unless its session has one sealed as adopted.
+answer a link counts unless its session has one sealed as adopted, or another answer of the same lookup names its
+session where an older hub process gave this one.
+`created` of a hub that does not say that it regards GitHub's ID of the pull request (no `opened_as_by_id`) counts only
+where no answer of one that does names the session.
+Where that alone decides, or a hub that does not answer `opened_as` stands against that one, the lookup ends as one the hub did not answer, so the head is neither attributed nor refused
+until the newer hub answers both links.
+The runner keeps the newer hub's answer that a session is not the creator for one hour, so a lookup in between that only
+older hubs answer decides nothing either.
 The link of another session that created the pull request still counts (after a key rotation, creator and adopter lie
 under different epochs).
 Until the device that adopted the
 pull request runs this version against an updated hub, its older link still counts.
 The owner is the workgroup's
 organization (verified logs), the workgroup, the task and the session.
-Nothing is kept between lookups: the registering session may seal a link's body again (an adopted pull
+No link is kept between lookups: the registering session may seal a link's body again (an adopted pull
 request), so every lookup reads the links anew.
 A hub that does not answer is
 `hub_unavailable`: the controller asks again on its next poll and refuses nothing.
