@@ -221,7 +221,7 @@ def test_a_hub_with_a_pool_of_its_caller_prepares_nothing(fleet: Fleet, monkeypa
 def test_the_limit_lends_the_rest_unprepared_and_counts_them_and_the_hub_starts(
     fleet: Fleet, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The clock of the limit jumps over it while the fourth connection is read: three are prepared, the other seven
+    """The clock of the limit jumps over it while the fourth connection is read: three are prepared, the others
     are lent as they are and counted, nothing failed, and the hub starts and answers."""
     connected(fleet)
     read, passed, reads = state.active_state, [0.0], [0]
@@ -239,12 +239,12 @@ def test_the_limit_lends_the_rest_unprepared_and_counts_them_and_the_hub_starts(
         level, fields = written(lines)
         assert level == "WARNING"
         assert fields == {
-            "prepared": "3", "unprepared": "7", "failed": "0", "devices": "1", "ms": "5000", "error": "-"
+            "prepared": "3", "unprepared": str(DEVICE_POOL_MAX - 3), "failed": "0", "devices": "1", "ms": "5000", "error": "-"
         }  # fmt: skip
         assert reads[0] == 4  # no read after the limit
         plans = lane_plans(app.state.hub.pool)
         assert len(plans) == DEVICE_POOL_MAX  # all of them are lent
-        assert sorted(len(found) > STATEMENTS for found in plans.values()) == [False] * 7 + [True] * 3
+        assert sorted(len(found) > STATEMENTS for found in plans.values()) == [False] * (DEVICE_POOL_MAX - 3) + [True] * 3
         with app.state.hub.pool.lane(10) as connections:
             for connection in connections:
                 lent_as_before(connection)

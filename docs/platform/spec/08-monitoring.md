@@ -733,7 +733,7 @@ The hub measures it itself (`agent_hub.http.timing`); how an operator reads it i
   - The line carries only these figures, read from the process's own files and counters; where the C library is no glibc the job writes none.
 - **The connections prepared for the device state** (`agent_hub.device.rehearsal`): one line per start, before the hub listens, on the logger `agent_hub.device_connections`, not passed on to the root logger.
   - `hub.device_connections prepared= unprepared= failed= devices= ms= error=`
-  - `prepared` and `unprepared` count the connections of the device lane (10 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
+  - `prepared` and `unprepared` count the connections of the device lane (18 together) with and without the statements of `GET /v1/device/state` prepared, `failed` those of the unprepared that met an error, `devices` the devices whose state was read (at most one per kind), `ms` the time the preparation held the start up, `error` the class and the SQLSTATE of the first error or `-`.
   - WARNING when `error` is set, the limit of 5 s was reached, or a connection stayed unprepared although there was a device to read; else INFO.
   - A connection that replaces one that reached its age while the hub serves is prepared before it is lent, within a limit of its own (`RENEW_SECONDS`).
     It writes the same line for this one connection only when that is a WARNING (`prepared=0 unprepared=1`), so such a line names no start of the hub.

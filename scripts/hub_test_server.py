@@ -89,7 +89,7 @@ hub itself does not use (its locks 742180100 and up are taken in the lane's own 
 # the test hub never reads the shipped switches of `src/agent_hub/features.json`, so switching a feature on or off is a
 # change of that file's line only (CONTRIBUTING.md, "Switching a feature on or off is a one-line change"), and without
 # the pull reader's job and the job of the merge holds (module docstring). Its device pool keeps 10 connections, because
-# up to four test hubs share one server of 100 connections (HOT-21)
+# several test hubs share one server of 100 connections (HOT-21)
 LAUNCH = (
     "import runpy, sys\n"
     "import agent_hub.features as features\n"

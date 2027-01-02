@@ -208,8 +208,15 @@ Decision:
    The limit of at most 10 connections beyond the device pool (2026-12-18) is untouched.
 3. A hub of the browser tests keeps 10 connections in its device pool, because several of them share one server ([HOT-21](../decisions/HOT-21.md)).
 
-Consequences:
+The processor was the other reason of the rejection, and it still holds for the writers: the hub computes in one interpreter, so more work beside a writer may lengthen the time it holds the lock.
 
-- In the first two full minutes with 18 connections in production 7 % of the requests took longer than 500 ms, and the median fell from about 1.3 s to about 0.1 s.
-- The calls that wait for the audit lock (registrations, pushes, the reports of a pull request) are still slow; this change does not shorten their wait.
-- The database had 40 of its 100 connections in use then.
+Consequences, from the log of production (all requests of the hub):
+
+- In the first two full minutes 7 % of the requests took longer than 500 ms, and the median fell from about 1.3 s to about 0.1 s.
+  In the four minutes after that the share rose again, to 9 to 19 %, with a median of 0.12 to 0.24 s.
+- Almost no request waits for a thread or a connection any more.
+- The registrations of operations wait longer: their median was 2 to 12 s before and 21 to 43 s in these minutes.
+  They wait for their turn at the audit lock, not for a connection. More of them were decided, up to 170 a minute instead of about 115.
+  Two restarts of the hub fell into that time, so the log does not separate their backlog from the effect of this change.
+- The time a writer holds the audit lock is the limit that remains; this change does not shorten it.
+- The database had 40 of its 100 connections in use.
