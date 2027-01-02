@@ -8,6 +8,8 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime, timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -363,6 +365,41 @@ def test_a_failed_read_ends_holds_or_proves_nothing(app: GitHubApp, github: GitH
     github.queue(compare, httpx.Response(404, json={"message": "Not Found"}))
     found = judge(app, due(1, 2), AT) or []
     assert [(item.run, item.outcome, item.comment_id) for item in found] == [(1, "unproven", 301), (2, "unproven", 302)]
+
+
+def changed_though_a_commit_fails(monkeypatch: pytest.MonkeyPatch, module: Any, items: list[Any], on: Switches) -> int:
+    """What a pass of `module` (the carry-over or the scope) over `items` counts as changed when each is kept, but the
+    commit of the first one fails."""
+    failed = psycopg.errors.SerializationFailure("invented")
+    commits: list[Exception | None] = [None, failed, *(None for _ in items[1:])]  # the read of the due tasks first
+
+    @contextmanager
+    def transaction(_pool: Any) -> Iterator[None]:
+        yield
+        failure = commits.pop(0)
+        if failure is not None:
+            raise failure
+
+    async def judged(*_args: Any) -> Any:
+        return object()
+
+    monkeypatch.setattr(module, "transaction", transaction)
+    monkeypatch.setattr(module, "due", lambda *_args: (items, store.FIRST))
+    monkeypatch.setattr(module, "judge", judged)
+    monkeypatch.setattr(module, "keep", lambda *_args: True)
+    now = datetime.fromtimestamp(NOW).astimezone()
+    context = SimpleNamespace(pool=None, clock=lambda: now, config=SimpleNamespace(features=on))
+    changed: int = asyncio.run(module.judge_due(context, None))
+    assert commits == []  # every item had its transaction
+    return changed
+
+
+def test_a_judgement_whose_commit_fails_is_no_changed_task(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Red on the old state: the pass counted the task before the commit, so it reported two changed tasks."""
+    assert changed_though_a_commit_fails(monkeypatch, carry, [due(1), due(2)], ON) == 1
+    assert f"review carry task={UUID(int=1)} failed" in caplog.text
 
 
 # ------------------------------------------------------------------------------------------------- on the hub

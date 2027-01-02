@@ -277,6 +277,8 @@ async def judge_due(context: Any, app: GitHubApp) -> int:
         scope = await judge(app, item, now)
         if scope is None:
             continue
-        with apart("review scope", item.task_id), transaction(context.pool) as connection:
-            kept += keep(connection, item.task_id, (item.repo, item.number, item.head), scope, now)
+        with apart("review scope", item.task_id):
+            with transaction(context.pool) as connection:
+                changed = keep(connection, item.task_id, (item.repo, item.number, item.head), scope, now)
+            kept += changed  # after the commit: one that fails changed nothing
     return kept

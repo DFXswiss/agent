@@ -22,7 +22,14 @@ request waits for the tasks. The pass every `INTERVAL_SECONDS` is the safety net
 and for a task `enrol` took in the moment the setting went off. What such a pass ends without a signal of the task's
 workgroup is logged as a loss of the event path (`LOST_METRIC`), except what the first pass after a start of the hub
 ends and what a signalled pass had to leave, since another transaction held it or its switch failed. A signal of another
-workgroup announces nothing of it.
+workgroup announces nothing of it. The signal follows the commit, so a pass between the two ends what its signal has not
+announced yet: no pass calls its own end a loss. It keeps a doubt of each end (`State.doubted`), which only a signal of
+the workgroup within `SIGNAL_SECONDS` clears, and the first pass after that time logs the loss. Two limits: the doubts
+are in the memory of this process, so a stop of the hub before that pass drops a real loss unlogged; and a setting
+switched off again within `SIGNAL_SECONDS` of the doubt clears it like the signal it waits for.
+
+A pass that fails on a later page judges what it ended before. It did not see the tasks of the pages after it, so the
+signals and the tasks left before keep counting for them (`_judge`).
 
 A pass decides each task once, read in pages of `PAGE`, each in a transaction of its own that takes the global audit
 lock, the task's row and the mode's row, in this order, and reads the setting again under them (ADR-1191 section 3). It
@@ -39,6 +46,7 @@ import logging
 from collections.abc import Iterator
 from dataclasses import dataclass, field
 from threading import Lock
+from time import monotonic
 from typing import Any, cast
 from uuid import UUID
 
@@ -60,6 +68,8 @@ LOST_METRIC = "coordinator_withdraw_lost"
 INTERVAL_SECONDS = 60.0
 RETRY_SECONDS = 0.2
 """When a held task is tried again: with the waits of `coordinator.step` (`noted.SETTLE_S`) well below one second."""
+SIGNAL_SECONDS = 1.0
+"""How long the signal of a commit a pass has read may still come: the route sends it right after that commit."""
 PAGE = 100
 _ENROLLED = (
     "SELECT tm.task_id, t.wg_id FROM hub.task_mode tm JOIN hub.task t ON t.id = tm.task_id WHERE tm.mode = %(mode)s"
@@ -72,6 +82,20 @@ _ONE = _ENROLLED + " AND tm.task_id = %(task)s FOR UPDATE OF tm NOWAIT"
 _OF = {"mode": store.MODE, "way": modes.HUB_WAY}
 
 
+@dataclass(frozen=True)
+class Doubt:
+    """One end of a task's mode that no signal had announced when its pass was over (module docstring)."""
+
+    task_id: UUID
+    wg_id: UUID
+    since: float
+    """When that pass was over, on the monotonic clock: a step of the wall clock neither clears nor delays a doubt."""
+
+    def over(self, now: float) -> bool:
+        """Its signal can come no more."""
+        return now - self.since >= SIGNAL_SECONDS
+
+
 @dataclass
 class State:
     """What the passes of this process know of the signals, to tell a loss of the event path (module docstring)."""
@@ -79,14 +103,17 @@ class State:
     count: int = 0
     """The signals so far, of every workgroup."""
     signals: dict[UUID, int] = field(default_factory=dict)
-    """The number of each workgroup's newest signal, kept only until a pass that began after it ended."""
+    """The number of each workgroup's newest signal, kept only until a pass that began after it read every page."""
     seen: int = -1
-    """The signals before the newest pass began: a workgroup with a later one brought what a pass ends of its tasks.
-    Before the first pass of the process every workgroup counts as signalled, for the signals a restart lost."""
+    """The signals before the newest pass that read every page began: a workgroup with a later one brought what a pass
+    ends of its tasks. Before the first such pass of the process every workgroup counts as signalled, for the signals a
+    restart lost."""
     left: frozenset[UUID] = frozenset()
     """The tasks a signalled pass had to leave: whichever pass ends them, their event was not lost."""
+    doubted: list[Doubt] = field(default_factory=list)
+    """Every end that waits for its signal or for the pass that logs it, also two of one task."""
     lock: Lock = field(default_factory=Lock)
-    """Held while `signals` is changed or read: a request signals while a pass runs."""
+    """Held while `signals` or `doubted` is changed or read: a request signals while a pass runs."""
 
     def announced(self, task_id: UUID, wg_id: UUID) -> bool:
         """An event brought what the pass found of the task, by a signal of its workgroup (`lock` is held)."""
@@ -97,10 +124,13 @@ STATE = State()
 
 
 def signal(wg_id: UUID) -> None:
-    """Begin the next pass at once, after the commit that switched the setting of the workgroup off."""
+    """Begin the next pass at once, after the commit that switched the setting of the workgroup off. It clears the
+    doubts it may be the signal of; an older one stays a loss (module docstring)."""
     with STATE.lock:
         STATE.count += 1
         STATE.signals[wg_id] = STATE.count
+        now = monotonic()
+        STATE.doubted = [doubt for doubt in STATE.doubted if doubt.wg_id != wg_id or doubt.over(now)]
     wake(JOB)
 
 
@@ -128,45 +158,76 @@ def _pages(context: Any) -> Iterator[tuple[UUID, UUID]]:
         after = cast(UUID, rows[-1][0])
 
 
+@dataclass
+class Pass:
+    """What one pass did, each task with its workgroup."""
+
+    begun: int
+    """The number of signals before it began."""
+    ended: dict[UUID, UUID] = field(default_factory=dict)
+    left: dict[UUID, UUID] = field(default_factory=dict)
+    """The tasks it had to leave: another transaction held them, or their switch failed."""
+    held: bool = False
+    """Another transaction held one of them."""
+    whole: bool = False
+    """It read every page."""
+
+
 def run(context: Any) -> int:
     """One pass (module docstring); the number of tasks whose mode it switched off."""
-    begun, held = STATE.count, False
-    ended: dict[UUID, UUID] = {}
-    left: dict[UUID, UUID] = {}
+    found = Pass(STATE.count)
+    try:
+        _each(context, found)
+        found.whole = True
+    finally:  # what the pass ended is committed, whatever a later page met
+        if found.ended:
+            LOG.info("coordinator.withdraw switched_off=%d", len(found.ended))
+        _judge(found)
+    if found.held:
+        wake(JOB, after=RETRY_SECONDS)  # no signal: `STATE.left` knows what the pass left
+    return len(found.ended)
+
+
+def _each(context: Any, found: Pass) -> None:
+    """Switch the mode off for every task of the pass and note in `found` what became of it."""
     for task_id, wg_id in _pages(context):
         effects = Effects()
         try:
             switched = _switch_off(context, task_id, effects)
         except (AuditHeld, psycopg.errors.LockNotAvailable):  # another transaction holds one of the three locks
-            held = True
-            left[task_id] = wg_id
+            found.held = True
+            found.left[task_id] = wg_id
             continue
         except Exception:  # one task's failure is logged with its ID and never stops the others
             LOG.exception("coordinator.withdraw task=%s failed", task_id)
-            left[task_id] = wg_id
+            found.left[task_id] = wg_id
             continue
+        if switched:
+            found.ended[task_id] = wg_id
         effects.flush()
         if switched:
-            ended[task_id] = wg_id
             noted.note_task(task_id)  # the guard answers for its pull requests from now on
-    if ended:
-        LOG.info("coordinator.withdraw switched_off=%d", len(ended))
-    _lost(ended, left, begun)
-    if held:
-        wake(JOB, after=RETRY_SECONDS)  # no signal: `STATE.left` knows what the pass left
-    return len(ended)
 
 
-def _lost(ended: dict[UUID, UUID], left: dict[UUID, UUID], begun: int) -> None:
-    """Log what the pass `ended` without a signal of the task's workgroup as a loss of the event path (module
-    docstring), and keep for the next one what this one had to leave (`left`) of what a signal announced, and the number
-    of signals before it began (`begun`). The signals are compared at the end of the pass: one that came meanwhile
-    follows a commit the pass may have read. Both name each task with its workgroup."""
+def _judge(found: Pass) -> None:
+    """Log the doubts of earlier passes whose signal can come no more as losses of the event path, then doubt what this
+    pass ended without a signal of the task's workgroup (module docstring). For the next pass it keeps what this
+    one had to leave of what a signal announced, and the signals from its begin on. The signals are compared at the end
+    of the pass: one that came meanwhile follows a commit the pass may have read. A pass that did not read every page
+    uses up no signal and forgets no task left before, since it may not have seen what they announced."""
     with STATE.lock:
-        lost = [task_id for task_id, wg_id in ended.items() if not STATE.announced(task_id, wg_id)]
-        STATE.left = frozenset(task_id for task_id, wg_id in left.items() if STATE.announced(task_id, wg_id))
-        STATE.seen = begun  # a signal that came while the pass ran counts for the next one too
-        STATE.signals = {wg_id: number for wg_id, number in STATE.signals.items() if number > begun}
+        now = monotonic()
+        lost = [doubt.task_id for doubt in STATE.doubted if doubt.over(now)]
+        STATE.doubted = [doubt for doubt in STATE.doubted if not doubt.over(now)]
+        unannounced = [item for item in found.ended.items() if not STATE.announced(*item)]
+        STATE.doubted += [Doubt(task_id, wg_id, now) for task_id, wg_id in unannounced]
+        left = frozenset(task_id for task_id, wg_id in found.left.items() if STATE.announced(task_id, wg_id))
+        if found.whole:
+            STATE.left = left
+            STATE.seen = found.begun  # a signal that came while the pass ran counts for the next one too
+            STATE.signals = {wg_id: number for wg_id, number in STATE.signals.items() if number > found.begun}
+        else:
+            STATE.left = (STATE.left | left).difference(found.ended)
     if lost:
         LOG.warning(
             "metric %s tasks=%s: a timed pass switched off what no signal announced, the event path lost it",

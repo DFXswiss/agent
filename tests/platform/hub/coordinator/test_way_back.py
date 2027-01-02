@@ -67,6 +67,8 @@ from tests.platform.hub.tasks.support import audit_rows
 NEXT_HEAD = "d" * 40
 LATER = guard.GUARD_AFTER + timedelta(minutes=1)
 SECOND = timedelta(seconds=1)
+TICKS = [0.0]
+"""The monotonic time of the withdrawal, which stands still until a test moves it."""
 
 
 @pytest.fixture(autouse=True)
@@ -75,6 +77,8 @@ def _first_pass(monkeypatch: pytest.MonkeyPatch) -> None:
     guard_jobs._after[0] = guard.FIRST
     monkeypatch.setattr(noted, "NOTED", noted.Noted())
     monkeypatch.setattr(withdraw, "STATE", withdraw.State())
+    TICKS[0] = 0.0
+    monkeypatch.setattr(withdraw, "monotonic", lambda: TICKS[0])
     monkeypatch.setattr(jobs, "_stepped", {})
     monkeypatch.setattr(jobs, "_waiting", {})
     monkeypatch.setattr(jobs, "_alarm", [math.inf])
@@ -335,6 +339,12 @@ def _lost_tasks(caplog: pytest.LogCaptureFixture) -> list[str]:
     return found
 
 
+def _next_pass(ops: Ops) -> int:
+    """A pass late enough to judge what an earlier one ended without a signal."""
+    TICKS[0] += 1.0
+    return _withdraw(ops)
+
+
 def test_what_a_timed_pass_ends_without_a_signal_is_a_loss_of_the_event_path(
     ops: Ops, woken: list[tuple[str, float]], caplog: pytest.LogCaptureFixture
 ) -> None:
@@ -353,17 +363,135 @@ def test_what_a_timed_pass_ends_without_a_signal_is_a_loss_of_the_event_path(
     assert _lost_tasks(caplog) == []  # the first pass after a start: a restart may have lost the signal
     led_and_left()
     assert _withdraw(ops) == 1
+    assert _lost_tasks(caplog) == []  # its signal may still come
+    assert _next_pass(ops) == 0
     [named] = _lost_tasks(caplog)
     assert task in named
-    assert _withdraw(ops) == 0
-    assert _lost_tasks(caplog) == []  # nothing ended, nothing lost
+    assert _next_pass(ops) == 0
+    assert _lost_tasks(caplog) == []  # said once
     lead(ops.desk)
     assert _enrol(ops) == 1
     _fresh(woken)
     assert _put(ops, False)[0] == 200
     assert (withdraw.JOB, 0.0) in woken
     assert _withdraw(ops) == 1
+    assert _next_pass(ops) == 0
     assert _lost_tasks(caplog) == []  # the route signalled it
+
+
+def test_a_pass_between_the_commit_and_its_signal_loses_nothing(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Two passes run after the route's commit and before its signal: a timed one, and one another workgroup's signal
+    began. Red on the old state: the first of them logged a loss of the event path."""
+    other = _second_workgroup(ops)
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    assert _withdraw(ops) == 0  # the first pass after a start
+    real = withdraw.signal
+    passes: list[int] = []
+
+    def late(wg_id: UUID) -> None:
+        passes.append(_withdraw(ops))
+        real(other)
+        passes.append(_withdraw(ops))
+        real(wg_id)
+
+    monkeypatch.setattr(withdraw, "signal", late)
+    assert _put(ops, False)[0] == 200
+    assert passes == [1, 0]
+    assert _next_pass(ops) == 0
+    assert _next_pass(ops) == 0
+    assert _lost_tasks(caplog) == []
+    assert withdraw.STATE.doubted == []
+
+
+@pytest.mark.parametrize("gap", [0.0, 1.0])
+def test_two_ends_of_one_task_without_a_signal_are_two_losses(
+    ops: Ops, caplog: pytest.LogCaptureFixture, gap: float
+) -> None:
+    """The task is enrolled and withdrawn again before or in the pass that judges its first end. Red before: one doubt
+    was kept for each task, so the second end replaced the first."""
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    assert _withdraw(ops) == 0  # the first pass after a start
+    for _ in range(2):
+        lead(ops.desk)
+        assert _enrol(ops) == 1
+        lead(ops.desk, enabled=False)
+        TICKS[0] += gap
+        assert _withdraw(ops) == 1
+    assert _next_pass(ops) == 0
+    assert sum(named.count(task) for named in _lost_tasks(caplog)) == 2
+    assert _next_pass(ops) == 0
+    assert _lost_tasks(caplog) == []
+
+
+@pytest.mark.parametrize(("after", "losses"), [(0.5, 0), (1.0, 1), (20.0, 1)])
+def test_only_a_signal_within_a_second_clears_a_doubt(
+    ops: Ops, caplog: pytest.LogCaptureFixture, after: float, losses: int
+) -> None:
+    """The signal of the first switch-off is lost, and somebody repeats it later. Red before: any later signal of the
+    workgroup cleared the doubt, so the loss was never logged."""
+    task, _session_id = ops.session()
+    _pull(ops, task)
+    lead(ops.desk)
+    assert _enrol(ops) == 1
+    assert _withdraw(ops) == 0  # the first pass after a start
+    lead(ops.desk, enabled=False)
+    assert _withdraw(ops) == 1
+    TICKS[0] += after
+    assert _put(ops, False)[0] == 200
+    assert _withdraw(ops) == 0
+    assert _next_pass(ops) == 0
+    assert [task in named for named in _lost_tasks(caplog)] == [True] * losses
+
+
+@pytest.mark.parametrize("announced", ["never", "by a signal", "by a signal whose pass had to leave them"])
+def test_a_pass_that_fails_on_a_later_page_judges_what_it_ended(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, announced: str
+) -> None:
+    """Two tasks in pages of one, and the read of the second page fails. Red on the old state: the pass raised before
+    it judged, so the loss of the first task was never logged. The task of the page it did not read keeps its signal."""
+    tasks = []
+    for number in range(2):
+        task, _session_id = ops.session()
+        _pulled(ops, task, f"invented-org/invented-{number}")
+        tasks.append(task)
+    first, second = sorted(tasks)
+    lead(ops.desk)
+    assert _enrol(ops) == 2
+    assert _withdraw(ops) == 0  # the first pass after a start
+    if announced == "never":
+        lead(ops.desk, enabled=False)
+    else:
+        assert _put(ops, False)[0] == 200
+    if announced == "by a signal whose pass had to leave them":
+        with transaction(ops.hub.pool) as holder:
+            holder.execute("SELECT 1 FROM hub.task WHERE id = ANY(%s) FOR UPDATE", ([UUID(task) for task in tasks],))
+            assert _withdraw(ops) == 0
+    real = withdraw._switch_off
+    with monkeypatch.context() as patched:
+
+        def switched(*args: Any) -> bool:
+            patched.setattr(withdraw, "_PAGE", "SELECT invented")
+            return real(*args)
+
+        patched.setattr(withdraw, "PAGE", 1)
+        patched.setattr(withdraw, "_switch_off", switched)
+        with pytest.raises(psycopg.errors.UndefinedColumn):
+            _withdraw(ops)
+    assert [_reason(ops, task)[0] for task in (first, second)] == ["off", "on"]
+    assert _next_pass(ops) == 1
+    lost = _lost_tasks(caplog)
+    assert _next_pass(ops) == 0
+    lost += _lost_tasks(caplog)
+    if announced == "never":
+        assert [(first in named, second in named) for named in lost] == [(True, False), (False, True)]
+    else:
+        assert lost == []
 
 
 @pytest.mark.parametrize("signalled", [True, False])
@@ -385,6 +513,7 @@ def test_a_task_a_pass_had_to_leave_is_lost_only_without_a_signal(
         assert _withdraw(ops) == 0
         assert _withdraw(ops) == 0  # a second try leaves it too
     assert _withdraw(ops) == 1
+    assert _next_pass(ops) == 0
     assert len(_lost_tasks(caplog)) == (0 if signalled else 1)
 
 
@@ -424,6 +553,7 @@ def test_a_signal_of_another_workgroup_hides_no_loss(
             patched.setattr(withdraw, "_switch_off", switched)
             assert _withdraw(ops) == 1
         assert withdraw.STATE.signals == {other: 1}  # the next pass may still read what it followed
+    assert _next_pass(ops) == 0
     [named] = _lost_tasks(caplog)
     assert task in named
     lead(ops.desk)
@@ -432,6 +562,7 @@ def test_a_signal_of_another_workgroup_hides_no_loss(
     withdraw.signal(own)
     withdraw.signal(other)
     assert _withdraw(ops) == 1
+    assert _next_pass(ops) == 0
     assert _lost_tasks(caplog) == []  # its own signal announced it
     assert withdraw.STATE.signals == {}  # nothing stays of a workgroup whose signal a pass followed
 
@@ -453,6 +584,7 @@ def test_a_task_left_beside_a_signal_of_another_workgroup_is_still_a_loss(
         assert _withdraw(ops) == 0
     assert withdraw.STATE.left == frozenset()
     assert _withdraw(ops) == 1
+    assert _next_pass(ops) == 0
     assert len(_lost_tasks(caplog)) == 1
 
 

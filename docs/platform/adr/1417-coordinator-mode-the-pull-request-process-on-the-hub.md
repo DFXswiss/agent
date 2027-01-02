@@ -840,6 +840,9 @@ Every task the hub had enrolled stayed in the mode, where the machine repeated n
   The `PUT` wakes it after its commit, so the request itself never waits for the tasks; the interval of 60 seconds is the safety net.
   What a timed pass switches off without a signal of the task's own workgroup is logged as a loss of the event path (`coordinator_withdraw_lost`).
   The first pass after a start of the hub is excepted, and so is a task a signalled pass had to leave.
+  The signal follows the commit, so a pass between the two only doubts what it ended, and the first pass at least one second later logs the loss unless a signal of the workgroup came within that second.
+  Two limits remain: the doubt is kept in memory, so a stop of the hub before that next pass drops a real loss unlogged, and a setting switched off again within the second counts as the missing signal.
+  A pass that fails on a later page judges what it ended before, and uses up no signal.
   Each task has a transaction of its own and is read again under its lock, and one that fails holds up no other.
   The transaction waits at most 80 ms for the audit lock and then only tries the task's row and the mode's row; while another transaction holds one of the three, the task is tried again after 0.2 seconds.
   A mode a person chose stays on, and so does every mode of another workgroup.
