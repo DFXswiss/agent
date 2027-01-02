@@ -2431,8 +2431,9 @@ A platform operator takes a profile of a platform process without a shell in the
 - **Who.**
   The runner serves only a request of a user with the platform role `operator` in the verified platform log, signed
   by the user itself or by the user's agent with full access (ADR-5431): the device's own verified log of the user's
-  private organization names the agent with the kind of access `full`, no verified log shows it revoked, and the hub
-  still serves the request right before the capture.
+  private organization names the agent with the kind of access `full` under the keys the request was verified with and
+  the answers are sealed to, no verified log shows it revoked, and the hub still serves the request right before the
+  capture.
   An agent of a session and every other agent get `failed` `forbidden`, like anyone else.
   The guest serves the capture only on the control socket (root:`agent-ctl` 0660, control
   token, `POST /v1/profile`); `api.sock` and the API port have no such route or op, nftables and the peer checks
@@ -5284,6 +5285,9 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   The consents count from the person and from the person's agent with full access (ADR-5431: proven by the device's own
   verified log, and the hub still serves the request; journal `consents_by_agent`); those of every other agent are
   dropped (`consents_ignored`).
+  Both hold when an agent's consents are given: directly before a box is ticked or the button pressed the device reads
+  its log and asks the hub again, and otherwise submits nothing and ends the login `forbidden`, or
+  `upstream_unreachable` without an answer of the hub (`consents_refused`).
 - **Check for humans** (never circumvented): the sandbox's picture, sealed to the requester like a response (`seq` =
   its frame, not final, plaintext `{frame, image}`), goes to the hub's relay (`POST /v1/device/requests/{id}/picture`)
   and then the response `verify {frame}`, which carries no picture (ADR-100 amendment of 2026-12-12: the hub stores no

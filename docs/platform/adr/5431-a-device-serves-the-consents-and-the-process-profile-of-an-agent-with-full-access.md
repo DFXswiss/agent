@@ -122,11 +122,11 @@ This section amends [ADR-2807](2807-both-orchestrators-of-a-user-have-the-same-m
 
 ## Tests
 
-- `tests/platform/runner/requests/test_full_agent.py`: the decision itself, for the person's agent, the agent of a session, an agent without a proven kind, another person's agent, a revoked agent, a request about an organization and a missing or doubled private organization.
+- `tests/platform/runner/requests/test_full_agent.py`: the decision itself, for the person's agent, the agent of a session, an agent without a proven kind, another person's agent, a revoked agent, a request about an organization and a missing or doubled private organization; a request verified under other keys than the deciding log certifies is served nothing, for an agent and for the admin of an organization.
 - `tests/platform/runner/profiling/test_requests.py`: the operator's agent with full access captures from the request to the checked `done`; every other agent, and an agent the hub no longer serves, starts no capture.
-- `tests/platform/runner/login/test_sandbox_units.py`: the consents of an agent with full access reach the plan of the login; those of every other agent are dropped, and a request the hub no longer serves ends `forbidden`.
+- `tests/platform/runner/login/test_sandbox_units.py`: the consents of an agent with full access reach the plan of the login; those of every other agent are dropped, and a request the hub no longer serves ends `forbidden`; an agent that lost full access or was revoked between the plan and the page of the new account ticks no box and presses no button.
 - `tests/platform/hub/agents/test_actions.py`: the notice of an agent's device request to its person.
 - `tests/platform/hub/orchestration/test_gate.py`: an agent with full access writes on what another orchestrator leads, from the signed request to the stored write, and its person is told; an agent with the rights of a session, another person's agent and a revoked agent do not pass.
 - `tests/platform/hub/agents/route_parity_cases.py`, case `led_task`: the person and the person's agents leave the same rows on a led task.
-- `tests/platform/tool/test_windowscreen.py`: the screen read and the keys typed on a pseudo terminal, from the command to a pane and back; a reader's keys not taken; no connection past a refusal of the hub or the device; the renderer of the screen.
+- `tests/platform/tool/test_windowscreen.py`: the screen read and the keys typed on a pseudo terminal, from the command to a pane and back; a reader's keys not taken; no connection past a refusal of the hub or the device; the keys and the bound of a pane that keeps drawing; a paused session; the renderer of the screen.
 - `tests/platform/tool/test_missionclaim.py` and `tests/platform/tool/test_pr_merge.py`: the tool holds back no agent the hub names as one with full access.
