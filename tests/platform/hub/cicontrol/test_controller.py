@@ -1343,27 +1343,25 @@ def test_a_head_from_before_its_ground_was_kept_is_booked_as_it_was_accepted(sce
 
 @pytest.mark.parametrize("taken_over", [True, False])
 def test_a_head_from_before_its_ground_was_kept_without_its_acceptance_is_booked_as_the_pull_request_stands(
-    scene: Scene, migrated_db: HubDatabase, *, taken_over: bool
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, taken_over: bool
 ) -> None:
     """Who is responsible for the pull request changes while its checks run, and no audit row names the head."""
     if taken_over:
         nobody_leads(scene)
     else:
         scene.review()
-    scene.turn()
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_audit", lambda *_args: None)
+        scene.turn()
+    assert audit_rows(scene.desk, "ci.job") == []
     scene.desk.execute("UPDATE hub.ci_head SET basis = NULL")
-    with migrated_db.admin() as admin, admin.transaction():
-        admin.execute("SET LOCAL session_replication_role = replica")
-        other = "UPDATE hub.audit SET target_id = 'ci:' || repeat('0', 24) WHERE action = 'ci.job'"
-        assert admin.execute(other).rowcount == 1
     if taken_over:
         scene.desk.execute("UPDATE hub.task SET state = 'idle', closed_at = NULL WHERE id = %s", scene.task)
     scene.set(responsible_task=scene.task if taken_over else None)
     assert scene.carry() == ["checks", "format"]
     scene.turn()
     kept = [(row[3]["stage"], row[3]["basis"]) for row in audit_rows(scene.desk, "ci.job")]
-    before, stands = ("repository_task", "pull_request") if taken_over else ("pull_request", "repository_task")
-    assert kept == [("accepted", before), ("ended", stands), ("ended", stands)]
+    assert kept == [("ended", "pull_request" if taken_over else "repository_task")] * 2
 
 
 def test_a_held_head_is_let_go_without_a_review_only_while_the_hub_leads(scene: Scene) -> None:
