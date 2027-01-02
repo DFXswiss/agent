@@ -7,6 +7,7 @@ Status: Accepted (2026-11-25, after a review of the draft with fresh context; it
 `task_orchestrator` restricts the main session of a task whose handling is `orchestrator` only - it is computed from
 the task's handling, never stored and never inherited, so that session's children may have more than it (never more
 than the task's snapshot and the task owner's rights), and a child profile it names is checked against that ceiling.
+§1 amended on 2027-01-02: a session whose profile may open or change a pull request may start a child with the built-in `review`, which then has the verdict its parent lacks (§1, "A reviewer below a session that writes").
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the `summary`, the evidence and the findings of `review.verdict` and `security.report` are sealed by the guest under the session key, and the party open decision D-538-3 names for the session's events checks these fields and writes them;
 the runner keeps the checks it can make on `repo`, `number`, `head_sha`, `outcome`, `run_id` and the profile (§4a).
 Until then this decision holds as written.
@@ -83,10 +84,19 @@ Builds on [ADR-088](088-full-subagents-and-limits-as-settings.md)
   (Since ADR-1012 §2 one exception: the computed
   `task_orchestrator` of an orchestrator task's main session binds only that session; its children are bound by the
   task's snapshot and their own chain without it.)
+- **A reviewer below a session that writes** (amendment of 2027-01-02).
+  Every pull request needs two reviews that its task orders, and `review` holds the one type `review.verdict` that `development` lacks.
+  Under the rule above alone, a task with the profile `development` could open a pull request and never finish it.
+  Since ADR-5456 such tasks exist without a person choosing the profile: a task a session captures gets the profile of that session.
+  So a session whose effective profile has `subagent.request` and one of `github.create_pull_request`, `github.push` and `github.rebase` may also start a child with the built-in `review`.
+  That child has the types both profiles allow, the narrower reach and, beyond its parent, `review.verdict` alone; the session that ordered it still gives no verdict itself.
+  The exception looks at the effective profile of the level above, so a narrower profile set on the task later takes the verdict away again, and nothing below the reviewer regains a write.
+  A profile that changes no pull request (`read_only`, `security`, `merge`, `analysis`) has no review to order and stays refused; the name `review` is reserved, so no own profile uses the exception.
+  The rights are computed from the stored snapshots, so tasks that exist already have it without a change of their data.
 - **Who assigns.**
   Only people (and their agents over the API, E-04) assign profiles: a writer of the workgroup sets
   or clears the profile of a task (`PUT /v1/tasks/{task}/agent-profile {profile: name|null}`); a session assigns one
-  only to its own child, and only a narrower one (except the computed `task_orchestrator`, ADR-1012 §2).
+  only to its own child, and only a narrower one (except the computed `task_orchestrator`, ADR-1012 §2, and the reviewer above).
   No operation lets a session change its own profile or its parent's,
   so no text in a prompt, file or tool result can widen it; the profile lives in hub rows and in the device's
   desired state, never in text the model controls.
@@ -126,7 +136,7 @@ type falls into the roles by its class without a list being edited:
   - Operations: `read`, `merge`, `delegate`, `ask`
   - Reads: `all`
 
-- `delegate` is in every role: a child is bounded by its parent (§1), so starting one never widens anything.
+- `delegate` is in every role: a child is bounded by its parent (§1), so starting one never widens anything but the verdict of a reviewer (§1).
 - **Own profiles** are named definitions of an organization (`scope: org`) or of a workgroup (`scope: wg`), created,
   changed and deleted by admins of the organization (org) or writers of the workgroup (wg): `PUT/DELETE
   /v1/agent-profiles/{scope}/{scope_id}/{name}`, listed with the built-ins by `GET /v1/agent-profiles?wg={wg}` (every
@@ -155,7 +165,7 @@ type falls into the roles by its class without a list being edited:
   right after the formal checks of its parameters, before any pre-check reaches GitHub (`rights_denied` with the sentence "This session works with the profile <name>, which does
   not allow <type>." and, for a main session, "A person can change the task's profile.", for a child "Ask the session
   that started you."), registered as `rejected` and audited; `subagent.request` checks the child profile as the hub
-  does, except the refusal of the built-in `orchestrator`, which only the hub's H2b makes; `workvm.call` and `platform.query` are refused by class and reach with the same kind of sentence.
+  does, except the refusal of the built-in `orchestrator`, which only the hub's H2b makes, and except for a session whose profile the hub marked `children_at_hub` (ADR-1012 §2; also every profile that may order a reviewer, §1), for which the runner needs only a known name; `workvm.call` and `platform.query` are refused by class and reach with the same kind of sentence.
   The runner
   stores every profile it learned (state and registration answers) and computes a child's effective rights from its
   own snapshot and its parent's; it starts no child before the decision named its snapshot.

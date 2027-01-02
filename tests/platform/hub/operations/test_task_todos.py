@@ -968,13 +968,12 @@ def test_an_unchanged_repetition_after_the_facts_changed_is_no_conflict(ops: Ops
 
 def _kept(ops: Ops, operation: str) -> tuple[Any, ...]:
     """What the operation's audit row `operation.accepted` kept of its to-do work: the digest and the outcome."""
-    return tuple(
-        ops.desk.rows(
-            "SELECT detail->>'task_todo', detail->'task_todo_refused' FROM hub.audit WHERE target_kind = 'operation'"
-            " AND target_id = %s AND action = 'operation.accepted'",
-            operation,
-        )[0]
+    found = ops.desk.rows(
+        "SELECT detail->>'task_todo', detail->'task_todo_refused' FROM hub.audit WHERE target_kind = 'operation'"
+        " AND target_id = %s AND action = 'operation.accepted'",
+        operation,
     )
+    return tuple(found[0]) if found else (None, None)  # an acceptance that keeps neither leaves no row
 
 
 def _registered_before(ops: Ops, monkeypatch: pytest.MonkeyPatch, session: str, fields: Json) -> tuple[Json, Json]:

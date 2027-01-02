@@ -26,8 +26,9 @@
     "columns": [
       "the notice of the begin (`red`) or the end (`green`) of a red phase, the people it was written for and how far its",
       "delivery is (ADR-4979, migration 20270101040000_core_branch_notice); `place` is the order they were written in",
-      "(20270101133500_core_branch_notice_place), `free_at` when the one before it on its branch ended",
-      "(20270101153500_core_branch_notice_free)"
+      "(20270101133500_core_branch_notice_place), `free_at` since when it may go: when the one before it on its branch was",
+      "sent or given up, or when a hub last gave its try back because another one had the turn of the branch; NULL for one",
+      "that did neither (20270101153500_core_branch_notice_free)"
     ]
   }
 }

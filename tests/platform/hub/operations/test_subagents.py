@@ -128,10 +128,8 @@ def test_accepted_request_creates_the_child_session(ops: Ops, published: MemoryP
     )
     # the requesting main agent starts its subagent, reported by the device (ADR-095 section 4)
     assert audit == [("session.requested", "main_agent", session, ops.device.id)]
-    assert [action for (action,) in ops.desk.rows("SELECT action FROM hub.audit ORDER BY seq DESC LIMIT 2")] == [
-        "session.requested",
-        "operation.accepted",
-    ]
+    assert ops.desk.rows("SELECT action FROM hub.audit ORDER BY seq DESC LIMIT 1") == [("session.requested",)]
+    assert ops.audit(operation) == []  # a plain acceptance: the one audit row comes with the operation's end
     assert hints(published, ops.device, "session.start") == [{"type": "session.start", "session_id": child}]
     # the main session's own frame follows: what it does is stored with this write for the first time (ADR-4759)
     assert [frame["session"]["session_id"] for frame in frames(published, "session")] == [child, session]

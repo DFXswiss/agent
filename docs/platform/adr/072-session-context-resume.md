@@ -11,6 +11,8 @@ the device holds no default of its own.
 Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): §§1, 4 and 6: every agent gets a final archive at the hub, a subagent included, and the archive is kept per conversation and no longer one per task.
 The fast path of an idle or suspended session on its own VM falls away, because no agent rests.
 §§1, 4 and 6 mark the three sentences this replaces, and they describe the built state until steps 4, 5 and 8 of ADR-5806 are merged.
+The first part of step 5 is built with pull request #5841 (amendment of 2027-01-02 below): a conversation restored from its archive keeps the paths of its work directory (§7).
+Points 2 and 3 of that amendment name the exceptions: the archived session's own directory, a sandbox that already exists, and a `cwd` of another form.
 Pointed by [ADR-5855](5855-no-large-data-in-a-database.md) (2027-01-02, rule [E-111](../KONZEPT.md#e-111)) to pull request #5846: §5: where the bytes of a new context object lie is decided there.
 §5 describes the built state until it is merged, and after that the chunks stored before it, which stay in their rows until their retention or a later move that is not yet ordered.
 Amended by [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)) for the target design: the local files of a session are synchronized to the central store, so what git does not hold is no longer lost with the VM, and a restored session gets its local files back.
@@ -241,6 +243,7 @@ Reaching a limit gives a clear message
   model sees the old directory and a "(was …)" note; entries are never filtered or reordered - filtering broke a
   compacted transcript in the spike), the workspace into `work/`, owned by the session user, and starts
   `claude --resume <claude_session_id>`.
+  (Replaced by the amendment of 2027-01-02, pull request #5841, below: the new session's program sees its session directory under the old session's ID, so the transcript keeps its slug and its paths and nothing in it is replaced; the literal replacement remains only for a sandbox that already exists and for an archive whose work directory has another form.)
   The session learns in **one** sentence what changed (a new VM or device only
   when it changed, checkpoint time and whether it was the newest, workspace restored fully, partly or not, a work VM -
   KOR-29 - must be requested again): the runner sends it as `restore.note` of `POST /v1/sessions`.
@@ -624,6 +627,62 @@ Since the addendum "a checkpoint holds no workspace" of the same day
      It drops only what a sync brought
      back, but needs a new field of the import with its compatibility path for older guests on both runner targets
      (work VM and Mac).
+
+## Amendment (2027-01-02, pull request #5841): a restored conversation keeps its work directory
+
+This amendment is the first part of step 5 of [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (rule [E-109](../KONZEPT.md#e-109)).
+It replaces the sentence of §7 that the guest moves the transcript under the slug of the new work directory and replaces the old session directory by the new one.
+The second part of step 5, a successor of a subagent that starts from the subagent's archive, is not built with it.
+
+**Why.**
+A model provider caches the prefix of a request and bills a cached prefix at a fraction of an uncached one.
+The work directory stands in the system prompt of the agent program and in the tool results of the history.
+The literal replacement of §7 therefore changed the prefix of every request after a restore from its first bytes on: the first request of a restored session wrote the whole history to the cache again instead of reading it.
+With the rule of ADR-5806 every follow-up starts a new agent from an archive, so every follow-up would pay that.
+This is derived from the code and from the way the cache works; it was not measured before this change (point 8 names the measurement).
+
+1. **Two names for one directory.**
+   The session directory on disk stays `/srv/sessions/<session id>`, one per session, and everything the control process does keeps working on it.
+   A session created from an archive is shown that directory, inside its own unit, under the ID of the session the archive's `cwd` names: the root of the conversation.
+   The unit binds the directory on disk under both names into its otherwise empty `/srv/sessions` and starts the program with the root's name: work directory, `HOME`, the program's configuration directory and the launcher's paths (05-runner.md §4.3).
+   The guest records the root in the root-only file `conversation-root` of the session directory (`agent_guest.shown`).
+2. **The conversation keeps the paths its program wrote.**
+   The stage leaves the root's paths and every file name of such an archive as they are and records the root in the staging; the restore moves the record in with the transcript.
+   The conversation lies under the slug of the root's work directory, which is the slug the program computes from the work directory it is started in.
+   The checkpoint of a restored session names the root's work directory as its `cwd`, so a chain of restores keeps one root.
+   One text is replaced: the archived session's own directory, `/srv/sessions/<its ID>/`, becomes the root's.
+   A session that was itself restored can have it in its conversation, because the runner names a file it placed for the window by it and the own name is valid in that session's unit.
+   The next unit no longer binds that name, so without the replacement the program could not open the file by the path its history holds.
+   Each such text is replaced once, at the next stage; the prompt cache misses once from that place on and matches again afterwards.
+   A conversation without such a text is staged byte for byte.
+3. **Where the replacement of §7 remains.**
+   A sandbox that already exists keeps the name it is shown under for as long as it exists; an archive that names another directory is rewritten into that name at the stage (the return of a session to its own sandbox, review amendment 14).
+   An archive whose `cwd` is not `/srv/sessions/<uuid>/work` names no session directory of this guest and is rewritten to the new session's own directory.
+   An archive taken before this change names its own session's directory, so it is restored without a rewrite.
+4. **Isolation is unchanged.**
+   No directory on disk is shared: the only directory bound into a unit is the session's own, under both names, and the session whose ID the shown name is remains invisible to it.
+   Every read-only bind below the session directory is made under both names.
+   The Landlock rules are made for the shown name and hold for the directory itself, whichever name a path takes.
+   A path the program hands to the control process is mapped from the shown name to the directory on disk before a rule judges it; a path that is not mapped lies outside the session's directory on disk and is refused, so a missing mapping is a refusal and never a way into the session the name belongs to.
+   The check of a tool call maps at every step of the walk, as the unit's mounts do, so a link that climbs to the shown name with `..` leads to the session's own directory and nothing of the other session takes part in the decision.
+   An absolute path below the session directory is the shown one in a journal record: the records of the program's tools hold the program's own text, so the path of a hook decision is mapped back to it before it is journaled, and the record's session ID says whose directory it is.
+   A refused path outside the session directory is recorded as resolved.
+5. **Every agent program.**
+   The first program finds its conversation by the slug of its work directory; the second and the third get the work directory of their thread from the guest, which names the shown one ([E-100](../KONZEPT.md#e-100)).
+   A subagent follows the same rule as a main session, so the second part of step 5 needs no further change of paths.
+6. **No rollout order.**
+   The runner, the hub and the contracts are unchanged; the guest change is `RESTORE-KEEPS-PATH` (`contracts/changes/PR-5841.md`).
+   A guest before this change rewrites an archive of a newer guest as it rewrites every archive.
+   A session that runs when its guest is replaced keeps its paths until it is restored in a new sandbox.
+7. **What still differs across a restore.**
+   The first program keeps the system prompt of a conversation, the session rules included, in its transcript and continues with it; changed rules reach it as a notice at the end of the history.
+   Outside the platform's paths the prefix still changes with the version of the agent program (its own prompt and tool descriptions), the tools the start offers (access kind and rights profile), the model, the account of the model access, and the lifetime of the provider's cache.
+   The second program is given the session rules again with every resumed thread, and the third program gets them ahead of the first prompt after every start; they name the new session's ID.
+   The prefix of the second program therefore still differs after a restore.
+   That is another mechanism than the path of the work directory; it is not changed here and stays open under [E-100](../KONZEPT.md#e-100).
+   The header of a session's view on the web shows a work directory it builds from the session's ID (`web/src/ui/claude-items/countdown.tsx`), so for a restored session it is not the directory the program names; showing that one needs a field of the Agent API and is a later change.
+   The session's user name and the path of its harness file are the new session's and appear in the history only where a tool printed them.
+8. **Measured with** the cache figures the gateway records per request: the cache read and cache write tokens of the first request of a session with `context_restore` `restored`, before and after the guest with this change is deployed.
 
 ## Evidence
 Spike KOR-33 (two clones of the golden, Claude Code 2.1.330, model double journalling every request): a transcript

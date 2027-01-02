@@ -280,6 +280,8 @@ back through history, stays in it.)
 The audit table (224 MB, 300 000 rows) is the hub's record and stays; nothing is
 changed.
 Its growth is one row per distinct read in five minutes, not per request.
+Update (ADR-063 §3, amendment of 2027-01-01): the repeats of an answered read are counted per hour, so its growth is one row per distinct answered read in an hour and one count.
+The query fingerprint stays part of the read key, so which pages and filters were read stays visible.
 
 ### 6. Measured (part 2)
 Measured before E-66: since section 7 `test_measured_sizes` applies only the class `terminal` (formerly the phase `terminal`) and asserts that the
@@ -369,7 +371,7 @@ Expected growth per day of what is now kept
   - Bytes per day: about 0.2 KB per signed request, kept for ever and exported with the owner of its key
   - Basis: every signed request inserts one nonce (`agent_hub/auth/gate.py:146` → `agent_hub/http/nonces.py:26-35`), which moves to the archive 600 s later;
     row from the column list: tuple header 24 B, `removed_seq` 8, `removed_at` 8, `seen_at` 8, `key_id` (`session.` and 32 hex, about 41 B), `nonce` (about 23 B) plus the primary key and the `(owner_kind, owner_id)` index plus `owner_kind`/`owner_id`, about 0.2 KB.
-    The repository has no count of signed requests: the audit (300 000 rows, 224 MB, section 5) is no proxy, because it writes one `read.<resource>` row per distinct read in 300 s and none for most writes of a device
+    The repository has no count of signed requests: the audit (300 000 rows, 224 MB, section 5) is no proxy, because it writes one `read.<resource>` row per distinct read in 300 s (since ADR-063 §3, amendment of 2027-01-01: per hour when it was answered) and none for most writes of a device
 - Table (what writes): `row_history`: `usage_counter` (`context_used_tokens` and the other latest values)
   - Rows per day: at most 8 640 per session that makes requests all day
   - Bytes per day: at most 2.9 MB per such session
