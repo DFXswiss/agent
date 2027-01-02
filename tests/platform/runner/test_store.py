@@ -1060,8 +1060,10 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
     again, so its answer is corrected from the rows; one with a VM is checked again. A main session the runner ended in
     the middle of its turn had no rest at all: it rests now, and nothing is known of its workspace. One that ended is
     not asked, now or later, unless its checkpoint was due already, also while its VM runs: it may have been the main
-    orchestrator, whose row is deleted. Red before for the running VM, also with a request `dropped` before."""
-    early = tmp_path / "early"
+    orchestrator, whose row is deleted. The one with a checkpoint due is of an organization the verified log calls not
+    private, so `20270102052000_former_orchestrators` leaves its request. Red before for the running VM, also with a
+    request `dropped` before."""
+    early =tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
         if path.name < "20270102005317_":
@@ -1105,6 +1107,9 @@ def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: st
             )
         for session, ((commit, branch, recorded, vm), _after) in rests.items():
             ids = (session, uid(), uid(), uid())
+            if session == waiting:
+                genesis = {"body": {"type": "genesis", "private": False}, "sig": "x"}
+                conn.execute("INSERT INTO runner.log_entry VALUES (%s, 0, %s, 'x')", (ids[2], json.dumps(genesis)))
             conn.execute(
                 "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, state) VALUES (%s, %s, %s, %s, %s, %s)",
                 (*ids, vms[vm], states.get(session, "idle")),

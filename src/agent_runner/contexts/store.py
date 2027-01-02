@@ -325,8 +325,8 @@ async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: ti
     """A resting main session whose request was `dropped` without an answer about its workspace becomes due again
     `after` that, while its VM exists: a passing fault that outlasted the attempts must not leave its task open for
     ever (`contexts.rest`). One that ended (`stopped`, `failed`) is never asked again: the device makes no request of it
-    by a time of its own, only for an event (`ask_again`, the end of a terminal). Nor is one that ever was the main
-    orchestrator (`_NOT_ORCHESTRATOR`).
+    by a time of its own, only for an event (`ask_again`, the end of a terminal, a late record of its guest). Nor is one
+    that ever was the main orchestrator (`_NOT_ORCHESTRATOR`).
 
     A rest whose answer an update took back (`recheck`, migration `20270101234653_rest_modes_proof`) waits for no time:
     it is checked once its report `unknown` is queued (`rest_reported`), so the hub hears the correction first. Every

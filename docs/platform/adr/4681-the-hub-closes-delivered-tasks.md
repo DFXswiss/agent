@@ -204,7 +204,7 @@ The first of these that holds keeps the task open and is the reason of its recor
 - A turn can end normally and its conversation still not be savable: it has no complete turn, or it is over its limit.
   The guest then refuses the export, and names in the refusal whether git holds the workspace, so an empty or clean workspace lets the task close.
   A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the session is idle or suspended and its VM exists.
-  A session that ended is never asked again by a time of the device, only for an event: a push of its commits or the end of a terminal, while its VM runs.
+  A session that ended is never asked again by a time of the device, only for an event: a push of its commits, the end of a terminal or a late record of its guest, while its VM runs.
   Asking ended sessions by the same schedule was not chosen: a device adds no retry of its own ([ADR-820](820-a-device-decides-nothing.md)).
   One that is or was the main orchestrator is never asked.
 - The runner itself can end a main session in the middle of its turn: its guest does not answer any more, or it is stopped while its VM does not run.
@@ -297,6 +297,7 @@ The first of these that holds keeps the task open and is the reason of its recor
   An idle or suspended session whose VM is stopped stays `files_unknown` until the VM runs again.
   One that ended and whose VM does not run is not asked, also not after a terminal on it is gone, unless its checkpoint was due already: nothing starts a VM for it, and a due request would keep the VM from being replaced, whose deletion ends the hold.
   One that ended before the update is not asked at all unless its checkpoint was due already, also while its VM runs: it stays `files_unknown` until the VM is deleted.
+  `20270102052000_former_orchestrators` ends also a due checkpoint where the session may have been the main orchestrator.
   It may have been the main orchestrator, which is never checkpointed, and once the runner before deleted its orchestrator row nothing tells it apart.
   The runner marks a session that is the orchestrator for good (`runner.orchestrator_session`, 05-runner.md section 17.6), so it is not asked either once that row is deleted, also when its last request is dropped only afterwards.
   So each task that rests today is `files_unknown` until the runner of its device is updated.

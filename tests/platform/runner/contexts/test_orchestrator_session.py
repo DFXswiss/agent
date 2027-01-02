@@ -387,12 +387,10 @@ def test_a_dropped_request_of_a_former_orchestrator_is_not_made_again(rig: Rig) 
     run(rig, body)
 
 
-@pytest.mark.parametrize(("way", "asked"), [("never", 1), ("forget", 0), ("move", 0), ("restored", 0)])
-def test_a_request_dropped_after_the_pairing_ended_is_not_made_again(rig: Rig, way: str, asked: int) -> None:
-    """A request listed before the pairing is still being carried out while the pairing ends, and is dropped only then.
-    Red before for `forget` and `move`: nothing said any more that the session was the orchestrator, and the hourly
-    round asked for its conversation. `restored`: an update failed, the runner before went on with the restored store
-    and ended the pairing without a mark; the next update runs the migrations on that store."""
+def test_the_rest_commits_migration_asks_nothing_of_a_former_orchestrator(rig: Rig) -> None:
+    """An update failed, and the runner before went on with the restored store and ended the pairing of the stopped
+    session without a mark. `20270102005317_rest_commits` runs before the migration that marks such a session, and by
+    itself it asks nothing of one that ended without a due checkpoint."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, state="idle")
@@ -400,27 +398,20 @@ def test_a_request_dropped_after_the_pairing_ended_is_not_made_again(rig: Rig, w
         vm = await ck.pk.vm()
         [due] = await due_rows(ck)
         now = ck.contexts.now()
-        if way != "never":
-            await make_orchestrator(env, sid, now)
-        if way == "restored":  # the migration asks a session that did not end
-            await ended(env, sid)
+        await make_orchestrator(env, sid, now)
+        await ended(env, sid)
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (vm.id,))
-            if way == "forget":
-                await orchestrator_store.forget(conn, sid)
-            elif way == "move":
-                parked = orchestrator_store.Pairing(sid, session_id(9), "handed_over")
-                await orchestrator_store.move(conn, parked, session_id(8), now)
-            elif way == "restored":  # what the runner before did, whose store has no lasting mark
-                await conn.execute("DELETE FROM runner.orchestrator_session")
-                await conn.execute("UPDATE runner.context_session SET due_at = NULL WHERE session_id = %s", (sid,))
-                await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (sid,))
+            await conn.execute("DELETE FROM runner.orchestrator_session")
+            await conn.execute("UPDATE runner.context_session SET due_at = NULL WHERE session_id = %s", (sid,))
+            await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (sid,))
             await store.drop_due(conn, sid, due_seq=due.due_seq, at=now - rest.AGAIN)
-            if way == "restored":
-                await conn.execute((MIGRATIONS_DIR / "20270102005317_rest_commits.sql").read_bytes())
+            await conn.execute((MIGRATIONS_DIR / "20270102005317_rest_commits.sql").read_bytes())
         async with env.pool.connection() as conn:
-            assert await store.mark_unanswered(conn, at=now, after=rest.AGAIN) == asked
-        assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
+            assert await store.mark_unanswered(conn, at=now, after=rest.AGAIN) == 0
+        rows = await env.rows("SELECT terminal_open FROM runner.context_session WHERE session_id = %s", sid)
+        assert rows == [(False,)]
+        assert await objects_due(ck, vm.id) == []
 
     run(rig, body)
 
