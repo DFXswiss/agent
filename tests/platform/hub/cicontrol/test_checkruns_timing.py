@@ -272,4 +272,27 @@ def test_every_statement_of_the_merge_bases_and_links_stays_within_100_ms(
     assert len(store.device_orders(writer, device)) == PLACED
     _each_call("the orders of a device", lambda: store.device_orders(writer, device))
     again = iter(found)
-    _each_call("the merge base given up for a new read", lambda: store._renew_base(writer, next(again).id))
+    _each_call("the merge base given up for a new read", lambda: store._renew_base(writer, next(again).id, now))
+
+    # the same checks with the link of their head alone, as a hub from before the merge base left them
+    writer.execute(
+        "UPDATE hub.ci_check c SET url = %s, url_at = %s, base_url = NULL FROM hub.ci_placement p"
+        " WHERE p.check_id = c.id AND p.state = 'placed'",
+        (links.url, now),
+    )
+    lacking = store.without_link(writer, now)
+    assert len(lacking) > PLACED // 2
+    waiting = iter(lacking)
+
+    def released() -> None:
+        check = next(waiting).check
+        assert store.give_up_link(writer, check, now, now) == str(device)
+        rows = writer.execute("SELECT state, reason FROM hub.ci_placement WHERE check_id = %s", (check,)).fetchall()
+        assert [tuple(row) for row in rows] == [("gone", store.NO_LINK)]
+
+    _each_call("a check without a link released from its device", released)
+    _each_call("the orders from before the merge base replaced", lambda: store.replace_former(writer, now))
+    while store.replace_former(writer, now):
+        pass
+    assert store.without_link(writer, now) == []
+    _each_call("no order from before the merge base", lambda: store.replace_former(writer, now))

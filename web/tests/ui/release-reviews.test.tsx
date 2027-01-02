@@ -8,7 +8,7 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { OPERATION_PARAMS } from '../../src/core/records/sealed';
 import type { ReleaseReview, ReleaseReviews as Answer } from '../../src/core/release/reviews';
 import { frames } from '../../src/core/store/slices/repos';
-import { type GrantPlace, ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
+import { type Granted, ReleaseReviews } from '../../src/ui/release/ReleaseReviews';
 import { ReleaseReviewsAll } from '../../src/ui/release/ReleaseReviewsAll';
 import { PullDeepLinkAllScreen } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import {
@@ -26,15 +26,15 @@ import {
   SESSION,
   TASK,
 } from '../core/records/fixtures';
-import { answer, OUTDATED } from '../core/release/reviews-hub';
+import { answer, MINE, mine, OUTDATED } from '../core/release/reviews-hub';
 import { sessionRow, taskRow, taskWorld, type TaskWorld } from '../core/tasks/world';
 import { mount } from './chat-world';
 
 const PULL = { repo: REPO, number: NUMBER };
 const LATER = AT.replace(/^\d{4}/, '2027');
+const WG = '0190f000-0000-7000-8000-0000000000e1';
 const OTHER_ORG = '0190f000-0000-7000-8000-0000000000f2';
 const REPORT = 'https://github.com/example-org/reports/blob/main/report.md';
-const route = (org: string) => `GET /v1/orgs/${org}/release-reviews`;
 
 const profile = (t: TaskWorld, orgs: readonly string[]) =>
   act(() =>
@@ -44,9 +44,22 @@ const profile = (t: TaskWorld, orgs: readonly string[]) =>
     })),
   );
 
-/** The section with the hub's answer `given.now`, which a test replaces between two reads. */
+/** What the hub answers: for the organization of the world `now` (null: it keeps no release), behind the organizations
+ *  `others`. A test replaces both between two reads. */
+interface Given {
+  now: (query: URLSearchParams) => unknown;
+  others: readonly (readonly [string, Answer])[];
+}
+
+const serve = (t: TaskWorld, given: Given) =>
+  t.client.on(MINE, async (_body, target) => {
+    const now = (await given.now(new URLSearchParams(target.split('?')[1]))) as Answer | null;
+    return mine([...given.others, ...(now === null ? [] : [[t.org, now] as const])], target);
+  });
+
+/** The section with the hub's answer `given`. */
 async function section(
-  build: (t: TaskWorld) => Answer,
+  build: (t: TaskWorld) => Answer | null,
   {
     orgs,
     locale,
@@ -56,13 +69,13 @@ async function section(
     orgs?: (t: TaskWorld) => string[];
     locale?: 'en' | 'de';
     release?: boolean;
-    onPlaces?: (places: readonly GrantPlace[]) => void;
+    onPlaces?: (granted: Granted) => void;
   } = {},
 ) {
   const t = await taskWorld();
   profile(t, orgs?.(t) ?? [t.org]);
-  const given: { now: () => unknown } = { now: () => build(t) };
-  t.client.on(route(t.org), () => given.now());
+  const given: Given = { now: () => build(t), others: [] };
+  serve(t, given);
   t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
   t.client.on('POST /v1/tasks', (body) => {
     const { task_id } = body as { task_id: string };
@@ -73,11 +86,14 @@ async function section(
   return { t, given, posts: () => t.client.of('POST /v1/tasks') };
 }
 
+/** No workgroup of a grant. */
+const NONE: Granted = { places: [], total: 0 };
+
 const rows = () => screen.findAllByTestId('release.reviews.row');
 const again = () => act(() => void document.dispatchEvent(new Event('visibilitychange')));
 /** The hub's live frame `pulls`: a pull request of `org` changed. */
 const frame = (t: TaskWorld, org = t.org) => act(() => frames.pulls(t.store, { org_id: org }));
-const settled = (t: TaskWorld, reads: number) => waitFor(() => expect(t.client.of(route(t.org))).toHaveLength(reads));
+const settled = (t: TaskWorld, reads: number) => waitFor(() => expect(t.client.of(MINE)).toHaveLength(reads));
 
 afterEach(() => void vi.useRealTimers());
 
@@ -189,7 +205,7 @@ describe('the reviews of a release', () => {
       const [row] = await rows();
       fireEvent.click(within(row!).getByTestId('release.reviews.start'));
       expect(await screen.findByTestId('release.reviews.failed')).toHaveTextContent(words);
-      expect(t.client.of(route(t.org))).toHaveLength(2);
+      expect(t.client.of(MINE)).toHaveLength(2);
       expect(row).toBeInTheDocument(); // the section never leaves the page between the read and the reason
       expect(within(row!).queryAllByTestId('release.reviews.start')).toHaveLength(
         changes.start_in || changes.open === false ? 0 : 1,
@@ -301,7 +317,7 @@ describe('the reviews of a release', () => {
     fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
     expect(await rows()).toHaveLength(2);
     expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
-    expect(t.client.of(route(t.org))).toHaveLength(3);
+    expect(t.client.of(MINE)).toHaveLength(3);
   });
 
   it('keeps the newest answer when an older one arrives late', async () => {
@@ -332,17 +348,17 @@ describe('the reviews of a release', () => {
     await waitFor(() => expect(row).toHaveAttribute('data-state', 'running'));
   });
 
-  it('keeps the release when an older read answers late that the organization keeps none', async () => {
+  it('keeps the release when an older read answers late that no organization keeps it', async () => {
     const { t, given } = await section((w) => answer(w.wg));
     const [row] = await rows();
-    let late: (error: HubError) => void = () => undefined;
-    given.now = () => new Promise((_, reject) => (late = reject));
+    let late: (value: null) => void = () => undefined;
+    given.now = () => new Promise((resolve) => (late = resolve));
     again();
     await settled(t, 2);
     given.now = () => answer(t.wg, {}, { state: 'running', can_start: false });
     again();
     await waitFor(() => expect(row).toHaveAttribute('data-state', 'running'));
-    await act(async () => late(new HubError('not_found', 404)));
+    await act(async () => late(null));
     given.now = () => answer(t.wg, {}, { state: 'passed', findings: 0 });
     again();
     await settled(t, 4);
@@ -356,116 +372,248 @@ describe('the reviews of a release', () => {
     expect(screen.queryByTestId('release.reviews')).toBeNull();
     const none = await section((t) => answer(t.wg), { orgs: () => [] });
     expect(none.t.client.calls).toEqual([]);
-    const { t } = await section((w) => answer(w.wg), { orgs: () => [OTHER_ORG] });
-    await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(1));
-    // it is asked again when the page becomes visible and on its own frame, and still shows nothing; a frame of another organization asks for nothing
+    const { t } = await section(() => null, { orgs: () => [OTHER_ORG] });
+    await settled(t, 1);
+    // it is asked again when the page becomes visible and on the frame of one of the person's organizations, and still
+    // shows nothing; a frame of another organization asks for nothing
     again();
-    await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(2));
+    await settled(t, 2);
     frame(t, OTHER_ORG);
-    await waitFor(() => expect(t.client.of(route(OTHER_ORG))).toHaveLength(3));
+    await settled(t, 3);
     frame(t);
     await act(async () => undefined);
-    expect(t.client.of(route(OTHER_ORG))).toHaveLength(3);
+    expect(t.client.of(MINE)).toHaveLength(3);
     expect(screen.queryByTestId('release.reviews')).toBeNull();
   });
 
   it('shows a release the hub learned of after the page opened by its live frame alone', async () => {
-    const told: (readonly GrantPlace[])[] = [];
-    const { t, given } = await section(
-      () => {
-        throw new HubError('not_found', 404);
-      },
-      { onPlaces: (places) => void told.push(places) },
-    );
-    await waitFor(() => expect(told).toEqual([[]]));
+    const told: Granted[] = [];
+    const { t, given } = await section(() => null, { onPlaces: (granted) => void told.push(granted) });
+    await waitFor(() => expect(told).toEqual([NONE]));
     expect(screen.queryByTestId('release.reviews')).toBeNull();
     given.now = () => answer(t.wg);
     frame(t);
     expect(await rows()).toHaveLength(2);
-    expect(t.client.of(route(t.org))).toHaveLength(2);
-    expect(told).toEqual([[], [{ org: t.org, wg: t.wg }]]);
+    expect(t.client.of(MINE)).toHaveLength(2);
+    expect(told).toEqual([NONE, { places: [{ org: t.org, wg: t.wg }], total: 1 }]);
   });
 
-  it('leaves an organization without the release out of the timer, which starts no read beside another', async () => {
+  it('reads on the timer only while the release is known or the read failed, and never beside another read', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
-    const { t, given } = await section((w) => answer(w.wg), { orgs: (w) => [OTHER_ORG, w.org] });
-    const [row] = await rows();
-    const reads = () => [t.client.of(route(OTHER_ORG)).length, t.client.of(route(t.org)).length];
+    const { t, given } = await section(() => null);
+    await settled(t, 1);
+    await act(async () => undefined);
     const tick = () => act(async () => vi.advanceTimersByTimeAsync(30_000));
-    expect(reads()).toEqual([1, 1]);
+    const reads = () => t.client.of(MINE).length;
+    // only the frame brings a release nobody kept before
+    given.now = () => answer(t.wg);
+    await tick();
+    expect(reads()).toBe(1);
+    frame(t);
+    const [row] = await rows();
+    expect(reads()).toBe(2);
     let end: (value: unknown) => void = () => undefined;
     given.now = () => new Promise((resolve) => (end = resolve));
     await tick();
-    expect(reads()).toEqual([1, 2]);
+    expect(reads()).toBe(3);
     // that read still runs: the timer starts no other
     await tick();
-    expect(reads()).toEqual([1, 2]);
+    expect(reads()).toBe(3);
     await act(async () => end(answer(t.wg, {}, { state: 'running', can_start: false })));
     await waitFor(() => expect(row).toHaveAttribute('data-state', 'running'));
-    // only the frame brings the release of the other one
-    given.now = () => answer(t.wg);
-    t.client.on(route(OTHER_ORG), () => answer(t.wg));
-    frame(t, OTHER_ORG);
-    await waitFor(() => expect(screen.getAllByTestId('release.reviews.org')).toHaveLength(2));
     // a read that hangs stops the timer only until a newer one is shown
     given.now = () => new Promise(() => undefined);
     frame(t);
-    const [other, own] = reads();
-    given.now = () => answer(t.wg);
+    await waitFor(() => expect(reads()).toBe(4));
+    given.now = () => {
+      throw new HubError('unavailable', 503);
+    };
     frame(t);
-    await waitFor(() => expect(reads()).toEqual([other! + 1, own! + 1]));
-    await act(async () => undefined);
+    expect(await screen.findByTestId('release.reviews.unread')).toBeVisible();
+    given.now = () => answer(t.wg);
     await tick();
-    expect(reads()).toEqual([other! + 2, own! + 2]);
+    expect(reads()).toBe(6);
+    expect(await rows()).toHaveLength(2);
   });
 
-  it('tells several organizations apart by their name, in their order', async () => {
-    const { t } = await section((w) => answer(w.wg), { orgs: (w) => [OTHER_ORG, w.org] });
+  it('asks once for several organizations and tells them apart by their name, in the order of the hub', async () => {
+    const { t, given } = await section((w) => answer(w.wg), { orgs: (w) => [w.org, OTHER_ORG] });
     const shown = await screen.findByTestId('release.reviews.org');
     expect(within(shown).queryByRole('heading')).toBeNull();
-    t.client.on(route(OTHER_ORG), () => answer(t.wg));
-    cleanup();
-    mount(t, [{ path: '/', element: <ReleaseReviews pull={PULL} release={false} /> }], '/');
+    given.others = [[OTHER_ORG, answer(t.wg)]];
+    again();
     await waitFor(() => expect(screen.getAllByTestId('release.reviews.org')).toHaveLength(2));
+    expect(t.client.of(MINE)).toHaveLength(2);
+    expect(t.client.calls.filter(({ target }) => target.startsWith('/v1/orgs/'))).toEqual([]);
     const orgs = screen.getAllByTestId('release.reviews.org');
     expect(orgs.map((item) => item.getAttribute('data-org'))).toEqual([OTHER_ORG, t.org]);
     for (const item of orgs) expect(within(item).getByRole('heading')).not.toBeEmptyDOMElement();
     expect(screen.getAllByTestId('release.reviews.gate')).toHaveLength(1);
+    expect(screen.queryByTestId('release.reviews.orgs.show-all')).toBeNull();
   });
 
-  it('shows ten of eleven organizations and leads to the list page with every one', async () => {
-    const others = Array.from({ length: 10 }, (_, n) => `0190f000-0000-7000-8000-00000000f${100 + n}`);
-    const { t } = await section((w) => answer(w.wg));
-    await screen.findByTestId('release.reviews.org');
-    cleanup();
-    for (const org of others) t.client.on(route(org), () => answer(t.wg));
-    profile(t, [...others, t.org]);
-    const path = `/github/${REPO}/pull/${NUMBER}`;
+  /** The section and its list page for a release that `count` other organizations keep beside the one of the world. */
+  async function many(count: number, at = '/', now?: Given['now']) {
+    const t = await taskWorld();
+    const others = Array.from({ length: count }, (_, n) => `0190f000-0000-7000-8000-00000000f${100 + n}`);
+    profile(t, [t.org, ...others]);
+    const given: Given = {
+      now: now ?? (() => answer(t.wg)),
+      others: others.map((org) => [org, answer(t.wg)] as const),
+    };
+    serve(t, given);
     const routes = [
       { path: '/', element: <ReleaseReviews pull={PULL} release={false} /> },
       { path: '/github/:owner/:repo/pull/:number/all', element: <PullDeepLinkAllScreen /> },
     ];
-    const { router } = mount(t, routes, '/');
+    const { router } = mount(t, routes, at);
+    const shown = () => screen.queryAllByTestId('release.reviews.org').map((item) => item.getAttribute('data-org'));
+    const asked = () => t.client.of(MINE).map(({ target }) => new URLSearchParams(target.split('?')[1]));
+    return { t, given, others, router, shown, asked };
+  }
+  const ALL = `/github/${REPO}/pull/${NUMBER}/all?list=reviews`;
+  const count = () => screen.queryByTestId('release.reviews.all.count')?.getAttribute('data-count') ?? null;
+
+  it('loads and shows ten of twelve organizations and leads to the list page with the total of the hub', async () => {
+    const { t, others, router, shown, asked } = await many(11);
     const all = await screen.findByTestId('release.reviews.orgs.show-all');
-    const shown = () => screen.getAllByTestId('release.reviews.org').map((item) => item.getAttribute('data-org'));
-    expect(shown()).toEqual(others);
-    // the hub names no total of them, so the link names none
-    expect(all).toHaveTextContent(/^Show all$/);
-    expect(all).toHaveAttribute('href', `${path}/all?list=reviews`);
+    expect(shown()).toEqual(others.slice(0, 10));
+    expect(asked().map((query) => [query.get('limit'), query.get('part')])).toEqual([['10', null]]);
+    expect(all).toHaveTextContent(/^Show all 12$/);
+    expect(all).toHaveAttribute('href', ALL);
     fireEvent.click(all);
     const page = await screen.findByTestId('release.reviews.all');
     expect(page).toHaveAttribute('data-calm-page', 'full-list');
-    await waitFor(() => expect(shown()).toEqual([...others, t.org]));
-    for (const item of screen.getAllByTestId('release.reviews.org'))
-      expect(within(item).getByRole('heading')).not.toBeEmptyDOMElement();
+    await waitFor(() => expect(count()).toBe('12'));
+    // the order by name needs the whole list: every further page is read
     fireEvent.change(screen.getByTestId('release.reviews.all.sort'), { target: { value: 'name' } });
     expect(router.state.location.search).toBe('?list=reviews&sort=name');
-    expect(shown()).toHaveLength(11);
-    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
-    await waitFor(() => expect(screen.queryByTestId('release.reviews.org')).toBeNull());
+    await waitFor(() => expect([...shown()].sort()).toEqual([...others, t.org].sort()));
+    expect(count()).toBe('12');
+    for (const item of screen.getAllByTestId('release.reviews.org'))
+      expect(within(item).getByRole('heading')).not.toBeEmptyDOMElement();
+    for (const query of asked()) expect(query.get('limit')).toBe('10');
   });
 
-  it('says on the list page that there is none only when no read failed', async () => {
+  it('searches on the list page only the whole list, and names no number then', async () => {
+    let broken = true;
+    const { shown } = await many(11, ALL, (query) => {
+      if (broken && query.get('part') !== null) throw new HubError('unavailable', 503);
+      return answer(WG);
+    });
+    await waitFor(() => expect(count()).toBe('12'));
+    const field = () => screen.getByTestId('calm.filter.search');
+    fireEvent.change(field(), { target: { value: 'no such organization' } });
+    // a page that fails leaves the list partly read: nothing is said of a match
+    expect(await screen.findByTestId('release.reviews.unread')).toBeVisible();
+    expect(screen.queryByTestId('release.reviews.all.none')).toBeNull();
+    expect(screen.queryByTestId('release.reviews.all.none-loaded')).toBeNull();
+    broken = false;
+    fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
+    expect(await screen.findByTestId('release.reviews.all.none')).toBeInTheDocument();
+    expect(shown()).toEqual([]);
+    expect(count()).toBeNull();
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    expect(count()).toBe('12');
+  });
+
+  it('keeps the pages read so far on the list page when it reads again', async () => {
+    const { t, given, others, shown, asked } = await many(11, `${ALL}&sort=name`);
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    const before = asked().length;
+    given.now = () => answer(t.wg, {}, { state: 'running', can_start: false });
+    again();
+    await waitFor(() => expect(asked()).toHaveLength(before + 2));
+    await waitFor(() =>
+      expect(screen.getAllByTestId('release.reviews.row').some((row) => row.dataset.state === 'running')).toBe(true),
+    );
+    expect(shown()).toHaveLength(12);
+    // an organization that keeps the release no more leaves the list and the total
+    given.others = others.slice(0, 3).map((org) => [org, answer(t.wg)] as const);
+    frame(t);
+    await waitFor(() => expect(shown()).toHaveLength(4));
+    expect(count()).toBe('4');
+  });
+
+  it('leads to the whole list and reads it on without a number while the hub counts anew', async () => {
+    const { t, given, router, shown } = await many(11);
+    const uncounted = (target: string) => {
+      const entries = [...given.others, [t.org, answer(t.wg)] as const];
+      const body = mine(entries, target);
+      return { ...body, ...('total' in body ? { total: null } : { reviews_total: null, places_total: null }) };
+    };
+    t.client.on(MINE, (_body, target) => uncounted(target));
+    again();
+    await waitFor(() => expect(screen.getByTestId('release.reviews.orgs.show-all')).toHaveTextContent(/^Show all$/));
+    act(() => void router.navigate(`${ALL}&sort=name`));
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    expect(count()).toBeNull();
+  });
+
+  it('shows the number by the frame of the count when the frame of the change came before it', async () => {
+    // the page's timer of 30 s never runs out here: the whole test may take 5 s, and no time is advanced
+    const { t, given } = await many(11);
+    expect(await screen.findByTestId('release.reviews.orgs.show-all')).toHaveTextContent(/^Show all 12$/);
+    const all = () => screen.getByTestId('release.reviews.orgs.show-all');
+    const entries = () => [...given.others, [t.org, answer(t.wg)] as const];
+    // the change: its frame asks before the hub counted
+    t.client.on(MINE, (_body, target) => ({ ...mine(entries(), target), reviews_total: null, places_total: null }));
+    frame(t);
+    await waitFor(() => expect(all()).toHaveTextContent(/^Show all$/));
+    const reads = t.client.of(MINE).length;
+    // the count: its own frame names one organization of the person
+    given.others = [...given.others, ['0190f000-0000-7000-8000-00000000f200', answer(t.wg)] as const];
+    t.client.on(MINE, (_body, target) => mine(entries(), target));
+    frame(t);
+    await waitFor(() => expect(all()).toHaveTextContent(/^Show all 13$/));
+    expect(t.client.of(MINE)).toHaveLength(reads + 1);
+  });
+
+  /** The list page with its first page shown; a refresh asked before the second page and that page wait for their
+   *  answers, which the test gives in its order. */
+  async function racing() {
+    const made = await many(11, ALL);
+    await waitFor(() => expect(made.shown()).toHaveLength(10));
+    const held: { readonly part: string | null; readonly go: (fails?: boolean) => void }[] = [];
+    let holds = true;
+    made.given.now = (query) =>
+      !holds
+        ? answer(made.t.wg)
+        : new Promise((resolve, reject) => {
+            const go = (fails = false) =>
+              fails ? reject(new HubError('unavailable', 503)) : resolve(answer(made.t.wg));
+            held.push({ part: query.get('part'), go });
+          });
+    again();
+    await waitFor(() => expect(held).toHaveLength(1));
+    fireEvent.change(screen.getByTestId('release.reviews.all.sort'), { target: { value: 'name' } });
+    await waitFor(() => expect(held).toHaveLength(2));
+    holds = false;
+    const [refresh, page] = held as [(typeof held)[0], (typeof held)[0]];
+    expect([refresh.part, page.part]).toEqual([null, 'reviews']);
+    return { ...made, refresh, page };
+  }
+  const answered = async (go: () => void) =>
+    act(async () => void (go(), await new Promise((done) => setTimeout(done, 20))));
+
+  it('keeps a page that came while a refresh of the pages before it was on its way', async () => {
+    const { refresh, page, shown } = await racing();
+    await answered(() => page.go());
+    expect(shown()).toHaveLength(12);
+    await answered(() => refresh.go());
+    expect(shown()).toHaveLength(12);
+  });
+
+  it.each([false, true])('reads on behind a refresh that answers before the page (fails: %s)', async (fails) => {
+    const { refresh, page, shown } = await racing();
+    await answered(() => refresh.go());
+    await answered(() => page.go(fails));
+    await waitFor(() => expect(shown()).toHaveLength(12));
+    expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
+  });
+
+  it('says on the list page that there is none only when the read did not fail', async () => {
     const { t, given } = await section((w) => answer(w.wg, { open: false }));
     await settled(t, 1);
     cleanup();
@@ -482,54 +630,25 @@ describe('the reviews of a release', () => {
     page();
     expect(await screen.findByTestId('release.reviews.unread')).toBeInTheDocument();
     expect(screen.queryByTestId('release.reviews.all.empty')).toBeNull();
+    expect(count()).toBeNull();
     // the failed first read is read again from the alert
     given.now = () => answer(t.wg);
     fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
     expect(await rows()).toHaveLength(2);
     expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
-  });
-
-  it('names no number on the list page, and speaks of what was read while the read of an organization failed', async () => {
-    const others = Array.from({ length: 10 }, (_, n) => `0190f000-0000-7000-8000-00000000f${100 + n}`);
-    const { t, given } = await section((w) => answer(w.wg));
-    await rows();
-    cleanup();
-    for (const org of others) t.client.on(route(org), () => answer(t.wg));
-    profile(t, [...others, t.org]);
-    given.now = () => {
-      throw new HubError('unavailable', 503);
-    };
-    mount(t, [{ path: '/', element: <ReleaseReviewsAll pull={PULL} /> }], '/');
-    const shown = () => screen.getAllByTestId('release.reviews.org');
-    await waitFor(() => expect(shown()).toHaveLength(10));
-    expect(screen.queryByTestId('release.reviews.all.count')).toBeNull();
-    // a search without a match speaks of the organizations read alone
-    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
-    expect(await screen.findByTestId('release.reviews.all.none-loaded')).toBeInTheDocument();
-    expect(screen.queryByTestId('release.reviews.all.none')).toBeNull();
-    fireEvent.click(screen.getByTestId('calm.filter.reset'));
-    given.now = () => answer(t.wg);
-    fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
-    await waitFor(() => expect(shown()).toHaveLength(11));
-    expect(screen.queryByTestId('release.reviews.unread')).toBeNull();
-    // every organization is read: the page still names no number, because the hub holds none, to a screen reader neither
-    expect(screen.queryByTestId('release.reviews.all.count')).toBeNull();
-    const sizes = [...screen.getByTestId('release.reviews.all.rows').children].map((row) => row.ariaSetSize);
-    expect(new Set(sizes)).toEqual(new Set(['-1']));
-    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
-    expect(await screen.findByTestId('release.reviews.all.none')).toBeInTheDocument();
+    expect(count()).toBe('1');
   });
 
   it('hands on the workgroups of the grants when they change, and keeps them after a failed read', async () => {
-    const told: (readonly GrantPlace[])[] = [];
+    const told: Granted[] = [];
     const { t, given } = await section((w) => answer(w.wg, { start_in: [] }), {
-      onPlaces: (places) => void told.push(places),
+      onPlaces: (granted) => void told.push(granted),
     });
     await rows();
-    expect(told).toEqual([[]]); // no grant: the page learns that the hub answered
+    expect(told).toEqual([NONE]); // no grant: the page learns that the hub answered
     given.now = () => answer(t.wg);
     again();
-    await waitFor(() => expect(told).toEqual([[], [{ org: t.org, wg: t.wg }]]));
+    await waitFor(() => expect(told).toEqual([NONE, { places: [{ org: t.org, wg: t.wg }], total: 1 }]));
     given.now = () => {
       throw new HubError('unavailable', 503);
     };
@@ -543,18 +662,18 @@ describe('the reviews of a release', () => {
     given.now = () => answer(t.wg, { start_in: [] });
     again();
     await waitFor(() => expect(told).toHaveLength(3));
-    expect(told[2]).toEqual([]);
+    expect(told[2]).toEqual(NONE);
   });
 
-  it('names no workgroup of an organization whose first read failed', async () => {
-    const told: (readonly GrantPlace[])[] = [];
+  it('names no workgroup after a first read that failed', async () => {
+    const told: Granted[] = [];
     const fails = (): Answer => {
       throw new HubError('unavailable', 503);
     };
-    const { t } = await section(fails, { release: true, onPlaces: (places) => void told.push(places) });
+    const { t } = await section(fails, { release: true, onPlaces: (granted) => void told.push(granted) });
     await screen.findByTestId('release.reviews.unread');
-    expect(t.client.of(route(t.org))).toHaveLength(1);
-    expect(told).toEqual([[]]);
+    expect(t.client.of(MINE)).toHaveLength(1);
+    expect(told).toEqual([NONE]);
   });
 
   it('links the report once its record opens, and not after a read that failed', async () => {

@@ -1,0 +1,6 @@
+{
+  "summary": "The guest keeps the scope of a person's last instruction over a restart of its control process and a stop of the VM, and checks the end of a turn whose scope it does not know as strictly as work, naming early_stop_checked without early_stop_scope when it finds nothing (ADR-4681 section 7).",
+  "parts": [
+    "contracts/guest/journal/record.json"
+  ]
+}

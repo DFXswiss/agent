@@ -14,7 +14,6 @@ import pytest
 from agent_hub.features import TESTS_IN_RUN_VM, Switches
 from agent_hub.sessions import test_rule as hub_rule
 from agent_runner.github import snapshot
-from agent_runner.store.migrate import migrate
 from agent_runner.workvm import test_rule
 from agent_runner.workvm.manager import CallFailed, WorkVms
 
@@ -233,9 +232,8 @@ def test_the_message_is_printable_and_short() -> None:
 
 
 @pytest.fixture
-def world(runner_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
-    assert migrate(runner_dsn).status == "applied"
-    created = World(dsn=runner_dsn, tmp=tmp_path)
+def world(migrated_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    created = World(dsn=migrated_dsn, tmp=tmp_path)
     # the private repository's suite declares 8 cores: they would size the development VM if the test ran there
     created.workspace = {"repos/example-org/private-api/pytest.ini": b"# agent-resources: cpus=8\n[pytest]\n"}
     for command in (

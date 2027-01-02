@@ -93,6 +93,25 @@ def test_a_conversation_that_stays_too_long_is_ended_and_started_again(desk: Des
     assert entry(desk, found[1][0])["overflowed_sessions"] == [first]
 
 
+@pytest.mark.parametrize("compacted", [False, True])
+def test_a_session_of_the_second_program_is_ended_by_the_same_facts(desk: Desk, compacted: bool) -> None:
+    """Ended after the grace; a conversation shortened in its terminal meanwhile leaves the session alone."""
+    _task, first, at = too_long(desk)
+    desk.execute(
+        "INSERT INTO hub.session_combination (session_id, agent_program, provider_family, access_kind, model_id,"
+        " created_at) VALUES (%s, 'codex-app-server', 'openai', 'subscription', 'model-1', %s)",
+        first,
+        at,
+    )
+    if compacted:
+        facts(desk, first, compaction_finished_at=at + timedelta(seconds=40))
+    desk.hub.clock.advance(GRACE)
+    keep_online(desk)
+    assert run(desk) == (0 if compacted else 1)
+    found = desk.session(first)
+    assert (found["state"], found["state_reason"]) == (("idle", None) if compacted else ("failed", "context_overflow"))
+
+
 def test_a_compaction_that_started_gets_its_own_grace(desk: Desk) -> None:
     _task, first, at = too_long(desk)
     desk.hub.clock.advance(GRACE - 10)

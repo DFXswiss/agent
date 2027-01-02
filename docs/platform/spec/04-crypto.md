@@ -311,6 +311,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
 `deploy-target-sig\0` (§4.4b) and `deploy-entry\0` (the HPKE `info` of a mailbox box, §4.4c) **(new, ADR-849)**.
+`browser-secret\0` (the HPKE `info` of a vault value typed into a browser, §4.13a) **(new, ADR-5285)**.
 `subscription-address\0` (the AAD of a sealed address, §4.4d) **(new, ADR-1892 §6c)**.
 `owner-subscription-address\0` (the AAD of the address a record carries for its owner, §4.4d) **(new, ADR-1892 §6e)**.
 With ADR-563 the agent labels `agent-account\0` and
@@ -1248,6 +1249,18 @@ event, a log chunk or a checkpoint chunk.
 Implementations: `agent_hub.crypto.browserframe`, the runner's copy
 `agent_runner.crypto.browserframe`, the web's `src/core/crypto/browserframe.ts`; vectors
 `contracts/vectors/browserframe.json`.
+
+### 4.13a Vault value typed into a browser **(new, ADR-5285)**
+
+A person's tool that types a field of a vault item into a sandbox browser seals it to the browser's helper, so that the device carries ciphertext and no record holds the value:
+
+- the helper draws an X25519 key pair at its start and keeps it in its process only; the step `key` of `browser.operate` answers the public half (b64u, 32 B);
+- `sealed = b64u(HPKE(pk_helper, info=P‖"browser-secret\0", {"url","value"}))`, mode base with the suite of §1, empty AAD; `url` is the item's `url`, an `https` address whose origin the helper alone reads (as its browser does), `value` 1 to 4096 characters;
+- the helper opens it, types the value only into a field of a frame of exactly that origin, and masks it in every later answer.
+
+The public key has no signature.
+It comes through the encrypted tunnel from the session's device, which runs the browser's VM: whoever controls that device could give a key of its own and read the value, as it could read the page it is typed into.
+Implementations: `agent_platform.operate.seal_secret`, the helper `workvm-browser`; `tests/platform/images/test_workvm_browser.py` runs one against the other.
 
 ### 4.14 Attachment of a prompt **(new, ATT-01)**
 
@@ -2377,6 +2390,9 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: The red phases of a listed branch of a core repository, also of a private one (ADR-4679, `hub.core_branch_head`, `hub.core_branch_red`, `hub.core_branch_red_cause`, `hub.core_branch_rule`):
   the commits the branch had, since when and why it is red, the names of its red checks and of the rows of its lists that do not pass, the numbers of the pull requests in question, and what its check names mean; never a log, a text or code
   - Purpose: the state of each branch with its cause on the page of the repositories
+- Data: The repair of each cause of a red branch (ADR-4983, `hub.core_branch_repair`, `hub.core_branch_repair_order`, `hub.core_branch_repair_owner`):
+  its state with a word for the reason, the attempt, the IDs of the task, session, device and measuring run it went to, the times, and who owns the repair tasks of a repository; never a title or a text
+  - Purpose: the one order per attempt, and where the repair stands on the page of the repositories
 - Data: The two notices of such a red phase (ADR-4979, `hub.core_branch_notice`, `hub.notification`): the names of the repository and the branch, the kinds of its causes, the IDs of the people told, and how far sending it is
   - Purpose: each responsible person hears once that a branch is red and once that it is green again
 - Data: What happens next on an open pull request of a core repository (ADR-3368, `hub.core_pull_shown`; `hub.core_pull_next` of the release before): the kind of its state, the step, the ID of the session or operation that has it, the times since when and until when, and the workgroups it names
@@ -2460,7 +2476,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   per link of the conflict watch of the core organization the core pull request it opens to, as the watching device names it (`hub.pr_link_watch.repo_id` and `number`, ADR-1316 P3; the link's tag and sealed body stay as §4.11a says, and a link of any other repository or organization stays sealed);
   per tag a device of the core organization or a member named, whatever repository, the pull request it opens to (`hub.pr_link_pull`: repository in lower case and number, who named it and when; ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md)
   and the hub's own read of it (open, merged or closed with GitHub's `updated_at`, the time and code of a failed read); the tag and sealed body stay as §4.11a says, and a tag nobody named stays sealed;
-  per organization with an installation of the hub the names of the repositories that installation reaches as GitHub last answered (`hub.installation_reach`, ADR-1316 D-2);
+  per organization with an installation of the hub the names of the repositories that installation reaches as GitHub last answered, and which of them it may only read (`hub.installation_reach`, ADR-1316 D-2);
   per listed branch its name, head SHA, CI state and counts, the time of its read, when it was listed and unlisted;
   per pull request its number, title (at most 300 characters), author login, the names of its labels, GitHub's review decision (`reviewDecision`), draft, state, base and head branch, head SHA;
   its merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state (count, newest result, the head it names, whether it is current), the count of comments and the newest one's ID, author and time, who merged it, GitHub's times, `release`, `counted`, `merge_ready`, its class, and what wrote the row when;
@@ -2523,7 +2539,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: the person confirms exactly this act; the envelope is never answered
 - Data: The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the columns of `hub.telegram_bot_use` beside its row ID `id`, `credential_id` and `owner_id`:
   `bot_id` (the bot's numeric ID, the token's public prefix), `state` (`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`), `state_at` (when the state was last set), the counters `refused` and `blocked`, `device_id` (the reporting device), `removed_at` (when the record was deleted or replaced by another bot:
-  the row stays, unclaimed, E-66) and `claimed` (the reporting device's `getMe` named the bot with the owner's token: the claim that keeps the bot from other users; the device of an ended newest main session takes no new claim, a held claim stays; a stored mismatch keeps the counters and the `device_id` of the device that counted them;
+  the row stays, unclaimed, a choice of this design) and `claimed` (the reporting device's `getMe` named the bot with the owner's token: the claim that keeps the bot from other users; the device of an ended newest main session takes no new claim, a held claim stays; a stored mismatch keeps the counters and the `device_id` of the device that counted them;
   a bot ID alone claims nothing, so naming another person's bot without its token blocks nobody - the remaining window is the time until a device confirmed a claim, and a device that reports `ok` without a check, ADR-706 "Security"); the record ID and version every report of a device names; the `telegram.status` audit detail (the state, the counters, the claim;
   when a report replaces the counters or the reporting device, the former device and the counters it replaced; for a stored mismatch, the counters it reported (`reported_*`)); the device request kind `telegram.link` (which user asked which device, when).
   Never the token, the bot's name, a linked account or chat, the link code or its hash (HPKE inside the request) or a text: Telegram texts are sealed `prompt` and session events like every other
@@ -2563,12 +2579,12 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 - Data: Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext
   - Purpose: delivery to the platform devices, change notices
 - Data: Captured tasks as tickets (ADR-107, ADR-455): a task's status, urgency, person (user ID) and topic ID; links between two tasks of one organization (`hub.task_link`: link ID, the two task IDs, the kind `relates`/`blocks`/`duplicates`, who created it and when) and their audit rows on both tasks;
-  which person pinned which task of an organization in the view "Who started whom", when, and when the pin ended (`hub.task_pin`, ADR-715, kept after an unpin by E-66, with the audit rows `task.pin`/`task.unpin`); that a task came from a bulk import (`imported` in its `task.create` row).
+  which person pinned which task of an organization in the view "Who started whom", when, and when the pin ended (`hub.task_pin`, ADR-715, kept after an unpin by the choice of that design, with the audit rows `task.pin`/`task.unpin`); that a task came from a bulk import (`imported` in its `task.create` row).
   Titles, descriptions, repositories, topic and label names, custom field definitions and values, labels of a task and saved views stay sealed (`task.meta`, `topic.profile`, `topic.fields`, `task.fields`, `label.profile`, `view.profile`).
   The query language (ADR-906 §6): with a request of the task list or the counters the hub part of a query – a tree of field names, operators, IDs, codes, numbers, days and function names – and the reader's time zone (`UTC` or the name of a zone of a region of the zone database); the hub keeps of them what it keeps of the other filters of a request.
   The text of a query, every name in it, the part over sealed values and a saved filter with its name and text stay sealed (`filter.profile`)
   - Purpose: filters, counters and order of the dashboard at the hub; links shown on both tasks without a scan; the task history; the order of "Who started whom" in every browser of the person
-- Data: Watchers and mentions of a task (ADR-906 section 9): who watches which task since when and why (by choice, as creator, assignee or mentioned person; `hub.task_watcher`), who ended a watch when (the row stays, E-66); who was named as mentioned in which event of which task by whom and when (`hub.task_mention`);
+- Data: Watchers and mentions of a task (ADR-906 section 9): who watches which task since when and why (by choice, as creator, assignee or mentioned person; `hub.task_watcher`), who ended a watch when (the row stays, a choice of this design); who was named as mentioned in which event of which task by whom and when (`hub.task_mention`);
   a person's notification preferences per kind (`hub.user_settings.work_notifications`, switches by preference key); the audit rows `task.watch`, `task.unwatch`, `task.mention`; in a notification of the kinds `task.assigned`, `task.status`, `task.changed`, `task.mentioned` the person who made the change, the names of the changed task fields (codes of the hub) or the event that holds the mention.
   Never the text that holds a mention, a name or the value of a changed field: the text stays sealed in its `prompt` or whiteboard event
   - Purpose: who is notified of a change of a task, the caller's "watching", the watcher list of a task, one notification per mention

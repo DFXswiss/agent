@@ -747,6 +747,30 @@ def test_a_task_without_a_pull_request_becomes_the_audit_the_hub_flags(rig: Rig)
     run(rig, body)
 
 
+def test_the_facts_of_the_second_programs_conversation_reach_the_hub_as_the_firsts(rig: Rig) -> None:
+    """Its refused turn names the same error class, and the facts depend on the record alone, not on the program."""
+
+    async def body(env: Any) -> None:
+        found, reader = await started(env)
+        sid = session_id()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET agent_program = 'codex-app-server' WHERE id = %s", (sid,))
+        found.guest.emit(sid, "session.state", state("prompt_delivering"))
+        found.guest.emit(sid, "session.state", {"state": "prompt_accepted", "prompt_id": TASK, "at": AT})
+        found.guest.emit(sid, "guest.error", {"code": "context_overflow"})
+        found.guest.emit(sid, "session.hook", {"event": "StopFailure", "decision": "none"})
+        found.guest.emit(sid, "session.state", state("idle", stop_error="invalid_request"))
+        found.guest.emit(sid, "session.hook", {"event": "PreCompact", "decision": "none"})
+        found.guest.emit(sid, "session.hook", {"event": "PostCompact", "decision": "none"})
+        await consume(found, reader)
+        assert reader.skipped == 0, found.lines
+        facts = [item for item in await found.of_kind("audit") if item["action"] == "session.context_fact"]
+        named = [fact["detail"]["fact"] for fact in facts]
+        assert named == ["overflow", "turn_failed", "compaction_started", "compaction_finished"]
+
+    run(rig, body)
+
+
 def test_the_facts_of_a_conversation_that_no_longer_fits_reach_the_hub(rig: Rig) -> None:
     """ADR-064 section 1a, KONZEPT E-71: the runner only carries the guest's facts - an overflow, a failed turn, a
     compaction started and finished - as the outbox audit `session.context_fact {fact}`; it ends nothing itself (the

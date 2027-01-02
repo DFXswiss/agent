@@ -985,6 +985,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "core_branch_head": (Kept(ORG, ("branch_id", "head_sha")),),
         "core_branch_red": (Kept(ORG, ("id",)),),
         "core_branch_red_cause": (Kept(ORG, ("id",)),),
+        # the repairs the hub orders for them (ADR-4983, 20270101035000_core_branch_repair): only a changed state is
+        # written
+        "core_branch_repair": (Kept(ORG, ("id",)),),
+        "core_branch_repair_order": (Kept(ORG, ("id",)),),
+        "core_branch_repair_owner": (Kept(ORG, ("repo_id",)),),
         # the notices of a red phase (ADR-4979, 20270101040000_core_branch_notice)
         "core_branch_notice": (Kept(ORG, ("red_id", "side")),),
         # the row for every organization has none and is kept as `none`
@@ -1100,6 +1105,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # the check run that shows a dispatched run (ADR-3794, 20261228095911_core_run_check): a change of only its
         # retry keeps nothing
         "core_run_check": (Kept(ORG, ("repo_id", "run_id"), bumped=("posted_at", "tries", "next_at", "failure")),),
+        # the newest move of a branch (ADR-3826, 20261231205000_core_base_move): a count and its time, which no earlier
+        # one explains
+        "core_base_move": (Kept(ORG, ("repo_id", "name"), bumped=("moved", "moved_at")),),
         # the stages of a merged core pull request (TASK-GLANCE, 20261214173809_core_pull_stages): the job
         # `glance.stages` overwrites the current row; a re-check that changes only its time and the branch head it saw
         # keeps nothing; `core_pull_revert` is append-only
@@ -1435,6 +1443,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row per model with its name in the catalog of the configuration, written by the job models.names"
             " (20261229060700_model_name)",
         ),
+        "org_model_list": (
+            "3c",
+            "the model list of an organization for each of its members, computed from the model catalog, the settings,"
+            " the records of model access, their readings and limits by the job models.lists"
+            " (20270101113202_org_model_list)",
+        ),
         "task_figure": (
             "3c",
             "one row per task with the sums of its sessions' usage_counter, metric_total, metric_rollup and"
@@ -1485,6 +1499,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "3c",
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
             " changes are in their own tables (20261229204500_list_totals)",
+        ),
+        "release_total": (
+            "3c",
+            "the totals of the reviews and of the grants of each release per person, counted from org_member,"
+            " core_repo, core_pull, core_pull_facts, wg, wg_access and merge_grant by the job release.totals"
+            " (20270101203000_release_total)",
+        ),
+        "release_total_due": (
+            "3c",
+            "the marks of the totals of the releases a change moved, removed by the job release.totals with its"
+            " count; the changes are in their own tables (20270101203000_release_total)",
         ),
         "session_figure_delta": (
             "3c",
@@ -1824,6 +1849,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one row, up to which transition the job notifications.wake_steps looked for the ends of subagents nobody"
             " told, only moved forward (20270101012500_step_wake_ends, ADR-4685); not exported, so a restored hub looks"
             " back an hour",
+        ),
+        "device_ping_turn": (
+            "cursor",
+            "one row per device whose page of pings once left some out: which of them its last part shows now"
+            " (20270101180000_device_ping_turn, ADR-4685 section 4), replaced by the next turn; not exported, so a"
+            " restored hub begins a round",
         ),
         "metric_rollup_cursor": ("seeded", "one row, how far the rollup looked; restore replaces the seeded row"),
         "prompt_steps_by_time": ("seeded", "one row of the migration; restore replaces the seeded row"),

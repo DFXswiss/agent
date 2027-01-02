@@ -57,8 +57,9 @@ start() {
   stop
   mkdir -p "$dir"
   printf '%s\n' "$password" > "$secret"
+  # -seldir recv: the clipboard only from the viewer to the screen, as in workvm-vnc (ADR-106 section 4c)
   "$server" -display "$display" -rfbport "$port" -localhost -passwdfile "rm:$secret" \
-    -forever -shared -noxdamage -quiet < /dev/null > /dev/null 2>&1 &
+    -forever -shared -noxdamage -seldir recv -quiet < /dev/null > /dev/null 2>&1 &
   echo "$!" > "$pidfile"
   tries=0
   while ! listening; do

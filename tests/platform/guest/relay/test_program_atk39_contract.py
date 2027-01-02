@@ -14,7 +14,7 @@ VM the client runs as the session's user and the record names the session): both
 from __future__ import annotations
 
 import json
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -59,6 +59,10 @@ class Provisioned:
 
     def journal(self, kind: str, body: dict[str, Any], session_id: str) -> int | None:
         return self.context.journal.append(kind, body, session_id)
+
+    def journal_usage(self, session_id: str, body: dict[str, Any], *, answers: Callable[[], bool]) -> int | None:
+        del answers
+        return self.journal("usage", body, session_id)
 
 
 def credential(form: str, port: int) -> Credential:

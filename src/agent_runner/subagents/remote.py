@@ -75,9 +75,10 @@ exactly that child.
   lists an instruction until it has the answer, and behind a backlog that takes many device states. Without this each of
   them wrote the answer again, behind the same backlog. An instruction the hub still lists once it has the answer is
   handed over again as before.
-- `report_jobs` tells the hub with every change whether a job runs in one of the child's work VMs (`jobs` of a
-  `session_transition` of its current state; ADR-631 section 5: such a job runs on after the turn, and the hub counts
-  the child as keeping its parent's task until it ends, also while it is idle).
+- `report_jobs` tells the hub with every change whether a job runs in one of the child's work VMs or in one of a session
+  below it on this device (`jobs` of a `session_transition` of its current state; ADR-631 section 5: such a job runs on
+  after the turn, and the hub counts the child as keeping its parent's task until it ends, also while it is idle; it
+  names the job to the devices of the sessions above as well, `jobs_below`).
 - Everything else - turns, the suspension of an idle child, its runtime, its end when the hub lists it `stopping` - is
   the local machinery of a child (`controller.py`, `turns.py`). A child's turn that waits for a work VM is never cut
   (ADR-631 section 5): a release request names main sessions only.
@@ -295,6 +296,17 @@ def parents_rest(desired: Mapping[str, Any] | None) -> set[str]:
         str(item["session_id"])
         for item in (sessions if isinstance(sessions, list) else [])
         if isinstance(item, Mapping) and item.get("parent_rests") is True
+    }
+
+
+def jobs_below(desired: Mapping[str, Any] | None) -> set[str]:
+    """The suspended children the hub lists with `jobs_below` (ADR-093 addendum PR-5503): a job runs for a session at
+    some depth below them, wherever it runs. An older hub names none."""
+    sessions = (desired or {}).get("sessions")
+    return {
+        str(item["session_id"])
+        for item in (sessions if isinstance(sessions, list) else [])
+        if isinstance(item, Mapping) and item.get("jobs_below") is True
     }
 
 
@@ -642,38 +654,59 @@ async def turn_end_of(conn: AsyncConnection[Any], child_id: str, instruction_id:
 
 
 _TURN_STORED = (
-    "SELECT 1 FROM runner.ping p JOIN runner.subagent_instruction i ON i.operation_id = %(instruction)s"
-    " AND i.child_session_id = %(child)s AND i.ended_at IS NOT NULL"
-    " WHERE p.id = %(ping)s AND p.session_id = %(parent)s"
+    "SELECT 1 FROM runner.subagent_instruction i JOIN runner.ping p ON p.session_id = %(parent)s AND (p.id = %(ping)s"
+    " OR (p.kind = %(kind)s AND p.ref = %(child)s AND p.hub_id = p.id AND p.created_at >= i.ended_at))"
+    " WHERE i.operation_id = %(instruction)s AND i.child_session_id = %(child)s AND i.ended_at IS NOT NULL LIMIT 1"
 )
-"""The ping of a turn this device closed is kept for the parent, both rows by their primary key."""
+"""A ping that tells a turn this device closed is kept for the parent: the turn's own one, by its ID, or the one the hub
+listed for that end before this device handled it, stored after the turn's end with the hub's ID as its own
+(`pings.same_end.told`)."""
 
 
 async def _turn_stored(conn: AsyncConnection[Any], child: RemoteChild, instruction_id: str, turn_ping: str) -> bool:
-    """Whether the ping of the child's turn `instruction_id` is stored for its parent (`runner.ping`, `pings.send`):
+    """Whether a ping of the child's turn `instruction_id` is stored for its parent (`runner.ping`, `pings.send`):
     the parent has it or gets it with the next flush, whatever became of the call that stored it - it may have failed
-    after the store, and a former daemon may have made it. Only a turn this device closed counts (`tick` closes a turn
-    and then pings it): the end of a child whose turn was still open carries that turn's ID itself, so its own stored
-    ping is no ping of the turn."""
-    given = {"instruction": instruction_id, "child": child.session_id, "ping": turn_ping, "parent": child.parent_id}
+    after the store, and a former daemon may have made it. The hub's listed ping of that end counts like the turn's
+    own: `notify` made no second one for it then (`pings.same_end.told`), so no row has the turn's ID, and it would
+    drop the end under that ID in the same way. Only a turn this device closed counts (`tick` closes a turn and then
+    pings it): the end of a child whose turn was still open carries that turn's ID itself, so its own stored ping is
+    no ping of the turn."""
+    given = {
+        "instruction": instruction_id,
+        "child": child.session_id,
+        "ping": turn_ping,
+        "parent": child.parent_id,
+        "kind": FinishedPing.kind,
+    }
     return await (await conn.execute(_TURN_STORED, given)).fetchone() is not None
 
 
-_KEEP_END = "UPDATE runner.remote_child SET end_ping = %s WHERE session_id = %s AND end_ping IS NULL"
-"""The ID the end of a remote child is told with, kept before the ping is sent (`Remote._ping`)."""
+_KEEP_END = "UPDATE runner.remote_child SET end_ping = %s, end_release = %s WHERE session_id = %s AND end_ping IS NULL"
+"""The ID the end of a remote child is told with and whether it is told as a release, kept before the ping is sent
+(`Remote._ping`)."""
 _KEEP_STOP = "UPDATE runner.remote_child SET stop_asked = true WHERE session_id = %s"
 """The parent's own `subagent.stop` of a remote child (`Remote.stop`)."""
 
 
-async def _end_told(conn: AsyncConnection[Any], child_id: str) -> tuple[str | None, bool]:
-    """The ID the end of the remote child was told with before (None: not yet), and whether its parent asked for its
-    stop. Both are kept in the child's row, since the choice of that ID must not change with a restart of the daemon:
-    a repeated end is dropped only under the same ID, and a stop the parent asked for is never told as a release."""
+async def _end_told(conn: AsyncConnection[Any], child_id: str) -> tuple[str | None, bool | None, bool]:
+    """The ID the end of the remote child was told with before (None: not yet), whether it was told as a release
+    (None: not yet, or kept by a runner that did not keep it), and whether its parent asked for its stop. All are kept
+    in the child's row, since the choice of that ID must not change with a restart of the daemon: a repeated end is
+    dropped only under the same ID, and a stop the parent asked for is never told as a release."""
     cursor = await conn.execute(
-        "SELECT end_ping::text, stop_asked FROM runner.remote_child WHERE session_id = %s", (child_id,)
+        "SELECT end_ping::text, end_release, stop_asked FROM runner.remote_child WHERE session_id = %s", (child_id,)
     )
     row = await cursor.fetchone()
-    return (None, False) if row is None else (row[0], bool(row[1]))
+    return (None, None, False) if row is None else (row[0], row[1], bool(row[2]))
+
+
+async def _instructions_of(conn: AsyncConnection[Any], child_id: str) -> list[str]:
+    """The IDs of every instruction this device recorded for the child, handed over or not: an end kept without its
+    release flag is a release when its ID is the release ID of one of them (`Remote._ping`)."""
+    cursor = await conn.execute(
+        "SELECT operation_id::text FROM runner.subagent_instruction WHERE child_session_id = %s", (child_id,)
+    )
+    return [str(row[0]) for row in await cursor.fetchall()]
 
 
 # -- the controller's part --------------------------------------------------------------------------------------------
@@ -1045,9 +1078,15 @@ class Remote:
         for child_id, (ended_child, instruction_id) in list(self.closing.items()):
             if not self._end_settled(ended_child):
                 continue
-            del self.closing[child_id]
             self.line(f"end_settled child_session_id={child_id} state={ended_child.state}")
-            await self._ping(ended_child, f"{child_id}:end", instruction_id)
+            try:
+                await self._ping(ended_child, f"{child_id}:end", instruction_id)
+            except Exception as exc:
+                # the store did not answer, so nothing was told and the end is not marked as pinged: it stays in
+                # `closing`, and the next tick tells it; the ends of the other children go on
+                self.line(f"end_ping_failed child_session_id={child_id} error={type(exc).__name__}")
+                continue
+            self.closing.pop(child_id, None)
 
     async def _restore(self, conn: AsyncConnection[Any]) -> list[tuple[RemoteChild, str]]:
         """The end pings that a former daemon may not have sent: `reconcile` recorded the end in the store, but
@@ -1128,9 +1167,10 @@ class Remote:
         stable ping ID of `instruction_id` (`turns.ping_id`; None: the ID per child, `controller.ping_id`), as for a
         local child. The end of a child its device ended for a VM move has an ID of its own and never wakes the
         suspended parent (`released`). The ID an end is first told with is kept in the child's row before the ping goes
-        out (`remote_child.end_ping`), and every later ping of that end repeats it, also by a later daemon
-        (`_restore`): so a repeat is dropped as one, and an end told under its last turn's ID is not told again as a
-        release once that ping is stored."""
+        out, with whether it is a release (`remote_child.end_ping`, `end_release`), and every later ping of that end
+        sends both as kept, also by a later daemon (`_restore`): so a repeat is dropped as one, and an end told under
+        its last turn's ID is not told again as a release once that ping is stored. A store that fails before that ID
+        is kept raises, with the key not marked as pinged: `tick` leaves the end in `closing` and tries it again."""
         from agent_runner.subagents.controller import ping_id as child_ping_id  # noqa: PLC0415 - imports this module
         from agent_runner.subagents.turns import ping_id, released_ping_id  # noqa: PLC0415 - turns uses this module
 
@@ -1139,12 +1179,17 @@ class Remote:
         found = child_ping_id(child.session_id) if instruction_id is None else ping_id(child.session_id, instruction_id)
         own = released_ping_id(child.session_id, instruction_id or child.session_id)
         end = key == f"{child.session_id}:end"
-        told, chosen, asked = False, None, child.session_id in self.asked
+        told, chosen, release, asked = False, None, None, child.session_id in self.asked
         async with store_session(self.env.db) as conn:
             parent = await records.get(conn, child.parent_id)
             if end:
-                chosen, stopped = await _end_told(conn, child.session_id)
+                chosen, release, stopped = await _end_told(conn, child.session_id)
                 asked = asked or stopped
+                if chosen is not None and release is None:
+                    # kept by a runner that did not keep the release with it: the ID of a release is made of the child
+                    # or of one of its instructions, not only of the newest one handed over now
+                    made_of = [child.session_id, *await _instructions_of(conn, child.session_id)]
+                    release = chosen in {released_ping_id(child.session_id, one) for one in made_of}
             # the hub's list is read in snapshots: one may show the child `idle` and the next one `stopped`,
             # `suspended` never seen. Its last turn's ping was sent then (`told`), so the end with that turn's ID would
             # be dropped as a repeat and the parent would never learn of the end: it is a release as well. A turn's
@@ -1155,18 +1200,21 @@ class Remote:
                 told = turn in self.told or await _turn_stored(conn, child, instruction_id, found)
         if parent is None or parent.state in FINAL:
             return
-        self.pinged.add(key)
         if chosen is not None:
-            # the end was told before, by this daemon or a former one: the same ID again, whatever the memory and the
-            # stored pings say now - the end's own ping may be the one stored under its last turn's ID
-            moved = chosen == own
+            # the end was told before, by this daemon or a former one: the kept ID itself again, as a release or not
+            # as it was kept, whatever the memory, the stored pings and the instructions say now - the end's own ping
+            # may be the one stored under its last turn's ID, and an instruction marked as handed over since would
+            # give another ID. An end kept before the release was kept with it is one when it has the ID of a release
+            found, moved = chosen, bool(release)
         else:
             moved = end and child.state == "stopped" and not asked and (child.session_id in self.released or told)
-        if moved:
-            found = own
+            if moved:
+                found = own
         if end and chosen is None:
             async with self.env.transaction() as conn:
-                await conn.execute(_KEEP_END, (found, child.session_id))
+                await conn.execute(_KEEP_END, (found, moved, child.session_id))
+        # only now: a write above that failed leaves the key unpinged, and `tick` keeps the end pending for it
+        self.pinged.add(key)
         try:
             ping = FinishedPing(child.parent_id, child.session_id, found, wake=not moved)
             await self.c.notify(self.env.context, ping)
@@ -1309,9 +1357,11 @@ class Remote:
 
     async def report_jobs(self) -> None:
         """ADR-631 section 5: for each child placed here for a parent on another device, whether a job runs in one of
-        its work VMs (`workvm.manager.WorkVms.job_sessions`), sent to the hub as `jobs` of a `session_transition` of its
-        current state while it differs from what the hub lists (`jobs` of the child in `sessions`); the hub counts such
-        a child as keeping its parent's task, also while it is idle. The state is read and the item enqueued in one
+        its work VMs or in one of a session below it on this device (`workvm.manager.WorkVms.job_sessions`,
+        `store.below`: the hub gets no report of a child whose parent runs here), sent to the hub as `jobs` of a
+        `session_transition` of its current state while it differs from what the hub lists (`jobs` of the child in
+        `sessions`); the hub counts such a child as keeping its parent's task, also while it is idle, and keeps every
+        resting session above it (`jobs_below`). The state is read and the item enqueued in one
         transaction that holds the child's row under the order lock, as every transition of the session service does,
         so the restated state is never older than a transition before it. A report the hub does not list within
         `fresh_s` (a refused item, a lost one, a desired state that predates it) is sent again; so is one after a
@@ -1327,7 +1377,7 @@ class Remote:
         listed = with_jobs(self.env.desired)
         now = self.env.clock()
         for child_id in sorted(listed_here(self.env.desired, apart=True)):
-            jobs = child_id in running
+            jobs = child_id in running or await self._runs_below(child_id, running)
             sent = self.jobs.get(child_id)
             if jobs == (child_id in listed) or (sent is not None and sent[0] == jobs and now - sent[1] < self.fresh_s):
                 continue
@@ -1340,6 +1390,13 @@ class Remote:
                 await self.env.outbox.enqueue(conn, "session_transition", body)
             self.jobs[child_id] = (jobs, now)
             self.line(f"jobs child_session_id={child_id} running={int(jobs)}")
+
+    async def _runs_below(self, child_id: str, running: set[str]) -> bool:
+        """One of the sessions `running` a job lies below the child on this device; without a job nothing is read."""
+        if not running:
+            return False
+        async with store_session(self.env.db) as conn:
+            return not running.isdisjoint(one.id for one in await store.below(conn, child_id))
 
     async def _params(
         self, item: Desired, prompt: ChildPrompt, *, parent_id: str, first: str | None = None

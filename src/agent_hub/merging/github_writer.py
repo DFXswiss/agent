@@ -453,7 +453,8 @@ class AppWriter:
 
     def _pull(self, request: Pinned) -> tuple[str, str | None] | None:
         """The pull request's node ID and its merge queue entry (None outside the queue); None only for one GitHub
-        answers as unknown (`pullRequest` null, with no error or only `NOT_FOUND`). Any other error or a malformed
+        answers as unknown (`pullRequest` null, with no error or only `NOT_FOUND`, or `repository` null with
+        `NOT_FOUND`). Any other error or a malformed
         answer is `WriterError`: an answer that tells nothing never counts as "not in the queue", so a request GitHub
         may still merge is never settled on it."""
         owner, name = request.repo.split("/", 1)
@@ -465,18 +466,19 @@ class AppWriter:
         ):
             raise WriterError("graphql_error")
         data = found.get("data")
-        repository = data.get("repository") if isinstance(data, dict) else None
-        if not isinstance(repository, dict):
-            if errors:
-                return None  # the repository itself is not found
+        repository = data.get("repository", "") if isinstance(data, dict) else ""
+        if repository is None and errors:
+            return None  # the repository itself is not found
+        # left out is no null: the answer tells nothing (Review 2 of #5251; of the repository, Review 2 of #5291)
+        if not isinstance(repository, dict) or "pullRequest" not in repository:
             raise WriterError("invalid_answer")
-        pull = repository.get("pullRequest")
+        pull = repository["pullRequest"]
         if pull is None:
             return None
         ident = pull.get("id") if isinstance(pull, dict) else None
-        if not isinstance(ident, str) or not ident:
+        if not isinstance(ident, str) or not ident or "mergeQueueEntry" not in pull:
             raise WriterError("invalid_answer")
-        entry = pull.get("mergeQueueEntry")
+        entry = pull["mergeQueueEntry"]
         if entry is None:
             return ident, None
         queued = entry.get("id") if isinstance(entry, dict) else None

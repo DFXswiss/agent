@@ -21,8 +21,8 @@ Commands (entries they append):
 - `invite-user [--expires-hours H]`: `user_invite` with `pk_inv` (ADR-043); prints the code (the hub sees only
   `invite_id` and `pk_inv`);
 - `invite-device [--expires-hours H]`: `device_invite` with `pk_inv`; prints the code;
-- `certify-pending [--device ID ...]`: one `device_certify` per verified pending enrollment (or the named devices),
-  then `key`;
+- `certify-pending [--device ID ...]`: one `device_certify` per verified pending enrollment (or the named devices), at
+  most `rules.MAX_CERTIFICATIONS` per append and as many appends as they need, then `key`;
 - `key` (ADR-470): appends nothing to the log; creates the first epoch of the platform key, or the next one when a
   `device_decertify` follows the newest certificate, and wraps the newest epoch for every certified platform device
   without a wrap (`GET`/`POST /v1/platform/key`; the device keys from the log verified here, every epoch derived from
@@ -117,6 +117,7 @@ from agent_hub.log.entries import (
     sign_platform_entry,
 )
 from agent_hub.log.platform import CERTIFIED, VerifiedPlatformLog, append_platform, verify_platform_log
+from agent_hub.platform.rules import MAX_CERTIFICATIONS
 
 EXIT_OK = 0
 EXIT_REFUSED = 1
@@ -127,6 +128,8 @@ MAX_ATTEMPTS = 3
 ENROLLMENTS = "/v1/platform/enrollments"
 LOG_PAGE = 1000
 """Platform log entries per page of `GET /v1/platform/enrollments` (the maximum of the contract)."""
+WRAP_PAGE = 1000
+"""Wraps per request of `POST /v1/platform/key` (the maximum of the contract)."""
 HOURS = 3600
 
 
@@ -136,6 +139,10 @@ class Refused(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+FAILURES = (Refused, httpx.HTTPError, ValueError, KeyError, TypeError)
+"""What a request to the hub ends with when it fails: a refusal, no connection, or an answer of another form."""
 
 
 @dataclass(frozen=True)
@@ -432,19 +439,44 @@ def certify_bodies(pending: list[dict[str, Any]], devices: Sequence[str]) -> lis
     ]
 
 
-def certify_pending(operator: Operator, devices: Sequence[str], out: TextIO) -> None:
-    """Certify pending enrollments; the enrollment signatures are verified locally before signing."""
+def _certify_batch(operator: Operator, devices: Sequence[str], out: TextIO) -> tuple[set[str], bool]:
+    """Certify the first `MAX_CERTIFICATIONS` of the pending enrollments; the devices certified and whether more of
+    them wait."""
     built: list[dict[str, Any]] = []
+    left: list[dict[str, Any]] = []
 
     def build(_log: VerifiedPlatformLog | None, pending: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        built[:] = certify_bodies(pending, devices)
+        chosen = certify_bodies(pending, devices)
+        built[:], left[:] = chosen[:MAX_CERTIFICATIONS], chosen[MAX_CERTIFICATIONS:]
         return list(built)
 
     done = operator.append(build)
-    if not built:
-        print("no pending enrollments", file=out)
     for body, seq in zip(built, done.seqs, strict=True):
         print(f"certified {body['device']} (seq {seq})", file=out)
+    return {body["device"] for body in built}, bool(left)
+
+
+def certify_pending(operator: Operator, devices: Sequence[str], out: TextIO) -> None:
+    """Certify pending enrollments; the enrollment signatures are verified locally before signing. More than the hub
+    takes in one append (`MAX_CERTIFICATIONS`) go in several, each on the head the one before it made. With named
+    devices the command ends with the last of them. When a later append fails, the devices certified before it still
+    get the platform key (`sync_key`), and the command ends with the failure of that append."""
+    left = set(devices)
+    certified, more = _certify_batch(operator, devices, out)
+    if not certified:
+        print("no pending enrollments", file=out)
+    while more:
+        left -= certified
+        if devices and not left:  # no name means all pending enrollments, which a command with names never asks for
+            return
+        try:
+            certified, more = _certify_batch(operator, sorted(left), out)
+        except FAILURES:
+            try:
+                sync_key(operator, out)
+            except FAILURES:
+                print("platform key not written; the command key writes it", file=out)
+            raise
 
 
 def _code_of(user: str, pub: object) -> str:
@@ -527,7 +559,8 @@ def key_bodies(
 def sync_key(operator: Operator, out: TextIO) -> None:
     """`key`: create the epoch of the platform key the verified log calls for (one more than its device
     decertifications) when the hub does not list it, and wrap it for every certified platform device that has no wrap
-    of it (ADR-470). Run by itself after `certify-pending` and `decertify`; repeating it changes nothing."""
+    of it (ADR-470), at most `WRAP_PAGE` wraps per request and the certificate with the first. Run by itself after
+    `certify-pending` and `decertify`; repeating it changes nothing."""
     log, _pending = operator.snapshot()
     if log is None:
         raise Refused("log_empty")
@@ -539,9 +572,14 @@ def sync_key(operator: Operator, out: TextIO) -> None:
     if certificate is None and not wraps:
         print(f"platform key epoch {epoch}: every certified device holds it", file=out)
         return
-    answer = operator.request("POST", "/v1/platform/key", {"certificate": certificate, "wraps": wraps})
     made = "created" if certificate is not None else "kept"
-    print(f"platform key epoch {epoch} {made}; wraps stored {answer['stored']} ignored {answer['ignored']}", file=out)
+    stored = ignored = 0
+    for start in range(0, max(len(wraps), 1), WRAP_PAGE):
+        body = {"certificate": certificate if start == 0 else None, "wraps": wraps[start : start + WRAP_PAGE]}
+        answer = operator.request("POST", "/v1/platform/key", body)
+        stored += answer["stored"]
+        ignored += answer["ignored"]
+    print(f"platform key epoch {epoch} {made}; wraps stored {stored} ignored {ignored}", file=out)
 
 
 def central_certificate(log: VerifiedPlatformLog, key: Ed25519PrivateKey, device: str) -> dict[str, object]:

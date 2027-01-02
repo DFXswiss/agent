@@ -477,7 +477,7 @@ An agent of the person asks for one (`POST /v1/orgs/{org}/person-acts` with `req
 An agent's name of an account proves nothing: for a repository the hub does not keep, GitHub names the account to the central executor before anything is read or shown.
 The three that change something refuse an agent paired to a session (`mode_needs_instruction`).
 The release of a pull request that changes rules documents ([ADR-4767](../adr/4767-rules-documents-change-alone-and-with-an-admins-release.md), `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`) the person's own agents pass on: a local agent and the hosted orchestrator with `pr release-rules`, the hosted orchestrator also with the operation `github.release_rules`.
-The hub checks itself that the person whose agent it is is an admin of that repository on GitHub, and refuses an agent that acts as a session (`mode_needs_instruction`).
+The hub checks itself that the person whose agent it is is an active admin of the organization the repository belongs to, for which they need no GitHub account, or an admin of that repository on GitHub, and refuses an agent that acts as a session (`mode_needs_instruction`).
 `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
 passkey approval of every new orchestrator, idea 34, ADR-056 §4a and E-49; the agent tool's `pair` opens the pairing
@@ -925,12 +925,25 @@ commands and options as `agent-platform <group> --help` lists them):
     `subscriptions org` lists such a subscription as `unverifiable` `org_key_missing`;
     so an admin who stays runs `org-rotate` before the admin who made the current epoch is removed or demoted (the error's `next` says so);
     in a session the hub sends no KAS login and refuses the rotation of an organization that holds one (`403` `human_only`), which the tool answers `not_in_session` (nothing changes; without a KAS login it runs there as before)
-- Command: `vnc (--login R | --session S | --task T | --mac S) [--wait S]`
+- Command: `browser open [--url U] [--session S | --wg W] [--idle N] [--wait N]`, `browser close --session S`
+  - Effect: ADR-5285: a sandbox browser without a prompt and without a model, or the browser of a session; answers `session_id`, `task_id`, `browser_id`, `page_url`, the snapshot, `session_vm` and `closes_at`; waits up to 600 s (`--wait` 1 to 900) and takes a second sandbox when the first one is gone or its VM stands still.
+    A page that did not load is `browser_failed` `action_failed` with the `session_id` and `task_id` of the browser, which stays open.
+    `close` ends the browser, and the task when `browser open` made it and nobody prompted it (`task_closed`).
+- Command: `browser navigate|snapshot|click|hover|type|select|press|scroll|wait|screenshot|tabs|upload|download|evaluate|dialog --session S …`
+  - Effect: one action of 13-work-vm.md §13.4 through the tunnel of §13.4a; answers the page after it, `human_check` with `human_note`, and `closes_at`.
+    `type` takes `--text` or `--item [--field]`, a vault value typed only on the `https` origin of the item's `url`.
+    A failed action is `browser_failed` `action_failed` with `message` and the page (`failed`).
+- Command: `browser run --session S [--file F]... [--output DIR] < steps.json`
+  - Effect: 1 to 100 steps `{"do": <command>, …}` in one conversation; stops at the first that fails and names `step` and `steps`; a step names its files by their plain names, which `--file` and `--output` place.
+- Command: `browser handover --session S [--wait N]`
+  - Effect: opens the same browser on the user's screen like `vnc --session` and returns when the user closed the viewer: `handed_over`, `screen` with the reason, and the page as it is then.
+- Command: `vnc (--login R | --session S | --task T | --mac S) [--wait S] [--trace FILE]`
   - Effect: ADR-106 section 3b: the agent opens for its user the screen of a check for humans (a login's sandbox) of an open platform browser or of a dedicated Mac: `vnc.open {kind,id}` to the device, a listener on `127.0.0.1` only, the viewer started by the tool, connected (Screen Sharing on macOS, else `vncviewer`);
     the tool hands it the one-time password through a script on standard input or a pipe, never in another program's arguments or in the result (on stderr only where no viewer starts),
     only the local connection that answers the one-time password in the tool's own RFB handshake joined, the tunnel through `GET /v1/vnc/{request}` with the tool's own WebSocket client (`agent_platform.wsclient`), encrypted with the key of the device's answer; returns when the connection ends (`reason`).
     Every viewer of RFB 3.x is taken (ADR-106 section 4b).
-    A viewer whose handshake fails is named on stderr at once; when none was joined, the result says `local` `handshake_failed` and `handshake {step, reason, received?}`, while `local` `not_opened` means that nothing connected.
+    A viewer whose handshake fails is named on stderr at once; when none was joined, the result carries `handshake {step, reason, received?}` beside `local`: `handshake_failed` when the time for a viewer ran out, `unpaired` when the device did not join the tunnel, `refused` when its stream ended first; `local` `not_opened` means that nothing connected.
+    With `--trace` it writes type, size and time of every message of the joined connection to the file (mode 0600), and behind a message it cannot read only size and time of each chunk (`unread`), never a content, and names the file under `trace` (ADR-106 section 4c); `invalid_argument` `output_unwritable` before the request when the file cannot be made.
     A device whose runner is older than ADR-106 section 3b answers `no_device` `device_outdated`; never in a session (`not_in_session`)
 - Command: `settings set [--model-access] [--model] [--subagent-model <model-id|default>] [--locale] [--fallback on|off] [--fallback-platform on|off] [--theme system|light|dark]`
   - Effect: `PUT /v1/me/settings`; the two fallback settings of ADR-081 §1 (sent only when asked for or when the hub's settings carry them); `--model` is the default model of every task that has none of its own (ADR-641, `task model`), the model of the main agent;
@@ -967,8 +980,9 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `repo merge-owner list --org <id>`, `repo merge-owner set --org <id> --person <person_id> --merges on|off`
   - Effect: the persons whose finished pull requests the hub merges at once (`GET`/`PUT /v1/orgs/{org}/merge-owners`, ADR-695 addendum of 2026-12-28) with `counts`; `set` only by an admin, never from a session (`mode_needs_instruction`); a `--person` that is no UUIDv7 is `invalid_argument` before anything is sent
 - Command: `pr merge-after --pr <pull> [review1|inherit] [--org <id>]`, `task merge-after --task <id> [review1|inherit]`
-  - Effect: whether an admin released one pull request, or one task with every pull request of it, to merge after Review 1 (`GET`/`PUT …/merge-release`, ADR-1153 amendment of 2026-12-30): shown without a value, set with one;
-    only an admin sets it, never a session (`mode_needs_instruction`), and a pull request that takes no release is `hub_refused` with `merge_release_not_core`, `merge_release_release_pull` or `merge_release_release_base`;
+  - Effect: whether an admin released one pull request, or one task with every pull request it created or adopted, to merge after Review 1 (`GET`/`PUT …/merge-release`, ADR-1153 amendment of 2026-12-30): shown without a value, set with one;
+    only an admin sets it, never a session (`mode_needs_instruction`), and a pull request that takes no release is `hub_refused` with `merge_release_not_core`, `merge_release_release_pull` or `merge_release_release_base`,
+    and one whose ID the hub has not read yet with `merge_release_pull_unread`;
     `pr show` carries the answer as `merge_release` with one line `merge_release_line`; a failed read is `merge_release_error` with its code, stands in `not_read` and never fails the command
 - Command: `task create --id <task_id>`, `task capture --id <task_id>`
   - Effect: the task ID the creation uses (a UUIDv7, checked before anything is written; without it a new one): a failed `task create` names the `task_id` it sent, a failed `task capture` when the task may exist all the same (`hub.may_have_taken_effect`) or was captured before a later step failed,
@@ -1118,6 +1132,7 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `vault list|add|rotate|revoke|policy|vm|confirm|telegram|send|held|decide` **(ADR-904 S1a, `vm` S1c, `confirm` S1d, `telegram`, `send`, `held`, `decide` S2b; held mails in `held` and `decide` S2a)**
   - Effect: the agent vault (ADR-101, `agent_platform.vault`): items of the personal collection (no option; sealed under the user's `CK`), of a workgroup (`--wg`, its `WK`) or of an organization (`--org`, its `OK`), sealed and opened on this computer (`04-crypto.md` §4.4a).
     `add --kind --name [--purpose] [--tag]... [--expires]` and `rotate --id [--expires]` read the item's fields as one JSON object from stdin only, never from the command line, and refuse a body outside `contracts/vault/<kind>.json` before anything is sent (`invalid_argument`, reasons `fields`, `item`, `expires`, `collection`);
+    `add --kind login --generate [--username] [--url] [--length 12-256] [--without lower|upper|digits|symbols]... [--symbols S]` reads no stdin, makes the password here and prints only `item_id` (ADR-5285; `invalid_argument` reason `generate`);
     `list` opens every item of the collection and shows name, purpose, tags, kind, version, expiry, revocation and policy - an item whose header, author (personal: the user or the user's own agents, never a device, 04-crypto.md §4.4a;
     workgroup or organization: a writer of the collection in the state of the verified log in which its epoch was the record's epoch, so an item stays readable after its author lost the right or was replaced by a new pairing), signature, key epoch or body does not check is `unverifiable` with its code; `revoke --id` marks the item revoked at once;
     `policy --id [--wg]... [--no-wg] [--task]... [--any-task] [--tool]... [--any-tool]` sets who may use it, what is not given stays - a personal item only for workgroups of the user's private organization - private, created by the user, no other user a member - in which the user is the only member with write access and that has no active write release to support (ADR-904 decision 13;
@@ -1574,7 +1589,7 @@ Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`
 --app-id`), `telegram_refused`, `telegram_unreachable` (ADR-904 S2b, `vault telegram`), `sign_in_failed` (ADR-904 S2c,
 `mailbox signin`), `vm_size_invalid` (ADR-1085, org create, wg create and wg placement with --session-vm-cpus: a
 size that is not on offer, with the fixed sentence of the package catalogue and the reason), `deploy_refused`,
-`signing_failed` (ADR-849 §7, `deploy sign`), `constraints_unpublished` (ADR-1316 D-7, a save of the workgroup settings
+`signing_failed` (ADR-849 §7, `deploy sign`), `browser_failed` (ADR-5285, `browser open` and the commands that operate a browser), `constraints_unpublished` (ADR-1316 D-7, a save of the workgroup settings
 whose merge constraints are not published, and `wg settings publish`).
 Every fixed text that names a step with a person has a row in the table "Without a person" of
 `docs/platform/agent-parity.md` with the way without one (`tests/platform/test_without_person.py`).

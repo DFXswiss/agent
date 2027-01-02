@@ -28,7 +28,7 @@ from agent_hub.outbox import bodies
 from agent_hub.scheduler import settings
 from agent_hub.subscription_kinds import BY_KIND
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, stored_models
 from tests.platform.hub.models.test_access import (
     DEEPSEEK,
     FABLE,
@@ -141,7 +141,7 @@ def _picker(keys: Keys, kind: str, model: str | None = None) -> tuple[bool, str 
     """`(available, reason, until)` of one access of a model (default: the one a session of the kind runs) in
     `GET /v1/orgs/{org}/models` of `writer`."""
     model = model or FAMILY_DEFAULTS.get(BY_KIND[keys.kind].family) or OPUS
-    response = keys.bill.scene.writer.browser.get(f"/v1/orgs/{keys.org}/models")
+    response = stored_models(keys.hub, keys.bill.scene.writer, keys.org)
     assert response.status_code == 200, response.text
     [entry] = [item for item in response.json()["models"] if item["model_id"] == model]
     [found] = [item for item in entry["access"] if item["kind"] == kind]
@@ -1514,6 +1514,8 @@ def test_a_block_of_an_own_subscription_ends_by_its_record_or_a_reading_never_by
     assert _observe(keys, session, "401") == ("ok", None)
     assert _held(keys, own) == [("blocked", None, None)]
     [(primary,)] = keys.rows("SELECT id::text FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    # the key names the owner, the block the record it was made for
+    assert keys.rows("SELECT identity FROM hub.access_limit WHERE access_key = %s", own) == [(primary,)]
     _answered(keys, session, keys.device, _wait(keys, 5))
     _answered(keys, session, keys.device, _wait(keys, 5), primary)
     assert _held(keys, own) == [("blocked", None, None)]

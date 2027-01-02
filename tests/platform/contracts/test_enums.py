@@ -394,6 +394,8 @@ KOR76_AUDIT = "auth.session_renew"
 ATT01_AUDIT = "attachment.stored"
 # ADR-106 section 5: a VNC tunnel joined and ended (metadata only).
 ADR106_AUDIT = "vnc.connect vnc.close"
+# ADR-5285: the conversation of a person's agent with a session's browser joined and ended (metadata only).
+ADR5285_AUDIT = "browser_operate.connect browser_operate.close"
 # ADR-113 section 2 (contracts/changes/ADR-113.md): an admin set the workgroups of a company GitHub account.
 ADR113_AUDIT = "github.enablement"
 # spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head (or, ADR-865, of the
@@ -766,6 +768,9 @@ ADR849_DEPLOY_AUDIT = "deploy.target deploy.entry deploy.auth_refused"
 device request (ADR-849 sections 3, 4 and 8, contracts/changes/ADR-849.md)."""
 ADR4679_AUDIT = "branch.red"
 """The hub opened, changed or closed the red phase of a listed branch (ADR-4679, contracts/changes/ADR-4679.md)."""
+ADR4983_AUDIT = "branch.repair org.repair_owner"
+"""A step of the repair the hub orders for a cause of a red branch, and who owns the tasks it creates for it (ADR-4983,
+contracts/changes/ADR-4983.md)."""
 ADR4979_AUDIT = "branch.notice"
 """The hub told people that a listed branch is red or green again (ADR-4979, contracts/changes/ADR-4979.md)."""
 ADR1914_AUDIT = "github.quota_wait"

@@ -64,7 +64,7 @@ from agent_hub.stream.bus import Bus, encode
 from agent_hub.stream.publish import Audience, Published
 from agent_hub.stream.service import StreamService
 from agent_hub.subscriptions import checks as subscription_checks
-from tests.platform.hub import statement_budget
+from tests.platform.hub import driver_waits, statement_budget
 from tests.platform.hub.conftest import FixedClock, HubDatabase, HubHarness, start_hub
 
 SECRET = "sk-live-7f3a9c2e5b1d4a8f"
@@ -587,8 +587,11 @@ def test_the_waits_of_a_slow_request_add_up(
     timing.route_found("/v1/test/timing/{item}", "plain")
     timing.pool_waited(0.25)
     timing.waited(clock.owner, "thread", 0.125)
+    turn = timing.turn_waiting()
     with timing.outbound_call():
         now[0] = 0.5
+    now[0] = 0.75
+    turn.ended()
     now[0] = 2.0
     clock.started(503)
     clock.sent()
@@ -596,7 +599,7 @@ def test_the_waits_of_a_slow_request_add_up(
     [line] = slow_lines(lines)
     assert line == (
         "hub.slow method=POST route=/v1/test/timing/{item} kind=plain status=503 ms=2000.0 db_ms=0.0 statements=0"
-        " pool_wait_ms=250.0 thread_wait_ms=125.0 outbound_ms=500.0 outbound=1 in_flight=1"
+        " pool_wait_ms=250.0 thread_wait_ms=125.0 turn_wait_ms=750.0 outbound_ms=500.0 outbound=1 in_flight=1"
     )
     # a stream counts at its response start, so a slow start writes the line too
     lines.clear()
@@ -606,6 +609,35 @@ def test_the_waits_of_a_slow_request_add_up(
     stream.started(200)
     stream.finish()
     assert fields(slow_lines(lines)[0])["kind"] == "stream"
+
+
+def test_a_wait_for_a_turn_that_still_runs_is_in_the_line_and_counts_once(
+    figures: timing.Timings, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, slow_bound: None
+) -> None:
+    """A request that ends, also cancelled, while its kept work still waits for its turn names the wait it had so far;
+    the turn it gets later adds only the rest, and a wait ends once."""
+    now = [0.0]
+    monkeypatch.setattr(timing, "time", SimpleNamespace(perf_counter=lambda: now[0]))
+    clock = timing.begin({"type": "http", "method": "POST"}, 0.0)
+    timing.route_found("/v1/test/timing/{item}", "plain")
+    first, second = timing.turn_waiting(), timing.turn_waiting()  # a push may wait for a turn again
+    now[0] = 0.5
+    first.ended()
+    now[0] = 2.0
+    clock.finish()  # no response start: the client is gone
+    [line] = slow_lines(lines)
+    found = fields(line)
+    assert (found["status"], found["ms"], found["turn_wait_ms"]) == ("499", "2000.0", "2500.0")
+    clock.owner.turn_waits_so_far(2.0)  # counted up to there: nothing is added
+    assert clock.owner.turn_wait_seconds == 2.5
+    now[0] = 3.0
+    second.ended()
+    assert clock.owner.turn_wait_seconds == 3.5  # 0.5 of the first, 3.0 of the second
+    first.ended()
+    second.ended()
+    clock.owner.turn_waits_so_far(9.0)
+    assert clock.owner.turn_wait_seconds == 3.5
+    assert figures.failures == 0
 
 
 def test_the_bound_of_a_slow_request_is_above_zero(slow_bound: None) -> None:
@@ -621,6 +653,7 @@ def test_a_wait_outside_a_request_and_a_failing_wait(figures: timing.Timings, mo
     """A wait without an owner counts nowhere; an unknown wait and a failing context are counted as failures of the
     measurement and never stop the work."""
     timing.pool_waited(1.0)
+    timing.turn_waiting().ended()
     timing.waited(None, "pool", 1.0)
     with timing.outbound_call():
         pass
@@ -632,11 +665,13 @@ def test_a_wait_outside_a_request_and_a_failing_wait(figures: timing.Timings, mo
     assert figures.failures == 1
     monkeypatch.setattr(timing, "CURRENT", Broken())
     timing.pool_waited(1.0)
+    timing.turn_waiting().ended()
     ran = []
     with timing.outbound_call():
         ran.append(True)
-    assert (ran, figures.failures) == ([True], 3)
+    assert (ran, figures.failures) == ([True], 4)
     assert (owner.pool_wait_seconds, owner.thread_wait_seconds, owner.outbound_seconds) == (0.0, 0.0, 0.0)
+    assert owner.turn_wait_seconds == 0.0
 
 
 def test_the_requests_in_flight(figures: timing.Timings) -> None:
@@ -767,7 +802,12 @@ def test_which_work_is_device_work() -> None:
 def test_which_work_is_report_work() -> None:
     assert timing.report_work(timing.Owner("POST", "/v1/device/outbox"))
     assert timing.report_work(timing.Owner("POST", "/v1/device/outbox", answered=True))  # its work after the answer
+    assert timing.report_work(timing.Owner("POST", "/v1/device/operations"))
+    for route in timing.WRITER_ROUTES:  # the other writers behind the audit lock; the reads of these routes are none
+        assert timing.report_work(timing.Owner("POST", route))
+        assert not timing.report_work(timing.Owner("GET", route))
     assert not timing.report_work(timing.Owner("POST", "/v1/device/work-start"))
+    assert not timing.report_work(timing.Owner("GET", "/v1/device/workgroups/{wg}/operations"))
     assert not timing.report_work(timing.Owner("GET", "/v1/device/outbox-state"))  # the route itself, no prefix
     assert not timing.report_work(timing.Owner("", "/v1/device/outbox", "job"))  # never a job of that name
     assert not timing.report_work(None)
@@ -1460,6 +1500,28 @@ def test_executemany_in_an_explicit_pipeline_rides_it(
     head = 'hub.statement owner="task many piped" ms='
     tails = (f" sql={json.dumps('SELECT pg_sleep(%s)')}", f" sql={json.dumps(timing.PIPELINE_WAIT)}")
     slow_statements.take(lambda text: text.startswith(head) and text.endswith(tails))
+
+
+def test_a_pipeline_waits_for_its_results_only(hub_pool: ConnectionPool[Any]) -> None:
+    """psycopg waited twice for every statement of a pipeline, more often than without one; each wait gives up the
+    interpreter. Red on develop d25a3a67: 20 statements took more than 40 waits."""
+    with hub_pool.connection() as connection:
+        connection.execute("SELECT 1")
+        with driver_waits.counted() as waits:
+            with connection.pipeline():
+                cursors = [connection.execute("SELECT %s::int", (number,), prepare=False) for number in range(20)]
+            assert [cursor.fetchone() for cursor in cursors] == [(number,) for number in range(20)]
+    assert 1 <= len(waits) <= 5, waits
+
+
+def test_a_pipeline_that_sends_and_gets_more_than_the_connection_holds_ends(hub_pool: ConnectionPool[Any]) -> None:
+    """24 MB in each direction: once the connection takes no more, the results are read in between, so neither side
+    waits for the other for ever."""
+    text = "x" * 400_000
+    with hub_pool.connection() as connection:
+        with connection.pipeline():
+            cursors = [connection.execute("SELECT %s::text", (text,)) for _ in range(60)]
+        assert all(cursor.fetchone() == (text,) for cursor in cursors)
 
 
 def test_a_pipeline_status_that_cannot_be_read_is_counted_and_waits_untimed(figures: timing.Timings) -> None:

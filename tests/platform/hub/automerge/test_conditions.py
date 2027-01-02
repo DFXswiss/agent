@@ -643,6 +643,10 @@ def test_the_shown_reason_changes_no_decision() -> None:
             assert _decisions(facts, given) == _decisions(replace(facts, light_open=not facts.light_open), given)
             running = replace(facts, checks_running=True)  # only the tell reads it (`store._told`)
             assert (_decisions(running, given), draft_reason(running, given, NOW)) == (_decisions(facts, given), shown)
+            red = replace(running, workflow_red=True)  # the tell's alone as well
+            assert (_decisions(red, given), draft_reason(red, given, NOW)) == (_decisions(facts, given), shown)
+            blind = replace(facts, checks_unread=True)  # the tell's alone as well
+            assert (_decisions(blind, given), draft_reason(blind, given, NOW)) == (_decisions(facts, given), shown)
             unread = replace(facts, rows_unread=True)
             assert _decisions(facts, given) == _decisions(unread, given)
             unread_shown = draft_reason(unread, given, NOW)
