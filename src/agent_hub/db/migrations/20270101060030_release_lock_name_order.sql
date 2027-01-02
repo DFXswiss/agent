@@ -1,4 +1,4 @@
--- 20270101060030_release_lock_name_order: the pending migrations take their tables in the order of the names first (ADR-1517)
+-- 20270101060030_release_lock_name_order: the pending migrations take their tables by name first (ADR-1517)
 -- requires: 0001_hub
 -- requires: 20261214110324_core_pulls
 -- requires: 20261215213012_core_pull_facts
