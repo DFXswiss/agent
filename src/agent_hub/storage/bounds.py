@@ -303,6 +303,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the newest picture of a check for humans per active login request, replaced by the next, gone with the"
             " next response or the request's end (ADR-100 amendment of 2026-12-12)",
         ),
+        "sign_in_place": (
+            "latest",
+            "one row per automatic sign-in a device holds, replaced by its next report and gone 15 min after its last"
+            " one (requests.expire)",
+        ),
         "browser_watch": ("retention", "watch leases end within 30 s"),
         "renewal_claim": ("latest", "one row per subscription record and device that renewed it (ADR-092)"),
         "quota_unopened": ("latest", "one row per subscription record and device that could not open it (ADR-1027)"),
@@ -471,6 +476,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per organization and person who ever was its member: the newest model list the person may choose"
             " from there (ADR-5092, 20270101113202_org_model_list)",
+        ),
+        "org_model_list_alive": (
+            "latest",
+            "one row: when the job of the model lists last said that it lives, and since when without a gap"
+            " (ADR-5092 decision 14, 20270102023127_org_model_list_alive)",
         ),
         "task_figure": (
             "latest",

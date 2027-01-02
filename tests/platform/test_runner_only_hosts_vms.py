@@ -128,6 +128,10 @@ DEVIATIONS = frozenset(
         # The owner's rule E-96 of 2026-12-22 (ADR-2020): what runs on the macOS of a runner device today, on the base
         # commit 5c5a013 already; removed by the work packages ML-01 to ML-22 of runner-host-inventory.md.
         "E-78, E-96 Software auf dem macOS der Runner-Geräte",
+        # The owner's rule E-113 of 2027-01-02 (ADR-5880): the runner chooses the VM of a session, judges its room and
+        # refuses placed starts for reasons of its own, on the base commit 170e69b4 already
+        # (`src/agent_runner/vm/lifecycle.py`, `src/agent_runner/vm/room.py`); removed by the steps 3 to 6 of ADR-5880.
+        "E-78, E-113 A runner device manages its Lima VMs and nothing inside them",
         "E-79, E-84 Mindesthardware und Preis",
     }
 )
