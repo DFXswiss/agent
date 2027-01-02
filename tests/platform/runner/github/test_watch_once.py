@@ -142,6 +142,7 @@ def test_conflicts_the_hub_names_as_standing_still_give_one_reminder(
         await assign(r, hub, sid)
         await also_assign(r, hub, sid, 2)
         await watch.run_once(deliverer)
+        await watch.run_once(deliverer)  # a session takes one prompt at a time: the second notice may need a round more
         assert len(files.prompts) == 2
         await taken(r)
         advance(github, "main", {"docs/a.md": "x\n"})

@@ -90,12 +90,21 @@ def _ordered(ops: Ops, scene: Scene, state: str, at: datetime, *, cleared: bool 
 
 def _watched(ops: Ops, scene: Scene, at: datetime, *, told: bool) -> None:
     """The conflict watch's row of the pull request: in conflict since `at`, told to the scene's session then or not."""
+    tag = "T" * 42 + "Q"
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at) VALUES (%s, 1, %s, %s, %s, %s)",
+        ops.scene.wg,
+        tag,
+        scene.task,
+        scene.session,
+        at,
+    )
     ops.desk.execute(
         "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
         " conflict_at, told_key, told_at, told_session_id, repo_id, number)"
         " VALUES (%s, 1, %s, 'conflict', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         ops.scene.wg,
-        "T" * 42 + "Q",
+        tag,
         KEY,
         at,
         at,

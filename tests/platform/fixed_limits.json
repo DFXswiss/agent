@@ -1489,7 +1489,8 @@
    "SWEEP_LIMIT": "page"
   },
   "src/agent_hub/openpulls/store.py": {
-   "FORMER_LIMIT": "page"
+   "FORMER_LIMIT": "page",
+   "OTHERS_MAX": "page"
   },
   "src/agent_hub/openpulls/wakes.py": {
    "LIMIT": "retry",

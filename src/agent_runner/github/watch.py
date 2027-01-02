@@ -943,9 +943,10 @@ WRITE_ROW = (
 )
 SETTLE_ROWS = (
     "UPDATE runner.branch_keeper SET outcome = 'stale' WHERE session_id = %s AND repo = %s AND number = %s"
-    " AND outcome = 'conflict'"
+    " AND outcome = 'conflict' AND created_at < %s"
 )
-"""A clean read ended the conflicts of these rows: one that comes back is new, also after a restart of the daemon."""
+"""A clean read at that time ended the conflicts of these rows: one that comes back is new, also after a restart of the
+daemon."""
 
 
 async def _standing(conn: Any, item: Candidate, head_sha: str, clean_since: datetime | None) -> Row | None:
@@ -965,7 +966,15 @@ async def _clean(env: SessionEnv, item: Candidate) -> None:
     memory(env.context).clean_at[item.key()] = datetime.now(UTC)
     async with env.transaction() as conn:
         await _lock_row(conn, item)
-        await conn.execute(SETTLE_ROWS, item.key())
+        await conn.execute(SETTLE_ROWS, (*item.key(), datetime.now(UTC)))
+
+
+async def _write_row(conn: Any, item: Candidate, base_sha: str, head_sha: str, clean_since: datetime | None) -> None:
+    """The row of a new conflict. A clean read only the hub kept (`_clean_since`) ends the rows before it here, so none
+    of them stands for the new conflict."""
+    if clean_since is not None:
+        await conn.execute(SETTLE_ROWS, (*item.key(), clean_since))
+    await conn.execute(WRITE_ROW, (*item.key(), base_sha, head_sha))
 
 
 async def _conflict_row(
@@ -1000,7 +1009,7 @@ async def _conflict_row(
             return row
         if confirm and not _confirmed(env.context, item, base_sha, head_sha):
             return None
-        await conn.execute(WRITE_ROW, (*item.key(), base_sha, head_sha))
+        await _write_row(conn, item, base_sha, head_sha, clean_since)
         return await _standing(conn, item, head_sha, None)
 
 
@@ -1021,7 +1030,7 @@ async def claim_order(env: SessionEnv, session: LocalSession, conflict: tuple[st
         if row is not None and other and (await _took(conn, session.id, row.prompt(item)) or not _gone(session, row)):
             return False
         if row is None:
-            await conn.execute(WRITE_ROW, (*item.key(), base_sha, head_sha))
+            await _write_row(conn, item, base_sha, head_sha, clean_since)
         await conn.execute(
             f"UPDATE runner.branch_keeper SET order_prompt_id = %s, notified_at = now() WHERE {ROW_WHERE}",
             (prompt, *item.key(), base_sha if row is None else row.base_sha),
