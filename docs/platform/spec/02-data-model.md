@@ -1033,6 +1033,7 @@ An instruction to a subagent (`subagent.instruct`) that waits behind a subagent 
 The hub derives the state at a write of a session or an operation of the task.
 A device that goes away, returns or is retired and a test that is placed, starts or ends on a machine write neither, so the subscriber of their signals (`device.presence`, `device.retired`, `run.placement`; `agent_hub.sessions.signals`) derives the tasks with a working session, a running operation or a running test on that device at once.
 The subscriber derives the tasks of which a session on the device is being woken for the end of a step as well (ADR-4685): only the attention record of such a task depends on the device.
+After a retirement it also derives the tasks with any open session on the device, because a session that rested there has ended for the hub.
 After that the records of the tasks follow that depend on the device while no part of them does, for example for a waiting prompt or a due continuation of a resting session there (`agent_hub.attention.signals`, ADR-4783).
 The record of a task that waits for a place follows a change of the devices of its organization (`log.appended`, `device.retired`), and that of a continued turn its time (`attention.timed`, which wakes the job `attention.waits`).
 That job settles the state of the task in the same step as its record, so at the last time of a continuation both change together (`agent_hub.attention.signals.settle`).
@@ -1040,8 +1041,9 @@ The record of a task whose device joined the tunnel of a person's terminal follo
 A heartbeat that clears an offline time left on the row of a device whose connection lives emits `device.presence` as a connect does; only a connect through a hub process of an older release leaves such a time.
 The signal stores nothing itself: what follows it is the one derivation, so the heartbeat stores no state a connect of the same device would not store (ADR-4581 section 1).
 The job `operations.expire` compares beside that path every 30 seconds (`agent_hub.operations.jobs.settle_lagging`).
-It derives every task that works, waits or is unknown or has a running operation or a session of the index `session_unsettled`, corrects each whose stored state disagrees, and logs each one it corrected, once.
+It derives every task that works, waits or is unknown or has a running operation, a session of the index `session_unsettled` or an open session on a retired device whose stored meaning is not `end`, corrects each whose stored state disagrees, and logs each one it corrected, once.
 It corrects them in transactions of one to ten tasks, as many as fit into a hold of the audit lock of 50 ms by the time the transaction before took, with a pause between two of them, and goes on in the same pass until none is left (ADR-4759 section 6).
+The 50 ms are a target and no limit: a transaction whose tasks are slower than those of the one before holds the lock longer, and the next one is smaller then.
 The passed end of a wait has no event, so that correction is not logged.
 Its log line names a correction as a lag it corrected, whose signal was still queued or lost by the event path, never as a proven loss; it does not find a resting task that is only being woken, whose record follows by the signal alone.
 So `idle` without a reason means that no session of the task works, that nothing of it waits, and that no device of it is silent.

@@ -40,8 +40,9 @@ after the expiries' commit and their frames and signals, without the audit lock 
 voids the booking of a request the runner ends, in the same outbox item).
 
 Last, every pass compares the stored task states with the derivation (`settle_lagging`, ADR-4581, ADR-4759), of the
-tasks that work, wait or are unknown, of those with a running operation and of those with a session that waits or whose
-stored meaning is not the one of a resting session. The states follow a device or the place of
+tasks that work, wait or are unknown, of those with a running operation, of those with a session that waits or whose
+stored meaning is not the one of a resting session and of those with a session on a retired device that is not stored as
+ended. The states follow a device or the place of
 a test by the signal of that change (`agent_hub.sessions.signals`), at once, also a device whose offline time a
 heartbeat cleared (`agent_hub.stream.presence.Heartbeat.returned`); the comparison stands beside that path, settles the
 waits whose known end passed, derives again what else it still finds and logs each such task it corrected, once and
@@ -95,7 +96,7 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.sessions.derive import ACTIVE_TASK_SQL, CONTINUED_TASK_SQL, moded_sql
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, outdated, settle_all
-from agent_hub.sessions.work import UNSETTLED_SQL
+from agent_hub.sessions.work import RETIRED_SQL, UNSETTLED_SQL
 
 LOG = logging.getLogger("agent_hub.operations")
 METRIC = "agent_operations_expire_held_total"
@@ -266,15 +267,16 @@ ACTIVE_SQL = (
     f"SELECT x.id FROM (SELECT t.id FROM hub.task t WHERE t.state IN {ACTIVE_TASK_SQL}"
     " UNION SELECT o.task_id FROM hub.operation o WHERE o.state IN ('accepted', 'executing')"
     f" UNION SELECT id FROM hub.task WHERE {CONTINUED_TASK_SQL}"
-    f" UNION SELECT task_id FROM hub.session WHERE {UNSETTLED_SQL}) x"
+    f" UNION SELECT task_id FROM hub.session WHERE {UNSETTLED_SQL} UNION {RETIRED_SQL}) x"
     " WHERE %(after)s::uuid IS NULL OR x.id > %(after)s ORDER BY x.id LIMIT %(page)s"
 )
 """One page of the tasks whose state can go out of date without a write of theirs (`settle_lagging`): those that work,
 wait or are unknown (`task_active`), those with a running operation (`operation_task_running`), those that rest after a
-refusal the platform continues after (`task_model_stopped`, ADR-4686) and those with a live session that may be more
+refusal the platform continues after (`task_model_stopped`, ADR-4686), those with a live session that may be more
 than at rest or is stored as more (`session_unsettled`): the wait of a resting task no hub derived yet, and a meaning a
-writer skipped because another transaction held the session (`agent_hub.sessions.taskstate`). The literal states are
-those of the partial indexes."""
+writer skipped because another transaction held the session (`agent_hub.sessions.taskstate`) - and those with a live
+session on a retired device that is not stored as ended, which a skipped write leaves at rest or without a meaning
+(`RETIRED_SQL`). The literal states are those of the partial indexes."""
 PAGE = 100
 """The tasks one read of the comparison derives."""
 

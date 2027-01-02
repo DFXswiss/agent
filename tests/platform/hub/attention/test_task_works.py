@@ -504,6 +504,34 @@ def test_a_meaning_skipped_for_a_held_session_is_written_by_the_comparison(situa
     assert operation_jobs.settle_lagging(context) == 0
 
 
+@pytest.mark.parametrize("stored", ["rest", None])
+def test_a_resting_session_of_a_retired_device_skipped_while_held_is_ended_by_the_comparison(
+    situation: Situation, stored: str | None
+) -> None:
+    """The device of a resting session is retired while another transaction holds the session's row: its meaning stays
+    at rest, or not stored at all, and neither says that anything is outdated. The comparison finds the task by the
+    retired device, without another write of the task, until the end is stored."""
+    task, session = situation.working()
+    situation.step(session, "idle")
+    if stored is None:  # as the hub before stored it
+        situation.desk.execute("UPDATE hub.session SET meaning = NULL WHERE id = %s", session)
+    meaning = "SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    with situation.hub.pool.connection() as holder, holder.transaction():
+        situation.desk.execute(
+            "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'broken'"
+            " WHERE id = %s",
+            *(situation.hub.clock(), situation.scene.writer.id, situation.scene.device.id),
+        )
+        holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (session,))
+        _derive(situation, task)
+    assert _state(situation, task) == ("idle", None)
+    assert situation.desk.rows(meaning, session) == [(stored,)]
+    context = situation.hub.app.state.hub
+    assert operation_jobs.settle_lagging(context) == 1
+    assert situation.desk.rows(meaning, session) == [("end",)]
+    assert operation_jobs.settle_lagging(context) == 0
+
+
 def test_a_held_subagent_whose_device_went_silent_is_not_counted_as_active(situation: Situation) -> None:
     """Review 2 of #5165: another transaction holds the row of a working subagent while its device goes silent. The
     task is derived as unknown, the meaning `work` stays on the held session, and the record refreshed in the same
