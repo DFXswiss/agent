@@ -621,6 +621,8 @@ What each queued read fetches:
   The hand-off says it cannot write that name for suites ("a gap of ADR-1137, kept on purpose").
 - For `base_moved` and `mergeable` the read exists only for `mergeable`, retried by `MERGEABLE_DELAYS` while GitHub answers `UNKNOWN`.
   Where the base moved while the answer was on its way, the read asks again at once, up to `OVERTAKEN_READS` answers in all, and then queues the pull without a delay (#4884, `Reader.read_pull`).
+- For `outdated` the hub's reader orders the read itself (`Reader._ask_again`): an answer took back a result it knows.
+  It runs a minute after the last read, at most three times without news or without an answer, then every ten minutes until an answer settles the result.
 - A `repo` or `branch` key runs H-10, a full reconciliation of the repository (`Reader._read`): every page of its open pulls.
   For an `issues` event that is only to get `issues.totalCount`.
   For a push to a listed branch that is only to get the branch's head and contexts.
