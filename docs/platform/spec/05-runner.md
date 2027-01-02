@@ -2869,7 +2869,8 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   When a terminal left, a new checkpoint is due before the next report.
   The report names as `attaches` how many terminals it covers.
   `workspace` is the newest answer of this rest (`context_session.workspace_state`), also from an export refused for its conversation (section 4.4); a later request without an answer takes none away.
-  A request that was `dropped` without an answer is made again an hour later while the VM exists (`store.mark_unanswered`).
+  A request that was `dropped` without an answer is made again an hour later while the VM exists, for a session that ended only while its VM runs (`store.mark_unanswered`).
+  It is never made again for a session that is or was the main orchestrator (section 17.6).
   Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
   No report proves that a terminal may be granted; only the hub's answer to the join does (section 11, `Agent-Terminal-Held`).
 - The daemon task `contexts` runs two loops: exports (up to four at a time, one per session, coalesced) and uploads.
@@ -7444,6 +7445,7 @@ the keys only while the session runs; the guest ends the orchestrator only when 
 when the runner ends it).
 The runner deletes the row once the session ended, together with a checkpoint still due
 for it.
+In the same transaction it marks the session (`runner.session.was_orchestrator`), so a request that ends `dropped` only afterwards is not made again.
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 

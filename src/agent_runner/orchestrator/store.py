@@ -216,7 +216,10 @@ async def handed_over_rows(conn: AsyncConnection[Any], session_ids: list[str] | 
 
 
 async def forget(conn: AsyncConnection[Any], session_id: str) -> None:
-    """Delete the row of an ended session together with a checkpoint still due for it (it must never be taken)."""
+    """Delete the row of an ended session together with a checkpoint still due for it (it must never be taken). The
+    session stays marked as a former orchestrator (`runner.session.was_orchestrator`): a request that is being carried
+    out can end `dropped` after this, and it is not made again either (`contexts.store.mark_unanswered`)."""
+    await conn.execute("UPDATE runner.session SET was_orchestrator = true WHERE id = %s", (session_id,))
     await conn.execute(
         "UPDATE runner.context_session SET due_at = NULL WHERE session_id = %s AND due_at IS NOT NULL", (session_id,)
     )

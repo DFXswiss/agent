@@ -686,7 +686,7 @@ type as unsaved (ADR-4681 section 8). An older guest compares contents only and 
 its clean workspace is no proof for the session's rest (`contexts.checkpoint`)."""
 MODE_BITS = Change("CONTEXT-MODE-BITS")
 """The guest change that takes the executable files of a tree as `executable_bits`, one bit per path in code point
-order, so the modes never take the export request over its limit. A guest with `TREE_MODES` alone gets them by name."""
+order, so the length of the paths adds nothing to the modes. A guest with `TREE_MODES` alone gets them by name."""
 BOT_SUFFIX = "[bot]"
 
 READABLE = Change("READABLE-GITHUB-ANSWERS")

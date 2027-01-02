@@ -211,7 +211,9 @@ async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: ti
     """A resting main session whose request was `dropped` without an answer about its workspace becomes due again
     `after` that, while its VM exists: a passing fault that outlasted the attempts must not leave its task open for
     ever (`contexts.rest`). One that ended is asked only while its VM runs, since nothing starts a VM for it and a due
-    request of it would keep the stopped VM from being replaced (`vm_retire.pending`). Returns how many became due."""
+    request of it would keep the stopped VM from being replaced (`vm_retire.pending`). One that ever was the main
+    orchestrator is never asked, also when its request was dropped after its row was deleted (`was_orchestrator`,
+    `orchestrator.store.forget`). Returns how many became due."""
     cur = await conn.execute(
         f"UPDATE runner.context_session c SET due_at = %s, {_NEXT_REQUEST.format(row='c')}, attempts = 0,"
         " next_at = NULL FROM runner.session s JOIN runner.vm v ON v.id = s.vm_id"
@@ -219,7 +221,7 @@ async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: ti
         " AND CASE WHEN s.state IN ('idle', 'suspended') THEN v.state <> 'deleted'"
         " ELSE s.state IN ('stopped', 'failed') AND v.state = 'running' END"
         " AND c.workspace_state IS NULL AND c.checkpoint_state = 'dropped' AND c.last_at <= %s"
-        f" AND {_NOT_ORCHESTRATOR.format(column='s.id')}",
+        f" AND NOT s.was_orchestrator AND {_NOT_ORCHESTRATOR.format(column='s.id')}",
         (at, at - after),
     )
     return cur.rowcount

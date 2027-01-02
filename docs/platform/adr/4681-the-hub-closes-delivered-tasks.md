@@ -189,7 +189,8 @@ The first of these that holds keeps the task open and is the reason of its recor
   An attached terminal is reported at once; after it is gone a new checkpoint comes first, since the person may have changed files.
 - A turn can end normally and its conversation still not be savable: it has no complete turn, or it is over its limit.
   The guest then refuses the export, and names in the refusal whether git holds the workspace, so an empty or clean workspace lets the task close.
-  A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the VM exists.
+  A later request of the same rest that brings no answer, for example because the VM is gone, takes none away; one that was dropped without any answer is made again every hour while the VM exists, for a session that ended only while its VM runs.
+  A session that is or was the main orchestrator is not asked again.
 - The hub binds the report to the session's newest transition, so the report of an earlier rest proves nothing.
   That holds only when no report is queued behind the transitions of a later turn.
   So the runner queues each report in a transaction of its own that first locks the row of the session and reads it again; the begin and the end of a turn write the same row in the transaction of their transitions, and the outbox numbers its items in the order of the commits.

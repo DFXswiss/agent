@@ -959,6 +959,7 @@ On the device, `runner.context_session.rest_reported` (runner migration `2026123
 For that `runner.git_tree.executable` bytea NULL (runner migration `20270101173843_git_tree_executable`) holds the executable files of a recorded commit in the form of `files`, NULL where nobody knows whether the directory held git's modes.
 A later request without an answer leaves `workspace_state`, and the next turn or a person's terminal clears it.
 Runner migration `20270101234653_rest_modes_proof` cleared every stored `git` once, because it may have come from contents alone.
+`runner.session.was_orchestrator` boolean NOT NULL default false (runner migration `20270102050600_session_was_orchestrator`) marks a session whose row of `runner.orchestrator` was deleted; it is never cleared, and a dropped request of such a session is not made again.
 
 The "no PR" mark (contracts/changes/DRAFT-PR.md, migration `0066_pr_missing`): `session.draft_missing_since` timestamptz
 NULL is the first change of a repository the session's task made without a pull request its guest knew, as the device
