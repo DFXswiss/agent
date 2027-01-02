@@ -79,6 +79,7 @@ from tests.platform.hub.models.test_access import T0, _settings
 from tests.platform.hub.models.test_pinned import _desk, _obeying
 from tests.platform.hub.orgs.support import REGISTERED, insert_identity
 from tests.platform.hub.quiet import quiet
+from tests.platform.hub.renewed_connections import renewed
 from tests.platform.hub.scheduler.test_placement_after_answer_timing import CREATE, PROMPT, watched
 from tests.platform.hub.scheduler.test_placement_routes_timing import _ENDED
 from tests.platform.hub.usage.support import window
@@ -259,12 +260,7 @@ def _new_connections(keys: Keys) -> None:
     the scene opens them cold): the catalog caches know the tables of `hub`, and of all statements only the
     registration's reads are prepared (`agent_hub.operations.rehearsal`)."""
     pool = keys.hub.pool
-    held = [pool.getconn() for _ in range(int(pool.get_stats().get("pool_size", 1)))]
-    for connection in held:
-        connection.close()
-        pool.putconn(connection)
-    pool.wait()
-    opened = [pool.getconn() for _ in held]
+    opened = renewed(pool)
     for connection in opened:
         configure_warm(connection)
     for connection in opened:

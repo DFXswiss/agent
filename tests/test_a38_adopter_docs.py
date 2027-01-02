@@ -57,13 +57,19 @@ def test_the_quality_rules_are_numbered_one_to_eight() -> None:
 
 
 def test_the_workflow_table_rule_says_what_the_file_holds() -> None:
-    """ADR-3816: one table, every workflow file and platform check, the starts per branch, and no estimate."""
+    """ADR-3816: one table with the time per branch, a total, two limits and one exemption."""
     rule = _quality_rules()[8]
-    assert "is one table and nothing else" in rule
-    assert "Every workflow file is linked in exactly one row" in rule
+    assert "is one table and, below it, one line" in rule
+    assert "Every workflow file is named exactly once" in rule
     assert "every platform check of `.agent/ci.json`" in rule
     assert "adds, removes or renames a workflow or a platform check, or changes what starts one" in rule
-    assert "or `—`, never an estimate" in rule
+    assert "`Workflow | PR | develop | staging | main`" in rule
+    assert "The last row is `Total`" in rule
+    assert "**No run takes longer than 3 minutes**" in rule
+    assert "**The total of a column is at most 10 minutes.**" in rule
+    assert "Only the jobs that carry out a deployment are exempt" in rule
+    assert "There is no other exemption, no deviation with a reason and no switch." in rule
+    assert "A time is a measurement, never an estimate; a script renews it from recorded runs, never a hand." in rule
     assert "](ci-workflows.md)" in rule
 
 
