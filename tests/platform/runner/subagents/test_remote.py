@@ -2973,7 +2973,8 @@ def test_the_result_of_a_closed_remote_turn_outlasts_its_kept_events_and_the_chi
         await remote_.tick()
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, request)]
         [(sealed,)] = await env.rows(kept, request)
-        assert sealed is not None and "secret" not in sealed
+        assert sealed is not None
+        assert "secret" not in sealed
 
         async def view() -> dict[str, Any]:
             answer = await found.read(parent, {"session_id": child})

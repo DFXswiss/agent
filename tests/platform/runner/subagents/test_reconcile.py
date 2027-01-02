@@ -59,7 +59,7 @@ def test_an_end_the_hub_orders_with_its_jobs_kept_goes_through_the_look_and_ever
         _p, second = await working_child(found, parent)
         _p, third = await working_child(found, parent)
         told = found.ops.kit.session_env
-        listed = [
+        listed: list[dict[str, Any]] = [
             {"session_id": first, "state": "stopping", "end_keeps_jobs": True},
             {"session_id": second, "state": "stopping"},
             {"session_id": third, "state": "stopping", "end_keeps_jobs": True},
@@ -118,7 +118,7 @@ def test_a_child_that_ended_while_its_vm_did_not_run_is_stopped_in_its_guest_onc
         vm_id = (await found.stored(child)).vm_id
 
         async def owed() -> list[tuple[Any, ...]]:
-            return await env.rows("SELECT id::text FROM runner.session WHERE guest_stop_owed ORDER BY id")
+            return list(await env.rows("SELECT id::text FROM runner.session WHERE guest_stop_owed ORDER BY id"))
 
         async def vm_state(state: str) -> None:
             async with env.pool.connection() as conn:

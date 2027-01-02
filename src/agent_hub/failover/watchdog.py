@@ -545,10 +545,9 @@ class Judged:
     """How the watchdog judges a session it reads in a state (module docstring): the moment the age of the state counts
     from, how far the hub's knowledge of a waiting session's prompts runs behind, whether the device shows the session
     at work (`Heard.works`), a subagent at rest (`rests`) or an end it keeps for a job (`end_kept`), which ends the
-    judgment, when it last named a waiting
-    session at work, how much later the limit of a session that moved on or that no frame names runs out (`held`,
-    `Heard.late`), the state the heartbeat named (`named`), and when the last turn of a waiting session ended by its
-    device's clock (`ended`, `ENDED_SQL`)."""
+    judgment, when it last named a waiting session at work, how much later the limit of a session that moved on or that
+    no frame names runs out (`held`, `Heard.late`), the state the heartbeat named (`named`), and when the last turn of
+    a waiting session ended by its device's clock (`ended`, `ENDED_SQL`)."""
 
     since: datetime
     behind: timedelta = timedelta(0)

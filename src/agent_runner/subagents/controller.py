@@ -1120,10 +1120,7 @@ class Subagents:
                 if item.task_id not in busy and item.session_id not in self.specs:
                     await self.orphan(item)
             elif item.state == "stopping" and item.session_id in local_ids:
-                if item.session_id in keeping and item.session_id not in begun:
-                    self._end_ordered(item.session_id)
-                else:
-                    self.service.schedule_stop(item.session_id)
+                self._end_listed(item.session_id, keeps=item.session_id in keeping - begun)
             elif (
                 item.state not in NO_LOCAL
                 and item.session_id not in known
@@ -1146,10 +1143,13 @@ class Subagents:
         await self.stop_left()
         await self.remote.reconcile(self.env.desired)
 
-    def _end_ordered(self, child_id: str) -> None:
-        """The end of a child the hub ended with the order that it ends no running job (`turns.Turns.end_ordered`), in
+    def _end_listed(self, child_id: str, *, keeps: bool) -> None:
+        """Carry out the end of a child the hub lists `stopping`: at once, or - `keeps`: the hub orders that this end
+        ends no running job, and no stop of the child began - with the look at its jobs (`turns.Turns.end_ordered`), in
         the background like every end of this controller; nothing while a start, a stop or an end of the child runs."""
-        if child_id not in self.service.tasks and child_id not in self.ending:
+        if not keeps:
+            self.service.schedule_stop(child_id)
+        elif child_id not in self.service.tasks and child_id not in self.ending:
             self._spawn_end(child_id, self.turns.end_ordered(child_id))
 
     async def stop_left(self) -> None:

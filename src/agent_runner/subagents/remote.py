@@ -1396,8 +1396,8 @@ class Remote:
         daemon's jobs, so after one the work VMs are asked for those still running (`_runs`), and until they answered
         nothing is reported: what the hub lists stays. An ended or ending child reports nothing (the hub counts no ended
         child), nor does one whose end the hub ordered and a job keeps (`ends_keeping_jobs`: the hub holds it
-        `stopping` and refuses a transition to the state it rests in), and nothing goes to a hub that sends no `capacity_move` (`moving`: the runner sends `jobs` only on that
-        sign)."""
+        `stopping` and refuses a transition to the state it rests in), and nothing goes to a hub that sends no
+        `capacity_move` (`moving`: the runner sends `jobs` only on that sign)."""
         from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
 
         if not moving(self.env.desired):

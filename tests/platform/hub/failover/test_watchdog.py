@@ -1088,8 +1088,8 @@ def test_a_kept_end_is_judged_once_a_complete_heartbeat_leaves_the_subagent_out(
     ids=["a_stop", "a_move", "a_main_session", "task_closed", "parent_stopping", "parent_stopped", "parent_failed"],
 )
 def test_every_other_stop_keeps_its_limit_whatever_the_heartbeat_names(desk: Desk, change: str) -> None:
-    """Only the end the device state lists with `end_keeps_jobs` waits for a job: a person's or the parent's stop
-    (which takes the reason away), a move, a main session, and the end of a closed task or of an ending parent do not."""
+    """Only the end the device state lists with `end_keeps_jobs` waits for a job. A person's or the parent's stop (which
+    takes the reason away), a move, a main session, and the end of a closed task or of an ending parent do not."""
     task, main, child = ending_child(desk)
     heartbeat_names(desk, child, "idle")
     assert not ends(desk, task, child)

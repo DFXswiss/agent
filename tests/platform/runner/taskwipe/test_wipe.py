@@ -946,8 +946,8 @@ def _with_lasting_keys(stored: Any, author: Any) -> str:
 async def local_copies(rig: Rig, task: TaskIds, result: dict[str, Any]) -> list[Copy]:
     """The `operation.result` event of the task as the device keeps it beyond `runner.operation`: its draft and its
     sealed copy in the outbox, the verified copy (`operation_result`), a `session.output` that quotes it in the kept
-    chat (`read_event`) and the kept result text of a subagent that quotes it (`subagent_instruction.final_text`, ADR-088
-    amendment PR-5819); each copy's stored form is read back from its row."""
+    chat (`read_event`) and the kept result text of a subagent that quotes it (`subagent_instruction.final_text`,
+    ADR-088 amendment PR-5819); each copy's stored form is read back from its row."""
     author = Identity.generate()
     body = {"operation_id": task.op_main, "status": "succeeded", "result": result}
     plain = json.dumps(body, separators=(",", ":"))

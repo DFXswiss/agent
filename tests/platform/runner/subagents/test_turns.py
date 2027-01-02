@@ -1249,7 +1249,8 @@ def test_the_result_of_a_handled_turn_outlasts_the_outbox_the_daemon_and_the_chi
         assert await kept_text(found, first) is None  # the end is not handled yet
         await settle_turn(found)
         sealed = await kept_text(found, first)
-        assert sealed is not None and "secret" not in sealed
+        assert sealed is not None
+        assert "secret" not in sealed
         await drafts_pruned(found)
         turns_of = found.controller.turns
         turns_of.texts.clear()  # a restarted daemon has nothing cached
@@ -1298,7 +1299,8 @@ def test_a_turn_that_ended_without_a_message_keeps_no_text_and_a_long_one_is_cut
             assert await results.kept(conn, stored.task_id, first) is None
             await results.keep(conn, stored.task_id, first, "ä" * rules.FINAL_TEXT_MAX_BYTES)
             kept = await results.kept(conn, stored.task_id, first)
-            assert kept is not None and len(kept.encode()) == rules.FINAL_TEXT_MAX_BYTES
+            assert kept is not None
+            assert len(kept.encode()) == rules.FINAL_TEXT_MAX_BYTES
             await results.keep(conn, stored.task_id, first, "Another text.")  # the first kept text stays
             assert await results.kept(conn, stored.task_id, first) == kept
             assert await instructions.kept_text(conn, str(uuid7())) is None  # no such instruction
