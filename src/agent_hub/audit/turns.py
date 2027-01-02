@@ -1,7 +1,7 @@
 """The device calls that take the audit lock wait for their turn in the process (ADR-1191, task 01a2cba7).
 
 The lock of the audit chain is one for the whole hub and held to the commit, so its writers run one after the other
-however many of them wait. A device call that waited for it in the database held a worker thread and one of the ten
+however many of them wait. A device call that waited for it in the database held a worker thread and one of the
 connections of the device pool (`agent_hub.db.pool.DEVICE_POOL_MAX`) meanwhile. With more devices reporting at once
 than connections, every other device call - the state, a work start, a pull - waited for a thread or a connection
 behind writers it has nothing to do with (production, 2026-12-31: 13 s of thread wait beside 47 ms of database time).
@@ -11,16 +11,18 @@ request. The order is that of the calls. It is no limit of what the hub stores: 
 runs behind the lock at a time, and the turns keep the next ones ready.
 
 The kinds have turns of their own, so a registration, whose session waits for the answer, never waits behind the
-pushes of all devices: `PUSHES` for the outbox pushes whose items may take the lock (`agent_hub.outbox.process.audits`),
-`REGISTRATIONS` for `POST /v1/device/operations` and for the steps of a start that come ahead of the outbox, whose
-session waits as well (`agent_hub.outbox.ahead`). Together they hold at most half of the device pool. `WRITERS` is for
-the other device calls that take the lock on their way (`agent_hub.http.timing.WRITER_ROUTES`: the involvement in a pull
-request, its link, its watch, its outcome and the commit of a context): without turns they held the other half while
-they waited, and every read of a device waited behind them. With them three connections stay free for the calls that
-never wait for the lock. That an item of
-any other push is refused, which leaves an audit row too, shows only while the push runs: it takes the lock without
-waiting, and while another transaction holds it the push gives its thread and its connection back and goes on in its
-turn (`agent_hub.outbox.copies`). So no push waits for the lock without a turn.
+pushes of all devices: `PUSHES` for the outbox pushes whose items may take the lock
+(`agent_hub.outbox.process.audits`), `REGISTRATIONS` for `POST /v1/device/operations` and for the steps of a start
+that come ahead of the outbox, whose session waits as well (`agent_hub.outbox.ahead`). Together they hold at most half
+of the device pool. The registrations have the most turns: with three of them each held its turn for about two seconds
+and waited for the lock in nearly all of them, so they let no more than about 86 a minute through, as many as arrive,
+and a queue never ended (production, 2027-01-02: 50 s before the turn). `WRITERS` is for the other device calls that
+take the lock on their way (`agent_hub.http.timing.WRITER_ROUTES`: the involvement in a pull request, its link, its
+watch, its outcome and the commit of a context): without turns they held the other half while they waited, and every
+read of a device waited behind them. With them connections stay free for the calls that never wait for the lock. That
+an item of any other push is refused, which leaves an audit row too, shows only while the push runs: it takes the lock
+without waiting, and while another transaction holds it the push gives its thread and its connection back and goes on
+in its turn (`agent_hub.outbox.copies`). So no push waits for the lock without a turn.
 
 `kept` holds a call together that a cancelled request must not end half way: the transaction runs on, and what follows
 its commit - frames, signals, notifications - goes out with it.
@@ -81,5 +83,5 @@ class Turns:
 
 
 PUSHES = Turns(2)
-REGISTRATIONS = Turns(3)
+REGISTRATIONS = Turns(6)
 WRITERS = Turns(2)
