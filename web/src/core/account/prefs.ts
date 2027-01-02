@@ -1,7 +1,8 @@
 // Non-secret preferences of this browser in `localStorage`: the last org a user worked in (route `/app`, 06-web.md
 // section 2.4) and, for the community (14-community.md section 6), the display name the user chose there and the
 // identity keys of authors the user has seen (pinned on first sight), and the agents whose pairing this browser
-// confirmed with their certificates (ADR-082: the job `agents` adds an agent from the hub's list only then), and the
+// confirmed with their certificates (ADR-082: the job `agents` adds an agent from the hub's list only then), the agents
+// whose full access the user confirmed here (the job `agents` states it where a log names none), and the
 // credential-key losses this browser already rotated for (a rotation is owed once, not at every sign-in). Only IDs, public keys and the public community
 // name – no secret keys, no other names, no content (those stay in memory or in the IndexedDB entries of `persist/`).
 // The bandwidth choice of the live browser picture (06-web.md section 5.4b) and the choice "Stay signed in" of the
@@ -84,6 +85,19 @@ export class Prefs {
   /** Remembers that this browser confirmed the pairing of `agent` with certificate `cert`. */
   addConfirmedAgent(userId: string, agent: string, cert: string): void {
     this.#set(`confirmed-agents.${userId}`, JSON.stringify({ ...this.confirmedAgents(userId), [agent]: cert }));
+  }
+
+  /** The agents whose full access the user confirmed in this browser (`agents/grant.ts`): agent IDs, so the statement
+   *  goes on by itself in a log that did not take it yet (malformed data is empty). */
+  statedFull(userId: string): string[] {
+    return Object.keys(this.#record(`stated-full.${userId}`));
+  }
+
+  /** Remembers that the user confirmed the full access of `agents` in this browser. */
+  addStatedFull(userId: string, agents: readonly string[]): void {
+    const kept = this.#record(`stated-full.${userId}`);
+    for (const agent of agents) kept[agent] = 'full';
+    this.#set(`stated-full.${userId}`, JSON.stringify(kept));
   }
 
   /** The credential-key losses this browser handled for the user (`jobs/credential-rewrap.ts`; malformed: none). */

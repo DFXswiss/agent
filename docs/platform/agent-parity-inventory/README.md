@@ -20,7 +20,7 @@ It has four parts:
 - **attribution**: the place only records or shows that an agent acted, and the effect is the same.
 - **equal**: the place looks at who asks and treats both the same.
 
-A row whose place is repaired keeps its verdict, so that the list shows what was found, and says **repaired** with the place and the pull request: #4749, which brings this inventory, or #4743.
+A row whose place is repaired keeps its verdict, so that the list shows what was found, and says **repaired** with the place and the pull request: #4749, which brings this inventory, #4743, or #4990, which opens group C.
 A repaired row describes no difference any more once its pull request is merged; until then the code of `develop` still behaves as the row describes.
 
 A verdict describes the code at the time of the entry.

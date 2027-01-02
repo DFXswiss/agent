@@ -25,7 +25,7 @@
   "do.rollout": "Ausrollen",
   "despite": "{act} trotz offener Bedingungen ({count})",
   "held": "{act}: nicht möglich",
-  "refused.release_base": "Der Hub führt dieses Repository nicht, darum wird hier nichts an einem Pull Request in main, master oder staging geschrieben. Nutze für diesen Pull Request GitHub.",
+  "refused.release_base": "Der Hub führt dieses Repository nicht und hält diesen Basis-Branch für einen Release-Branch, darum wird hier nichts an einem Pull Request dorthin geschrieben. Nutze für diesen Pull Request GitHub.",
   "refused.method": "Dieses Repository erlaubt diese Merge-Methode nicht. Erlaubt: {methods}.",
   "outside.waiting": "Der Hub führt dieses Repository nicht. Er liest den Pull Request und dein Recht auf GitHub im Hintergrund; das dauert einige Sekunden.",
   "outside.unknown": "GitHub zeigt diesen Pull Request der Plattform nicht oder nicht deinem Konto. Prüfe, ob dein GitHub-Konto verbunden ist und ob die GitHub-Verbindung der Organisation das Repository umfasst.",

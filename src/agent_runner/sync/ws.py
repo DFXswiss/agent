@@ -171,6 +171,7 @@ FEATURES = (
     "log.trust",
     "log.agents_alongside",
     "log.agent_access",
+    "log.agent_chain",
     "vm.choice",
     "github.ways",
     "github.identities",
@@ -205,6 +206,7 @@ FEATURES = (
     "review.ended",
     "github.release_review",
     "github.person_act",
+    "github.person_act_agent",
     "wait.self_pull",
     "mac.refusal",
     "loki.pending",
@@ -229,7 +231,8 @@ FEATURES = (
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `log.agent_access` - the kind of
-access of an agent in its certificate and in the entry `agent_access` (ADR-4880); `github.ways` - it announces the
+access of an agent in its certificate and in the entry `agent_access` (ADR-4880);
+`log.agent_chain` - an agent another agent of the same user confirmed (ADR-5003); `github.ways` - it announces the
 ways of "Connect GitHub" it can run (`features`, KOR-65), so a device without them offers only an existing token;
 `prompt.withdraw` - the withdrawal of waiting prompts through `prompt_queue.withdrawn` of the device state (ADR-083
 section 3); `subscriptions` - `claude.login` for further subscriptions (`subscription_id`, `name`, `note`, `email`;
@@ -309,6 +312,8 @@ session then reads the sentence that names `review.verdict` (`operations.failure
 announced it;
 `github.person_act` - as a central executor it writes an act of a person on GitHub through that person's own account
 (`github.person_act`, ADR-3726), so the hub takes that request only for a central executor that announced it;
+`github.person_act_agent` - it takes one that the person's agent with full access signed (ADR-4749), so the hub stores
+such a request only for an executor that announced it;
 `wait.self_pull` - it asks for its own pull wherever it waits for one (`subagents.remote`, `_settled` and `_late`,
 ADR-1191), so the hub leaves out the `events` hint of a kind no device consumes only for such a device
 (`agent_hub.device.features.SELF_PULL`);

@@ -13,15 +13,19 @@ own connected account, so GitHub judges the right at the write and nobody gains 
   present condition out is refused (`conditions_changed`, with the present ones): the person decided on something else.
   The checks count as one (`uncovered`): who passes over an open check passes over the checks, whatever they do next;
   only an assessment that was not read (`checks_unread`) has to be named itself.
-  The person's own identity signs the request. An agent of the person only asks for the act: the person confirms exactly
-  it, and their browser seals and signs the request with the confirmation (`stepconfirm.gate.ACT`). Never a session. A
-  release of DFXswiss/agent goes with its approval (`release`), never here (`release_approval_required`).
+  The person's own identity signs the request, or the person's agent with full access signs it (ADR-4749, `_signs`):
+  with its own key, or, when it holds the person's identity (an agent from before ADR-082), with that one. The act is
+  the same, the row names the agent (`agent_id`), so does every audit row, and the person is told of it at once. An
+  agent may also only ask for the act: the person confirms exactly it, and their browser seals and signs the request
+  with the confirmation (`stepconfirm.gate.ACT`). Never a session. A release of DFXswiss/agent goes with its approval
+  (`release`), never here (`release_approval_required`).
   The same act of the person on the same subject ends the one before it that nothing was written for, whichever
   executor holds it (`_superseded`); one that has its permission stays, since it may have been written, and its
   request stays open for the result (`requests.store.UNWRITTEN`).
 - **In every repository** (ADR-3819). For a pull request of a repository the hub does not keep, the facts and the right
   are those the hub read for this person (`outside`), never older than `outside.FRESH` at the write; nothing is written
-  on one into `main`, `master` or `staging`, and no merge with a method the repository's settings switch off
+  on one into `main`, `master` or `staging` unless the repository has no release path and works on that very branch
+  (`Pull.released`, ADR-4749), and no merge with a method the repository's settings switch off
   (`METHOD_REFUSED`), which GitHub takes from nobody. A method only a rule of the base excludes is a condition
   (`METHOD_RULED`): who may pass the rule GitHub alone knows. A re-run there passes over `run_unread`: the hub knows
   neither the run nor the right, and GitHub judges both at the write.
@@ -37,6 +41,9 @@ own connected account, so GitHub judges the right at the write and nobody gains 
   compares with the sealed one. A check that moved since the order holds nothing (`uncovered`). `written_at` is set in
   the same transaction, and a request that has one gets no second permission: an answer that was lost is never
   followed by a blind second write.
+- **Still permitted** (`stands`, the same route with `permitted`): directly before its write the executor asks once
+  more, and the hub answers from its own tables whether the permission stands: the person is still a member, and the
+  agent that gave the act still has full access. It gives no second permission.
 - **Settled** (`record`): the executor's outcome, a plain code beside its sealed answer. What came of the act on GitHub
   the hub's own reader keeps, which is asked to read the pull request anew.
 
@@ -47,7 +54,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -55,11 +62,14 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import fullaccess
+from agent_hub.agents import proof as agent_proof
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.automerge import mergerules, selfmerge
 from agent_hub.automerge.hubfacts import GITHUB_MERGE
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import PERSON_ACT_AGENT, outdated_devices
 from agent_hub.errors import HubError
 from agent_hub.merging import requests as merging
 from agent_hub.orgs import rights as org_rights
@@ -119,7 +129,10 @@ METHOD_RULED = "method_ruled"
 READ_AWAITED = "read_awaited"
 """The executor asks again: the hub reads the pull request anew before it judges the write (`outside.awaits`)."""
 RIGHTS_LOST = "rights_lost"
-"""The person left the organization, or lost the workgroup of a release, after the order."""
+"""The person left the organization, or lost the workgroup of a release, after the order; or the agent that signed it
+lost its full access."""
+NOT_PERMITTED = "not_permitted"
+"""The answer to an executor that asks whether its permission still stands for a request that holds none (`stands`)."""
 ACCOUNT_CHANGED = "account_changed"
 """Another GitHub account than the one the person confirmed the act for."""
 OF_CHECKS = re.compile(r"checks(?:_[a-z_]+)?|release_gate|(?:failed|missing|running|skipped|passed): .*", re.DOTALL)
@@ -130,10 +143,10 @@ UNREAD = "checks_unread"
 """The whole assessment of the head was not read, its reviews and migrations included."""
 _COLUMNS = (
     "id, request_id, org_id, person_id, account_id, act, repo, number, base, head_sha, method, node_id, run_id,"
-    " workflow, branch, failed_only, passed_over, role, role_read_at, release_id, created_at, written_at, outcome,"
-    " outcome_at, passed_over_total"
+    " workflow, branch, failed_only, passed_over, role, role_read_at, release_id, created_at, agent_id, written_at,"
+    " outcome, outcome_at, passed_over_total"
 )
-"""The columns of an act; the first 21 are the ones an order writes."""
+"""The columns of an act; the first 22 are the ones an order writes."""
 _FIELDS = tuple(name.strip() for name in _COLUMNS.split(","))
 
 
@@ -174,7 +187,7 @@ _PAGE = (
 )
 """The pull request as its page shows it, with the offers `personacts.offers` stored for its present head."""
 _INSERT = (
-    f"INSERT INTO hub.person_act ({', '.join(_FIELDS[:21])}) VALUES ({', '.join(['%s'] * 21)}) RETURNING {_COLUMNS}"
+    f"INSERT INTO hub.person_act ({', '.join(_FIELDS[:22])}) VALUES ({', '.join(['%s'] * 22)}) RETURNING {_COLUMNS}"
 )
 _NEWEST = (
     f"SELECT {_COLUMNS}, state FROM hub.person_act WHERE org_id = %s AND repo = %s AND number = %s"
@@ -302,6 +315,14 @@ class Pull:
     """The merge methods the repository allows, None while they are not known and for a kept pull request."""
     ruled: list[str] | None = None
     """Those of them a rule of the base excludes."""
+    working_base: str | None = None
+    """The branch a repository without a release path works on (`outside.working_base`), None for a kept pull request
+    and wherever the base's name alone decides."""
+
+    def released(self) -> bool:
+        """The base is a release base the platform writes nothing into: a name of `outside_merge.released` in a
+        repository the hub does not keep, unless the repository works on exactly this branch."""
+        return not self.kept and outside_merge.released(self.base) and self.base != self.working_base
 
     def holds(self) -> str | None:
         """The rule of GitHub that holds the merge, as far as the hub keeps GitHub's word."""
@@ -349,6 +370,7 @@ def _outside(named: outside.Named) -> Pull:
         kept=False,
         methods=found.methods,
         ruled=found.ruled,
+        working_base=found.working_base,
     )
 
 
@@ -391,7 +413,7 @@ def of_pull(found: Pull | None, act: str) -> Judged:
     wanted = "closed" if act == REOPEN else "open"
     if found.state != wanted:
         return Judged("not_closed" if act == REOPEN else "not_open", needs=NEEDS[act])
-    if not found.kept and outside_merge.released(found.base):
+    if found.released():
         return Judged(outside.RELEASE_BASE, needs=NEEDS[act])
     if act == MERGE:
         return _merge(found)
@@ -476,8 +498,11 @@ def uncovered(present: Sequence[str], given: Sequence[str], *, ordered: bool = F
 
 def audit(connection: Connection, row: tuple[Any, ...], event: str, now: datetime) -> None:
     """The `pr.person_act` rows of one step (module docstring): the person, the act, the pull request, what was passed
-    over and the right; no repository or branch name, which the act's own record holds."""
+    over and the right; no repository or branch name, which the act's own record holds. An act the person's agent signed
+    names that agent with every step and says so (`proof.DETAIL`), also one that ends after the agent's request."""
     act = dict(zip(_FIELDS, row, strict=True))
+    agent = act["agent_id"]
+    proof: Mapping[str, str] = {} if agent is None else agent_proof.DETAIL
     texts = audited(act["passed_over"]) or ["[]"]
     shown = texts if event == "ordered" else texts[:1]
     for part, conditions in enumerate(shown, start=1):
@@ -504,7 +529,9 @@ def audit(connection: Connection, row: tuple[Any, ...], event: str, now: datetim
                     "role": act["role"],
                     "role_read_at": None if act["role_read_at"] is None else format_time(act["role_read_at"]),
                     "outcome": act["outcome"],
+                    **proof,
                 },
+                agent_id=agent,
             ),
         )
 
@@ -519,8 +546,10 @@ def insert(
     request: UUID | None,
     node_id: str | None = None,
     release: UUID | None = None,
+    agent: UUID | None = None,
 ) -> tuple[Any, ...]:
-    """Store the judged act; the caller audits it (`audit`), after every row lock it still takes."""
+    """Store the judged act, with the person's `agent` that signed it; the caller audits it (`audit`), after every row
+    lock it still takes."""
     values = (
         UUID(uuid7(int(scope.now.timestamp() * 1000))),
         request,
@@ -543,6 +572,7 @@ def insert(
         right.read_at,
         release,
         scope.now,
+        agent,
     )
     return cast(tuple[Any, ...], connection.execute(_INSERT, values).fetchone())
 
@@ -576,6 +606,29 @@ def _superseded(connection: Connection, scope: Scope, asked: Asked) -> list[tupl
     return ended
 
 
+@dataclass(frozen=True)
+class Signer:
+    """The person's agent that signed the request of an act itself."""
+
+    agent: UUID
+    own_key: bool
+    """Signed with the agent's own key; False for an agent that holds the person's identity and signs with that one."""
+
+
+def _signs(connection: Connection, scope: Scope, signer: Signer, device: UUID, account: int | None) -> None:
+    """Whether the person's agent may sign this act itself (ADR-4749, group C). It names the account that writes, as the
+    page names it to the person; the executor knows a request an agent's own key signed (`PERSON_ACT_AGENT`; the
+    person's signature every executor knows); and the agent has full access at this moment (`agents.fullaccess`).
+    Nothing of the person is asked for: no open browser, no sign-in, no passkey. The request's row is locked before the
+    agent's (its **Locks**), and a refusal undoes the order."""
+    if account is None:
+        raise HubError("request_invalid", detail={"pointers": ["/account_id"]})
+    outdated = outdated_devices(connection, [str(device)], PERSON_ACT_AGENT) if signer.own_key else None
+    if outdated:
+        raise HubError("peer_outdated", detail={"devices": outdated})
+    fullaccess.still_full(connection, signer.agent, scope.person)
+
+
 def create(
     connection: Connection,
     scope: Scope,
@@ -586,9 +639,11 @@ def create(
     root_key: bytes,
     signed: str | None = None,
     account: int | None = None,
+    signer: Signer | None = None,
 ) -> tuple[dict[str, Any], store.RequestRow]:
     """`POST /v1/orgs/{org}/person-acts` (module docstring): the stored act and its device request. `signed` is the node
-    ID an agent asked its person to sign; it must be the pull request's own."""
+    ID an agent asked its person to sign; it must be the pull request's own. `signer` is the person's agent that signed
+    the envelope itself, None for the person: after everything that holds the person too, `_signs` decides on it."""
     org_rights.require(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org)
     if asked.act == MERGE and release_text.governs(asked.repo, str(asked.base)):
         raise HubError("forbidden", detail={"reason": "release_approval_required"})
@@ -610,14 +665,18 @@ def create(
         scope.person,
         envelope,
         scope.now,
+        sender=signer.agent if signer is not None and signer.own_key else None,
         slot=asked.slot(),
         root_key=root_key,
         kinds=store.PERSON_ACT_ONLY,
     )
     if created.replayed or created.row.follows:
         raise HubError("id_conflict")
+    if signer is not None:
+        _signs(connection, scope, signer, created.row.device_id, account)
     node = None if found is None else found.node_id
-    row = insert(connection, scope, asked, right, judged.conditions, request=created.row.id, node_id=node)
+    agent = None if signer is None else signer.agent
+    row = insert(connection, scope, asked, right, judged.conditions, request=created.row.id, node_id=node, agent=agent)
     for old in before:
         actor = store.Actor("user", scope.person)
         replaced = dict(zip(_FIELDS, old, strict=True))["request_id"]
@@ -801,7 +860,16 @@ def _unproven(connection: Connection, scope: Scope, account: int, record: bytes)
     return None if proven == account else ACCOUNT_CHANGED
 
 
-def ask(
+def _still_full(connection: Connection, agent: UUID, person: UUID) -> bool:
+    """`fullaccess.still_full` as a plain answer: its refusal is about the agent, never about the device that asks."""
+    try:
+        fullaccess.still_full(connection, agent, person)
+    except HubError:
+        return False
+    return True
+
+
+def ask(  # noqa: PLR0912 - each reason to write nothing apart
     connection: Connection,
     request: UUID,
     account: int,
@@ -811,7 +879,9 @@ def ask(
     now: datetime,
 ) -> dict[str, Any]:
     """`POST /v1/device/requests/{id}/person-act` (module docstring): the act to write now, exactly once, or why none
-    is written any more. `record` is the signature of the record the executor opened, None from one of before."""
+    is written any more. `record` is the signature of the record the executor opened, None from one of before. An act
+    the person's agent signed (`agent_id`) writes nothing when that agent has no full access by now, whoever's key it
+    signed with, and a revocation waits for this transaction."""
     row = connection.execute(_ASKED, (request,)).fetchone()
     if row is None:
         return _ended("replaced")
@@ -843,11 +913,37 @@ def ask(
         reason = release.held(connection, act["id"], scope)
     elif reason is None and uncovered(judged.conditions, act["passed_over"], ordered=True):
         reason = "conditions_changed"
+    if reason is None and act["agent_id"] is not None and not _still_full(connection, act["agent_id"], scope.person):
+        reason = RIGHTS_LOST
     if reason is not None:
         return _ended(reason)
     connection.execute(_WRITTEN, (now, account, right.role, right.read_at, act["id"]))
     draft = found is not None and found.draft and asked.act in (MERGE, READY)
     return {"state": "write", "reason": None, "act": asked.sealed(), "node_id": act["node_id"] if draft else None}
+
+
+def stands(connection: Connection, request: UUID, *, switches: runs.Switches, now: datetime) -> dict[str, Any]:
+    """`POST /v1/device/requests/{id}/person-act` with `permitted`: whether the permission `ask` gave for the request
+    still stands, asked by the executor directly before its write. It stands while the person is a member of the
+    organization and, for an act the person's agent gave (`agent_id`), while that agent has full access
+    (`fullaccess.still_full`, which a revocation waits for). `write` names the stored act again and gives no second
+    permission: `written_at` stays. Anything else is `ended`: `rights_lost`, `written` once the outcome is known, and
+    `not_permitted` for a request that holds no permission."""
+    row = connection.execute(_ASKED, (request,)).fetchone()
+    if row is None:
+        return _ended("replaced")
+    act = dict(zip(_FIELDS, row, strict=True))
+    if act["outcome"] is not None:
+        return _ended("written")
+    if act["written_at"] is None:
+        return _ended(NOT_PERMITTED)
+    scope = Scope(act["person_id"], act["org_id"], now, switches)
+    if not org_rights.can(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org):
+        return _ended(RIGHTS_LOST)
+    if act["agent_id"] is not None and not _still_full(connection, act["agent_id"], scope.person):
+        return _ended(RIGHTS_LOST)
+    asked = Asked(**{name: act[name] for name in Asked.__dataclass_fields__})
+    return {"state": "write", "reason": None, "act": asked.sealed(), "node_id": None}
 
 
 def finish(connection: Connection, act: UUID, now: datetime) -> tuple[Any, ...]:

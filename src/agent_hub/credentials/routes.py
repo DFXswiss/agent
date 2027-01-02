@@ -155,6 +155,7 @@ from uuid import UUID
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field
 
+from agent_hub.agents import steps
 from agent_hub.agents.identity import actor, audience_of
 from agent_hub.agents.notify import account_change
 from agent_hub.agents.scope import session_paired
@@ -505,7 +506,7 @@ async def delete_credential(context: Context, principal: CurrentPrincipal, kind:
 async def rotate_credentials(context: Context, principal: CurrentPrincipal, body: RotateBody) -> dict[str, Any]:
     user, now = user_id(principal), context.clock()
 
-    def work(connection: Any) -> tuple[records.Rotation, list[Audience]]:
+    def work(connection: Any) -> tuple[records.Rotation, list[Audience], list[Notification]]:
         author = user_author(connection, principal)
         rotation = records.rotate(
             connection,
@@ -523,16 +524,19 @@ async def rotate_credentials(context: Context, principal: CurrentPrincipal, body
                 "SELECT id::text, kind FROM hub.principal WHERE id = ANY(%s::uuid[])", (sorted(rotation.recipients),)
             ).fetchall()
         )
-        return rotation, [audience_of(connection, item, kinds.get(item)) for item in sorted(rotation.recipients)]
+        audiences = [audience_of(connection, item, kinds.get(item)) for item in sorted(rotation.recipients)]
+        # the person's agent with full access takes the step with its own proof (`agents.steps`, ADR-5003)
+        return rotation, audiences, steps.taken(connection, principal, "credentials_rotate", user, now)
 
     # the rotation keeps the upload naming current (`records._NAMED_SINCE`) before its audit row, the reverse of an
     # outbox push that names the account under the audit lock: a deadlock victim runs once more
-    rotation, audiences = await _in_transaction(context, work, once_more=True)
+    rotation, audiences, told = await _in_transaction(context, work, once_more=True)
     # committed: the prepared candidate lists with a record of the owner are built right after the answer (ADR-1963)
     candidate_rows.moved(owner=user)
     notices.hint_devices(rotation.devices, user)
     for audience in audiences:
         publish(audience, "wraps", {})
+    await publish_rows_async(context, told)
     return {}
 
 

@@ -320,6 +320,46 @@ describe('the agents job', () => {
     ]);
   });
 
+  it('adds an agent to an organization joined later and states its full access with it, without a question', async () => {
+    const { t, rows, addOrg, sync } = await setup();
+    const [bot, plain] = [await actor('bot one'), await actor('bot two')];
+    t.world.add(bot, plain);
+    const beside = async (agent: Actor, gen: number) =>
+      ({ ...(await agentAdd(t.me, agent, gen, CERT_VERSION)), alongside: true }) as LogFields;
+    // two agents whose certificates name no kind; the user stated the full access of the first one once
+    await t.world.batch(t.me, [await beside(bot, 1), await beside(plain, 2)]);
+    await t.world.batch(t.me, [{ type: 'agent_access', subject: bot.id, access: 'full' }]);
+    sync();
+    const other = await addOrg();
+    other.add(bot, plain);
+    rows.push(
+      row(bot.id, 'active', { gen: 1, full_access: true }),
+      row(plain.id, 'active', { gen: 2, full_access: true }),
+    );
+    const context = jobContext(t);
+    expect(await syncAgents(context, runOf(t, other.org))).toBe(true);
+    // the act that brings the agents into the log also states what the user confirmed, and only that
+    expect(types(t, other)).toEqual([['agent_add', 'agent_add'], ['agent_access']]);
+    const state = orgEntry(t.store.getState().orgs, other.org).log!.state;
+    expect([bot, plain].map((agent) => state.member(agent.id)?.access ?? null)).toEqual(['full', null]);
+    const stated = t.client.of(`POST /v1/orgs/${other.org}/log`)[1]!.body as {
+      entries: { body: Record<string, unknown> }[];
+    };
+    expect(stated.entries.map(({ body }) => [body.by, body.subject, body.access])).toEqual([[t.me.id, bot.id, 'full']]);
+    expect(await syncAgents(context, runOf(t, other.org))).toBe(false);
+    expect(await syncAgents(context, runOf(t))).toBe(false);
+    // the second agent waits for the user's one confirmation; once this browser remembers it, every log gets it
+    const prefs = new Prefs(null);
+    vi.spyOn(prefs, 'statedFull').mockReturnValue([plain.id]);
+    const remembering = jobContext(t, prefs);
+    expect(await syncAgents(remembering, runOf(t))).toBe(true);
+    expect(await syncAgents(remembering, runOf(t, other.org))).toBe(true);
+    for (const world of [t.world, other]) {
+      const after = orgEntry(t.store.getState().orgs, world.org).log!.state;
+      expect([bot, plain].map((agent) => after.member(agent.id)?.access)).toEqual(['full', 'full']);
+    }
+  });
+
   it('removes an agent the logs revoke even while the hub still lists it as active', async () => {
     const { t, rows, sync } = await setup();
     const bot = await actor('bot one');
@@ -460,6 +500,14 @@ describe('agentsPlanner and agentAddOf', () => {
         { type: 'remove', subject: 'y' },
       ],
     });
+  });
+
+  it('carries the chain of an agent another agent confirmed with its certificate (ADR-5003)', () => {
+    const chain = [{ cert: 'f', gen: 1, id: idOf('root'), pub: { kem: 'k1', sig: 's1' } }];
+    const proof = { cert: 'c', alongside: true, access: 'full', chain };
+    const body = { type: 'agent_add', subject: 'bot', user: 'me', gen: 2, pub: { kem: 'k', sig: 's' }, ...proof };
+    const log = { entries: [{ body }] } as unknown as VerifiedLog;
+    expect(agentAddOf([log], 'me', 'bot', 2)).toMatchObject({ cert: 'c', access: 'full', chain });
   });
 
   it('states the kind of access beside its certificate and never brings an agent back with another one (ADR-4880)', () => {

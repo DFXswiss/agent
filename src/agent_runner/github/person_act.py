@@ -8,9 +8,12 @@ anything (`central.role.current`), with no outcome.
 The body (`contracts/requests/github.person_act.request.json`) names the act with its head pinned. The executor trusts
 neither the hub nor the body alone and writes only when every check holds, in this order:
 
-1. the request was signed by the person's own identity, never by an agent or a session (`Flow.person`).
-   What an agent of the person asked for the person confirmed in their browser, which sealed and signed this request
-   (`agent_hub.stepconfirm.gate.ACT`), so this check knows no exception for an agent;
+1. the request was signed by the person's own identity (`Flow.person`), which is also so for what an agent asked and the
+   person confirmed in their browser (`agent_hub.stepconfirm.gate.ACT`), or by the person's agent with full access
+   (ADR-4749, `_of_agent`): the executor takes the kind of access only from this device's own verified logs, for the
+   key that signed. Nothing else of the person is asked for. The agent of a session and a revoked agent are refused.
+   An agent that holds the person's identity signs with it, as the person does; the hub names it in the act and judges
+   its access there;
 2. the body has the form of its act (`_formed`), a re-run of the failed jobs alone with `failed_only`; the merge
    of a release of DFXswiss/agent carries the approval of the release text, which verifies as in
    `release_review` and names exactly this pull request and head, and no other act carries one (`_governed`);
@@ -23,7 +26,18 @@ neither the hub nor the body alone and writes only when every check holds, in th
 5. the hub names exactly the act of the body: it judged another act than this one otherwise, since the body is sealed.
    While it reads the pull request of a repository it does not keep anew (`read_awaited`), it is asked again
    (`READ_WAIT_S`). A draft it names to mark ready must be the `node_id` the person signed, which only a merge and
-   Ready carry.
+   Ready carry;
+6. directly before the write the permission still stands (`_stands`, ADR-4749). For a request an agent signed, this
+   device's own verified logs, read anew for this act, still name that key's access `full`; then the hub is asked once
+   more, for every request (`permitted`), since it alone knows whose agent gave an act the person's identity signed.
+   Logs that could not be read anew and a hub that gave no answer say nothing: nothing is written, and the act ends
+   `act_unclear`. An access the logs or the hub name as gone writes nothing and ends the act `act_no_access`. The
+   decision is the log's and the hub's; this device only carries it out.
+
+A refusal of the hub ends the act `act_invalid`, and it is one only where the hub says that it serves the request no
+more (`_refused`, judged as `requests.service.RequestService.confirm` judges it): `403`, `404` and `key_revoked`.
+Everything else that comes instead of an answer says nothing about a right and refused nothing - a `429`, a `5xx`,
+any other refusal, a timeout, no connection, an answer that does not verify -: the act ends `act_unclear`.
 
 Then it writes the act (`_write`): the merge with the pinned `sha`, a draft marked ready first, which must be the pull
 request of the act by GitHub's own answer before anything is merged. GitHub judges the account's right at that write,
@@ -36,9 +50,9 @@ be written, and a draft once more with GitHub's answer to Ready.
 never followed by a blind repeat: the hub's own facts show what came of it.
 
 The answer is `{step: "done", outcome, login?}`; the outcome also goes to the hub as a plain code beside the sealed
-answer: `done`; `act_not_connected`; `act_no_access` (GitHub gives the account no right); `act_refused` (GitHub refused
-it, for example a check it requires); `act_stale` (the pull request or its conditions moved); `act_invalid`;
-`act_unclear`.
+answer: `done`; `act_not_connected`; `act_no_access` (GitHub gives the account no right, or the access the act was
+given with ended); `act_refused` (GitHub refused it, for example a check it requires); `act_stale` (the pull request
+or its conditions moved); `act_invalid`; `act_unclear`.
 """
 
 from __future__ import annotations
@@ -51,8 +65,13 @@ from typing import Any
 from agent_runner.central import role
 from agent_runner.credentials import acting
 from agent_runner.credentials.cache import CredentialUnavailable
+from agent_runner.crypto import agent as agent_format
+from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.log.wraps import require_full_agent
 from agent_runner.github import account_check, ops, ready_shapes, release_review, release_text
 from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.orgs.book import book_for
 from agent_runner.requests.service import Flow
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -157,6 +176,42 @@ def _formed(body: dict[str, Any]) -> dict[str, Any]:
     return {name: body[name] for name in FIELDS} | only
 
 
+def _full(flow: Flow) -> bool:
+    """Whether this device's own verified logs prove that the agent that signed the request has full access now
+    (`require_full_agent`). The organizations it decides for are the ones it acts in by its own book, never one the hub
+    or the request names: the log the book keeps for one of them names the agent `full` under the very key the request
+    was verified with, and none names it a session's or says it is revoked."""
+    book = book_for(flow.context)
+    logs = {org: log.state for org in book.acting_orgs() if (log := book.log(org)) is not None}
+    states = list(logs.values())
+    members = [found for state in states if (found := state.member(flow.requester)) is not None]
+    if any(found.access == agent_format.ACCESS_SESSION for found in members):
+        return False
+    for org, state in logs.items():
+        try:
+            found = require_full_agent(state, org, flow.user, flow.requester, states)
+        except CryptoError:
+            continue
+        if b64u_decode(found.sig) == flow.request.user_sig:
+            return True
+    return False
+
+
+async def _of_agent(flow: Flow) -> dict[str, Any]:
+    """The body of a request the person's agent signed (check 1); `act_invalid` for every agent but one with full
+    access, and for an act with an approval, which only the person signs. The logs are read anew once, since the person
+    may have just given the access. Logs that could not be read anew, because the hub was not reached or did not
+    answer in form, say nothing about the agent: the act ends `act_unclear` then, as for every other word of the hub
+    that did not come (`_acted`), and never as a refusal of the agent."""
+    if flow.body.get("approval") is not None:
+        raise Ended(INVALID)
+    if not _full(flow):
+        await flow.service.refresh()
+        if not _full(flow):
+            raise Ended(INVALID if flow.service.refresh_complete else UNCLEAR)
+    return flow.body
+
+
 def _governed(flow: Flow, act: dict[str, Any]) -> None:
     """The approval of the body: due for the merge of a release of DFXswiss/agent, and for that alone."""
     approval = flow.body["approval"]
@@ -179,6 +234,14 @@ def _governed(flow: Flow, act: dict[str, Any]) -> None:
         raise Ended(INVALID)
 
 
+def _refused(refusal: HubRefusal) -> bool:
+    """Whether the hub refused (module docstring): it says that it serves the request no more. Any other status or
+    code says nothing about a right."""
+    from agent_runner.assignments.teardown import KEY_REVOKED  # noqa: PLC0415 - it reads areas that import this one
+
+    return refusal.status in (403, 404) or refusal.code == KEY_REVOKED
+
+
 async def _confirm(flow: Flow, github: GitHubClient, record: str) -> None:
     """Have GitHub name the account of the opened record and tell the hub (check 4); nothing is written with a token of
     another account than the one the record names, nor with a record the person removed or replaced meanwhile."""
@@ -188,7 +251,9 @@ async def _confirm(flow: Flow, github: GitHubClient, record: str) -> None:
     try:
         await account_check.hand_in(flow, account, record)
     except HubRefusal as refused:
-        raise Ended(STALE if refused.status == CHANGED else INVALID) from None
+        if refused.status == CHANGED:
+            raise Ended(STALE) from None
+        raise Ended(INVALID if _refused(refused) else UNCLEAR) from None
 
 
 async def _ask(flow: Flow, github: GitHubClient, record: str, act: dict[str, Any]) -> str | None:
@@ -212,6 +277,32 @@ async def _ask(flow: Flow, github: GitHubClient, record: str, act: dict[str, Any
     if answer.get("act") != act or node not in (None, flow.body["node_id"]):
         raise Ended(INVALID)
     return None if node is None else str(node)
+
+
+async def _stands(flow: Flow, github: GitHubClient, record: str, act: dict[str, Any]) -> None:
+    """The permission still stands directly before the write (check 6): nothing follows it but the write itself.
+
+    For a request an agent signed, the logs are read anew for this act first, and only logs that were read anew count:
+    without them nothing is known (`act_unclear`), and with them the agent has full access or the act ends
+    `act_no_access`. Then the hub says for every request whether its permission stands; the answer that does not come
+    is raised to `_acted`, which ends the act `act_unclear`."""
+    if not flow.person:
+        await flow.service.refresh()
+        if not flow.service.refresh_complete:
+            flow.service.line(f"person_act request_id={flow.id} ended=logs_unread")
+            raise Ended(UNCLEAR)
+        if not _full(flow):
+            flow.service.line(f"person_act request_id={flow.id} ended=access_gone")
+            raise Ended(NO_ACCESS)
+    path = f"/v1/device/requests/{flow.id}/person-act"
+    sent = {"account_id": github.account, "record_sig": record, "permitted": True}
+    answer = await flow.service.sync.client.request("POST", path, sent)
+    if answer.get("state") != "write":
+        reason = str(answer.get("reason"))
+        flow.service.line(f"person_act request_id={flow.id} ended={reason}")
+        raise Ended(REASONS.get(reason, STALE))
+    if answer.get("act") != act:
+        raise Ended(INVALID)
 
 
 async def _ready(github: GitHubClient, act: dict[str, Any], node: str) -> None:
@@ -265,9 +356,7 @@ async def _write(github: GitHubClient, act: dict[str, Any], node: str | None) ->
 
 async def _acted(flow: Flow) -> str | None:
     """Every check and the act; the login that wrote it (None when the record names none), `Ended` otherwise."""
-    if not flow.person:
-        raise Ended(INVALID)
-    act = _formed(flow.body)
+    act = _formed(flow.body if flow.person else await _of_agent(flow))
     _governed(flow, act)
     try:
         async with (
@@ -278,12 +367,15 @@ async def _acted(flow: Flow) -> str | None:
             if github.account is None:
                 raise Ended(NOT_CONNECTED)
             node = await _ask(flow, github, record, act)
+            await _stands(flow, github, record, act)
             await _write(github, act, node)
             return github.login
     except (CredentialUnavailable, ops.NotConnected):
         raise Ended(NOT_CONNECTED) from None
-    except HubRefusal:
-        raise Ended(INVALID) from None
+    except HubRefusal as refused:
+        # only a refusal is one: what says nothing about a right refused nothing (module docstring)
+        flow.service.line(f"person_act request_id={flow.id} hub_status={refused.status} code={refused.code}")
+        raise Ended(INVALID if _refused(refused) else UNCLEAR) from None
     except (HubTransportError, TimeoutError):
         raise Ended(UNCLEAR) from None
     except GitHubError as error:

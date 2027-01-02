@@ -37,6 +37,7 @@ export function AgentNotice({ pairing, code, disabled }: AgentNoticeProps) {
       <p className="text-sm text-gray-700">{t('connect.stated')}</p>
       <RequesterMessage message={pairing.message} caption={t('connect.message')} testId="invite.agent.message" />
       <p className="font-semibold">{t('connect.access')}</p>
+      <p data-testid="invite.agent.github">{t('connect.github')}</p>
       <p>{t('invite.agent.main')}</p>
       {pairing.mode === 'remote' ? (
         <RemoteWarning host={pairing.host} testId="invite.agent.remote-warning" />

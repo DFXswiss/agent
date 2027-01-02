@@ -32,7 +32,7 @@ from agent_platform.resign import REPAIR, Replaced, Resigner
 from agent_platform.state import SELF_REVOKED_REASON
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential
-from agent_runner.crypto.encoding import body_json, parse_json
+from agent_runner.crypto.encoding import b64u_encode, body_json, parse_json
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
@@ -106,6 +106,124 @@ def test_an_anchor_that_does_not_open_or_names_other_keys_is_refused() -> None:
     with pytest.raises(PlatformError) as refused:
         convert._adopt(account, foreign, 1)  # type: ignore[arg-type]
     assert refused.value.fields["reason"] == "identity_mismatch"
+
+
+class Converting:
+    """alice's agent `bot`, which still holds her identity, with a hub that answers its conversion."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *answers: str) -> None:
+        log = v.LogBuilder()
+        log.genesis()
+        self.log, self.answers, self.sent = log, list(answers), cast(list[Json], [])
+        self.state: Json = {"agent_id": v.pid("bot"), "user_id": ALICE, "secret": b64u_encode(bytes(range(32)))}
+        self.account = SimpleNamespace(
+            state=self.state,
+            agent=v.identity("bot"),
+            agent_id=v.pid("bot"),
+            identity=v.identity("alice"),
+            signer=v.identity("alice"),
+            actor=ALICE,
+            user_id=ALICE,
+            user_pub=v.pub("alice"),
+            home=SimpleNamespace(save=lambda state: None),
+            me=lambda: {"orgs": [{"org_id": v.ORG}]},
+            org_log=lambda org: verified(log),
+            keys=lambda org: {},
+            cred_keys=dict,
+            forget=lambda org: None,
+            call=self.call,
+        )
+        monkeypatch.setattr(convert, "_adopt", lambda account, user_ct, gen: ("own", user_ct, gen))
+
+    def call(self, method: str, path: str, body: Any = None) -> Json:
+        self.sent.append(body)
+        if self.answers:
+            raise PlatformError("hub_refused", hub_error=self.answers.pop(0))
+        return {}
+
+    def run(self) -> Any:
+        return convert._convert(self.account, 1)  # type: ignore[arg-type]
+
+
+def test_a_conversion_names_the_full_access_so_the_agent_goes_on_signing_acts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-4749, group C. Red before: the certificate named no kind, and the converted agent needed its person's browser
+    for every act on GitHub it had signed itself until then."""
+    made = Converting(monkeypatch)
+    # an anchor an earlier version of the tool prepared is not used again: its certificate names nothing
+    made.state["converting"] = {"gen": 1, "user_ct": "from-before"}
+    mode, user_ct, gen = made.run()
+    [body] = made.sent
+    assert (mode, gen, body["user_ct"]) == ("own", 1, user_ct)
+    assert user_ct != "from-before"
+    bot = v.identity("bot").public()
+    signer = v.identity("alice").sig_public()
+    kind = agent_crypto.cert_access(signer, body["cert"], agent_id=v.pid("bot"), pub=bot, user_id=ALICE, gen=1)
+    assert kind == "full"
+    log = verify_log([*made.log.entries, *body["batches"][0]["entries"]], v.sig_pk("alice"))
+    added = log.state.member(v.pid("bot"))
+    assert added is not None
+    assert added.access == "full"
+    # a repeat after a crash sends the same anchor
+    assert made.run()[1] == user_ct
+
+
+def test_an_agent_keeps_its_identity_while_a_device_does_not_read_the_certificate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """It can do everything it could, and a later command converts it; any other refusal ends the command."""
+    made = Converting(monkeypatch, "peer_outdated", "agent_unknown")
+    assert made.run() is made.account
+    assert made.account.identity is not None
+    with pytest.raises(PlatformError):
+        made.run()
+    assert made.run()[0] == "own"
+
+
+@pytest.mark.parametrize("hub_error", [None, "signature_invalid", "forbidden"])
+def test_a_conversion_names_full_access_or_no_kind_where_the_hub_takes_none(
+    monkeypatch: pytest.MonkeyPatch, hub_error: str | None
+) -> None:
+    """ADR-5003 section 6: the agent signs with the identity it holds that it has full access, so it connects others
+    from then on without its user; where the hub gives it no full access, it is sent once more in the form without a
+    kind."""
+    agent, alice, sent = v.identity("bot"), v.identity("alice"), []
+    saved: list[Json] = []
+
+    def call(method: str, path: str, body: Json) -> Json:
+        assert (method, path) == ("POST", "/v1/agent/identity")
+        sent.append(body)
+        if hub_error is not None and len(sent) == 1:
+            raise PlatformError("hub_refused", hub_error=hub_error)
+        return {}
+
+    account = SimpleNamespace(
+        state={"secret": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"},
+        home=SimpleNamespace(save=lambda state: saved.append(dict(state))),
+        agent=agent,
+        agent_id=v.pid("bot"),
+        identity=alice,
+        signer=alice,
+        user_id=ALICE,
+        user_pub=v.pub("alice"),
+        me=lambda: {"orgs": []},
+        cred_keys=dict,
+        call=call,
+    )
+    monkeypatch.setattr(convert, "_adopt", lambda _account, user_ct, gen: (user_ct, gen))
+    proven: Json = {"agent_id": v.pid("bot"), "pub": agent.public(), "user_id": ALICE, "gen": 3}
+
+    def kind(body: Json) -> str | None:
+        return agent_crypto.cert_access(alice.sig_public(), body["cert"], **proven)
+
+    if hub_error == "forbidden":
+        with pytest.raises(PlatformError):
+            convert._convert(account, 3)  # type: ignore[arg-type]
+        assert len(sent) == 1
+        return
+    assert convert._convert(account, 3) == (sent[-1]["user_ct"], 3)  # type: ignore[arg-type,comparison-overlap]
+    assert [kind(body) for body in sent] == (["full"] if hub_error is None else ["full", None])
+    # what a repeat after a crash has to send again was stored before each request
+    assert [item["converting"]["user_ct"] for item in saved] == [body["user_ct"] for body in sent]
 
 
 # --- clean-up of revoked agents ---
@@ -203,8 +321,7 @@ def test_revoking_another_agent_removes_it_and_rotates_the_credential_key(monkey
     assert (every["revoked"], every["this_agent_revoked"], every["left"]) == (2, True, [])
     # the journal is checked before the hub, and its state goes, journaled first (ADR-082 section 9.14)
     assert deleted == [("checked",), ({}, SELF_REVOKED_REASON)]
-    # the switch of the person's step confirmation is read first (#1840, `revoke._person_confirms`): off here
-    assert stub.calls == [("GET", revoke.CONFIG), ("DELETE", "/v1/me/agents")]
+    assert stub.calls == [("DELETE", "/v1/me/agents")]
     assert rotations == ["x", "x"]
 
 
@@ -278,6 +395,8 @@ def test_a_batch_the_builder_refuses_and_a_moved_log_retry(monkeypatch: pytest.M
     log.genesis()
     account = SimpleNamespace(
         identity=v.identity("alice"),
+        signer=v.identity("alice"),
+        actor=ALICE,
         user_id=ALICE,
         org_log=lambda org: verified(log),
         keys=lambda org: {},

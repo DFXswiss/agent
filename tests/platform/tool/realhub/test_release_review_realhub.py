@@ -1,7 +1,8 @@
 """`release reviews` and `release review-start` against the real hub (ADR-4749 B6;
 docs/platform/pull-request-records.md, "How a release is recorded"): the person's agent with full access starts both
 reviews of a release pull request with the tool's own command, the hub stores each as a review of the person with
-the person's grant, and the agent of a session stays refused.
+the person's grant, and the agent of a session stays refused. The agent in the main session of the person's hosted
+orchestrator has full access too and starts them the same way (second test).
 
 The hub's side alone: `tests/platform/hub/release/test_release_reviews.py`; the command against the hub double:
 `tests/platform/tool/test_release_reviews.py`.
@@ -17,6 +18,7 @@ from agent_platform.release_review_order import RELEASE_REVIEW, SECURITY_REVIEW,
 from tests.platform.hub.orgs.support import new_id
 
 from .support import Person, RealHub, pair, person, run_ok
+from .test_step_confirmation_realhub import _hosted as hosted
 
 REPO, NUMBER = "dfxswiss/agent", 1830
 BASE, HEAD = "0123456789abcdef0123456789abcdef01234567", "fedcba9876543210fedcba9876543210fedcba98"
@@ -163,3 +165,65 @@ def test_the_agent_with_full_access_starts_both_reviews_and_a_session_none(real:
         (SECURITY_REVIEW, "running", ada.id),
     ]
     assert _states(ada) == {RELEASE_REVIEW: ("running", False), SECURITY_REVIEW: ("running", False)}
+
+
+def _acts_as(real: RealHub, agent: str, session: str) -> None:
+    """Mark the agent as the one of `session`, whole as the table takes it (`agent_session_check`): the session, a
+    device of the fleet and the device's signature together."""
+    _execute(
+        real,
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        *(session, real.world.device("platform").id, secrets.token_bytes(64), agent),
+    )
+
+
+def test_the_hosted_orchestrator_starts_a_review_and_the_session_of_a_task_none(real: RealHub) -> None:
+    """The hosted way beside the local one: the agent that works in the main session of the person's hosted
+    orchestrator has full access, so `release review-start` passes for it and the hub stores the review as the
+    person's; the same agent marked as the session of an ordinary task stays refused, and nothing is stored."""
+    ada = person(real, "Ada")
+    pair(real, ada)
+    org = str(
+        run_ok(ada.tool, "org", "create", "--session-vm-cpus", "4", "--name", "Acme", "--display-name", "Ada")["org_id"]
+    )
+    wg = str(run_ok(ada.tool, "wg", "create", "--session-vm-cpus", "4", "--org", org, "--name", "Release")["wg_id"])
+    other = str(run_ok(ada.tool, "task", "create", "--wg", wg, "--text", "Other work")["task_id"])
+    _release(real, org)
+    granted = ada.actor.browser.post(
+        f"/v1/workgroups/{wg}/merge-grants", json={"person_id": ada.id, "repo": REPO, "base": "main", "release": True}
+    )
+    assert granted.status_code == 200, granted.text
+
+    # the session of an ordinary task: refused, and neither a task nor a review is stored
+    _acts_as(real, ada.agent_id, _session(real, other))
+    tasks = _rows(real, "SELECT count(*) FROM hub.task")
+    code, refused = ada.tool.run("release", "review-start", *PULL, "--type", RELEASE_REVIEW, "--wg", wg)
+    assert (code != 0, refused["error"], refused["reason"]) == (True, "hub_refused", "release_review_session")
+    assert (refused["hub_error"], refused["status"]) == ("mode_needs_instruction", 403)
+    assert (_reviews(real), _rows(real, "SELECT count(*) FROM hub.task")) == ([], tasks)
+
+    # the main session of the person's hosted orchestrator: the start passes, as the person's review
+    hosted(real, ada)
+    [(session, device, signed)] = _rows(
+        real,
+        "SELECT session_id::text, device_id IS NOT NULL, octet_length(device_sig) FROM hub.agent WHERE id = %s",
+        ada.agent_id,
+    )
+    assert (device, signed) == (True, 64)
+    assert _rows(
+        real,
+        "SELECT s.depth, h.user_id::text FROM hub.session s JOIN hub.hosted_orchestrator_task h"
+        " ON h.task_id = s.task_id WHERE s.id = %s",
+        session,
+    ) == [(0, ada.id)]
+    started = run_ok(ada.tool, "release", "review-start", *PULL, "--type", RELEASE_REVIEW, "--wg", wg, "--head", HEAD)
+    asked = {"repo": REPO, "number": NUMBER, "type": RELEASE_REVIEW, "head_sha": HEAD, "base_sha": BASE}
+    assert started["review"] == {**asked, "from_sha": BASE, "builds_on": None}
+    assert (started["org_id"], started["wg_id"]) == (org, wg)
+    assert _reviews(real) == [(RELEASE_REVIEW, "running", started["task_id"], ada.id)]
+    second = run_ok(ada.tool, "release", "review-start", *PULL, "--type", SECURITY_REVIEW, "--wg", wg)
+    assert second["review"]["type"] == SECURITY_REVIEW
+    assert [(kind, state, who) for kind, state, _task, who in _reviews(real)] == [
+        (RELEASE_REVIEW, "running", ada.id),
+        (SECURITY_REVIEW, "running", ada.id),
+    ]

@@ -18,7 +18,7 @@ obvious and professional choices are decided, recorded and reported; only real b
 §1 amended by pull request #3390: the hosted orchestrator runs on either agent program, on the subscriptions of an organization of its owner.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - from P4 the orchestrator's state is sealed between the guest and the central executor and the runner carries only ciphertext; a runner device of the platform no longer seals or opens it under `CK` (§2); devices of an organization keep this decision until D-538-1 (§6).
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): section 2 is superseded where the approval of the hosted orchestrator needs the person's browser, and so are the words above that except passkey, account-security and approval steps.
-Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, A3).
+[ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened it.
 
 - [KONZEPT](../KONZEPT.md): [Idee 34](../KONZEPT.md#k-idee-34), [E-04](../KONZEPT.md#e-04), [E-11](../KONZEPT.md#e-11)
 - Deviates from DESIGN.md: no

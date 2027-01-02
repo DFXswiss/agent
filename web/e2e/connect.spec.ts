@@ -191,29 +191,9 @@ test('connects the main orchestrator with one gesture; a second one is added nex
   );
   await page.getByTestId('agents.dialog.cancel').click();
 
-  // one orchestrator disconnects itself: revoking an agent is a step of the person, so while the switch
-  // `step_confirmation` is on (ADR-1750 gap G1, #1840) the hub refuses the agent's request until the person confirmed
-  // exactly that request with the passkey in the settings ("Confirmations"); the agent repeats it, the user is notified
-  // (account-level notification), the other one stays
-  const own = `/v1/me/agents/${second.id}`;
-  const refused = await second.request('DELETE', own);
-  expect(refused.status).toBe(403);
-  const asked = refused.body as { error: string; detail: { confirmation_id: string } };
-  expect(asked.error).toBe('confirmation_required');
-  expect((await second.request('GET', '/v1/agent/me')).status).toBe(200);
-  const confirmation = page.locator(
-    `[data-testid="confirmations.item"][data-confirmation="${asked.detail.confirmation_id}"]`,
-  );
-  // the open section reads its list every 5 s, as long as an assertion waits: the assertion follows the read that has it
-  await page.waitForResponse(
-    async (response) =>
-      new URL(response.url()).pathname === '/v1/me/step-confirmations' &&
-      (await response.text()).includes(asked.detail.confirmation_id),
-  );
-  await expect(confirmation).toContainText('Disconnect an agent');
-  await confirmation.getByTestId('confirmations.confirm').click();
-  await expect(confirmation).toHaveCount(0);
-  expect((await second.request('DELETE', own)).status).toBe(200);
+  // one orchestrator disconnects itself: an agent with full access takes this step for its person at once (ADR-5003); the
+  // user is notified (account-level notification), the other one stays
+  expect((await second.request('DELETE', `/v1/me/agents/${second.id}`)).status).toBe(200);
   expect((await second.request('GET', '/v1/agent/me')).status).toBe(401);
   expect((await agent.request('GET', '/v1/agent/me')).status).toBe(200);
   await page.goto('/notifications');

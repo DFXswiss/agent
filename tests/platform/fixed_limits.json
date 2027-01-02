@@ -292,6 +292,9 @@
    "MAX_EPOCH": "integer",
    "MAX_TAGS": "answer"
   },
+  "src/agent_hub/agents/statement.py": {
+   "MAX_SUBJECTS": "answer"
+  },
   "src/agent_hub/agents/store.py": {
    "MAX_CLAIM_MISSES": "answer",
    "MAX_OPEN_PAIRINGS": "open",
@@ -826,6 +829,7 @@
   },
   "src/agent_hub/crypto/agent.py": {
    "LABEL_TEXT_MAX": "size",
+   "MAX_CHAIN": "integer",
    "MAX_GEN": "integer",
    "MESSAGE_TEXT_MAX": "size"
   },
@@ -2530,6 +2534,7 @@
   },
   "src/agent_runner/crypto/agent.py": {
    "LABEL_TEXT_MAX": "size",
+   "MAX_CHAIN": "integer",
    "MAX_GEN": "integer",
    "MESSAGE_TEXT_MAX": "size"
   },
@@ -3823,7 +3828,7 @@
    "sealed[:40]": "size"
   },
   "src/agent_hub/personacts/store.py": {
-   "_FIELDS[:21]": "answer"
+   "_FIELDS[:22]": "answer"
   },
   "src/agent_hub/prflow/checkrun.py": {
    "_CODE.sub('_', found.lower())[:40]": "size"
@@ -6898,6 +6903,7 @@
    "/properties/scope_seq/maximum": "integer"
   },
   "contracts/common.json": {
+   "/$defs/agent_chain/maxItems": "answer",
    "/$defs/agent_gen/maximum": "integer",
    "/$defs/agent_profile/properties/operations/maxItems": "answer",
    "/$defs/board_wip/maximum": "integer",

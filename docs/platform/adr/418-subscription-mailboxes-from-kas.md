@@ -219,6 +219,7 @@ No new ADR is needed: the decision changes the owner of the record of this ADR w
 - `GET /v1/orgs/{org}/subscriptions` leaves the `kas` item out of `program_records` for such an agent.
 - `POST /v1/orgs/{org}/credentials/rotate` is `403 forbidden` `human_only` for such an agent while the organization holds its `kas` record: the rotation must carry every record, all or nothing, and a session never holds this one; without a `kas` record its rotation is the one of before.
 - Every active admin reads the record, so a new admin is the person's decision: an agent paired to a session makes one only with the person's step confirmation, whether the organization holds a `kas` record or not (ADR-1528 section 3).
+  Since [ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) the person's hosted orchestrator makes an admin like its person, with its own proof and a notification of the person; an agent that acts as a session makes none.
   Whoever stores the login gives it to the admins the organization has, and to those who accept an admin's invitation that is still open: before storing it, an admin checks the open invitations and revokes the ones not wanted.
 - The hub's list of routes refused to an agent paired to a session, `agents.scope.ORCHESTRATOR_EXCEPTIONS`, is not used for this, for three reasons.
   Its gate (`agent_hub.http.pipeline.check_auth`) refuses before the handler runs, so before the `404` rule of `rights.require`, while this order needs the `404` first and `403 human_only` after it.

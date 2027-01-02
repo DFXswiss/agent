@@ -4,6 +4,7 @@ Status: Accepted (2026-12-11), the owner's decision; amends [ADR-902](902-no-ci-
 `ci` on a draft, and when) and [ADR-889](889-one-ci-start-rule.md) where they let an agent set the label before Review 1;
 amended by [ADR-1145](1145-one-review-comment-per-head.md) (the platform's own Review 1 sets `ci` right before it, and
 the platform dispatches the gate when it adds `ci` after the comment)
+and by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) (2027-01-01, pull request #4990): the hub refuses the label to no hosted orchestrator's main session any more, because its person may set it at any time; for every other session and every subagent this decision holds.
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no

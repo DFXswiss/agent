@@ -1,0 +1,14 @@
+{
+  "event": "ended",
+  "act": "merge",
+  "pull": 41,
+  "head": "2222222222222222222222222222222222222222",
+  "count": 0,
+  "passed_over": "[]",
+  "part": 1,
+  "parts": 1,
+  "role": "write",
+  "role_read_at": "2026-12-28T12:30:00.000Z",
+  "outcome": "done",
+  "proof": "agent_key"
+}

@@ -83,8 +83,11 @@ def test_last_used_is_written_after_a_verified_signature_at_most_once_a_minute(h
     response = forged.get("/v1/agent/me", extensions={"contract": False})
     assert (response.status_code, response.json()) == (401, {"error": "signature_invalid"})
     assert last_used() is None
-    # a request the route refuses (a WebAuthn ceremony) writes nothing either
-    assert client.post("/v1/me/recovery/begin", json={}).json() == {"error": "forbidden"}
+    # a request the gate refuses (the person's release approval) writes nothing either
+    refused = client.post(
+        f"/v1/workgroups/{uuid7(hub.clock())}/release-approvals", json={}, extensions={"contract": False}
+    )
+    assert refused.json() == {"error": "forbidden"}
     assert last_used() is None
     first = hub.clock()
     assert client.get("/v1/agent/me").status_code == 200

@@ -42,6 +42,11 @@
 //    then be the certificate of that kind (`v: 3`), which is valid in no other entry. `agent_access {subject, access}`,
 //    signed by the user's own key, states or changes the kind of an active agent (`log_rights` for anybody else,
 //    `log_agent` for the kind it already has); an agent that comes back needs the kind its user signed last.
+//    An agent that another agent confirmed (ADR-5003): an entry with `access` may carry `chain`, the agents between the
+//    user and the new one (`Principal.via`). `cert` is then the certificate the last of them signed (`v: 4`), and the
+//    chain leads back to the user's own signature, each agent in it with full access (`chainValid`). That last agent
+//    may write the `agent_add` itself (`by`), like the user. Whoever removes an agent as its owner removes every agent
+//    it confirmed at the same `seq`, and none of them comes back; a removal by an admin leaves them.
 //    Every right of an agent author resolves through `OrgState.acting`; "self" rules (leaving, self-demotion) compare
 //    `acting(by)` with the subject. `remove` of a user removes all its active agents at the same `seq`.
 //    Support (ADR-096): `support_grant {wg, access}` by an active admin or a user with effective `write` on the
@@ -78,7 +83,15 @@ import {
   succeeds,
 } from './entries';
 import type { PlatformState } from './platform';
-import { type AgentAccess, CERT_VERSION_REPLACING, CERT_VERSIONS, certNames, verifyCert } from '../crypto/agent';
+import {
+  type AgentAccess,
+  CERT_VERSION_REPLACING,
+  CERT_VERSIONS,
+  certNames,
+  chainedAccess,
+  type ChainLink,
+  verifyCert,
+} from '../crypto/agent';
 import { b64uDecode } from '../encoding/b64u';
 import type { AgentMember } from './entries';
 import {
@@ -134,6 +147,8 @@ interface NewAgent {
   readonly alongside: boolean;
   /** ADR-4880: the kind of access the entry states, null for none. */
   readonly access: AgentAccess | null;
+  /** ADR-5003: the agents between the user and this one, null for an agent the user confirmed. */
+  readonly chain: readonly ChainLink[] | null;
   /** The entry is written by the agent itself (`agent_add` with `by == subject`, or the `agent` member). */
   readonly byAgent: boolean;
 }
@@ -144,11 +159,38 @@ const memberOf = (body: Body): AgentMember | undefined => body.agent as AgentMem
  *  ADR-082 (`v: 1`) in either form of the entry. An entry that states a kind of access (ADR-4880) needs the certificate
  *  of exactly that kind (`v: 3`), and such a certificate is valid only there, so no entry can hide or change the kind
  *  the user signed. */
-function certValid(userSig: string, agent: NewAgent): Promise<boolean> {
+function certValid(state: OrgState, userSig: string, agent: NewAgent): Promise<boolean> {
+  if (agent.chain !== null) return chainValid(state, userSig, agent, agent.chain);
   const fields = { ...agent, agent: agent.id };
   if (agent.access !== null) return certNames(b64uDecode(userSig), agent.cert, fields, agent.access);
   const versions = agent.alongside ? CERT_VERSIONS : [CERT_VERSION_REPLACING];
   return succeeds(() => verifyCert(b64uDecode(userSig), agent.cert, fields, versions));
+}
+
+/** The certificate of an agent that another agent confirmed (ADR-5003, `chainedAccess`) and its chain: the entry states
+ *  the kind the certificate names, and every agent of the chain that this log knows is the same agent of the same user,
+ *  with full access and not revoked. One this log does not know is proven by the chain alone: an agent may join an
+ *  organization its confirming agent was never in. */
+async function chainValid(
+  state: OrgState,
+  userSig: string,
+  agent: NewAgent,
+  chain: readonly ChainLink[],
+): Promise<boolean> {
+  for (const link of chain) {
+    const known = state.principals.get(link.id);
+    if (known === undefined) continue;
+    const same =
+      known.parent === agent.user && known.gen === link.gen && known.kem === link.pub.kem && known.sig === link.pub.sig;
+    if (!same || known.access !== 'full' || known.removedByOwner) return false;
+  }
+  const fields = { ...agent, agent: agent.id };
+  const stated = state.principals.has(chain[0]!.id); // full access there, as just read
+  let access: AgentAccess | null = null;
+  const valid = await succeeds(async () => {
+    access = await chainedAccess(b64uDecode(userSig), agent.cert, chain, fields, stated);
+  });
+  return valid && access === agent.access;
 }
 
 /**
@@ -157,7 +199,8 @@ function certValid(userSig: string, agent: NewAgent): Promise<boolean> {
  * higher than that of every other agent of the user and every active agent of the user is replaced (removed at this
  * `seq`); with it (ADR-432) the generation differs from every other agent's and is higher than that of every agent
  * of the user added without `alongside`, and no other agent is touched. An agent that writes the entry itself adds
- * itself `alongside` only above the generation of every agent of the user in the log; below, only the user adds it.
+ * itself `alongside` only above the generation of every agent of the user in the log; below, only the user or the agent
+ * that confirmed it (ADR-5003) adds it.
  */
 async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<OrgState> {
   const user = state.member(agent.user);
@@ -176,7 +219,8 @@ async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<
     agent.alongside && !agent.byAgent
       ? others.every((other) => agent.gen !== other.gen && (other.alongside || agent.gen > other.gen!))
       : others.every((other) => agent.gen > other.gen!);
-  const valid = user !== null && user.kind === USER && returning && ordered && (await certValid(user.sig, agent));
+  const valid =
+    user !== null && user.kind === USER && returning && ordered && (await certValid(state, user.sig, agent));
   if (!valid) fail('log_agent');
   const replaced = agent.alongside ? [] : state.activeAgents(agent.user);
   let principals = state.principals;
@@ -198,6 +242,7 @@ async function addAgent(state: OrgState, agent: NewAgent, seq: number): Promise<
     // below it, and its return `alongside` does not take that back (ADR-432 section 1, `revokedAgents`)
     alongside: agent.alongside && (former === undefined || former.alongside),
     access: agent.access,
+    ...(agent.chain === null ? {} : { via: agent.chain.map((link) => link.id) }),
   });
   const after = state.with({ principals });
   const owed = new Set(replaced.flatMap((found) => [...requiredSet(state, after, found.id)]));
@@ -211,9 +256,10 @@ function owe(state: OrgState, scopes: Iterable<string>, user: string): OrgState 
   return state.with({ agentOwed });
 }
 
-/** `agent_add`: by the user or by the agent itself (nobody else holds a certificate for this key). */
+/** `agent_add`: by the user, by the agent itself or by the agent that confirmed it (the last of `chain`, ADR-5003). */
 function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
-  if (body.by !== body.user && body.by !== body.subject) fail('log_agent');
+  const chain = (body.chain as readonly ChainLink[] | undefined) ?? null;
+  if (body.by !== body.user && body.by !== body.subject && body.by !== chain?.at(-1)!.id) fail('log_agent');
   const agent: NewAgent = {
     id: body.subject as string,
     user: body.user as string,
@@ -222,6 +268,7 @@ function agentAdd(state: OrgState, body: Body, seq: number): Promise<OrgState> {
     cert: body.cert as string,
     alongside: body.alongside === true,
     access: (body.access as AgentAccess | undefined) ?? null,
+    chain,
     byAgent: body.by === body.subject,
   };
   return addAgent(state, agent, seq);
@@ -254,6 +301,7 @@ const joiningAgent = (body: Body, member: AgentMember): NewAgent => ({
   user: body.subject as string,
   alongside: member.alongside === true,
   access: member.access ?? null,
+  chain: member.chain ?? null,
   byAgent: true, // the agent's key signs the entry
 });
 
@@ -261,14 +309,17 @@ const joiningAgent = (body: Body, member: AgentMember): NewAgent => ({
  * `agent_access {subject, access}` (ADR-4880): the user states the kind of access of its active agent, for one added
  * before the certificate named it, or to change it. Only the user's own key writes it: an agent never sets the kind of
  * itself or of another agent, and an admin never that of a member's agent (`log_rights`). A kind the agent already has
- * is `log_agent`.
+ * is `log_agent`. An agent that loses full access takes it from every agent it confirmed (ADR-5003).
  */
 function agentAccess(state: OrgState, body: Body): OrgState {
   const found = state.member(body.subject as string);
   if (found === null || found.kind !== AGENT || found.parent !== body.by) fail('log_rights');
   const access = body.access as AgentAccess;
   if (found.access === access) fail('log_agent');
-  return state.with({ principals: withEntry(state.principals, found.id, { ...found, access }) });
+  let principals = withEntry(state.principals, found.id, { ...found, access });
+  if (access !== 'full')
+    for (const agent of state.confirmedBy(found.id)) principals = withEntry(principals, agent.id, { ...agent, access });
+  return state.with({ principals });
 }
 
 async function genesis(body: Body, entry: Body, founder: string): Promise<OrgState> {
@@ -675,6 +726,13 @@ function remove(state: OrgState, body: Body, seq: number): OrgState {
   // an agent removed by its user, the user's agent or itself is revoked in every log (`wraps.revokedAgents`)
   const byOwner = found.parent !== null && acting === found.parent;
   let principals = withEntry(state.principals, subject, { ...found, removedSeq: seq, removedByOwner: byOwner });
+  // an agent ends with every agent between it and its user (ADR-5003), for good
+  for (const agent of byOwner ? state.confirmedBy(subject) : [])
+    principals = withEntry(principals, agent.id, {
+      ...agent,
+      removedSeq: agent.removedSeq ?? seq,
+      removedByOwner: true,
+    });
   // "with its user" (ADR-082 section 9.2), every one of them (ADR-432): an agent may come back when the user rejoins
   for (const agent of state.activeAgents(subject))
     principals = withEntry(principals, agent.id, { ...agent, removedSeq: seq, removedWithUser: true });

@@ -21,18 +21,11 @@ from agent_hub.http.routing import AUTH_CLASSES, RouteSpec, route_spec
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.conftest import HubHarness, uuid7
 
-WEBAUTHN = {
-    ("POST", "/v1/passkeys/register/begin"),
-    ("POST", "/v1/passkeys/register/finish"),
-    ("POST", "/v1/me/recovery/begin"),
-    # the person's confirmation of an agent's step with a fresh passkey assertion (ADR-1750 gap G1)
-    ("POST", "/v1/me/step-confirmations/{confirmation_id}/confirm"),
-}
-EXCEPTED = WEBAUTHN | {
+EXCEPTED = {
     ("POST", "/v1/workgroups/{wg}/release-approvals"),
     ("POST", "/v1/vnc/{request}/passes"),
 }
-"""The WebAuthn ceremonies, the release approval of ADR-1821, which is the person's get() ceremony, and the pass to a
+"""The release approval of ADR-1821, which is the person's get() ceremony, and the pass to a
 sandbox's screen (ADR-106 section 3a), which only the person takes over."""
 BRIDGE = {("PUT", "/v1/me/host"), ("POST", "/v1/me/host/poll"), ("POST", "/v1/me/host/answer")}
 """The laptop bridge's writes (ADR-904 section 4): the pipeline admits the browser and the agent alike, and the handler
@@ -75,7 +68,7 @@ def admitted(spec: RouteSpec, who: Principal, method: str, path: str | None) -> 
     return True
 
 
-def test_the_exceptions_are_exactly_the_webauthn_ceremonies(hub: HubHarness) -> None:
+def test_the_exceptions_are_exactly_the_two_of_the_person(hub: HubHarness) -> None:
     assert set(scope.EXCEPTIONS) == EXCEPTED
     registered = {(method, path): spec.auth for method, path, spec in routes(hub)}
     for key in EXCEPTED:

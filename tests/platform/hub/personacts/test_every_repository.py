@@ -21,15 +21,16 @@ import pytest
 
 from agent_hub import github_access
 from agent_hub.automerge import asked
-from agent_hub.crypto.encoding import b64u_decode
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.errors import HubError
 from agent_hub.personacts import jobs, outside, rights, store
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.credentials.support import Desk as Sealer
 from tests.platform.hub.merging.support import HEAD, hosted_client, local_client, session_client
 from tests.platform.hub.personacts.support import ACCOUNT, KEPT, NUMBER, REPO, Acts, named, reason
 from tests.platform.hub.personacts.test_person_acts import freeze, workflow_run
-from tests.platform.hub.stepconfirm.test_step_confirmation import Person, required, victim
+from tests.platform.hub.stepconfirm.test_step_confirmation import Person, required
 
 OTHER, OTHERS = "DFXswiss/example", "dfxswiss/example"
 PULL = 172
@@ -65,9 +66,13 @@ READS = [f"/repos/{OTHERS}/pulls/{PULL}", f"/repos/{OTHERS}/collaborators", f"/r
 class GitHub:
     """The App's reads: the pull request, its repository's collaborators and settings, the rules of its base."""
 
-    def __init__(self, found: Any = None, people: Any = None, settings: Any = None, rules: Any = ()) -> None:
+    def __init__(
+        self, found: Any = None, people: Any = None, settings: Any = None, rules: Any = (), branches: Any = ()
+    ) -> None:
         self.found, self.people = pull() if found is None else found, ADMIN if people is None else people
         self.settings, self.rules = SETTINGS if settings is None else settings, rules
+        self.branches = branches
+        """The branches of the repository, or GitHub's refusal to show any."""
         self.asked: list[str] = []
         self.meanwhile: Callable[[], Any] = lambda: None
         """What happens while GitHub answers."""
@@ -82,6 +87,13 @@ class GitHub:
 
     async def fresh(self, path: str) -> Any:
         self.asked.append(path)
+        if "/branches/" in path:
+            name = path.rsplit("/", 1)[1]
+            if isinstance(self.branches, Exception):
+                raise self.branches
+            if name not in self.branches:
+                raise GitHubAppError("not_found")
+            return {"name": name}
         self.meanwhile()
         if isinstance(self.found, Exception):
             raise self.found
@@ -106,8 +118,8 @@ class Outside(Acts):
     """The scene's writer with an account GitHub named as theirs unless it is not `proven`, and the pull request `PULL`
     of a repository the hub does not keep."""
 
-    def __init__(self, checkpoints: Checkpoints, *, proven: bool = True) -> None:
-        super().__init__(checkpoints)
+    def __init__(self, checkpoints: Checkpoints, *, proven: bool = True, sealer: Sealer | None = None) -> None:
+        super().__init__(checkpoints, sealer=sealer)
         named(checkpoints, self.writer.id, confirmed=proven)
 
     def name(self, actor: Any = None, **body: Any) -> tuple[int, Any]:
@@ -731,14 +743,100 @@ def test_a_draft_is_marked_ready_and_what_github_did_not_say_is_named(checkpoint
     assert acts.may(str(envelope["header"]["id"]))[1]["node_id"] == NODE
 
 
-@pytest.mark.parametrize("base", ["main", "master", "staging", "Main"])
-def test_a_release_base_stays_refused(checkpoints: Checkpoints, base: str) -> None:
+def into(base: str, default: str | None = None) -> dict[str, Any]:
+    """The pull request into `base` of a repository whose default branch is `default`."""
+    return pull(base={"ref": base, "repo": {"private": False, "default_branch": default}})
+
+
+@pytest.mark.parametrize(
+    ("base", "default", "branches"),
+    [
+        ("main", "develop", ["main", "develop"]),
+        ("main", "main", ["main", "develop"]),
+        ("main", "main", ["main", "staging"]),
+        ("main", "main", []),
+        ("main", "main", GitHubAppError("forbidden")),
+        ("main", "main", GitHubAppError("server")),
+        ("main", None, ["main"]),
+        ("master", "main", ["main", "master"]),
+        ("staging", "staging", ["staging"]),
+        ("Main", "main", ["main"]),
+    ],
+    ids=[
+        "another default",
+        "a develop",
+        "a staging",
+        "branches the connection may not see",
+        "branches refused",
+        "branches unread",
+        "no default named",
+        "another branch than the default",
+        "staging",
+        "another spelling",
+    ],
+)
+def test_a_release_base_stays_refused(checkpoints: Checkpoints, base: str, default: Any, branches: Any) -> None:
     acts = Outside(checkpoints)
-    page = acts.seen(GitHub(pull(base={"ref": base, "repo": {"private": False}})))
+    page = acts.seen(GitHub(into(base, default), branches=branches))
     for act in ("merge", "ready", "approve", "close"):
         assert offered(page, act) == (outside.RELEASE_BASE, [])
         refused = acts.ask(act, repo=OTHER, number=PULL, base=base)
         assert reason(refused) == (409, "conflict", outside.RELEASE_BASE)
+
+
+@pytest.mark.parametrize("base", ["main", "master"])
+def test_a_base_the_repository_works_on_is_no_release_base(checkpoints: Checkpoints, base: str) -> None:
+    """C4 of ADR-4749. Red before: `release_base`, by the name of the branch alone."""
+    acts = Outside(checkpoints)
+    github = GitHub(into(base, base), branches=[base])
+    page = acts.seen(github)
+    assert [path for path in github.asked if "/branches/" in path and "/rules/" not in path] == [
+        f"/repos/{OTHERS}/branches/{name}" for name in (base, "develop", "staging")
+    ]
+    assert offered(page, "merge") == (None, [])
+    request = acts.ordered_merge(base=base)
+    answer = acts.may(request)[1]
+    assert (answer["state"], answer["act"]["base"]) == ("write", base)
+
+
+def test_a_throttled_read_of_the_branches_leaves_the_row_due(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    acts.name()
+    assert acts.read(GitHub(into("main", "main"), branches=GitHubAppError("throttled"))) == 0
+    assert acts.page(repo=OTHER, number=PULL)[1]["outside"]["waiting"] is True
+
+
+def test_a_release_path_that_came_up_after_the_order_ends_it(checkpoints: Checkpoints) -> None:
+    acts = Outside(checkpoints)
+    acts.seen(GitHub(into("main", "main"), branches=["main"]))
+    request = acts.ordered_merge(base="main")
+    _older(acts)
+    assert acts.may(request)[1]["reason"] == "read_awaited"
+    assert acts.read(GitHub(into("main", "main"), branches=["main", "develop"])) == 1
+    assert acts.may(request)[1]["reason"] == outside.RELEASE_BASE
+    assert acts.desk.rows("SELECT written_at FROM hub.person_act") == [(None,)]
+
+
+def test_the_working_branch_of_an_earlier_read_opens_no_other_base(checkpoints: Checkpoints) -> None:
+    """The previous hub code writes a new read without the column: the name kept from before then counts for nothing."""
+    acts = Outside(checkpoints)
+    acts.seen(GitHub(into("main", "main"), branches=["main"]))
+    acts.desk.execute("UPDATE hub.person_pull SET base = 'staging'")
+    assert reason(acts.merge(base="staging")) == (409, "conflict", outside.RELEASE_BASE)
+
+
+@pytest.mark.parametrize("who", ["the writer's session", "another person's agent"])
+def test_a_working_branch_opens_for_nobody_else(checkpoints: Checkpoints, who: str) -> None:
+    acts = Outside(checkpoints)
+    acts.seen(GitHub(into("main", "main"), branches=["main"]))
+    if who == "the writer's session":
+        client = session_client(checkpoints, acts.writer.id)
+        assert acts.merge(actor=client, request=None, node_id=NODE, base="main")[1]["error"] == "mode_needs_instruction"
+    else:
+        client = local_client(checkpoints, checkpoints.scene.reader.id)
+        assert acts.page(client, repo=OTHER, number=PULL)[0] == 404
+        assert acts.merge(actor=client, request=None, node_id=NODE, base="main")[0] == 403
+    assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 
 def test_the_freeze_of_the_organization_is_a_condition_there_too(checkpoints: Checkpoints) -> None:
@@ -1108,7 +1206,7 @@ def test_a_confirmation_of_an_act_needs_the_persons_request_and_no_other_takes_o
     acts.seen()
     ident = required_of(acts, agent)
     assert confirmed(owner, ident, None).status_code == 400
-    other = required(agent.delete(victim(acts.hub, acts.writer.id)))
+    other = required(agent.delete(f"/v1/me/approval-passkeys/{b64u_encode(bytes(16))}"), proof=True)
     assert confirmed(owner, other, acts.sealed()).status_code == 400
     assert acts.desk.rows("SELECT count(*) FROM hub.step_confirmation WHERE outcome IS NOT NULL") == [(0,)]
 
@@ -1188,8 +1286,6 @@ def test_an_agent_without_a_confirmation_and_a_session_order_nothing(checkpoints
     acts.desk.execute("UPDATE hub.passkey SET removed_at = %s WHERE removed_at IS NULL", acts.hub.clock())
     agent = local_client(checkpoints, acts.writer.id)
     assert reason(acts.merge(actor=agent, request=None, node_id=NODE)) == (403, "forbidden", "human_only")
-    # an agent never brings a request of its own
-    assert acts.merge(actor=agent)[0] == 400
     assert acts.merge(actor=session_client(checkpoints, acts.writer.id), request=None)[0] == 403
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 

@@ -78,13 +78,13 @@ It rests on searches over every package named below and on reading the code of t
 - `personacts/routes.py:111` `_sealed` (`POST /v1/orgs/{org}/person-acts`)
   - Agent: it needs the person's confirmation of exactly this act, else `403 forbidden` `human_only`; an agent that acts as a session is refused `mode_needs_instruction`.
   - Person: the browser sends the request the person's identity signed.
-  - Verdict: `kept for the person today, to be opened`, see below.
+  - Verdict: `kept for the person today, to be opened`, see below; **repaired** by #4990: an agent with full access sends the request it signed itself.
 - `personacts/routes.py:160` and `:174` (`POST /v1/orgs/{org}/person-pulls`, `PUT /v1/me/github-account`)
   - Agent: only an agent that acts as a session is refused.
   - Verdict: `not full access`.
 - `personacts/store.py:588` (`release_approval_required`)
-  - A release of the platform's own repository needs the release approval for the person and the agent alike.
-  - Verdict: `equal`; it follows from the release approval below.
+  - A release of the platform's own repository needs the release approval for the person and the agent alike, but only the person can give that approval today.
+  - Verdict: `kept for the person today, to be opened`, group B (B1), together with the release approval below.
 
 ### release
 
@@ -183,19 +183,24 @@ It rests on searches over every package named below and on reading the code of t
 - `operations/register.py:1159`, `operations/readying.py`, `operations/releases.py:39`, `operations/dispatch.py:67`, `operations/labels.py:48`, `records/operations.py:100`
   - They judge operations that a platform session requests.
   - A person and a connected agent have no such operation; they use the routes of the hub.
-  - Verdict: `not full access`, but for the next two entries, which also keep an agent with full access from an act its person can do.
+  - Verdict: `not full access`, but for the next three entries, which also keep an agent with full access from an act its person can do.
 - `operations/readying.py:754` `outside_decision` (`github.update_pull_request` with `draft` false)
   - Agent: in a repository the hub keeps no facts of, the hub refuses Ready with `rights_denied` and the reason `not_coordinated`.
     The session reads it as `ready_rule=not_coordinated` (`src/agent_runner/github/ready_target.py:117`).
     The merge is then refused too: `github.merge` takes no draft and answers `merge_unsupported` (`src/agent_runner/github/merge.py:386`).
   - Person: marks the pull request ready and merges it on GitHub, with the same GitHub account.
   - Effect: a finished pull request stays a draft until the person takes both steps.
-  - Verdict: `unintended`, to be opened in group C (C3), see [Unintended restrictions](#unintended-restrictions).
+  - Verdict: `unintended`, group C (C3), **repaired** by #4990 through the person's own act, see [Unintended restrictions](#unintended-restrictions).
+- `operations/labels.py:69` `refusal` (the label `ci`)
+  - Agent: the hosted orchestrator, whose profile has `github.update_pull_request`, is refused the label before a defect-free Review 1 (`label_forbidden`).
+  - Person: sets it on GitHub at any time.
+  - Effect: the light checks of a draft start only after the review, or when the person sets the label.
+  - Verdict: `unintended`, group C (C5), **repaired** by #4990 for its main session; a connected agent has no such operation.
 - `operations/releases.py:44` and `:89` `refusal` (`github.merge`)
   - Agent: a merge into `main` is refused `merge_release_base`, also in a repository that has no `develop` and works on `main` directly.
   - Person: merges there on GitHub, with the same GitHub account.
   - Effect: the operation merges no pull request of such a repository, and the person has to do it.
-  - Verdict: `unintended`, to be opened in group C (C4), see [Unintended restrictions](#unintended-restrictions).
+  - Verdict: `unintended`, group C (C4), **repaired** by #4990 in the person's own act, see [Unintended restrictions](#unintended-restrictions).
 - The hosted orchestrator's session has a narrower profile of operations than a task session, for example without a commit (ADR-2807 section 3).
   - The routes of the hub stay open to its agent, apart from the steps named here.
   - Verdict: `not full access`, because the limit is on what its session requests.
@@ -257,17 +262,18 @@ It rests on searches over every package named below and on reading the code of t
   - Operation: `github.update_pull_request` with `draft` false, refused with `ready_rule=not_coordinated`; `github.merge` then answers `merge_unsupported`, because the pull request is still a draft.
   - Reach: the hosted orchestrator asks for Ready with this operation (`profiles/model.py:178`).
     Its built-in profile has no `github.merge`; its `pr merge`, like `pr ready` and `pr merge` of a connected agent, is the person's own act there, which C1 keeps.
-  - Repair: the executor marks the pull request ready and merges it with the person's own account for their agent with full access, and GitHub judges the right of that account.
+  - Repair, by #4990: the executor marks the pull request ready and merges it with the person's own account for their agent with full access, which signs that act itself, and GitHub judges the right of that account.
+    The operations keep their refusals, because a session asks with them.
 - A merge into `main` where `main` is the working branch, group C (C4): `operations/releases.py:44` and `:89`
   - Operation: `github.merge`, refused `merge_release_base`.
     The device only measures the base against the names the hub sends (`src/agent_runner/github/merge_release.py:102`).
   - The same fixed names decide at `merging/requests.py:1062` (`release_pull`), `records/outside_merge.py:130` (`held:release_base`) and `personacts/store.py:388` (`release_base`).
   - The hub knows better already: `mergepolicy/profile.py:115` gives such a repository the stage `main_direct`, but the refusal comes before that assessment.
-  - Repair: what a release base is follows from the release path of the repository and not from the name of the branch.
+  - Repair, by #4990: in the person's own act, what a release base is follows from the repository (`personacts/outside.py` `working_base`) and not from the name of the branch alone; the operation of a session goes on by the name.
 
 For C3 and C4 the ability has to exist for an agent with full access.
 The written working rules on who merges into `main` without an order stay as they are, and a limit of an ordinary task session stays `not full access`.
-Pull request #4749 names both and repairs neither.
+Pull request #4749 names both, and #4990 repairs them.
 
 No other place in these packages refuses, limits, delays or ignores an agent with full access without a written decision that names the case.
 
@@ -280,7 +286,7 @@ No other place in these packages refuses, limits, delays or ignores an agent wit
   - Decision: ADR-1821, ADR-849 section 5 and ADR-1528 section 3.
   - Protects: a production release of the platform's own repository has the passkey signature of a person.
   - Without it: an agent could release to production with no gesture of a person.
-- Act on GitHub as the person, group C (C1): `personacts/routes.py:111`
+- Act on GitHub as the person, group C (C1), **repaired** by #4990: `personacts/routes.py:111`
   - Blocks: `POST /v1/orgs/{org}/person-acts` without the person's confirmation.
   - Decision: ADR-3726, ADR-3819 and ADR-1750 section 5.
   - Protects: a write under the person's own GitHub account, past conditions of the platform, is the act of that person.
@@ -295,7 +301,7 @@ No other place in these packages refuses, limits, delays or ignores an agent wit
   - Decision: ADR-849 section 3, ADR-1528 section 3 and ADR-1750 gap G1.
   - Protects: the approval of a production deploy is a person's.
   - Without it: an agent could store an approval that no person gave.
-- Making a session the main orchestrator, group A (A3): `agents/scope.py:111` and `:115`
+- Making a session the main orchestrator, group A (A3), opened since by ADR-5003: `agents/scope.py:111` and `:115`
   - Blocks: `POST /v1/sessions/{session}/orchestrator` and `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` without the person's confirmation.
   - Decision: ADR-082 section 6.4, ADR-1528 section 3 and ADR-1750 gap G1.
   - Protects: which session receives the user's identity.

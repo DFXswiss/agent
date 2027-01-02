@@ -7,8 +7,10 @@
 - `POST /v1/me/agents` (browser session; agent of an account without a passkey): the user confirms with the session
   of the pairing-tagged login (the passkey gesture). The new agent joins the user's other orchestrators; none of them
   is revoked (ADR-432, `store.confirm`). The agent of an account without a passkey (an account of an agent alone,
-  KOR-62) confirms another agent, with no gesture; the agent of an account with a passkey gets
-  `403 forbidden`, an own-identity agent too (it holds no identity that could sign a certificate). The new form
+  KOR-62) confirms another agent, with no gesture; so does an own-identity agent with full access, with its own key
+  (ADR-5003: the new agent ends with it). An agent that still holds the identity of a person with a passkey gets
+  `403 forbidden`. With `claim` an own-identity agent also activates the agent it confirms: the standby agent behind a
+  recovery code it drew (ADR-5003 section 8). The new form
   (ADR-082 section 2) carries `gen`, `cert`, `user_ct`, `batches` and `cred_wraps` instead of `bundle_ct`; the
   confirmation and every batch are stored in one transaction (`agents.identity.apply_batches`) and
   the log frames are published after the commit. The old form (`bundle_ct`) is `409 client_outdated` for a browser.
@@ -28,12 +30,12 @@
 
 The main orchestrator on platform hardware (ADR-082 section 6, `agents/orchestrator.py`):
 
-- `POST /v1/sessions/{session}/orchestrator` (browser session of the task owner only; an agent `403 forbidden`):
+- `POST /v1/sessions/{session}/orchestrator` (the task owner's browser session or agent with full access, ADR-5003):
   the request; `GET` the same path (the task owner's browser session or agent with full access, not the agent of a
   session): the session's device, `available`/`reason` and the pairing with `device_sig`.
 - `POST /v1/device/orchestrator-pairings` (device of the session): the keys the session drew, with `device_sig`.
-- `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` (browser session of the task owner only): the
-  handover sealed to the session's key with the owner's signature `sig`.
+- `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` (the same two): the handover sealed to the session's
+  key with the signature `sig` of who confirmed the pairing.
 - `GET /v1/device/sessions/{session}/orchestrator` (device of the session): the owner, whether keys are requested
   and the pairing with the stored handover.
 The device is hinted (`session.orchestrator {session_id}`) after the request and after the handover.
@@ -46,13 +48,16 @@ The device is hinted (`session.orchestrator {session_id}`) after the request and
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
+from datetime import datetime
 from typing import Annotated, Any, cast
 from uuid import UUID
 
+import psycopg
 from fastapi import Request
 from pydantic import Field, StrictInt, StringConstraints
 
-from agent_hub.agents import accounts, hosted, listing, orchestrator, store
+from agent_hub.agents import accounts, fullaccess, hosted, listing, orchestrator, steps, store
 from agent_hub.agents.identity import Batch, apply_batches
 from agent_hub.agents.notify import account_change, remote_notice
 from agent_hub.agents.revocation import revoke_agents
@@ -65,12 +70,14 @@ from agent_hub.events import paging, views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.pipeline import source_address
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
-from agent_hub.notifications.rules import publish_rows
+from agent_hub.notifications.rules import Notification, publish_rows
+from agent_hub.orgs import logs
 from agent_hub.orgs.append import AppendResult
 from agent_hub.orgs.routes import publish_append
 from agent_hub.stream.publish import hint
 from agent_hub.workgroups.routes import path_id
 
+Connection = psycopg.Connection[Any]
 router = HubRouter()
 
 B64u64Sig = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{85}[AQgw]$")]
@@ -118,6 +125,9 @@ class AgentConfirm(Strict):
     user_ct: BundleCt | None = None
     batches: list[LogBatch] | None = Field(default=None, max_length=1000)
     cred_wraps: list[dict[str, Any]] | None = Field(default=None, max_length=1000)
+    claim: B64u32 | None = None
+    """The claim of an agent whose keys the confirming agent derived from a recovery code it drew (ADR-5003 section 8,
+    `agent_platform.standby`): the new agent is active at once, as nobody runs it until the code is used."""
 
     def own_form(self) -> OwnForm | None:
         """The new form, None for the old one; `400 request_invalid` unless exactly one form is complete."""
@@ -244,11 +254,14 @@ def _batches(form: OwnForm) -> list[Batch]:
 def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> dict[str, Any]:
     if principal.kind not in ("session", "agent") or principal.principal_id is None or principal.key_id is None:
         raise HubError("forbidden")
-    if principal.attributes.get("own_identity") is True:
-        # an own-identity agent holds no identity of its user that could sign a certificate (ADR-082 section 7)
-        raise HubError("forbidden")
+    # an own-identity agent holds no identity of its user (ADR-082 section 7): one with full access confirms with its
+    # own key, and the new agent ends with it (ADR-5003)
+    confirming = _agent_id(principal) if principal.attributes.get("own_identity") is True else None
     user = principal.principal_id
     form = body.own_form()
+    if body.claim is not None and (confirming is None or body.handover_ct is not None):
+        # only an agent claims for the standby agent it confirms with its own key, never for a pairing of elsewhere
+        raise HubError("request_invalid", detail={"pointers": ["/claim"]})
     confirmation = store.Confirmation(
         pairing_id=UUID(body.pairing_id),
         bundle_ct=None if body.bundle_ct is None else _sealed(body.bundle_ct, "/bundle_ct"),
@@ -260,7 +273,15 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
     batches = [] if form is None else _batches(form)
     now = context.clock()
     appended: list[AppendResult] = []
+    notices: list[Notification] = []
     with transaction(context.pool) as connection:
+        if principal.kind == "agent":
+            # also the agent of an account without a passkey, which confirms with the identity it holds: revoked
+            # meanwhile, it confirms nobody.
+            # the rows of the organizations, then the audit lock and the agent's row (`agents.fullaccess`, Locks)
+            store.lock_user(connection, user)
+            logs.lock_orgs(connection, [batch.org for batch in batches])
+            fullaccess.require_active_full(connection, principal)
         confirmed = store.confirm(
             connection,
             user,
@@ -268,6 +289,7 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
             confirmation,
             now,
             by_agent=principal.kind == "agent",
+            confirming=confirming,
             orgs=[batch.org for batch in batches],
         )
         if confirmed.changed and form is not None and confirmation.own is not None:
@@ -281,10 +303,19 @@ def _confirm(context: HubContext, principal: Principal, body: AgentConfirm) -> d
                 cred_wraps=form.cred_wraps,
                 now=now,
                 root_key=context.config.platform_root_key,
+                confirming=confirming,
             )
+        if (
+            confirmed.changed
+            and body.claim is not None
+            and store.claim(connection, confirmation.pairing_id, decode(body.claim), now) is None
+        ):
+            raise HubError("claim_invalid")
         changed_remote = confirmed.changed and confirmed.remote
-        notices = []
-        if changed_remote and principal.kind == "agent":
+        if confirmed.changed and principal.kind == "agent" and not (confirming is None and confirmed.remote):
+            # the proof of this step is the agent's signature on the new agent's certificate beside its request
+            notices = steps.taken(connection, principal, "agent_confirm", confirmation.pairing_id, now)
+        elif changed_remote and principal.kind == "agent":
             # the agent of an account without a passkey confirmed its successor (KOR-62): the notice names it
             notices = account_change(connection, user, "agent_paired_remote", now, target=confirmation.pairing_id)
         elif changed_remote:
@@ -331,12 +362,12 @@ async def list_agents(
 
 
 def _revoke(context: HubContext, principal: Principal, agent_id: str) -> dict[str, Any]:
-    revoke_agents(context, _session_user(principal), _uuid(agent_id))
+    revoke_agents(context, _session_user(principal), _uuid(agent_id), principal)
     return {}
 
 
 def _revoke_all(context: HubContext, principal: Principal) -> dict[str, Any]:
-    return {"revoked": len(revoke_agents(context, _session_user(principal), None))}
+    return {"revoked": len(revoke_agents(context, _session_user(principal), None, principal))}
 
 
 def _hosted(context: HubContext, principal: Principal) -> dict[str, Any]:
@@ -432,11 +463,24 @@ async def create_account(body: accounts.AgentAccountCreate, context: Context) ->
     return await asyncio.to_thread(accounts.create, context, body)
 
 
-def _person(principal: Principal) -> tuple[UUID, bool]:
-    """The user and whether the request comes from the user's browser session. Only the person may make a session the
-    main orchestrator (ADR-082 section 6.4): an agent gets the browser's answer up to the check of the resource and
-    then `403 forbidden` (`orchestrator.request`, `store_handover`)."""
-    return _session_user(principal), principal.kind == "session"
+def _person(connection: Connection, principal: Principal) -> bool:
+    """Whether the caller may make a session the main orchestrator like the person: the person's browser session, or
+    the person's agent with full access (ADR-5003). The agent of an account without a passkey holds the account's
+    identity and signs with it as the browser does; one that holds a copy of the identity of a person with a passkey
+    converts itself first. The agent of a session is refused (`orchestrator.request`)."""
+    own = principal.kind != "agent" or principal.attributes.get("own_identity") is True
+    if not own and principal.principal_id is not None:
+        own = not store.has_passkey(connection, principal.principal_id)
+    return own and store.full_access(connection, principal)
+
+
+def _step(  # noqa: PLR0917 - who takes which step on what
+    connection: Connection, principal: Principal, act: str, target: object, now: datetime, notices: list[Notification]
+) -> Callable[[], None] | None:
+    """The agent's step on `target`, taken inside the act (`agents.steps.taken`); None for the person's session."""
+    if principal.kind != "agent":
+        return None
+    return lambda: notices.extend(steps.taken(connection, principal, act, target, now))
 
 
 def _hint(device: UUID | None, session_id: str) -> None:
@@ -445,9 +489,18 @@ def _hint(device: UUID | None, session_id: str) -> None:
 
 
 def _request(context: HubContext, principal: Principal, session_id: UUID) -> dict[str, Any]:
-    user, person = _person(principal)
+    user, now = _session_user(principal), context.clock()
+    notices: list[Notification] = []
     with transaction(context.pool) as connection:
-        answer, device = orchestrator.request(connection, user, session_id, context.clock(), person=person)
+        answer, device = orchestrator.request(
+            connection,
+            user,
+            session_id,
+            now,
+            person=_person(connection, principal),
+            step=_step(connection, principal, "session_orchestrator", session_id, now, notices),
+        )
+    publish_rows(notices, context.pool)
     _hint(device, answer["session_id"])
     return answer
 
@@ -510,16 +563,29 @@ async def device_orchestrator(session: str, principal: ActiveDevice, context: Co
 def _store_handover(
     context: HubContext, principal: Principal, pairing_id: str, body: OrchestratorHandover
 ) -> dict[str, Any]:
-    user, person = _person(principal)
+    user, now = _session_user(principal), context.clock()
+    notices: list[Notification] = []
     try:
         key = _uuid(pairing_id)
     except HubError:
         raise HubError("pairing_unknown") from None
     ct = _sealed(body.ct, "/ct")
     with transaction(context.pool) as connection:
+        person = _person(connection, principal)
+        if person and principal.kind == "agent":
+            # the audit lock and the agent's row before the pairing's (`agents.fullaccess`, Locks)
+            fullaccess.require_active_full(connection, principal)
         answer, device = orchestrator.store_handover(
-            connection, user, key, ct=ct, sig=body.sig, now=context.clock(), person=person
+            connection,
+            user,
+            key,
+            ct=ct,
+            sig=body.sig,
+            now=now,
+            person=person,
+            step=_step(connection, principal, "orchestrator_handover", key, now, notices),
         )
+    publish_rows(notices, context.pool)
     _hint(device, answer["session_id"])
     return answer
 

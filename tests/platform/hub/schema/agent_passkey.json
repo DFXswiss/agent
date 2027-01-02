@@ -1,0 +1,17 @@
+{
+  "columns": [
+    ["credential_id", "bytea"],
+    ["agent_id", "uuid"],
+    ["user_id", "uuid"],
+    ["public_key", "bytea"],
+    ["sign_count", "bigint"],
+    ["created_at", "timestamp with time zone"],
+    ["last_used_at", "timestamp with time zone"],
+    ["removed_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": ["the passkeys of an agent itself (ADR-5003, migration 20270101132200_agent_key_forms)"],
+    "writer": ["never deleted (E-66, migration 20270101132200_agent_key_forms)"]
+  }
+}

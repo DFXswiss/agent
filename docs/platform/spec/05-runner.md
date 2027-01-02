@@ -5239,8 +5239,11 @@ It answers `done` with the outcome, which it also posts beside the sealed respon
 
 `github.person_act` (`agent_runner.github.person_act`, [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)) carries out one act of a person on GitHub through that person's own connected account: `merge`, `ready`, `approve`, `close`, `reopen`, `rerun` or `dispatch`.
 Only a central executor carries it out (E-62); any other device answers `failed` `forbidden` before it reads anything.
-It refuses a request an agent or a session signed (`act_invalid`) and a body that is not exactly the form of its act.
-An act an agent asked for reaches it signed by the person like every other one, because the person's browser signs it with the confirmation.
+It refuses a request a session signed and a body that is not exactly the form of its act (`act_invalid`).
+A request the person's agent signed it takes only when its own verified logs name that key's access `full` (`require_full_agent`, ADR-4749 group C).
+The merge of a release of DFXswiss/agent is not opened to such a request yet: it is open work for an agent with full access, which the pull request of group B of ADR-4749 opens together with the approval of a release.
+The runner announces it as `github.person_act_agent`.
+An act an agent only asked for reaches it signed by the person, because the person's browser signs it with the confirmation.
 A `rerun` with `failed_only` runs only the failed jobs again.
 The merge of a release of DFXswiss/agent carries the approval of the release text, which it verifies as `github.release_review` does and which must name exactly this pull request, head and a merge commit; no other act carries one.
 It opens the person's `github` record; a GitHub App's record and the operator's account are never used.
@@ -5249,8 +5252,15 @@ When GitHub named no account for exactly this record yet (`account_unconfirmed`)
 While the hub reads a pull request outside the kept repositories anew (`read_awaited`), it asks again every 2 seconds for up to 30 seconds, and then ends the act `act_stale` ([ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)).
 A draft the hub names to mark ready must be the `node_id` of the body, which only a merge and `ready` carry, and GitHub's answer must name the pull request of the act before it is merged.
 GitHub pins the head of a merge and an approval only: `ready`, `close` and `reopen` take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
-Then it writes the act within 60 seconds, a merge with the head pinned and a draft marked ready first, with no read before or after it (E-93).
+Directly before the write it learns once more whether the permission stands (ADR-4749).
+For a request an agent signed it reads its own logs anew for this act, and they must still name that key's access `full`.
+Then it asks the hub with `permitted`, for every request.
+Logs that could not be read anew, and a hub that gives no answer, write nothing and end the act `act_unclear`; an access the logs or the hub name as gone writes nothing and ends it `act_no_access`.
+The decision is the hub's and the log's; the executor carries it out.
+Then it writes the act, a merge with the head pinned and a draft marked ready first, with no read of a repository before or after it (E-93); all of it takes at most 60 seconds.
 A lost answer is never followed by a second write.
+A refusal of the hub ends the act `act_invalid`, and it is one only where the hub says that it serves the request no more (`403`, `404`, `key_revoked`, as `Flow.confirm` judges it).
+Everything else that comes instead of an answer says nothing about a right and ends the act `act_unclear`: a `429`, a `5xx`, any other refusal, a timeout, a connection that did not come.
 It answers `done` with the outcome, which it also posts beside the sealed response: `done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid` or `act_unclear`.
 
 `credential.check` with the kind `github` (`agent_runner.github.account_check`, [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) proves whose GitHub account a person connected.
@@ -7457,7 +7467,8 @@ end (`03-api.md` §4 and §6); this section is the runner's, the guest's and the
    `{session_id, user_id, requested_at, requested, pairing:{pairing_id, state, expires_at, handover:{ct, sig}|null}}`.
    It accepts the handover only when `session_id` and `pairing_id` are its own row, `user_id` is the session's task
    owner, the task owner is an active user of the session's organization in the runner's **verified** log and `sig`
-   verifies under that user's signing key over `P‖"orchestrator-handover\0"‖canonical({"ct","pairing","session"})`.
+   verifies under the signing key of who confirmed the session's agent (that user, or the last agent of the `chain` in
+   the verified log, which must be an active agent with full access of that user, ADR-5003 section 5) over `P‖"orchestrator-handover\0"‖canonical({"ct","pairing","session"})`.
    Anything else is refused (log line `handover_refused`, the pairing stays `registered`).
    A hub therefore cannot hand
    the session an account of its choosing.

@@ -1,0 +1,19 @@
+{
+  "description": "The agent's own proof in the place of the person's step confirmation (11-agent-access.md section 4, ADR-5003).",
+  "rights": [
+    "agent"
+  ],
+  "auth": [
+    "agent"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/agent/step-confirmations/{confirmation_id}/proof",
+      "rights": [
+        "agent"
+      ],
+      "section": "11.4"
+    }
+  ]
+}

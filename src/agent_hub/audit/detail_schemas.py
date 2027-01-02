@@ -125,13 +125,16 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["action", "repeats", "first_seq", "window_s"],
     },
     "auth.login": {
-        "properties": {"passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}]},
+        "properties": {
+            "passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}],
+            "purpose": [{"type": "string", "enum": ["agent"]}],
+        },
         "required": ["passkey_id"],
     },
     "auth.passkey_add": {
         "properties": {
             "passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}],
-            "purpose": [{"type": "string", "enum": ["approval"]}],
+            "purpose": [{"type": "string", "enum": ["approval", "agent"]}],
         },
         "required": ["passkey_id"],
     },
@@ -139,7 +142,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "auth.passkey_remove": {
         "properties": {
             "passkey_id": [{"type": "string", "pattern": "^(?:[A-Za-z0-9_-]{1,128}|sha256:[0-9a-f]{32})$"}],
-            "purpose": [{"type": "string", "enum": ["approval"]}],
+            "purpose": [{"type": "string", "enum": ["approval", "agent"]}],
         },
         "required": ["passkey_id"],
     },
@@ -3820,6 +3823,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
                 {"type": "null"},
             ],
+            "proof": [{"type": "string", "enum": ["agent_key"]}],
         },
         "required": [
             "event",

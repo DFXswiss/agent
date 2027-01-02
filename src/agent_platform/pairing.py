@@ -312,10 +312,16 @@ class Pairing:
         """`&t=<message>`, the agent's personal message to the user (rule E-28), or nothing."""
         return "" if self.message is None else f"&t={quote(self.message, safe='')}"
 
+    def _last_parameters(self) -> str:
+        """What ends every pairing link: the agent's message, then `&v=<form>`, the newest certificate form this tool
+        reads (ADR-5003), so the page signs the kind of access into the certificate."""
+        return f"{self._message_parameter()}&v={agent_crypto.CERT_VERSION_CHAINED}"
+
     def remote_fragment(self) -> str:
-        """`p=<id>&f=<fp>&m=remote&a=<name>&h=<host>[&t=<message>]`: the parameters of a remote pairing link."""
+        """`p=<id>&f=<fp>&m=remote&a=<name>&h=<host>[&t=<message>]&v=<form>`: the parameters of a remote pairing
+        link."""
         name, host = quote(self.name, safe=""), quote(self.host, safe="")
-        return f"p={self.pairing_id}&f={self.fingerprint()}&m=remote&a={name}&h={host}{self._message_parameter()}"
+        return f"p={self.pairing_id}&f={self.fingerprint()}&m=remote&a={name}&h={host}{self._last_parameters()}"
 
     def agent_code(self) -> str:
         """The agent code the user types on the page, shown as `XXXXX-XXXXX`."""
@@ -353,7 +359,7 @@ class Pairing:
     def fragment(self, port: int) -> str:
         fp = self.fingerprint()
         name, host = quote(self.name, safe=""), quote(self.host, safe="")
-        return f"p={self.pairing_id}&f={fp}&c={port}&a={name}&h={host}{self._message_parameter()}"
+        return f"p={self.pairing_id}&f={fp}&c={port}&a={name}&h={host}{self._last_parameters()}"
 
     def link(self, port: int) -> str:
         return f"{self.origin}/connect#{self.fragment(port)}"
@@ -393,9 +399,12 @@ class Pairing:
                 anchor = agent_crypto.open_user(
                     self.agent.kem, handover.secret, self.pairing_id, user_id, str(first.get("user_ct"))
                 )
-                agent_crypto.cert_access(  # any form, also the one that names the kind of access (ADR-4880)
+                # any form, also the one that names the kind of access (ADR-4880) and the one another agent of the user
+                # signed, with the chain to the user's signature (ADR-5003)
+                agent_crypto.chained_access(
                     b64u_decode(anchor["sig"], 32),
                     anchor["cert"],
+                    first.get("chain"),
                     agent_id=self.pairing_id,
                     pub=self.agent.public(),
                     user_id=user_id,
@@ -437,6 +446,7 @@ class Pairing:
                     if first.get("identity") == "own"
                     else {"bundle_ct": str(first["bundle_ct"])}
                 ),
+                **({"chain": first["chain"]} if "chain" in first else {}),
                 "secret": b64u_encode(handover.secret),
                 "key_store": where,
             }

@@ -24,7 +24,8 @@
     ["methods", "ARRAY"],
     ["method", "text"],
     ["acts", "jsonb"],
-    ["ruled", "ARRAY"]
+    ["ruled", "ARRAY"],
+    ["working_base", "text"]
   ],
   "closed": [
     ["outcome", ["read", "unknown", "unread"]],
@@ -40,7 +41,8 @@
     "columns": [
       "a pull request a person named outside the kept repositories, as the hub read it for them (ADR-3819, migration",
       "20261228191500_person_acts_any_repository)",
-      "ruled: the allowed merge methods a rule of the base excludes (migration 20261228231500_person_proof_record)"
+      "ruled: the allowed merge methods a rule of the base excludes (migration 20261228231500_person_proof_record)",
+      "working_base: the base when the repository works on it (migration 20270101061500_person_pull_working_base)"
     ],
     "primary_key": [
       "ADR-3819"

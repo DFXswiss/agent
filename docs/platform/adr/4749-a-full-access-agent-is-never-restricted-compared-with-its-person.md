@@ -114,56 +114,9 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 
 #### Group A: agents, sign-in and keys
 
-- **A1, confirming a further agent.**
-  Place: `agents/routes.py:246`, `agents/store.py:395` and `:473`, `agents/scope.py:81`; the commands `pair`, `agents confirm` and `recover`.
-  Blocks: `POST /v1/me/agents` for every agent of an account with a passkey, also after the confirmation.
-  In the session of the hosted orchestrator the tool refuses `pair`, `register` and `recover` altogether (`src/agent_platform/relay.py:68` to `:70`).
-  Set by: [ADR-056](056-delegated-agent-access.md) section 4a, [ADR-082](082-agent-own-identity.md) sections 6.4, 7 and 8, [ADR-563](563-one-account-model.md) section 10.4.
-- **A2, revoking agents.**
-  Place: `agents/scope.py:82` and `:83`.
-  Blocks: `DELETE /v1/me/agents` and `DELETE /v1/me/agents/{agent_id}` until the confirmation.
-  Set by: [ADR-1528](1528-the-hosted-orchestrator-may-do-what-its-user-may.md) section 3, ADR-1750 section 5.
-- **A3, making a session the main orchestrator, its handover, and the first start of the hosted orchestrator.**
-  Place: `agents/orchestrator.py:215` and `:503`, `agents/scope.py:111` and `:115`.
-  Blocks: `POST /v1/sessions/{session}/orchestrator` and `POST /v1/agent-pairings/{pairing_id}/orchestrator-handover` for every agent, also after the confirmation.
-  Set by: ADR-082 sections 6.4 and 8, [ADR-320](320-hosted-orchestrator.md) section 2, [ADR-763](763-one-hosted-orchestrator-per-user.md).
-- **A4, adding a passkey.**
-  Place: `agents/scope.py:63` and `:64`, `auth/register.py:148` and `:187`; the command `passkey add` only opens the settings page.
-  Blocks: `POST /v1/passkeys/register/begin` and `/finish` for every agent, and in the session of the hosted orchestrator the command as well (`src/agent_platform/relay.py:76`).
-  Set by: ADR-056 section 4, ADR-563 section 10.5.
-- **A5, removing a passkey.**
-  Place: `agents/scope.py:85`.
-  Blocks: `DELETE /v1/passkeys/{credential_id}` until the confirmation.
-  Set by: ADR-1528 section 3, ADR-1750 section 5.
-- **A6, the recovery code and the recovery to a new agent.**
-  Place: `agents/scope.py:65`, `auth/recovery.py:229`; the command `recovery new` opens the settings page for an agent with an identity of its own.
-  Blocks: `POST /v1/me/recovery/begin` for every agent, and `POST /v1/recovery/finish` with an agent on an account with a passkey.
-  In the session of the hosted orchestrator the tool refuses `recovery new` altogether (`src/agent_platform/relay.py:77`).
-  Set by: ADR-056 section 4, ADR-1528 section 3, [ADR-071](071-agent-own-account.md) section 3.
-- **A7, key bundles and the rotation of the credential key.**
-  Place: `agents/scope.py:97` and `:99`.
-  Blocks: `PUT /v1/me/bundles/{slot}` and `POST /v1/me/credentials/rotate` until the confirmation.
-  Set by: ADR-1528 section 3, ADR-1750 section 5.
-- **A8, appointing an admin through the hosted orchestrator.**
-  Place: `orgs/routes.py:504`, also called by `invites/routes.py:77`.
-  Blocks: an entry or an invitation that makes an admin, until the confirmation; a locally connected agent is not affected.
-  Set by: ADR-1528 section 3, ADR-1750 section 5.
-- **A9, confirming an organization.**
-  Place: `orgs/routes.py:518`; the command `org catch-up --trust`, which takes the exact name only the person confirms.
-  Blocks: a `trust` entry at `POST /v1/orgs/{org}/log` until the confirmation.
-  Set by: ADR-082 section 9.1 as far as it asks the person instead of their active agent, ADR-1528 section 3, ADR-1750 section 5.
-- **A10, the step confirmation itself.**
-  Place: `agents/scope.py:67`, `stepconfirm/gate.py:255`.
-  Blocks: `POST /v1/me/step-confirmations/{confirmation_id}/confirm` for every agent.
-  Set by: ADR-1750 section 5.
-- **A11, approving held messages, mails and sessions.**
-  Place: `agents/scope.py:101` and `:103`.
-  Blocks: `PUT /v1/vault/items/{id}/confirmations/{operation}` and `PUT /v1/vault/items/{id}/vm/sessions/{session}` until the confirmation.
-  Set by: [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) decision 9, ADR-1528 section 3.
-- **A12, the settings of those approvals.**
-  Place: `agents/scope.py:105` to `:109`.
-  Blocks: `PUT /v1/vault/items/{id}/vm`, `PUT /v1/vault/items/{id}/send` and `PUT /v1/mailboxes/{id}/write` until the confirmation.
-  Set by: ADR-904 decisions 8 and 9, ADR-1528 section 3.
+[ADR-5003](5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md) opened the whole group, A1 to A12.
+Four of them have a form of their own for the agent (its section 8): a passkey (A4), a recovery code (A6), the key bundle of a passkey (A7) and the step confirmation (A10).
+The steps still behind the confirmation are named in the groups B and C.
 
 #### Group B: production
 
@@ -195,29 +148,38 @@ Paths without a directory of their own lie in `src/agent_hub/`, and line numbers
 
 #### Group C: acts on GitHub with the person's own account
 
-- **C1, the person's own act.**
-  Place: `personacts/routes.py:111`, `agents/scope.py:113`, `src/agent_runner/github/person_act.py:268`.
-  Blocks: `POST /v1/orgs/{org}/person-acts` until the confirmation, always; the device takes the act only with the signature of the person's browser.
-  Set by: [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md) point 9, [ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md) ("The command line"), ADR-1750 gap G1.
-- **C2, the acts the command line does not offer.**
-  Place: `src/agent_platform/personacts.py:76` and `:192`.
-  Blocks: approving, closing, reopening and starting a workflow have no command, and an act into a release base of a repository the hub does not keep is refused.
-  Set by: ADR-3819 ("The command line").
-- **C3, Ready in a repository the hub keeps no facts of.**
-  Place: `operations/readying.py:754`, `src/agent_runner/github/ready_target.py:117`, `src/agent_runner/github/merge.py:386`.
-  Blocks: `github.update_pull_request` with `draft` false of the hosted orchestrator, `rights_denied` with `ready_rule=not_coordinated`.
-  The pull request stays a draft, so `github.merge` refuses it as well (`merge_unsupported`).
-  On GitHub the person does both with the same account.
-  The only other way is the person's own act, which C1 and C2 keep.
-  Set by: no decision names the agent with full access; [ADR-1939](1939-the-hub-decides-and-writes-ready.md) decides Ready for sessions, from facts the hub has only of the repositories it keeps.
-- **C4, a merge into `main` where `main` is the working branch.**
-  Place: `operations/releases.py:44` and `:89`, `merging/requests.py:1062`, `records/outside_merge.py:130`, `personacts/store.py:388`, `src/agent_runner/github/merge_release.py:102`.
-  Blocks: `github.merge` with `merge_release_base`, and in a repository the hub does not keep also the person's own act with `release_base`.
-  `main` counts as a release base by its name alone, also in a repository that has no `develop` and takes every change on `main`.
-  On GitHub the person merges there with the same account.
-  Set by: no decision names such a repository; [ADR-695](695-auto-merge-per-task-and-pull-request.md), addendum of 2026-12-14, means the release path.
+Opened on 2027-01-01 by pull request #4990.
+One act of this kind is not opened yet: the merge of a release into a production branch, which goes with the approval of the release (`release_approval_required`) for the person and the agent alike.
+It is open work for an agent with full access and no rule that stays: the pull request of group B opens it together with the approval of a release (B1), the approval of a deploy (B4) and the canary of a release (B5).
+That pull request is not opened yet.
+That an agent merges a release only when its person orders it is a working rule and stays (section 2).
 
-C3 and C4 ask for the ability alone.
+- C1, the person's own act on GitHub: an agent with full access signs it itself.
+  It seals `github.person_act` to the central executor, signs it with its own key and sends it to `POST /v1/orgs/{org}/person-acts` (`agents.scope.SELF_SIGNED`).
+  The hub checks the agent in the transaction of the act (`agents.fullaccess`), every audit row names the agent and its person, and the person is told after the commit.
+  The central executor takes the kind of access only from its own verified log, which must name it `full` and the agent as active.
+  No open browser, no sign-in and no passkey of the person is needed, also not once a day.
+  An agent that holds its person's identity (paired before [ADR-082](082-agent-own-identity.md), or still on that form) signs with that identity; the act names the agent (`hub.person_act.agent_id`), and the hub judges its access again before the write.
+  It writes with the person's GitHub token, which the agent never receives.
+  Connecting an agent at `/connect` states that access with the same confirmation, so the agent acts from the start; the page says so before the person confirms.
+  An agent that holds its person's identity and converts itself to a key of its own names the access in its certificate (`src/agent_platform/convert.py`), so the conversion takes nothing from it.
+  Two kinds of agents with a key of their own need one statement of the person under "Connected agents": one connected without a stated access, and a hosted orchestrator, which the browser starts without a dialog.
+  One confirmation states the access of all of the person's agents that wait for it, in every organization the person's logs name them in (`web/src/core/agents/grant.ts`).
+  Until then such an agent asks its person to confirm each act.
+  The statement is an entry the person's key signed that names the kind of access; a record of a pairing that names no kind (`agent_add`, `src/agent_hub/log/entries.py`) is not that statement.
+  The statement is one signature, like the pairing itself; nothing recurs, and it needs no passkey.
+  An agent that holds its person's identity needs no statement and no person: it signs with that identity.
+  While the central executor is of an older version, it takes only the person's own signature, so the agent asks for the confirmation until the platform updated it.
+  Where no central executor is reachable, the tool says so at once (`no_device`) and asks nobody, because no signature would reach one.
+- C2, the acts the command line did not offer: `pr approve`, `pr close`, `pr reopen` and `workflow-run start --own-account` give them.
+- C3, Ready in a repository the hub keeps no facts of: the agent reaches it as its person does, with the person's own act (`pr ready`, `pr merge`), which it signs itself since C1.
+  The operations `github.update_pull_request` and `github.merge` keep their refusals (`not_coordinated`, `merge_unsupported`), because they are what a session asks for, and a session gains nothing here.
+- C4, a merge into `main` where `main` is the working branch: the hub reads at GitHub whether the repository works on that branch (`personacts.outside.working_base`).
+  It does when the base is GitHub's default branch and neither `develop` nor `staging` exists; anything unread keeps the refusal `release_base`, for the person and the agent alike.
+  The operation of a session and the hub's own merges still go by the name of the branch.
+- C5, the label `ci`: the hub no longer refuses it to the main session of the hosted orchestrator (`operations/labels.py`), which sets it with `github.update_pull_request` as its person may on GitHub at any time.
+  Every other session and every subagent keep the refusal of [ADR-983](983-label-ci-only-after-a-defect-free-review-1.md), and the mission's rule, the label only after Review 1 unless the person orders it, stays.
+
 The working rules on who merges into `main` without an order stay as they are (section 2).
 
 #### Group D: screens, bridges, secrets and the remaining differences

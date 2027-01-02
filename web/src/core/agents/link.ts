@@ -11,6 +11,10 @@
 // Either mode may carry one optional `t`: the agent's personal message to the user (rule E-28, KOR-64), 1–500
 // characters under the label rules (`isMessageText`). Like the name it only travels in the fragment, proves nothing
 // and is shown as plain text; a link without `t` is exactly as before.
+//
+// Either mode may carry one optional `v` (ADR-5003): the newest form of the agent's certificate the agent tool reads,
+// one digit from 3. A tool before it sends none and gets the form it knows (`pairing.ts`). It decides no right: the kind
+// of access is what the page signs, whatever the link says.
 import { displayName } from '../account/genesis';
 import { isLabelText, isMessageText, FINGERPRINT_BYTES } from '../crypto/agent';
 import { isB64u } from '../encoding/b64u';
@@ -23,6 +27,9 @@ export const REMOTE_LINK_KEYS = ['p', 'f', 'm', 'a', 'h'] as const;
 export const MODE_REMOTE = 'remote';
 /** The optional parameter of the agent's personal message (E-28). */
 export const MESSAGE_KEY = 't';
+/** The optional parameter of the newest certificate form the agent tool reads (ADR-5003). */
+export const FORM_KEY = 'v';
+const FORM_RE = /^[3-9]$/;
 
 /** `loopback`: the agent listens on this computer; `remote`: it runs on another computer (ADR-067). */
 export type PairingMode = 'loopback' | 'remote';
@@ -40,6 +47,8 @@ export interface PairingLink {
   readonly host: string;
   /** The agent's personal message as the link states it (`t`), or null. */
   readonly message: string | null;
+  /** The newest certificate form the agent tool reads (`v`); absent for a tool that names none. */
+  readonly form?: number;
 }
 
 /** The port of `c`, or null outside 1024–65535 or not in canonical decimal form. */
@@ -55,6 +64,9 @@ export function parsePairingLink(fragment: string): PairingLink | null {
   const messages = params.getAll(MESSAGE_KEY);
   if (messages.length > 1 || (messages.length === 1 && !isMessageText(messages[0]))) return null;
   params.delete(MESSAGE_KEY);
+  const forms = params.getAll(FORM_KEY);
+  if (forms.length > 1 || (forms.length === 1 && !FORM_RE.test(forms[0]!))) return null;
+  params.delete(FORM_KEY);
   const entries = [...params];
   const values = new Map(entries);
   const mode: PairingMode = values.has('m') ? 'remote' : 'loopback';
@@ -67,7 +79,8 @@ export function parsePairingLink(fragment: string): PairingLink | null {
   const modeValid = mode === 'remote' ? c === MODE_REMOTE : port !== null;
   if (!modeValid || !isUuid7(p) || f!.length !== FINGERPRINT_LENGTH || !isB64u(f)) return null;
   if (!isLabelText(a) || !isLabelText(h)) return null;
-  return { mode, pairingId: p, fingerprint: f, port, name: a, host: h, message: messages[0] ?? null };
+  const form = forms.length === 0 ? {} : { form: Number(forms[0]) };
+  return { mode, pairingId: p, fingerprint: f, port, name: a, host: h, message: messages[0] ?? null, ...form };
 }
 
 /** The fragment of a pairing link (the inverse of `parsePairingLink`). */
@@ -80,6 +93,7 @@ export function pairingFragment(link: PairingLink): string {
     ['a', link.name],
     ['h', link.host],
     ...(link.message === null ? [] : [[MESSAGE_KEY, link.message] as [string, string]]),
+    ...(link.form === undefined ? [] : [[FORM_KEY, String(link.form)] as [string, string]]),
   ]).toString();
 }
 
@@ -98,7 +112,7 @@ export interface InviteFragment {
 const DISPLAY_NAME_KEY = 'u';
 
 /**
- * `/invite#<code>[&p=…&f=…&c=…&a=…&h=…[&t=<message>][&u=<display name>]]` (11-agent-access.md section 5.2): the code stays the
+ * `/invite#<code>[&p=…&f=…&c=…&a=…&h=…[&t=<message>][&v=<form>][&u=<display name>]]` (11-agent-access.md section 5.2): the code stays the
  * first part; parameters after it must be exactly a pairing link and at most one display name. A name that is not
  * 1–80 characters after trimming makes the fragment invalid like a broken pairing.
  */

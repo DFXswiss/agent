@@ -53,8 +53,8 @@ registration runs in one transaction:
      `runner_outdated` when its registration names no `label_ci` or no `person` in it (fail closed: the hub never sees
      the parameters; a device that does not know the code reads `params_invalid`, `agent_hub.compat`), and with
      `label_forbidden` when its facts say the labels name a person to wait for, or would add `ci` while the
-     target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
-     forwarded to a device;
+     target does not carry it and no defect-free Review 1 names the pull request's current head (the main session of a
+     hosted orchestrator may add it, as its person may: ADR-4749) - before anything is forwarded to a device;
    - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a
      review comment (`github.comment`, `web.request`) is `rejected` with `params_invalid` when its registration names no
      `review_once` and its device announced the feature `review.once` (fail closed, a code an older runner reads; a
@@ -272,7 +272,16 @@ import psycopg
 from pydantic import Field, StringConstraints
 
 from agent_hub import compat
-from agent_hub.agents import choice, combinations, implementer, pinning, programs, review2_fallback, review_child
+from agent_hub.agents import (
+    choice,
+    combinations,
+    hosted,
+    implementer,
+    pinning,
+    programs,
+    review2_fallback,
+    review_child,
+)
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.audit.recorder import deferred, unchanged
@@ -1141,7 +1150,11 @@ def _type_refusal(
         return "unknown_type"
     if request.type in FEATURE_TYPES and not features.enabled(FEATURE_TYPES[request.type]):
         return "unknown_type"
-    refused = labels.refusal(request.type, request.label_ci)
+    refused = labels.refusal(
+        request.type,
+        request.label_ci,
+        full_access=lambda: hosted.is_hosted_session(connection, UUID(request.session_id)),
+    )
     if refused is None and request.type in reviews.REVIEW_TYPES:
         refused = reviews.refusal(
             request.type,

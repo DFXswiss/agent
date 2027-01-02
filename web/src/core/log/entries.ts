@@ -17,6 +17,7 @@ import { b64uDecode, b64uEncode } from '../encoding/b64u';
 import { concat } from '../encoding/bytes';
 import { canonical, isPlainObject } from '../encoding/json';
 import { formatTime } from '../encoding/time';
+import { type ChainLink, checkChain } from '../crypto/agent';
 import { CryptoError, type ErrorCode, fail } from '../crypto/errors';
 import * as F from '../crypto/fields';
 import { ed25519Sign, ed25519VerifyB64u, RAW_KEY_BYTES } from '../crypto/keys';
@@ -77,12 +78,15 @@ const alongside: Check = (value) => {
   return value;
 };
 
-/** The optional fields an entry adds its agent with: `alongside` (ADR-432) and `access` (ADR-4880), the kind of access
- *  its certificate names; `access` never without `alongside`. */
+/** The optional fields an entry adds its agent with: `alongside` (ADR-432), `access` (ADR-4880), the kind of access
+ *  its certificate names, and `chain` (ADR-5003), the agents between the user and an agent that another agent confirmed;
+ *  `access` never without `alongside`, `chain` never without `access`. */
 function agentExtra(given: Body): Record<string, Check> {
   const extra: Record<string, Check> = {};
-  if (Object.hasOwn(given, 'alongside') || Object.hasOwn(given, 'access')) extra.alongside = alongside;
-  if (Object.hasOwn(given, 'access')) extra.access = AGENT_ACCESS;
+  const has = (...names: string[]) => names.some((name) => Object.hasOwn(given, name));
+  if (has('alongside', 'access', 'chain')) extra.alongside = alongside;
+  if (has('access', 'chain')) extra.access = AGENT_ACCESS;
+  if (has('chain')) extra.chain = checkChain;
   return extra;
 }
 
@@ -354,6 +358,8 @@ export interface AgentMember {
   alongside?: true;
   /** ADR-4880: the kind of access `cert` names (only with `alongside`). */
   access?: 'full' | 'session';
+  /** ADR-5003: the agents between the user and this one (only with `access`). */
+  chain?: readonly ChainLink[];
 }
 
 export type LogFields =
@@ -413,6 +419,8 @@ export type LogFields =
       alongside?: true;
       /** ADR-4880: the kind of access `cert` names (only with `alongside`). */
       access?: 'full' | 'session';
+      /** ADR-5003: the agents between the user and this one (only with `access`). */
+      chain?: readonly ChainLink[];
     }
   | {
       type: 'admit';

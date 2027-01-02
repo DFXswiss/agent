@@ -275,6 +275,14 @@ export const OPS: Record<string, (a: Any) => Promise<unknown>> = {
     ),
   cert_access: async (a) =>
     agent.certAccess(b(a.signer), a.cert, { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen }),
+  chained_access: async (a) =>
+    agent.chainedAccess(
+      b(a.signer),
+      a.cert,
+      a.chain,
+      { agent: a.agent_id, pub: a.pub, user: a.user_id, gen: a.gen },
+      a.stated ?? false,
+    ),
   verify_act: async (a) => agent.verifyText(b(a.signer), a.signature, agent.actText(actFields(a))),
   act_target: async (a) => agent.actTarget(a.org, a.name),
   open_user: async (a) => agent.openUser(await kem(a.agent_kem_sk), b(a.secret), a.agent_id, a.user_id, a.sealed),
@@ -566,6 +574,17 @@ const POSITIVE: Record<string, (data: Any) => Promise<void>> = {
     same(await agent.certAccess(b(user.sig), cert.cert, certified), null, 'no kind in the current form');
     same(await agent.certAccess(b(user.sig), old.cert, certified), null, 'no kind in the replacing form');
     same(agent.certTextAccess(b(cert.text)), null, 'no kind in the text of the current form');
+    // ADR-5003: an agent that another agent confirmed; the chain leads back to the user's own signature
+    const chained = data.chain;
+    const leaf = { agent: chained.args.agent_id, pub: chained.args.pub, user: chained.args.user_id, gen: 4 };
+    const via = chained.chain.at(-1).id;
+    for (const item of chained.certs) {
+      same(agent.certText(leaf, item.v, item.access, via), item.text, `chained cert text ${item.access}`);
+      const access = await agent.chainedAccess(b(chained.args.signer), item.cert, chained.chain, leaf);
+      same(access, item.access, `chained access ${item.access}`);
+    }
+    const { stated } = chained;
+    same(await agent.chainedAccess(b(stated.signer), stated.cert, stated.chain, leaf, true), 'full', 'stated chain');
     // ADR-4880: the statement an agent with full access signs for an act
     const actCase = data.act;
     const actStatement = agent.actText(actFields(actCase));

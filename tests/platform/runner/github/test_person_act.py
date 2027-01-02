@@ -2,7 +2,10 @@
 act the person signed, once, through that person's own account, and nothing at all unless every check holds and the hub
 names the same act. GitHub's refusal, also of a right the account does not have, is the outcome.
 
-Red on the old state: the platform had no such request; what it refused, a person could do only on github.com."""
+Red on the old state: the platform had no such request; what it refused, a person could do only on github.com.
+
+The person's agent with full access signs such a request itself (ADR-4749). Refused: the agent of a session, one
+whose kind no log names, a revoked one, one that brings the approval of a release."""
 
 from __future__ import annotations
 
@@ -20,6 +23,7 @@ import pytest
 import agent_runner
 from agent_hub.personacts import outcomes
 from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.crypto.log import vectors as v
 from agent_runner.github import person_act, ready_shapes
 from agent_runner.github.client import GitHubClient, GitHubOptions, RateGate, ReadyRefused
 from agent_runner.model import gateways
@@ -28,7 +32,7 @@ from agent_runner.sync.http import HubTransportError
 
 from ..central.kit import DEVICE, central
 from ..credentials.kit import ALICE, WALL, Env, github_body, kit_env, make_record, seal_request
-from ..reconcile.rig import HUB_URL
+from ..reconcile.rig import HUB_URL, World
 from ..requests.test_agents import agent_world
 from ..settle import settle
 from .test_release_review import HEAD, PULL, Passkey, release
@@ -122,13 +126,14 @@ def run(
     envelope: Json | None = None,
     desired: Callable[[Env], Json | None] = lambda env: central(env, DEVICE),
     asked: list[Any] | None = None,
+    world: World | None = None,
     **request: Any,
 ) -> tuple[Json, str | None]:
     """Process one request on a central executor; its answer and the plain outcome it posted beside it."""
     found: list[tuple[Json, str | None]] = []
 
     async def main() -> None:
-        async with kit_env(dsn, agent_world(), github_url="https://github.mock") as env:
+        async with kit_env(dsn, world or agent_world(), github_url="https://github.mock") as env:
             sessions = SimpleNamespace(env=SimpleNamespace(desired=desired(env)))
             patch.setattr(gateways, "running_service", lambda _context: sessions)
             env.context.config.hub_url = HUB_URL
@@ -191,7 +196,8 @@ def test_the_act_is_the_only_request(store_dsn: str, name: str, method: str, pat
     answer = run(store_dsn, github, sealed(act), write(act), asked=asked, envelope=envelope)
     assert answer == ({"step": "done", "outcome": "done", "login": "octo-user"}, "done")
     assert github.calls == [(method, path, sent)]
-    assert asked == [{"account_id": 101, "record_sig": envelope["sig"]}]
+    first = {"account_id": 101, "record_sig": envelope["sig"]}
+    assert asked == [first, {**first, "permitted": True}]  # the permission, and whether it stands before the write
 
 
 def user(account: int) -> httpx.Response:
@@ -202,11 +208,12 @@ def user(account: int) -> httpx.Response:
 def test_an_unproven_record_is_named_by_github_before_the_write(store_dsn: str) -> None:
     act, asked, github = act_of("merge"), list[Any](), GitHub(user(101))
     envelope = make_record(github_body())
-    answers: list[Json] = [ended("account_unconfirmed"), {}, write(act)]
+    answers: list[Json] = [ended("account_unconfirmed"), {}, write(act), write(act)]
     answer = run(store_dsn, github, sealed(act), lambda: (200, answers.pop(0)), asked=asked, envelope=envelope)
     assert answer[1] == "done"
     assert [call[:2] for call in github.calls] == [("GET", "/user"), ("PUT", f"{PATH}/merge")]
-    assert asked == [{"account_id": 101, "record_sig": envelope["sig"]}] * 3
+    first = {"account_id": 101, "record_sig": envelope["sig"]}
+    assert asked == [first, first, first, {**first, "permitted": True}]
 
 
 def test_a_token_of_another_account_than_the_record_names_writes_nothing(store_dsn: str) -> None:
@@ -326,9 +333,68 @@ def test_a_device_that_is_no_central_executor_refuses(store_dsn: str) -> None:
     assert github.calls == []
 
 
-def test_an_agent_of_the_person_is_refused(store_dsn: str) -> None:
+BY_BOT: Json = {"user": "bot", "signer": "bot"}
+
+
+def proven(access: str = "full") -> World:
+    """The person's own key names in the log which kind of access `bot` has (ADR-4880)."""
+    return agent_world(lambda log: log.add("agent_access", "alice", subject=v.pid("bot"), access=access))
+
+
+@pytest.mark.parametrize("name", sorted(ACTS))
+def test_the_persons_agent_with_full_access_acts_like_the_person(store_dsn: str, name: str) -> None:
+    """ADR-4749, C1. Red before: every agent was `act_invalid`."""
+    act, node = act_of(name), NODE if name == "ready" else None
+    theirs, own, asked = GitHub(), GitHub(), list[Any]()
+    person = run(store_dsn, theirs, sealed(act), write(act, node))
+    agent = run(store_dsn, own, sealed(act), write(act, node), asked=asked, world=proven(), **BY_BOT)
+    assert agent == person == ({"step": "done", "outcome": "done", "login": "octo-user"}, "done")
+    assert own.calls == theirs.calls
+    assert [(sent["account_id"], sent.get("permitted")) for sent in asked] == [(101, None), (101, True)]
+
+
+def removed() -> World:
+    """The person gave the agent full access and revoked it since."""
+    return agent_world(
+        lambda log: log.add("agent_access", "alice", subject=v.pid("bot"), access="full"),
+        lambda log: log.add("remove", "alice", subject=v.pid("bot")),
+    )
+
+
+@pytest.mark.parametrize(
+    ("world", "changes"),
+    [
+        pytest.param(agent_world, {}, id="no kind in the log"),
+        pytest.param(lambda: proven("session"), {}, id="the agent of a session"),
+        pytest.param(proven, {"approval": {"text": "x"}}, id="with an approval"),
+        pytest.param(proven, {"other": {}}, id="with a field no act has"),
+    ],
+)
+def test_no_other_agent_of_the_person_acts(store_dsn: str, world: Callable[[], World], changes: Json) -> None:
+    """The executor takes the kind of access only from its own verified logs."""
     github, act, asked = GitHub(), act_of("merge"), list[Any]()
-    ends(run(store_dsn, github, sealed(act), write(act), asked=asked, user="bot", signer="bot"), "act_invalid")
+    body = {**sealed(act), **changes}
+    ends(run(store_dsn, github, body, write(act), asked=asked, world=world(), **BY_BOT), "act_invalid")
+    assert (github.calls, asked) == ([], [])
+
+
+def test_an_agent_revoked_in_the_log_is_not_even_heard(store_dsn: str) -> None:
+    github, act, asked = GitHub(), act_of("merge"), list[Any]()
+    sent, outcome = run(store_dsn, github, sealed(act), write(act), asked=asked, world=removed(), **BY_BOT)
+    assert (sent["step"], outcome) == ("failed", None)
+    assert (github.calls, asked) == ([], [])
+
+
+def test_an_agent_merges_no_release_with_the_approval_of_its_person(store_dsn: str) -> None:
+    """A release keeps its own way (group B of ADR-4749)."""
+    github, body = GitHub(), sealed(released(), approval_of(release()))
+    ends(run(store_dsn, github, body, write(released()), world=proven(), **BY_BOT), "act_invalid")
+    assert github.calls == []
+
+
+def test_an_agent_without_full_access_is_refused(store_dsn: str) -> None:
+    github, act, asked = GitHub(), act_of("merge"), list[Any]()
+    ends(run(store_dsn, github, sealed(act), write(act), asked=asked, **BY_BOT), "act_invalid")
     assert (github.calls, asked) == ([], [])
 
 
@@ -410,9 +476,9 @@ def test_the_hub_is_asked_again_while_it_reads_the_pull_request_anew(
 ) -> None:
     patched.setattr(person_act, "AGAIN_S", 0.01)
     act, asked, github = act_of("merge"), list[Any](), GitHub()
-    answers = [ended(person_act.AWAITED), ended(person_act.AWAITED), write(act)]
+    answers = [ended(person_act.AWAITED), ended(person_act.AWAITED), write(act), write(act)]
     assert run(store_dsn, github, sealed(act), lambda: (200, answers.pop(0)), asked=asked)[1] == "done"
-    assert (len(asked), len(github.calls)) == (3, 1)
+    assert (len(asked), len(github.calls)) == (4, 1)  # the last question: whether the permission stands
 
 
 def test_a_read_that_does_not_come_ends_the_act_unwritten(store_dsn: str, patched: pytest.MonkeyPatch) -> None:

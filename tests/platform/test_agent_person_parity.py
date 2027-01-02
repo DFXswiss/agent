@@ -99,7 +99,7 @@ ALLOWED: dict[tuple[str, str], str] = {
         " outcome = %(outcome)s, account_id = %(account)s, role = %(role)s, state = %(state)s, draft = %(draft)s,"
         " base = %(base)s, head = %(head)s, head_sha = %(head_sha)s, node_id = %(node_id)s, conflict = %(conflict)s,"
         " word = %(word)s, author_id = %(author_id)s, methods = %(methods)s, method = %(method)s, ruled = %(ruled)s,"
-        " frozen = %(frozen)s, acts = %(acts)s"
+        " working_base = %(working_base)s, frozen = %(frozen)s, acts = %(acts)s"
         " WHERE person_id = %(person)s AND org_id = %(org)s AND repo = %(repo)s AND number = %(number)s",
     ): (
         "the statement stores the GitHub user ID of the pull request's author and compares nothing with it; no signed"

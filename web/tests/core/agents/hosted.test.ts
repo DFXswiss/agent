@@ -45,6 +45,11 @@ const mocks = vi.hoisted(() => ({
   preparePairing: vi.fn(),
   confirmPairing: vi.fn(),
   loadAgents: vi.fn(),
+  grantFullAccess: vi.fn(),
+}));
+vi.mock('../../../src/core/agents/grant', async (original) => ({
+  ...(await original<typeof import('../../../src/core/agents/grant')>()),
+  grantFullAccess: mocks.grantFullAccess,
 }));
 vi.mock('../../../src/core/tasks/send', async (original) => ({
   ...(await original<typeof import('../../../src/core/tasks/send')>()),
@@ -195,8 +200,9 @@ beforeEach(() => {
   mocks.checkSessionPairing.mockResolvedValue({ pairingId: PAIRING, expiresAt: Number.MAX_SAFE_INTEGER });
   mocks.pairingGen.mockResolvedValue(2);
   mocks.preparePairing.mockResolvedValue({ pairingId: PAIRING });
-  mocks.confirmPairing.mockResolvedValue(undefined);
+  mocks.confirmPairing.mockImplementation(async (_context, prepared) => prepared);
   mocks.handOver.mockResolvedValue(undefined);
+  mocks.grantFullAccess.mockResolvedValue(undefined);
 });
 
 describe('parseHosted', () => {
@@ -322,6 +328,38 @@ describe('startHosted', () => {
     expect(mocks.confirmPairing).toHaveBeenCalledTimes(1);
     expect(mocks.handOver.mock.calls[0]![3]).toBe(SESSION);
     expect(mocks.loadAgents).toHaveBeenCalledTimes(2);
+  });
+
+  it('gives the orchestrator its full access with the start: remembered first, stated once it claimed (ADR-4749)', async () => {
+    const s = await scene();
+    s.answers.push(hosted(s.t, running('idle')));
+    agentsSay(s.t, 'confirmed', 'active');
+    const order: string[] = [];
+    const remembered: [string, readonly string[]][] = [];
+    const prefs = {
+      addStatedFull: (user: string, agents: readonly string[]) => {
+        order.push('remembered');
+        remembered.push([user, agents]);
+      },
+    };
+    mocks.confirmPairing.mockImplementation(async (_context, prepared) => (order.push('confirmed'), prepared));
+    mocks.grantFullAccess.mockImplementation(async () => void order.push('stated'));
+    const started = (await startHosted({ ...s.env, prefs })) as Started;
+    expect(started.sessionId).toBe(SESSION);
+    // one start, nothing asked: the statement is sent only after the claim, when the hub takes it
+    expect(remembered).toEqual([[s.t.me.id, [PAIRING]]]);
+    expect(order).toEqual(['remembered', 'confirmed', 'stated']);
+    expect(mocks.loadAgents).toHaveBeenCalledTimes(2);
+    expect(mocks.grantFullAccess.mock.calls.map(([context, agent]) => [context === s.t.context, agent])).toEqual([
+      [true, PAIRING],
+    ]);
+    // a log that does not take the statement yet never fails the start: the job `agents` goes on there
+    mocks.grantFullAccess.mockReset().mockRejectedValue(new HubError('peer_outdated', 409));
+    s.answers.length = 0;
+    s.answers.push(hosted(s.t, running('idle')));
+    agentsSay(s.t, 'active');
+    expect(((await startHosted({ ...s.env, prefs })) as Started).sessionId).toBe(SESSION);
+    expect(mocks.grantFullAccess).toHaveBeenCalledTimes(1);
   });
 
   it('goes on with the one the hub stored when a creation raced with another one (get or create)', async () => {

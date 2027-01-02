@@ -5,10 +5,11 @@
   the first so many it passed over and their number.
 - `GET /v1/orgs/{org}/person-acts/{act}` (`org:member`): `store.of_act`, one act of the caller and what came of it;
   `404` for anybody else's.
-- `POST /v1/orgs/{org}/person-acts` (`org:member`): `store.create`. The person's browser sends the request it sealed;
-  the person's local agent and the hosted orchestrator only ask for the act (`agents.scope.ORCHESTRATOR_EXCEPTIONS`):
-  the person confirms exactly it, and the request comes from that confirmation (`stepconfirm.gate.envelope_of`). An
-  agent without one is refused `403 forbidden` `human_only`, a session always.
+- `POST /v1/orgs/{org}/person-acts` (`org:member`): `store.create`. The person's browser sends the request it sealed,
+  and so do the person's local agent and the hosted orchestrator, signed by the agent (ADR-4749,
+  `agents.scope.SELF_SIGNED`); the person is told of it after the commit. One of them that sends no request asks for
+  the act instead: the person confirms exactly it, and the request comes from that confirmation
+  (`stepconfirm.gate.envelope_of`). An agent with neither is refused `403 forbidden` `human_only`, a session always.
 - `POST /v1/orgs/{org}/person-pulls` (`org:member`): `outside.name`, a pull request of a repository the hub does not
   keep, which the hub then reads in the background; it answers the page of `GET`, with the same `conditions`.
 - `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release` (`org:member`): `rules.release`, the release of a
@@ -18,7 +19,8 @@
 - `PUT /v1/me/github-account` (`user`): `rights.name`, the account of the caller's own sealed record, which the browser
   and the person's agents open. It takes the person's row first, as an order and an approval do (`rights`, "Held"), so
   no name comes between what they read.
-- `POST /v1/device/requests/{id}/person-act` (`device_addressed`): `store.ask`, by a central executor before its write.
+- `POST /v1/device/requests/{id}/person-act` (`device_addressed`): `store.ask`, by a central executor before its write;
+  with `permitted` `store.stands`, its question directly before the write whether that permission still stands.
 - `POST /v1/device/requests/{id}/github-account` (`device_addressed`): `rights.prove`, by a central executor that asked
   GitHub whose token the person's own record holds, for a `credential.check` of the kind `github` or before the write
   of a `github.person_act` (`store.PROVES`). It writes that account with the record and its audit row in one commit, and
@@ -37,6 +39,7 @@ from uuid import UUID
 
 from fastapi import Query, Request
 
+from agent_hub.agents.notify import agent_act
 from agent_hub.audit.chain import append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
@@ -50,6 +53,7 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.http.writelog import guard_row
 from agent_hub.modes.choice import session_agent, session_of_agent
+from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs import rights as org_rights
 from agent_hub.personacts import outside, rights, rules, store
 from agent_hub.personacts.models import (
@@ -117,18 +121,24 @@ async def get_person_act(context: Context, principal: CurrentPrincipal, org: str
     return await asyncio.to_thread(_act, context, cast(UUID, principal.principal_id), path_id(org), path_id(act))
 
 
-def _sealed(connection: Any, principal: Principal, body: PersonActBody, used: UUID | None) -> dict[str, Any]:
-    """The request the person's own identity signed: the browser's own, or that of the confirmation an agent used."""
+def _sealed(
+    connection: Any, principal: Principal, body: PersonActBody, used: UUID | None
+) -> tuple[dict[str, Any], store.Signer | None]:
+    """The sealed request and the agent that signed it, None for the person: the browser's request, the agent's own
+    (`agents.scope.SELF_SIGNED`), or that of the confirmation an agent used."""
     if principal.kind != "agent":
         if body.request is None:
             raise HubError("request_invalid", detail={"pointers": ["/request"]})
-        return body.request
+        return body.request, None
     if session_agent(connection, principal):
         raise HubError("mode_needs_instruction")
+    if body.request is not None:
+        own = principal.attributes.get("own_identity") is True
+        return body.request, store.Signer(cast(UUID, principal.attributes["agent_id"]), own_key=own)
     found = gate.envelope_of(connection, cast(UUID, principal.principal_id), used)
     if found is None:
         raise HubError("forbidden", detail={"reason": "human_only"})
-    return found
+    return found, None
 
 
 def _create(
@@ -136,20 +146,26 @@ def _create(
 ) -> dict[str, Any]:
     fields = body.model_dump(exclude=(set(COMMON) | {"node_id"}) - {"act"})
     wanted = store.Asked(**{**fields, "repo": body.repo.lower()})
+    person, notices = cast(UUID, principal.principal_id), list[Notification]()
+    scope = _scope(context, person, org)
     with context.pool.connection() as connection, connection.transaction():
-        org_rights.require(connection, cast(UUID, principal.principal_id), org_rights.ORG_MEMBER, org_id=org)
-        envelope = _sealed(connection, principal, body, used)
+        org_rights.require(connection, person, org_rights.ORG_MEMBER, org_id=org)
+        envelope, signer = _sealed(connection, principal, body, used)
         made, request = store.create(
             connection,
-            _scope(context, cast(UUID, principal.principal_id), org),
+            scope,
             wanted,
             body.passed_over,
             envelope,
             root_key=context.config.platform_root_key,
             signed=body.node_id,
             account=body.account_id,
+            signer=signer,
         )
+        if signer is not None:  # the person is told of it, and waits for nothing
+            notices = agent_act(connection, person, signer.agent, f"github_{body.act}", made["id"], scope.now)
     hint(request.device_id, "request", {"request_id": str(request.id)})  # after the commit
+    publish_rows(notices, context.pool)
     return {"act": made}
 
 
@@ -247,6 +263,8 @@ def _ask(context: HubContext, device: UUID, request: UUID, body: AskBody) -> dic
     kept = switches(context.config.features)
     with context.pool.connection() as connection, connection.transaction():
         row = device_requests.asked_write(connection, device, request, now, kinds=(store.KIND,), root_key=root)
+        if body.permitted:
+            return store.stands(connection, row.id, switches=kept, now=now)  # it reads, and changes nothing
         answer = store.ask(connection, row.id, body.account_id, record, switches=kept, now=now)
     asked.every()  # after the commit: the executor may have confirmed the account (`rights.confirm`)
     return answer

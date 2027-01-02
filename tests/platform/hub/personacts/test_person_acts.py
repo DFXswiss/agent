@@ -559,11 +559,12 @@ def test_ready_asks_for_no_review_2_of_a_released_pull_request(
     assert acts.shown("ready")[1] == ["review1_missing"]
 
 
-def test_an_agent_and_a_session_bring_no_request_of_their_own(checkpoints: Checkpoints) -> None:
-    """Only the person's browser signs an act: an agent asks for it (`test_every_repository`), a session never does."""
+def test_an_agent_and_a_session_bring_no_request_of_the_person(checkpoints: Checkpoints) -> None:
+    """A request the person signed counts for the person alone: an agent with full access signs its own
+    (`test_agent_acts`) or asks for the act (`test_every_repository`), a session does neither."""
     acts = Acts(checkpoints)
     for client in (local_client(checkpoints, acts.writer.id), session_client(checkpoints, acts.writer.id)):
-        assert acts.ask("close", actor=client)[0] in (400, 401, 403)
+        assert acts.ask("close", actor=client)[0] in (401, 403)
     assert acts.desk.rows("SELECT count(*) FROM hub.person_act") == [(0,)]
 
 

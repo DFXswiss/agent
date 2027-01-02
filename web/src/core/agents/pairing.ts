@@ -7,9 +7,8 @@
 // 2. `pairingGen`: the same request signed by the user's session after the passkey gesture also names `gen`, the
 //    generation the user's certificate must carry (the hub counts it per user).
 // 3. `preparePairing`: draws the handover secret `r` (32 bytes) and computes the fixed part of `POST /v1/me/agents` –
-//    the delegation certificate signed by the user's identity (in the current form `v: 2`, ADR-432: valid in a log only
-//    where the agent is added `alongside`; `v: 3` where it names the kind of access, ADR-4880), the user's public keys and the certificate sealed to
-//    the agent under `k` (`user_ct`), the label sealed to the user's own identity key, the claim hash. The agent never
+//    the delegation certificate signed by the user's identity (`v: 3` with the kind of access, ADR-4880, for an agent
+//    tool that reads it, else `v: 2`, ADR-432: `preparePairing`), the user's public keys and the certificate sealed to the agent under `k` (`user_ct`), the label sealed to the user's own identity key, the claim hash. The agent never
 //    receives the user's identity. The fixed part is computed once per screen: a retry after
 //    `pairing_gesture_required` (a new passkey gesture) sends the same values, so a confirmation that reached the hub
 //    but whose answer was lost is answered alike, not `id_conflict`.
@@ -112,12 +111,19 @@ export interface PreparedPairing {
     /** Remote only: `r` and the platform root key sealed to the agent. */
     readonly handover_ct?: string;
   };
+  /** The same pairing prepared without a kind of access, made once (`confirmPairing` on `peer_outdated`). */
+  readonly withoutKind: () => Promise<PreparedPairing>;
 }
 
-/** The handover secret and the fixed confirmation for `userId` (module comment); `rootKey` is the build's. With `access`
- *  the certificate names the kind of access (`v: 3`, ADR-4880); `NewAgent.access` is read from exactly the bytes the
- *  user signs (`certTextAccess`), so a page that shows it never shows what the hub or the link says. No screen asks for
- *  it yet: an agent tool of an earlier release refuses that form at its claim. */
+/** The handover secret and the fixed confirmation for `userId` (module comment); `rootKey` is the build's. `access` is
+ *  the kind of access the calling screen gives and shows, a constant of that screen, never a word of the hub or the
+ *  link. An agent tool that reads the form (`PairingLink.form`, ADR-5003) gets a certificate that names it (`v: 3`).
+ *  An older one refuses that form, and a log that states a kind anywhere, so it gets `v: 2` without a kind, as before:
+ *  the hub judges it by its own row, and whoever verifies an act in the log itself treats it as an agent without full
+ *  access until it is connected again. `NewAgent.access` is read from exactly the bytes the user signs
+ *  (`certTextAccess`), and nothing is signed when they name another kind than the screen gives. Where the certificate
+ *  names no kind, `/connect` states the full access with an entry of its own right after the confirmation
+ *  (`grant.ts`), which every release of the tool takes. */
 export async function preparePairing(
   pairing: Pairing,
   link: PairingLink,
@@ -125,14 +131,17 @@ export async function preparePairing(
   identity: Identity,
   rootKey: string,
   gen: number,
-  access: AgentAccess | null = null,
+  access: AgentAccess | null,
 ): Promise<PreparedPairing> {
   const secret = Secret.random(32);
   const id = pairing.pairingId;
   const label = { host: link.host, name: link.name };
   const pub = { kem: b64uEncode(pairing.kemPub), sig: b64uEncode(pairing.sigPub) };
-  const version = access === null ? CERT_VERSION : CERT_VERSION_ACCESS;
-  const text = certText({ agent: id, pub, user: userId, gen }, version, access);
+  const named = (link.form ?? CERT_VERSION) >= CERT_VERSION_ACCESS ? access : null;
+  const version = named === null ? CERT_VERSION : CERT_VERSION_ACCESS;
+  const text = certText({ agent: id, pub, user: userId, gen }, version, named);
+  const signed = certTextAccess(text);
+  if (signed !== named) fail('header_invalid');
   const cert = await signText(identity.sig.privateKey, text);
   const own = identity.public();
   const body = {
@@ -143,8 +152,10 @@ export async function preparePairing(
     cert,
     user_ct: await sealUser(pairing.kemPub, secret, id, userId, { kem: own.kem, sig: own.sig, cert }),
   };
-  const agent = { id, pub, gen, cert, access: certTextAccess(text) };
-  if (!pairing.remote) return { pairingId: id, userId, secret, returnCode: null, agent, body };
+  const agent = { id, pub, gen, cert, access: signed };
+  let plain: Promise<PreparedPairing> | null = null;
+  const withoutKind = () => (plain ??= preparePairing(pairing, link, userId, identity, rootKey, gen, null));
+  if (!pairing.remote) return { pairingId: id, userId, secret, returnCode: null, agent, body, withoutKind };
   return {
     pairingId: id,
     userId,
@@ -152,6 +163,7 @@ export async function preparePairing(
     returnCode: await returnCode(secret, id, userId),
     agent,
     body: { ...body, handover_ct: await sealHandover(pairing.kemPub, id, userId, secret, rootKey) },
+    withoutKind,
   };
 }
 
@@ -251,12 +263,18 @@ export interface ConfirmGate {
 /**
  * `POST /v1/me/agents` with the batches of the current logs (module comment, step 5); the hub answers with the agent
  * ID, which is the pairing ID. `gate` (optional) is asked before each request and told its outcome.
+ *
+ * `peer_outdated`: a device of one of the organizations runs a version that does not read a kind of access. The agent is
+ * then connected without one, as before ADR-4880: whoever verifies an act in the log itself treats it as an agent
+ * without full access until the user connects it again. The returned pairing is the one the hub accepted; the handover
+ * goes on with its secret.
  */
 export async function confirmPairing(
   context: ConfirmContext,
-  prepared: PreparedPairing,
+  asked: PreparedPairing,
   gate?: ConfirmGate,
-): Promise<void> {
+): Promise<PreparedPairing> {
+  let prepared = asked;
   const { store } = context;
   const generation = store.generation;
   const orgs = () => profileOrgs(store);
@@ -276,20 +294,22 @@ export async function confirmPairing(
         return built;
       } catch (error) {
         gate?.answered(false);
-        const again = error instanceof HubError && RETRY_CODES.has(error.code) && attempt < BATCH_ATTEMPTS;
-        if (!again) throw error;
+        const code = error instanceof HubError ? error.code : null;
+        if (code === 'peer_outdated' && prepared.agent.access !== null) prepared = await prepared.withoutKind();
+        else if (code === null || !RETRY_CODES.has(code) || attempt >= BATCH_ATTEMPTS) throw error;
         return null;
       }
     });
   }
   context.prefs?.addConfirmedAgent(prepared.userId, prepared.agent.id, prepared.agent.cert);
   // an answer after a sign-out writes nothing into the next person's store: no log jobs, no key rotation
-  if (store.generation !== generation) return;
+  if (store.generation !== generation) return prepared;
   // an `alongside` batch rotates nothing (ADR-432): there are no new scope keys to keep
   for (const org of confirmation.built.keys()) await context.refreshLog(org);
   const handled = handledFor(store, context.prefs);
   const result = await exclusive(store, () => rotateCredentialKey(context, handled));
   if (result?.status === 'rotated') rememberHandled(store, handled, context.prefs);
+  return prepared;
 }
 
 /** What became of a confirmed remote pairing, from the user's agent list: claimed, still waiting, or failed. */

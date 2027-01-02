@@ -2,21 +2,30 @@
 hub doubles: for a repository the hub does not keep `pr merge`, `pr ready`, `merge target` and `merge request` use it,
 for every other one `--own-account` does; the tool names the pull request and waits for the hub's read, names the
 person's account by its number and has the central executor confirm it with GitHub, asks for exactly the base, the head,
-the node ID and the open conditions of the page with no request of its own, and says what came of it. `workflow-run
-rerun --own-account` re-runs a run the same way.
+the node ID and the open conditions of the page, and says what came of it. An agent with full access signs the order
+itself, and any other one leaves the signature to the person (ADR-4749). `pr approve|close|reopen` and `workflow-run
+rerun|start --own-account` go the same way.
 
 Red on the old state: every one of these commands answered `not_kept`. Nothing here talks to GitHub."""
 
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from typing import Any
 
 import pytest
 
-from agent_platform import devicereq, personacts
+from agent_hub.device.features import PERSON_ACT_AGENT
+from agent_platform import devicereq, personacts, refusals
 from agent_platform.errors import PlatformError
+from agent_runner.crypto.encoding import parse_json
 from agent_runner.crypto.ids import uuid7
+from agent_runner.crypto.keys import Identity
+from agent_runner.crypto.log import vectors as v
+from agent_runner.crypto.log.verify import VerifiedLog, verify_log
+from agent_runner.crypto.request import open_request, verify_request
+from agent_runner.github import person_act
 
 from .conftest import Tool
 from .hubfake import HubFake, User
@@ -88,7 +97,7 @@ class Page:
         made = {"id": ACT, "act": act, "state": "waiting", "outcome": None}
         if self.ends:
             state = "done" if self.ends == "done" else "failed"
-            changed = {"state": "merged"} if act == "merge" else {"draft": False}
+            changed = {} if act == "approve" else {personacts.SHOWS[act][0]: personacts.SHOWS[act][1]}
             now = [{**made, "state": state, "outcome": self.ends}]
             self.answer = {**self.answer, "newest": now, **(changed if state == "done" else {})}
         return 200, {"act": made}
@@ -104,6 +113,23 @@ def clock(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     monkeypatch.setattr(personacts, "CLOCK", lambda: now[0])
     monkeypatch.setattr(personacts, "SLEEP", lambda seconds: now.__setitem__(0, now[0] + seconds))
     return now
+
+
+DEVICE, DEVICE_KEYS = uuid7(), Identity.generate()
+CENTRAL = (DEVICE, (DEVICE_KEYS.kem_public(), DEVICE_KEYS.sig_public()), ["person_act"])
+
+
+@pytest.fixture(autouse=True)
+def reachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A central executor is online."""
+    monkeypatch.setattr(devicereq, "serving_device", lambda *_args, **_options: CENTRAL)
+
+
+def unsigned(bodies: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The orders without the request each of them carries: the agent here holds the person's identity and signs."""
+    for body in bodies:
+        assert body["request"]["header"]["kind"] == "github.person_act"
+    return [{name: value for name, value in body.items() if name != "request"} for body in bodies]
 
 
 @pytest.fixture
@@ -142,7 +168,7 @@ def test_a_merge_in_a_repository_the_hub_does_not_keep_is_the_persons_own(tool: 
     assert (found["act_id"], found["head_sha"], found["passed_over"]) == (ACT, HEAD, ["github_blocked"])
     assert found["lines"][-1] == "  - passed over: github_blocked"
     assert page.asked("/person-pulls") == [{"repo": OTHERS, "number": 172}]
-    assert page.asked() == [
+    assert unsigned(page.asked()) == [
         {
             "act": "merge",
             "repo": OTHERS,
@@ -153,7 +179,6 @@ def test_a_merge_in_a_repository_the_hub_does_not_keep_is_the_persons_own(tool: 
             "node_id": "PR_node1",
             "account_id": 42,
             "passed_over": ["github_blocked"],
-            "request": None,
         }
     ]
 
@@ -238,7 +263,6 @@ def executor(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
         asked.append((target[0], kind, body))
         return {"id": uuid7(), "kind": kind, "device": target[0], "keys": target[1]}
 
-    monkeypatch.setattr(devicereq, "serving_device", lambda *_args, **_options: ("d1", ("kem", "sig"), []))
     monkeypatch.setattr(devicereq, "submit", submit)
     monkeypatch.setattr(devicereq, "wait", lambda *_args: {"step": "done", "valid": True})
     return asked
@@ -268,7 +292,7 @@ def test_github_names_the_account_before_the_hub_reads(
     monkeypatch.setattr(devicereq, "wait", checked)
     assert tool.run("pr", "merge", PULL)[1]["outcome"] == "merged"
     assert sent == [{"account_id": 42}]
-    assert executor == [("d1", "credential.check", {"kind": "github"})]
+    assert executor == [(DEVICE, "credential.check", {"kind": "github"})]
     # each run names the pull request; the second one again after the proof, so its read waits at once
     assert len(page.asked("/person-pulls")) == 3
     assert not any(b"gho_invented" in request.raw for request in hub.requests)
@@ -356,9 +380,6 @@ def test_an_account_github_does_not_confirm_orders_nothing(
     seal(hub, account, "github", body)
     hub.hooks[("PUT", "/v1/me/github-account")] = lambda _body, _req: (200, {})
 
-    def offline(*_args: Any, **_options: Any) -> Any:
-        raise PlatformError("no_device", reason="device_offline")
-
     monkeypatch.setattr(devicereq, "wait", lambda *_args: {"step": "failed", "code": "upstream_error"})
     assert codes(tool.run("pr", "merge", PULL)[1]) == ["account_unconfirmed"]
     monkeypatch.setattr(devicereq, "serving_device", offline)
@@ -417,7 +438,8 @@ def test_a_merge_the_hub_does_not_see_yet_is_not_verified(tool: Tool, page: Page
 def test_a_kept_pull_request_goes_past_the_hubs_conditions_only_on_request(
     tool: Tool, hub: HubFake, account: User
 ) -> None:
-    """`--own-account` asks no merge request of the hub; a release base stays closed to it."""
+    """`--own-account` asks no merge request of the hub. On a release base the hub's page decides, as in the browser.
+    Red on the old state: the tool refused it with `release_pull`, although the person could do it in the browser."""
     connected(hub, account)
     scene = Scene(hub, account)
     scene.keep(row())
@@ -427,10 +449,16 @@ def test_a_kept_pull_request_goes_past_the_hubs_conditions_only_on_request(
     assert (found["outcome"], found["passed_over"]) == ("merged", ["checks_running", "review2_missing"])
     assert scene.posted() == []
     page.answer.update(state="open", base="staging", newest=[])
-    page.answer["acts"].append(offer("ready"))
-    for command in ("merge", "ready"):
-        assert codes(tool.run("pr", command, f"{REPO}#42", "--own-account")[1]) == ["release_pull"]
+    page.answer["acts"] = [offer("merge", refusal="release_approval_required")]
+    assert codes(tool.run("pr", "merge", f"{REPO}#42", "--own-account")[1]) == ["release_approval_required"]
     assert len(page.asked()) == 1
+    page.answer["acts"] = [offer("merge", "checks_running")]
+    assert tool.run("pr", "merge", f"{REPO}#42", "--own-account")[1]["outcome"] == "merged"
+    assert [body["base"] for body in page.asked()] == ["develop", "staging"]
+    scene.keep(row(base="staging"))
+    found = tool.run("pr", "merge", f"{REPO}#42")[1]  # without the option a release is still never asked for
+    assert codes(found) == ["release_pull"]
+    assert (len(page.asked()), scene.posted()) == (2, [])
 
 
 @pytest.mark.parametrize("source", ["operator", None])
@@ -493,7 +521,219 @@ def test_a_page_out_of_form_is_refused(tool: Tool, page: Page) -> None:
     assert page.asked() == []
 
 
-# --- a re-run --------------------------------------------------------------------------------------------------------
+# --- approve, close and reopen ---------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("act", "state", "outcome"),
+    [("approve", "open", "approved"), ("close", "open", "closed"), ("reopen", "closed", "reopened")],
+)
+def test_every_act_on_a_pull_request_has_its_command(
+    tool: Tool, page: Page, act: str, state: str, outcome: str
+) -> None:
+    """Red on the old state: these acts had no command. The hub shows no approval, so none is called verified."""
+    page.answer.update(state=state, acts=[offer(act, "frozen")])
+    found = tool.run("pr", act, PULL)[1]
+    verified = None if act == "approve" else True
+    assert (found["outcome"], found["own_account"], found.get("verified")) == (outcome, True, verified)
+    body = {"act": act, "repo": OTHERS, "number": 172, "base": "develop", "head_sha": HEAD, "account_id": 42}
+    assert unsigned(page.asked()) == [{**body, "passed_over": ["frozen"]}]
+
+
+def test_an_act_that_is_refused_or_unknown_orders_nothing(tool: Tool, hub: HubFake, page: Page) -> None:
+    page.answer["acts"] = [offer("approve", refusal="own_pull"), offer("reopen", refusal="not_closed")]
+    for act, code in (("approve", "own_pull"), ("reopen", "not_closed")):
+        code_of_exit, found = tool.run("pr", act, PULL)
+        assert (code_of_exit, codes(found), found["error"]) == (1, [code], "not_done")
+        assert found["blockers"][0]["text"] != personacts.text_of("")  # a sentence of its own
+    hub.hooks[("POST", f"/v1/orgs/{page.org}/person-pulls")] = lambda body, req: (404, {"error": "not_found"})
+    page.named = False
+    assert codes(tool.run("pr", "close", PULL)[1]) == ["not_kept"]
+    assert page.asked() == []
+
+
+# --- who signs the act -----------------------------------------------------------------------------------------------
+
+ORDER = {"act": "merge", "repo": OTHERS, "number": 172, "base": "develop", "head_sha": HEAD, "method": "squash"}
+
+
+def log_until(count: int = v.ACCESS_COUNT) -> VerifiedLog:
+    """Alice's organization after `count` entries: `bot` has full access from the sixth on, `bot8` is a session's from
+    the seventh on, `bot2` is another person's."""
+    return verify_log(v.access_builder().entries[:count], v.sig_pk("alice"))
+
+
+class Agent:
+    """An agent of alice with an identity of its own, the verified logs it reads, and the orders it sent."""
+
+    def __init__(self, *refusals_of: str, name: str = "bot", logs: list[VerifiedLog] | None = None) -> None:
+        self.identity: Identity | None = None
+        self.signer, self.agent_id, self.user_id = v.identity(name), v.pid(name), v.pid("alice")
+        self.actor = self.agent_id
+        self.logs = [log_until()] if logs is None else logs
+        self.refusals = list(refusals_of)
+        self.sent: list[dict[str, Any]] = []
+
+    def user_logs(self) -> list[VerifiedLog]:
+        return self.logs
+
+    def call(self, method: str, path: str, body: Any = None) -> dict[str, Any]:
+        with refusals.recorded(method, path, body):
+            self.sent.append(body)
+            if self.refusals:
+                raise PlatformError("hub_refused", hub_error=self.refusals.pop(0), status=400)
+            return {"act": {"id": ACT, "state": "waiting"}}
+
+    def order(self, order: dict[str, Any] = ORDER) -> tuple[list[dict[str, Any] | None], dict[str, Any]]:
+        """The sealed requests it sent with the order, and the answer of a command that did nothing else."""
+        with refusals.running() as ledger:
+            personacts._ordered(self, uuid7(), {**order, "account_id": 42}, [])  # type: ignore[arg-type]
+            return [body["request"] for body in self.sent], ledger.close({})
+
+
+@pytest.fixture
+def central(monkeypatch: pytest.MonkeyPatch) -> Identity:
+    """The central executor that takes the request of an agent with full access."""
+    device = Identity.generate()
+
+    def serving(_account: Any, _named: Any, purpose: str, *, feature: str | None = None) -> Any:
+        assert (purpose, feature) in (("person_act", PERSON_ACT_AGENT), ("person_act", None))
+        return uuid7(), (device.kem_public(), device.sig_public()), [purpose]
+
+    monkeypatch.setattr(devicereq, "serving_device", serving)
+    return device
+
+
+@pytest.mark.parametrize(
+    "order",
+    [
+        ORDER,
+        {**ORDER, "node_id": "PR_node1"},
+        {"act": "rerun", "repo": OTHERS, "run_id": 99, "failed_only": True},
+        {"act": "dispatch", "repo": OTHERS, "workflow": "ci.yml", "branch": "develop"},
+    ],
+)
+def test_an_agent_with_full_access_signs_the_act_itself(central: Identity, order: dict[str, Any]) -> None:
+    """Red on the old state: every act waited for the person's browser. The executor reads exactly the act ordered."""
+    agent = Agent()
+    [envelope], answer = agent.order(order)
+    assert answer == {"ok": True}
+    assert envelope is not None
+    header = verify_request(envelope, agent.signer.sig_public())
+    assert (header["user"], header["kind"]) == (agent.agent_id, "github.person_act")
+    body: Any = parse_json(open_request(central.kem, envelope, agent.signer.sig_public()))
+    act = person_act._formed(body)
+    assert {name: value for name, value in act.items() if value is not None} == {
+        name: value for name, value in order.items() if name != "node_id"
+    }
+    assert body["node_id"] == order.get("node_id")
+
+
+def test_an_agent_that_holds_the_persons_identity_signs_with_it(
+    central: Identity, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: it asked for a confirmation, which an account without a passkey never gives. No log has to name it,
+    and every executor takes the person's signature, so none is asked for the feature."""
+    asked: list[str | None] = []
+    serving = devicereq.serving_device
+
+    def named(*args: Any, feature: str | None = None) -> Any:
+        asked.append(feature)
+        return serving(*args, feature=feature)
+
+    monkeypatch.setattr(devicereq, "serving_device", named)
+    holder = Agent(logs=[])
+    holder.identity = holder.signer = v.identity("alice")
+    holder.actor = holder.user_id
+    [envelope], _answer = holder.order()
+    assert envelope is not None
+    assert verify_request(envelope, v.identity("alice").sig_public())["user"] == holder.user_id
+    assert asked == [None]
+
+
+def test_the_person_confirms_what_an_older_executor_does_not_take(central: Identity) -> None:
+    requests, answer = Agent("peer_outdated").order()
+    assert requests[0] is not None
+    assert requests[1:] == [None]
+    assert answer == {"ok": True}  # the same order went through
+
+
+@pytest.mark.parametrize(
+    "agent",
+    [
+        pytest.param(lambda: Agent(logs=[log_until(5)]), id="no log names its access yet"),
+        pytest.param(lambda: Agent(logs=[]), id="no log at all"),
+        pytest.param(lambda: Agent(name="bot8"), id="the agent of a session"),
+        pytest.param(lambda: Agent(name="bot2"), id="another person's agent"),
+    ],
+)
+def test_an_agent_whose_full_access_no_log_proves_asks_the_person(
+    central: Identity, agent: Callable[[], Agent]
+) -> None:
+    """The executor would not take its signature, so the tool sends none."""
+    assert agent().order()[0] == [None]
+
+
+def test_an_agent_whose_executor_is_of_a_version_from_before_asks_the_person(
+    central: Identity, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It takes the person's own signature alone."""
+    serving = devicereq.serving_device
+
+    def older(*args: Any, feature: str | None = None) -> Any:
+        if feature is not None:
+            raise PlatformError("no_device", reason="device_outdated")
+        return serving(*args)
+
+    monkeypatch.setattr(devicereq, "serving_device", older)
+    assert Agent().order()[0] == [None]
+
+
+def offline(*_args: Any, **_options: Any) -> Any:
+    raise PlatformError("no_device", reason="device_offline")
+
+
+@pytest.mark.parametrize("holds_identity", [False, True])
+def test_without_any_executor_nobody_is_asked(monkeypatch: pytest.MonkeyPatch, *, holds_identity: bool) -> None:
+    """Red before: the person was asked in their browser for a signature that reaches no executor either."""
+    monkeypatch.setattr(devicereq, "serving_device", offline)
+    agent = Agent()
+    agent.identity = v.identity("alice") if holds_identity else None
+    with pytest.raises(PlatformError) as refused:
+        agent.order()
+    assert (refused.value.code, agent.sent) == ("no_device", [])
+
+
+def test_another_failure_while_it_looks_for_an_older_executor_is_passed_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    def failing(*_args: Any, feature: str | None = None) -> Any:
+        raise PlatformError("hub_unreachable" if feature is None else "no_device")
+
+    monkeypatch.setattr(devicereq, "serving_device", failing)
+    agent = Agent()
+    with pytest.raises(PlatformError) as refused:
+        agent.order()
+    assert (refused.value.code, agent.sent) == ("hub_unreachable", [])
+
+
+def test_every_command_says_that_no_executor_is_there(
+    tool: Tool, page: Page, runs: Runs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page.hub.hooks[("POST", f"/v1/orgs/{page.org}/person-acts")] = page.act
+    monkeypatch.setattr(devicereq, "serving_device", offline)
+    for command in (("pr", "merge", PULL), RUN):
+        found = tool.run(*command)[1]
+        assert (found["outcome"], codes(found)) == ("blocked", ["no_device"])
+    assert page.asked() == []
+
+
+def test_any_other_refusal_of_the_signed_act_is_no_reason_to_ask_again(central: Identity) -> None:
+    agent = Agent("mode_needs_instruction")
+    with pytest.raises(PlatformError):
+        agent.order()
+    assert len(agent.sent) == 1
+
+
+# --- a re-run and a start --------------------------------------------------------------------------------------------
 
 RUN = ("workflow-run", "rerun", "--repo", OTHER, "--run", "99", "--own-account")
 
@@ -545,7 +785,7 @@ def test_a_rerun_with_the_persons_account_where_the_hub_knows_no_run(
         ["run_unread"],
     )
     body = {"act": "rerun", "repo": OTHERS, "run_id": 99, "account_id": 42, **only}
-    assert runs.asked() == [{**body, "passed_over": ["run_unread"], "request": None}]
+    assert unsigned(runs.asked()) == [{**body, "passed_over": ["run_unread"]}]
 
 
 def test_in_a_kept_repository_the_hub_names_what_the_person_passes_over(tool: Tool, runs: Runs) -> None:
@@ -554,6 +794,24 @@ def test_in_a_kept_repository_the_hub_names_what_the_person_passes_over(tool: To
     runs.refusals = [(409, {"error": "conflict", "detail": detail})]
     assert tool.run(*RUN)[1]["passed_over"] == ["review1_missing"]
     assert [body["passed_over"] for body in runs.asked()] == [[], ["review1_missing"]]
+
+
+START = ("workflow-run", "start", "--repo", OTHER, "--workflow", "ci.yml", "--branch", "develop", "--own-account")
+
+
+def test_a_start_with_the_persons_account_passes_over_what_the_hub_names(tool: Tool, runs: Runs) -> None:
+    """Red on the old state: a start had no `--own-account`."""
+    runs.keep(OTHERS, kept=True)
+    detail = {"reason": "conditions_changed", "open_conditions": ["not_permitted"]}
+    runs.refusals = [(409, {"error": "conflict", "detail": detail})]
+    found = tool.run(*START)[1]
+    assert (found["outcome"], found["workflow"], found["branch"]) == ("started", "ci.yml", "develop")
+    assert found["passed_over"] == ["not_permitted"]
+    body = {"act": "dispatch", "repo": OTHERS, "workflow": "ci.yml", "branch": "develop", "account_id": 42}
+    assert unsigned(runs.asked()) == [{**body, "passed_over": over} for over in ([], ["not_permitted"])]
+    assert tool.run(*START, "--key", "again-0001")[1]["reason"] == "own_account_no_key"
+    runs.refusals = [(403, {"error": "mode_needs_instruction"})]  # the agent of a session
+    assert codes(tool.run(*START)[1]) == ["mode_needs_instruction"]
 
 
 @pytest.mark.parametrize(

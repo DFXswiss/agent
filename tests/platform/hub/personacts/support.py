@@ -181,6 +181,8 @@ class Acts:
     (`record`, the one the executor opens), its open pull request `NUMBER` with no condition, and a central executor
     that carries out acts (`device`). `sealer`: the desk that holds the scene's credential keys already."""
 
+    announced = ("central.requests", KIND)
+
     def __init__(self, checkpoints: Checkpoints, *, role: str | None = "write", sealer: Sealer | None = None) -> None:
         self.checkpoints = checkpoints
         self.desk, self.hub = checkpoints.outbox.desk, checkpoints.outbox.hub
@@ -188,7 +190,7 @@ class Acts:
         self.writer = checkpoints.scene.writer
         self.sealer = sealer or Sealer(checkpoints.scene.world, checkpoints.outbox.fleet, checkpoints.scene)
         self.device = central_executor(self.sealer)
-        self.announce(["central.requests", KIND])
+        self.announce([*self.announced])
         self.task = kept_pull(checkpoints, NUMBER, name=KEPT)
         self.set_pull(node_id="PR_node1")
         mirrored(checkpoints, NUMBER)
@@ -261,11 +263,17 @@ class Acts:
         *,
         record: Any = None,
         older: bool = False,
+        permitted: bool = False,
     ) -> tuple[int, Any]:
         """The executor's question whether it may write, with the account the record names it opened (`record`, else the
-        writer's); an `older` executor names no record."""
+        writer's); an `older` executor names no record. With `permitted` its question directly before the write: whether
+        the permission it holds still stands."""
         client = self.checkpoints.client(device or self.device)
-        body = {"account_id": account} | ({} if older else {"record_sig": (record or self.record)["sig"]})
+        body: dict[str, Any] = {"account_id": account}
+        if not older:
+            body["record_sig"] = (record or self.record)["sig"]
+        if permitted:
+            body["permitted"] = True
         return error(client.post(f"/v1/device/requests/{request}/person-act", json=body))
 
     def check(self, *, kind: str = "credential.check", device: Actor | None = None) -> str:

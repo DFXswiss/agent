@@ -153,6 +153,63 @@
               }
             ],
             "description": "the orchestrator session the agent runs in (stage b of ADR-082 section 6), null otherwise"
+          },
+          "full_access": {
+            "type": "boolean",
+            "description": "the agent is active and has full access: a local agent or the hosted orchestrator, never an orchestrator made from a session (ADR-4749, ADR-4880); an older hub leaves it out"
+          },
+          "confirmed_by": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the agent of the user that confirmed this one (ADR-5003): it ends with that agent; null where the user confirmed it; a hub before ADR-5003 leaves it out"
+          },
+          "chain": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/agent_chain"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the chain that leads from the certificate of such an agent to the user's signature, else null; a hub before ADR-5003 leaves it out"
+          },
+          "passkeys": {
+            "type": "array",
+            "description": "the agent's own passkeys, oldest first (ADR-5003): each signs in this agent alone and ends with it, DELETE /v1/passkeys/{credential_id} removes one; empty for an agent that is not active; a hub before ADR-5003 leaves it out",
+            "items": {
+              "type": "object",
+              "properties": {
+                "credential_id": {
+                  "$ref": "../common.json#/$defs/credential_id"
+                },
+                "created_at": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "last_used_at": {
+                  "anyOf": [
+                    {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "credential_id",
+                "created_at",
+                "last_used_at"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [

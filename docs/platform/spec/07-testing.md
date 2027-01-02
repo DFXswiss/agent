@@ -324,7 +324,8 @@ and the agent tool.
   - Topology: T1
   - Steps (summary): The user pairs the agent once (loopback, passkey); then only `agent-platform`: team org, `org invite` (a second person registers through the link), workgroup with `wg grant`, `device assign`, `task create`, `task follow` to the answer, `task prompt`, `session interrupt` during the model's turn, `session stop`, `task close`, `whiteboard add`; `member remove`; a new entry;
     `api POST /v1/me/agents`; `agents revoke` of itself
-  - Asserted outcomes: The second person sees the org, the task with its chat and the entry in the web; the removal is `remove` plus rotations, the removed member's keys open the old entry and none opens the new one, no wrap of the new epoch for it; the agent's pairing confirmation is `403 forbidden`; after the self-revocation the tool is `not_paired` and a copy of its key `agent_revoked`;
+  - Asserted outcomes: The second person sees the org, the task with its chat and the entry in the web; the removal is `remove` plus rotations, the removed member's keys open the old entry and none opens the new one, no wrap of the new epoch for it; the agent's pairing confirmation in the old form is `409 client_outdated` (ADR-5003);
+    after the self-revocation the tool is `not_paired` and a copy of its key `agent_revoked`;
     zero-knowledge scan green
 - ID: E2E-50
   - Name: Pairing an agent on another computer (ADR-067)
@@ -429,7 +430,7 @@ and the agent tool.
   - Steps (summary): Ada pairs an agent with her passkey and then a second one, and revokes the first with `agents revoke --id`; the second agent creates a workgroup, a task with a prompt and a whiteboard entry; the agent posts a pairing confirmation and an `agent_add` for a foreign key;
     an `agent_add` with a certificate of another key (by the new agent itself and naming Ada) is appended through the API and replayed by a reader; a copy of the agent state is kept and Ada disconnects the agent in the settings, then writes a new entry; the registering agent of an account of an agent alone gets a passkey on its account through the web recovery and runs its next command
   - Asserted outcomes: The second pairing is added next to the first (`agent_add` with `alongside: true`, no `remove`), both are active at the hub and in Ada's log (ADR-432); after the explicit revocation the first is `revoked` at the hub, gone from the log and `agent_revoked`; the agent holds no identity of Ada (its state and the hub row hold no bundle), it is `agent_add` by Ada in her log;
-    Ada's web names it "Agent of Ada" as task owner, prompt author and whiteboard author; the confirmation is `403 forbidden`, the foreign `agent_add` and the inserted sub-principal are `log_agent` at the hub and in the reader, the log is unchanged;
+    Ada's web names it "Agent of Ada" as task owner, prompt author and whiteboard author; the confirmation of a pairing the hub never issued is `404 pairing_unknown`, the foreign `agent_add` and the inserted sub-principal are `log_agent` at the hub and in the reader, the log is unchanged;
     after the disconnect the log has `remove` of the agent plus a rotation of every scope, no wrap to the agent is newer than its revocation or of a new epoch, the copy's keys open the agent's entry but not the new one and its requests are `agent_revoked`;
     the old agent converts on its next command (`agent_add` by its user, `own_identity`, no sealed identity at the hub or in its state, audit `agent.identity`, the settings mark it as having held the identity)
 - ID: E2E-64

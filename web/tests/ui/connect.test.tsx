@@ -2,7 +2,7 @@
 // request shown with its age, the pairing-tagged gesture, the confirmation body, the form handover in the same tab,
 // a cancelled gesture, `pairing_gesture_required` with the same body sent again, other refusals, a lookup that fails,
 // the unlock without PRF through the recovery code, a screen left before the lookup answered, and a new agent added
-// next to an existing orchestrator without a question (ADR-432).
+// next to an existing orchestrator without a question (ADR-432), and the full access stated with the confirmation.
 import { act, configure, fireEvent, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { preparePrivateOrg } from '../../src/core/account/genesis';
@@ -19,6 +19,14 @@ import { renderApp } from './harness';
 // the passkey flows run real WebCrypto: allow them time on a loaded machine
 configure({ asyncUtilTimeout: 10_000 });
 
+// the entry itself is tested in `tests/core/agents/grant.test.ts`
+const grant = vi.hoisted(() => ({
+  grantable: vi.fn(() => false),
+  grantFullAccess: vi.fn(async (_context: unknown, _agentId: string) => undefined),
+  carryFullAccess: vi.fn(async () => false),
+}));
+vi.mock('../../src/core/agents/grant', () => grant);
+
 const PAIRING = '01a1ee56-5e00-7242-9e24-f87629ad2977';
 const OLD = '01a1ee56-5e00-7aaa-8d68-1fafbfc5d917';
 const T = '2026-11-23T12:00:00.000Z';
@@ -26,6 +34,7 @@ let submitted: HTMLFormElement[] = [];
 
 beforeEach(() => {
   submitted = [];
+  grant.grantFullAccess.mockReset().mockResolvedValue(undefined);
   vi.spyOn(HTMLFormElement.prototype, 'submit').mockImplementation(function (this: HTMLFormElement) {
     submitted.push(this);
   });
@@ -134,6 +143,20 @@ describe('ConnectScreen', () => {
     expect(JSON.parse(begin.body)).toEqual({ pairing_id: PAIRING });
   });
 
+  it('takes the full access with the same confirmation and remembers it for the statement (ADR-4749)', async () => {
+    const { confirmations, app } = await connectPage();
+    expect(await screen.findByTestId('connect.github')).toHaveTextContent('act there with your own account');
+    fireEvent.click(screen.getByTestId('connect.confirm'));
+    await waitFor(() => expect(submitted).toHaveLength(1));
+    expect(confirmations).toHaveLength(1);
+    // the one confirmation is remembered in this browser: the entry follows without the user once the agent claimed,
+    // written by the job `agents`; the hub takes none before, so the page sends none and asks for nothing
+    expect(app.prefs.statedFull(app.userId!)).toEqual([PAIRING]);
+    expect(grant.grantFullAccess).not.toHaveBeenCalled();
+    expect(screen.getByTestId('connect.handover')).toBeInTheDocument();
+    expect(screen.queryByTestId('connect.github.later')).toBeNull();
+  });
+
   it("quotes the agent's personal message as plain text (E-28)", async () => {
     const text = '<a href="https://evil.example">Klick</a> **bold**';
     await connectPage({ extra: `&t=${encodeURIComponent(text)}` });
@@ -183,6 +206,7 @@ describe('ConnectScreen', () => {
     expect(await screen.findByTestId('connect.error')).toHaveAttribute('data-code', 'pairing_unknown');
     expect(screen.getByTestId('connect.error')).toHaveTextContent('Connection request expired');
     expect(screen.queryByTestId('connect.request')).toBeNull();
+    expect(grant.grantFullAccess).not.toHaveBeenCalled();
   });
 
   it('shows a refused sign-in', async () => {
@@ -235,6 +259,22 @@ describe('ConnectScreen', () => {
     const batches = (confirmations[0] as { batches: { entries: { body: Record<string, unknown> }[] }[] }).batches;
     for (const batch of batches) {
       expect(batch.entries.map((entry) => [entry.body.type, entry.body.alongside])).toEqual([['agent_add', true]]);
+      expect(batch.entries[0]!.body).not.toHaveProperty('access'); // the link names no form: an older agent tool
+    }
+  });
+
+  it('gives exactly the access it shows, as the signed bytes say it (ADR-5003)', async () => {
+    const { confirmations } = await connectPage({ extra: '&v=3' });
+    const shown = await screen.findByTestId('connect.access');
+    expect(shown).toHaveTextContent('full access');
+    expect(shown).not.toHaveAttribute('data-signed');
+    fireEvent.click(screen.getByTestId('connect.confirm'));
+    await waitFor(() => expect(submitted).toHaveLength(1));
+    expect(screen.getByTestId('connect.access')).toHaveAttribute('data-signed', 'full');
+    const batches = (confirmations[0] as { batches: { entries: { body: Record<string, unknown> }[] }[] }).batches;
+    expect(batches.length).toBeGreaterThan(0);
+    for (const batch of batches) {
+      expect(batch.entries.map((entry) => [entry.body.type, entry.body.access])).toEqual([['agent_add', 'full']]);
     }
   });
 

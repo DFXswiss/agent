@@ -171,9 +171,11 @@ def open_anchor(agent: Identity, state: dict[str, Any]) -> dict[str, str]:
     agent_id, user_id = str(state["agent_id"]), str(state["user_id"])
     secret = b64u_decode(state["secret"], 32)
     anchor = agent_crypto.open_user(agent.kem, secret, agent_id, user_id, str(state["user_ct"]))
-    agent_crypto.cert_access(  # any form, also the one that names the kind of access (ADR-4880)
+    # any form, also the one that names the kind of access (ADR-4880) and the one another agent signed (ADR-5003)
+    agent_crypto.chained_access(
         b64u_decode(anchor["sig"], 32),
         anchor["cert"],
+        state.get("chain"),
         agent_id=agent_id,
         pub=agent.public(),
         user_id=user_id,
@@ -288,14 +290,17 @@ class Account:
         member = {"id": self.agent_id, "pub": self.agent.public(), "gen": gen, "cert": self.cert, "alongside": True}
         return {"agent": {**member, **self.stated_access()}}
 
-    def stated_access(self) -> dict[str, str]:
+    def stated_access(self) -> dict[str, object]:
         """`access` as an entry states it beside this agent's certificate (mode "own"): the kind the certificate names
-        (ADR-4880), nothing for a certificate that names none or is not the user's. A log refuses an entry that says
-        anything else than its certificate."""
+        (ADR-4880), and the `chain` of an agent another agent of the user confirmed (ADR-5003); nothing for a
+        certificate that names no kind or is not the user's. A log refuses an entry that says anything else than its
+        certificate."""
+        chain = self.state.get("chain")
         try:
-            access = agent_crypto.cert_access(
+            access = agent_crypto.chained_access(
                 self.user_sig_public(),
                 self.cert,
+                chain,
                 agent_id=self.agent_id,
                 pub=self.agent.public(),
                 user_id=self.user_id,
@@ -303,7 +308,18 @@ class Account:
             )
         except CryptoError:
             return {}
-        return {} if access is None else {"access": access}
+        if access is None:
+            return {}
+        return {"access": access} if chain is None else {"access": access, "chain": chain}
+
+    def confirming_chain(self) -> list[dict[str, object]]:
+        """The chain of an agent this one confirms with its own key (mode "own", ADR-5003): its own and itself last.
+        `not_own_account` for an agent whose certificate does not prove full access: one connected before ADR-4880 is
+        connected again first, the agent of a session confirms none."""
+        if self.stated_access().get("access") != agent_crypto.ACCESS_FULL:
+            raise PlatformError("not_own_account", reason="access_unproven")
+        itself = {"cert": self.cert, "gen": int(self.state["gen"]), "id": self.agent_id, "pub": self.agent.public()}
+        return [*(self.state.get("chain") or []), itself]
 
     def key_of(self, principal: str) -> bytes:
         """The signing key of the user (`principal` is the user) or else of the actor (callers name one of the two;

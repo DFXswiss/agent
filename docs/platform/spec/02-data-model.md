@@ -76,6 +76,9 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
 - Table: `identity_bundle`
   - Columns: (`user_id`,`slot`) PK, `ct` bytea, `updated_at`
   - Notes: slots `passkey:<b64u id>`, `recovery`; with [ADR-563](../adr/563-one-account-model.md) (AUTH-03) also `password`, `passphrase:<b64u id>` and `key:<key_id>` (`04-crypto.md` §4.1), each written with `method_sig`
+- Table: `bundle_stage`
+  - Columns: `id` PK, `user_id`, `slot` text (`passkey:<b64u id>`), `ct` bytea, `agent_id`, `created_at`, `closed_at` NULL, `outcome` NULL CHECK in (`proven`,`kept`,`replaced`,`revoked`) (exactly with `closed_at`); at most one open row per `user_id` and `slot`
+  - Notes: the key bundle an agent made for a passkey of the person, beside the one in force (ADR-5003 section 8, migration `20270101132200_agent_key_forms`, `agent_hub.me.bundle_stage`): the person's client settles it, the revocation of the agent ends it; never deleted (rule E-66), `row_history` without `ct`
 - Table: `hosted_orchestrator`
   - Columns: `user_id` PK, `task_id` UNIQUE FK task (cascade), `created_at`
   - Notes: the user's hosted orchestrator, kept for the hub code of the previous release (ADR-320, ADR-432 §7, ADR-763; migration `0053_hosted_orchestrator`)
@@ -90,7 +93,8 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
   - Columns: `credential_id` bytea PK, `user_id` (index with `created_at`), `public_key` bytea(65) (uncompressed P-256 point, ES256 only), `sign_count` bigint, `created_at`, `retired_at` NULL
   - Notes: the dedicated approval passkeys of deploy approvals, possible and never needed (ADR-849 section 5, migration `20261216011500_approval_passkey`), apart from `passkey`, so the sign-in never knows them; several per user, retired and never deleted (only the release of an unaccepted registration deletes them, kept by the history trigger), no name (the authenticator keeps it)
 - Table: `ceremony`
-  - Columns: `id` PK, `kind` CHECK in (`register`,`login`,`add_passkey`,`recovery`,`recovery_rotate`,`add_approval_passkey`), `challenge` bytea(32), `user_id` NULL, `invite_id` NULL, `hub_value` bytea NULL, `created_at`, `expires_at` (= +300 s), `used_at` NULL, `pairing_id` NULL (a login that confirms an agent pairing, KOR-24)
+  - Columns: `id` PK, `kind` CHECK in (`register`,`login`,`add_passkey`,`recovery`,`recovery_rotate`,`add_approval_passkey`), `challenge` bytea(32), `user_id` NULL, `invite_id` NULL, `hub_value` bytea NULL, `created_at`, `expires_at` (= +300 s), `used_at` NULL, `pairing_id` NULL (a login that confirms an agent pairing, KOR-24),
+    `agent_id` NULL (the agent that began it, migration `20270101132200_agent_key_forms`, ADR-5003)
   - Notes: leaves the table after 1 day (job `auth.ceremony_purge`); the row is kept in `row_history` without `challenge` and `hub_value` (§2.10); exported for the org's users with `challenge` replaced by 32 zero bytes, `hub_value` replaced by 32 zero bytes where it was set (NULL stays NULL) and `expires_at` = `GREATEST(LEAST(expires_at, export time), created_at + 1 µs)`, `used_at` untouched;
     both consume paths refuse `expires_at <= now` (`auth/ceremonies.py:160`, `auth/recovery.py:220`), so a restored ceremony never completes (a ceremony without a user goes by its pairing's user or session, else with the org of its invitation, a platform invitation's hub-wide, otherwise into no export);
     `recovery_rotate`: passkey proof before a recovery code is replaced, a further sign-in passkey is added (`03-api.md` §4.1, KOR-01, `04-crypto.md` §5.6) or an approval passkey is registered (`03-api.md` §4.1b, ADR-849 section 5)
@@ -103,7 +107,9 @@ The community tables (`community_*`, migration 0014) are specified in `14-commun
     KOR-57 stage b (migration 0031, ADR-082 §6): `device_id` uuid NULL and `device_sig` bytea(64) NULL (exactly with `session_id`: the orchestrator session's device and its signature over the keys' fingerprint), `handover_sig` bytea(64) NULL (the task owner's signature over `handover_ct` of a session row);
     migration `20261212103500_orchestrator_vm_claim` (ADR-320 §4): `vm_claim` NULL CHECK in (`claimed`,`missing`,`lost`), `vm_claim_at` timestamptz NULL (exactly with `vm_claim`), `vm_claim_outcome` text NULL (an error code), `vm_claim_missing_since` timestamptz NULL (the hub's time of the first `missing` report without a `claimed` one between,
     restarted when the session comes back into `working` or `idle` from a pause; set whenever `vm_claim` is `missing`, kept when it becomes `lost`, cleared by `claimed`): the claim in the session's VM as its device last reported it (outbox item `orchestrator_claim`);
-    a claim still `missing` 1800 s after `vm_claim_missing_since` while its session is `working` or `idle` becomes `lost` and revokes the agent (`orchestrator.RESTORE_BOUND_SECONDS`); a paused session's agent is never revoked by the bound
+    a claim still `missing` 1800 s after `vm_claim_missing_since` while its session is `working` or `idle` becomes `lost` and revokes the agent (`orchestrator.RESTORE_BOUND_SECONDS`); a paused session's agent is never revoked by the bound;
+    migration `20270101062213_agent_confirmed_by` (ADR-5003): `confirmed_by` uuid NULL FK `agent`, only on an own-identity row and never itself: the agent of the same user that confirmed this one (`04-crypto.md` §4.7), null where the user did;
+    revoking an agent revokes every agent it confirmed in the same transaction (partial index `agent_confirmed_by` WHERE it is set)
   - Notes: a confirmed or active row holds `bundle_ct` or `user_ct`; an own-identity row has `cert` and `gen` and no `bundle_ct`; `gen` counts per user (`max+1`), so an own-identity row is revoked (`unclaimed`), never deleted
   - Partial index `agent_revoked_device` (`device_id`, `revoked_at`) WHERE `state` = 'revoked' AND `session_id` IS NOT NULL: the withdrawn session orchestrators of a device, by their revocation.
     It serves `orchestrators` of the device state (`agent_hub.agents.orchestrator.pending`), which names the newest of them so the device deletes the state it keeps of them (ADR-940 §7); built concurrently, hub migration `20261224160720_agent_revoked_device`.
@@ -2495,10 +2501,17 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `step_confirmation`
   - Columns: `id` PK, `user_id`, `agent_id`, `method`, `route`, `target`, `request_sha256` bytea (32 bytes), `fields` jsonb (an object, default empty), `created_at`, `expires_at`, `decided_at` NULL, `outcome` NULL (`confirmed` or `declined`, with `decided_at`), `proven_by` NULL (the confirming passkey), `used_at` NULL,
     `act` jsonb NULL (the act of the person on GitHub the request asks for, ADR-3819) and `envelope` jsonb NULL (the request the person signed for it, only with an `act` that was confirmed);
+    `proven_agent` NULL and `proof_id` NULL (both or none, never with `proven_by`; migration `20270101132200_agent_key_forms`, ADR-5003: the agent that confirmed its own request and its row in `agent_proof`);
     partial index of the gate (`user_id`, `agent_id`, `method`, `target`, `request_sha256`) WHERE `used_at` IS NULL, partial index of the open list (`user_id`, `expires_at` DESC, `id` DESC) WHERE `outcome` IS NULL
   - Notes: the person's single-use confirmation of one request of an agent on a step of the person (ADR-1750 gap G1, hub migration `20261219174500_step_confirmation`, `agent_hub.stepconfirm`, feature `step_confirmation`).
-    The gate stores a pending row for the agent's refused request and consumes a confirmed one once for the identical request within five minutes; the person confirms with a passkey assertion or declines.
+    The gate stores a pending row for the agent's refused request and consumes a confirmed one once for the identical request within five minutes; the person confirms with a passkey assertion or declines, and for a step of `agents.scope.AGENT_PROVEN_STEPS` the agent confirms with its own proof.
     It holds no body, only its SHA-256 and its decisive fields (`fields`: the top-level booleans, integers, nulls and UUIDs of a JSON object body, at most 16, which the person sees before confirming; no text, so no secret), and for an act on GitHub that act; decided and used, never deleted (rule E-66), every update kept in `row_history`
+- Table: `agent_passkey`
+  - Columns: `credential_id` bytea PK, `agent_id`, `user_id`, `public_key` bytea (P-256 point), `sign_count` bigint, `created_at`, `last_used_at` NULL, `removed_at` NULL
+  - Notes: a passkey of an agent itself (ADR-5003 section 8, migration `20270101132200_agent_key_forms`, `agent_hub.agents.passkeys`): it signs in that agent and never the person, no check of a gesture reads it, and it counts only while the agent is active; never deleted (rule E-66)
+- Table: `agent_passkey_session`
+  - Columns: `key_id` text PK (`session.<32 hex>`), `agent_id`, `user_id`, `credential_id`, `public_key` bytea (P-256 point), `statement` text, `created_at`, `expires_at`, `ended_at` NULL
+  - Notes: a browser session an agent's own passkey signed in; its requests resolve to the agent, and it ends with the agent or its passkey
 - Table: `agent_proof`
   - Columns: `id` PK, `agent_id`, `user_id`, `act` text (`[a-z][a-z0-9_]{0,63}`), `target` text (1 to 256 bytes), `content_sha256` bytea (32 bytes), `challenge` bytea (32 bytes, drawn by the hub), `created_at`, `expires_at`, `signed_at` NULL with `signature` text NULL (the agent's), `acted_at` NULL (only when signed), `voided_at` NULL (never with `acted_at`);
     partial index of the open rows (`agent_id`, `act`, `target`) WHERE `acted_at` IS NULL AND `voided_at` IS NULL
@@ -3604,7 +3617,9 @@ The backup exports none of them: a restored hub projects its audit again.
     `act` (`merge`, `ready`, `approve`, `close`, `reopen`, `rerun`, `dispatch`, `rollout`), `repo` text (`owner/name` in lower case), `number`, `base`, `head_sha` (the pinned pull request, null for `rerun` and `dispatch`),
     `method` (`merge`, `squash`, `rebase`; exactly for `merge`), `node_id` text NULL (the pull request's GraphQL ID; the draft to mark ready must be the one the person signed), `run_id` bigint (exactly for `rerun`), `failed_only` boolean NULL (only `true`, only for `rerun`), `workflow` and `branch` (exactly for `dispatch`),
     `passed_over` text[] (at most 80: every condition the person confirmed to pass over), `passed_over_total` (their number, kept by the trigger `person_act_passed_over_total`, KONZEPT E-101, migration `20261229050500_condition_totals`), `role` (`none`, `read`, `triage`, `write`, `maintain`, `admin`) and `role_read_at` (both or neither; null only for a `rollout` or a `rerun`),
-    `release_id` NULL → `release_request`, `created_at`, `written_at` NULL (the one permission to write), `outcome` NULL (`done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid`, `act_unclear`, `act_unanswered`) and `outcome_at` (both or neither), `state` (`waiting`, `done`, `failed`; as the page shows it, migration `20261228164000_person_offers`);
+    `release_id` NULL → `release_request`, `created_at`, `agent_id` uuid NULL (the person's agent that signed the act itself, ADR-4749, migration `20270101150226_person_act_agent`; no foreign key),
+    `written_at` NULL (the one permission to write),
+    `outcome` NULL (`done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid`, `act_unclear`, `act_unanswered`) and `outcome_at` (both or neither), `state` (`waiting`, `done`, `failed`; as the page shows it, migration `20261228164000_person_offers`);
     index (`org_id`, `repo`, `number`, `created_at` DESC, `id` DESC); index (`created_at`) where `state` is `waiting`
   - Notes: one act of a person on GitHub through that person's own account (`agent_hub.personacts.store`), or the approval of a release that was merged on GitHub (`rollout`, which writes nothing there).
     A request that has a `written_at` gets no second permission; the outcome is set once, for a `rollout` with its order; never deleted (E-66), every update kept in `row_history`
@@ -3633,7 +3648,7 @@ The backup exports none of them: a restored hub projects its audit again.
 - Table: `person_pull` (ADR-3819, migration `20261228191500_person_acts_any_repository`)
   - Columns: (`person_id`, `org_id`, `repo`, `number`) PK, `asked_at`, `read_at` NULL (both bump columns of its row history), `outcome` NULL (`read`, `unread`, `unknown`), `account_id` bigint NULL and `role` NULL (as in `person_act`; the account the read judged),
     `state`, `draft`, `base`, `head`, `head_sha`, `node_id`, `conflict`, `word` (GitHub's `mergeable_state`), `author_id`, `methods` (the merge methods the repository's settings allow), `ruled` (those of them a rule of the base excludes, migration `20261228231500_person_proof_record`) and `method` (the proposed one), null unless the outcome is `read`,
-    `waiting`, `stale`, `frozen` and `acts` jsonb (the state the page shows, as the job judged it); partial indexes of the rows that wait for a read and of those that count
+    `working_base` NULL (the base when the repository has no `develop` and no `staging` and works on it, ADR-4749, migration `20270101061500_person_pull_working_base`), `waiting`, `stale`, `frozen` and `acts` jsonb (the state the page shows, as the job judged it); partial indexes of the rows that wait for a read and of those that count
   - Notes: a pull request of a repository the hub does not keep, as the hub last read it for the person who named it (`agent_hub.personacts.outside`, job `personacts.pulls`).
     Read and shown only for the person's proven account; only that person's acts are judged from it, and never one in a kept repository; never deleted (E-66), every update kept in `row_history`
 - Table: `core_pull_acts` (ADR-3726, migration `20261228164000_person_offers`)

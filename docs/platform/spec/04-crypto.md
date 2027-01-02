@@ -300,7 +300,7 @@ Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration 
 **(new)**, `invite-package\0`, `credential-sig\0` **(new)**, `vault-sig\0` **(new, ADR-904 S1a, §4.4a)**, `request-wrap\0` **(new)**, `request-sig\0`
 **(new)**, `dedupe\0` **(new)**, `recovery-proof\0` **(new)**, `enroll\0` **(new)**, `invite-identity\0`, `account-code\0` and
 `user-id\0` **(new, ADR-060)**; the agent labels of `11-agent-access.md` §3, among them `agent-account\0` and
-`agent-recover\0` **(new, ADR-071)**: the account of an agent alone proves possession with Ed25519 signatures instead
+`agent-recover\0` **(new, ADR-071)** and `agent-standby\0` (HKDF `info` of the ID, keys and secret of a standby agent from its recovery code, ADR-5003): the account of an agent alone proves possession with Ed25519 signatures instead
 of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after a pairing); `context\0` (manifest signature) and `context-chunk\0` (chunk AAD)
 **(new, KOR-33)**; `platform-key-cert\0`, `platform-wrap\0` and `platform-cred\0` **(new, ADR-470, §4.15)**;
 `platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**; `relay-grant\0` **(new, ADR-538 §3a, §4.15d)**; `central-secret\0` and `central-secret-sig\0` **(new, ADR-538 §5,
@@ -745,8 +745,9 @@ Requests from a user to one device (GitHub connect, Claude login, credential and
 `{"header":{"v":1,"id","user","device","kind","follows","ts","enc_alg":"HPKE-X25519-A256GCM"},"ct":b64u(enc‖ct),"sig"}`
 with HPKE to the device X25519 key, `info = P‖"request-wrap\0"‖canonical(header)`, signature by the user
 identity over `P‖"request-sig\0"‖canonical(header)‖ct_raw`.
-A person's own act on GitHub, `github.person_act` of ADR-3726 and ADR-3819, is such a request as well: it goes to a central executor only, and today only the person's own identity signs it, which is a defect to be opened for the person's agent with full access ([ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, C1).
-When an agent asks for the act, the person's browser seals and signs it for the act its confirmation shows, and the hub keeps the envelope with that confirmation until the agent repeats its request.
+A person's own act on GitHub, `github.person_act` of ADR-3726 and ADR-3819, is such a request as well: it goes to a central executor only, and the person's own identity signs it, or the person's agent with full access with its own key ([ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) group C).
+The executor takes the agent's request only when its own verified logs name that key's access `full` and none names it `session` or says the agent is revoked.
+When an agent asks for the act instead of signing it, the person's browser seals and signs it for the act its confirmation shows, and the hub keeps the envelope with that confirmation until the agent repeats its request.
 Responses use the same format, encrypted to the user
 identity X25519 key and signed by the device, with the exact header key set
 `{"v","id","user","device","kind","in_reply_to","seq","final","ts","enc_alg"}` (`seq` starting at 1, `final`
@@ -836,10 +837,18 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
     `gen` greater than every other agent generation of that user in the log; an active agent of the user with a lower `gen` is removed by this entry (its R owed in the batch); otherwise `log_agent`.
     ADR-432: with `alongside: true` `gen` only differs from every other agent's of the user and is above that of every agent added without it, and nobody is removed; `cert` with `v:2` (every certificate issued since ADR-432) is valid only with `alongside`, with `v:1` in both forms; written by the agent itself with `alongside`, `gen` is above that of every agent of the user in the log.
     [ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md): an optional `access` (`full` or `session`) states the kind of access, only together with `alongside`; `cert` is then the form `v:3`, whose text carries the same `access`, and that form is valid in no other entry (`log_agent` otherwise).
-    An agent that returns with its user keeps the kind the log states for it
+    An agent that returns with its user keeps the kind the log states for it.
+    [ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md): an optional `chain`, only together with `access`, for an agent that another agent of the same user confirmed.
+    `cert` is then the signature of that agent, `Ed25519_agent(P‖"agent-cert\0"‖canonical({access,agent,gen,pub,user,v:4,via}))` with `via` its ID.
+    `chain` is a list of 1 to 8 agents `{cert,gen,id,pub}`: the first one has full access by the user's own certificate (`v:3`, or an older one and the user's `agent_access`), each further one by the signature of the one before it, and the last one is `via`.
+    Every agent of the chain is an active agent of the user in this log with the same keys and generation, or the entry is refused; `by` may also be that last agent.
+    Removing an agent, or stating a kind below `full` for it, takes every agent it confirmed with it at the same `seq`, and none of them comes back; `revoked_agents` follows the chain over all logs.
+    The hub also requires that every active device member announced `log.agent_chain` (`409 peer_outdated`)
 - Type: `agent_access` **(new, ADR-4880)**
   - Body fields: `subject` (agent ID), `access` full|session
-  - Who may append (checked against the state before the entry): the user of the active agent `subject` with its own key only, never an agent and never an admin (`log_rights`); `access` differs from the kind the log states (`log_agent`); the hub also requires that every active device member announced `log.agent_access` (`409 peer_outdated`)
+  - Who may append (checked against the state before the entry): the user of the active agent `subject` with its own key only, never an agent and never an admin (`log_rights`); `access` differs from the kind the log states (`log_agent`);
+    the hub also requires that every active device member announced `log.agent_access` (`409 peer_outdated`), and takes the entry from an agent only under the rules of ADR-5003 section 9 (the agent that holds the identity of an account without a passkey, `access: full`, an active local agent or hosted orchestrator of the same user);
+    from the user's own browser session it takes `access: full` by the same rule of the subject: an active, confirmed local agent or hosted orchestrator of that user, else `403 forbidden` (ADR-4749 group C)
 - Type: `rotate`
   - Body fields: `scope` org|wg, `scope_id`, `epoch` (= current + 1)
   - Who may append (checked against the state before the entry): org: admin; wg: admin or wg writer
@@ -2016,6 +2025,8 @@ passkey, `passkey_added`) → `get()` restricted to the new credential (PRF) →
 A new
 passkey without PRF output is removed again by the previous session
 (`DELETE /v1/passkeys/{id}`, KOR-22).
+An agent with full access adds a passkey of its own instead, without PRF and without a bundle; it signs in that agent and never the user, and ends with it (ADR-5003 section 8).
+A bundle an agent makes for a passkey of the user is staged: at the next sign-in with that passkey the browser opens it with `KEK_i`, compares both public keys with the registered identity, and writes the staged bundle if they are equal, else the one in force again.
 Passkey removal: `DELETE /v1/passkeys/{id}` (not the
 last one).
 With ADR-563 (AUTH-03, AUTH-06): the slot upload carries `method_sig` (§4.18) and the fresh proof of

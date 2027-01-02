@@ -13,7 +13,6 @@ from collections.abc import Callable
 from typing import Annotated, Any
 from uuid import UUID
 
-from fastapi import Request
 from pydantic import StringConstraints
 
 from agent_hub.agents.identity import actor
@@ -24,7 +23,7 @@ from agent_hub.events import paging, tally
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.invites import orgs
-from agent_hub.orgs.routes import admin_gate, parse_id, publish_append_async, user_id
+from agent_hub.orgs.routes import parse_id, person_steps, publish_append_async, take_steps, user_id
 
 router = HubRouter()
 
@@ -65,22 +64,18 @@ async def _answer(context: HubContext, stored: orgs.Stored) -> None:
         await publish_append_async(context, stored.result)
 
 
-INVITES_ROUTE = "/v1/orgs/{org}/invites"
-
-
-@router.post(INVITES_ROUTE, auth="browser", right="org:admin")
-async def create_invite(
-    org: str, body: CreateInvite, context: Context, principal: CurrentPrincipal, request: Request
-) -> dict[str, Any]:
+@router.post("/v1/orgs/{org}/invites", auth="browser", right="org:admin")
+async def create_invite(org: str, body: CreateInvite, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     org_id = _org(org)
     package = decode(body.package_ct)
-    await admin_gate(context, principal, request, INVITES_ROUTE, [body.entry])
+    found = person_steps(principal, [body.entry])
     now = context.clock()
     root = context.config.platform_root_key
-    stored = await _in_transaction(
-        context,
-        lambda c: orgs.create(
-            c,
+
+    def work(connection: Any) -> orgs.Stored:
+        take_steps(connection, principal, found, org_id, now, [body.entry])
+        return orgs.create(
+            connection,
             org_id=org_id,
             user=user_id(principal),
             entry=body.entry,
@@ -88,8 +83,9 @@ async def create_invite(
             now=now,
             root_key=root,
             appender=actor(principal),
-        ),
-    )
+        )
+
+    stored = await _in_transaction(context, work)
     await _answer(context, stored)
     return {"invite_id": stored.invite_id, "seq": stored.seq}
 

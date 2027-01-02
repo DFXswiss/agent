@@ -11,3 +11,4 @@
   The hosted orchestrator gets `403 confirmation_required`, whose `fields` name `makes_admin` (true) and, except for an invitation, `account` (the account's ID); where no confirmation is possible the answer is `403 forbidden` with reason `human_only`.
   A batch holds one such entry and no `trust` entry beside it (`400 request_invalid`), and `POST /v1/agent/identity` and `POST /v1/me/agents` take none in their batches.
   A browser session and a local agent are unchanged.
+- Since ADR-5003 a trust entry, an entry that makes an admin and nine routes need no confirmation any more ([note](ADR-5003.md)); `fields` names neither `makes_admin` nor `account` in new confirmations.

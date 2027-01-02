@@ -22,6 +22,11 @@ in with the passkey it added (`me/routes.py`, 04-crypto.md section 5.5). The beg
 (`register/begin {add:true, assertion}`, `recovery/finish`) belongs to HUB-11 (`auth/passkeys_manage.py`,
 `auth/recovery.py`); `{add:true, assertion}` is handed to `passkeys_manage.begin_add` when that module exists, which
 requires the fresh passkey assertion (04-crypto.md section 5.6).
+
+An agent with full access begins `{add: true}` without an assertion and finishes it itself: the credential is its own
+(`agent_hub.agents.passkeys`, ADR-5003), never a passkey of the person. An assertion is the person's gesture, which an
+agent never hands in, so `{add: true, assertion}` of an agent is `400 ceremony_invalid`; and neither of the two finishes
+a ceremony of the other.
 """
 
 from __future__ import annotations
@@ -40,6 +45,7 @@ from pydantic import Field
 from agent_core.passkey.errors import PasskeyRefusal
 from agent_core.passkey.webauthn import Registration, verify_registration
 from agent_core.signing import b64url_encode, ed25519_public_key_valid
+from agent_hub.agents import passkeys as agent_passkeys
 from agent_hub.agents.notify import passkey_notice, recovery_notice
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.ceremonies import (
@@ -86,8 +92,9 @@ OPEN_INVITE = (
 
 
 class RegisterBegin(Strict):
-    """`{invite_id}` (registration through an invitation) or `{add: true, assertion}` (further passkey, HUB-11; the
-    assertion of an active passkey of the caller over a `POST /v1/me/recovery/begin` challenge, KOR-01)."""
+    """`{invite_id}` (registration through an invitation), `{add: true, assertion}` (further passkey, HUB-11; the
+    assertion of an active passkey of the caller over a `POST /v1/me/recovery/begin` challenge, KOR-01) or `{add: true}`
+    of an agent with full access (a credential of its own, ADR-5003)."""
 
     invite_id: B64u16Id | None = None
     add: Literal[True] | None = None
@@ -143,6 +150,10 @@ def begin(context: HubContext, body: RegisterBegin, principal: Principal) -> dic
     """`POST /v1/passkeys/register/begin`."""
     if (body.invite_id is None) == (body.add is None) or (body.add is None and body.assertion is not None):
         raise HubError("request_invalid")
+    if body.add and principal.kind == "agent":
+        if body.assertion is not None:
+            raise HubError("ceremony_invalid")
+        return agent_passkeys.begin(context, principal)
     if body.add:
         # No self-registration (R-1.1): without an invitation only a signed-in user may add a passkey.
         if principal.kind != "session":
@@ -183,8 +194,12 @@ def _shape_check(body: RegisterFinish, principal: Principal) -> Callable[[Ceremo
             raise HubError("ceremony_invalid")
         if first != (ceremony.kind == "register"):
             raise HubError("request_invalid")
+        if principal.kind == "agent" and ceremony.agent_id is None:
+            raise HubError("forbidden")
         if ceremony.kind == "add_passkey" and (
-            principal.kind != "session" or principal.principal_id != ceremony.user_id
+            principal.principal_id != ceremony.user_id
+            or agent_passkeys.acting(principal) != ceremony.agent_id
+            or principal.kind not in ("session", "agent")
         ):
             raise HubError("forbidden")
 
@@ -208,12 +223,15 @@ def finish(context: HubContext, body: RegisterFinish, principal: Principal) -> d
             attestation_object=decode(credential.attestationObject),
             challenge=ceremony.challenge,
             relying_party=relying_party(context.config),
+            gesture=ceremony.agent_id is None,
         )
     except PasskeyRefusal as refusal:
         raise HubError(refusal.error) from None
     user_id = cast(uuid.UUID, ceremony.user_id)
     if ceremony.kind == "register":
         _store_first(context, body, ceremony, registration, now)
+    elif ceremony.agent_id is not None:
+        agent_passkeys.store(context, principal, ceremony, registration, now)
     else:
         _store_further(context, ceremony, registration, credential.transports, now)
     return {"user_id": str(user_id), "credential_id": b64url_encode(registration.credential_id)}
@@ -226,13 +244,14 @@ def _insert_passkey(
     transports: list[str],
     now: datetime,
 ) -> None:
-    # an approval passkey (ADR-849 section 5) never becomes a sign-in passkey as well (locked against a parallel
-    # approval registration of the same ID, agent_hub.auth.approval_passkeys.finish)
+    # an approval passkey (ADR-849 section 5) or a credential of an agent (ADR-5003) never becomes a sign-in passkey as
+    # well (locked against a parallel registration of the same ID, agent_hub.auth.approval_passkeys.finish)
     lock_credential_id(connection, registration.credential_id)
     row = connection.execute(
         "INSERT INTO hub.passkey (credential_id, user_id, public_key, sign_count, transports, created_at,"
         " last_used_at) SELECT %s, %s, %s, %s, %s, %s, %s WHERE NOT EXISTS (SELECT 1 FROM hub.approval_passkey"
-        " WHERE credential_id = %s) ON CONFLICT (credential_id) DO NOTHING RETURNING credential_id",
+        " WHERE credential_id = %s) AND NOT EXISTS (SELECT 1 FROM hub.agent_passkey WHERE credential_id = %s)"
+        " ON CONFLICT (credential_id) DO NOTHING RETURNING credential_id",
         (
             registration.credential_id,
             user_id,
@@ -241,6 +260,7 @@ def _insert_passkey(
             transports,
             now,
             now,
+            registration.credential_id,
             registration.credential_id,
         ),
     ).fetchone()

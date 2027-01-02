@@ -196,6 +196,7 @@ export function OrchestratorScreen() {
     const env = {
       tasks: app.tasks,
       confirm: { ...app.tasks, prefs: app.prefs },
+      prefs: app.prefs,
       userId: app.userId!,
       rootKey: app.rootKey,
       now: Date.now,

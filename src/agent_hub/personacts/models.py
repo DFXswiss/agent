@@ -61,7 +61,8 @@ class PersonActBody(BaseModel):
     passed_over: PassedOver
     request: dict[str, Any] | None
     """The device request envelope of kind `github.person_act` (form checked by `requests.store`), sealed and signed in
-    the person's browser; null from an agent of the person, whose request takes the envelope of the confirmation."""
+    the person's browser or by the person's agent with full access (ADR-4749); null from an agent that asks the person,
+    whose request takes the envelope of the confirmation."""
     account_id: int | None = Field(default=None, ge=1, le=ACCOUNT_MAX)
     """The GitHub account the page or the confirmation named to the person; another one by now refuses
     (`store.ACCOUNT_CHANGED`). An agent always names it (`asked`)."""
@@ -128,6 +129,8 @@ class ProofBody(AccountBody):
 
 class AskBody(AccountBody):
     """Body of `POST /v1/device/requests/{id}/person-act`: the account of the record the executor opened, and that
-    record; an executor from before the proof of a record names none (`store.ask`)."""
+    record; an executor from before the proof of a record names none (`store.ask`). With `permitted` the executor holds
+    the permission of this request and asks, directly before its write, whether it still stands (`store.stands`)."""
 
     record_sig: RecordSig | None = None
+    permitted: Literal[True] | None = None

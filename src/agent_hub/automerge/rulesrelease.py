@@ -29,7 +29,8 @@ with still holds. A row without an account rests on the role in the organization
 with the reach of the installation. A row with an account rests on GitHub's right `admin` as the hub last read it
 (`hub.github_right`; a right that became too old is marked `expired_at` by the job `personacts.settle` and counts no
 more). A new head has no release, also one that only takes the base in, since a release is a statement about exactly the
-content that was seen.
+content that was seen. A release the person's agent passed on (`agent_id`) counts while that agent is not revoked
+(`agent_hub.agents.leftopen`, ADR-4749 section 7): nothing of a revoked agent takes effect.
 
 The reach has no age limit, as for the re-run an admin of the organization asks for (ADR-3800): a failed ask keeps
 GitHub's last answer, and the hub writes the merge itself through that very installation, so one that is gone merges
@@ -53,6 +54,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.leftopen import not_of_revoked
 from agent_hub.automerge.conditions import FILES_UNREAD as UNREAD
 from agent_hub.automerge.rules.paths import RULES_MIXED, RULES_NONE, RULES_ONLY
 from agent_hub.personacts.rights import MAX_AGE
@@ -87,7 +89,8 @@ def _of_head(young: LiteralString = "") -> LiteralString:
     """The releases of the head of `p` that count; `young` is one more condition on the right `rg` read at GitHub."""
     return (
         "SELECT 1 FROM hub.rules_release rl WHERE rl.repo_id = p.repo_id AND rl.number = p.number"
-        " AND rl.head_sha = p.head_sha AND (EXISTS (SELECT 1 FROM hub.github_right rg WHERE rg.repo_id = rl.repo_id"
+        " AND rl.head_sha = p.head_sha AND " + not_of_revoked("rl.agent_id") + " AND (EXISTS (SELECT 1"
+        " FROM hub.github_right rg WHERE rg.repo_id = rl.repo_id"
         " AND rg.account_id = rl.account_id AND rg.role = 'admin' AND rg.expired_at IS NULL" + young + " OFFSET 0)"
         " OR (rl.account_id IS NULL AND " + by_org_admin("rl.person_id", "rl.repo_id") + "))"
     )

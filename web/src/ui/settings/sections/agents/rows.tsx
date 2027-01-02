@@ -1,7 +1,7 @@
 // The connected agents as the section "Connected agents" and its list page show them (06-web.md section 8.3): one half
 // of the list read page by page from the hub (`loadAgentPage`), and the parts of a row – name and computer from the
 // sealed label ("Unknown agent" when it does not open), where the agent runs, its state, last used and connected.
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { type AgentHalf, loadAgentPage } from '../../../../core/agents/list';
 import { exactTime, relativeTime } from '../../../../core/calm/time';
 import '../../../../core/i18n/lazy/agents';
@@ -16,6 +16,7 @@ import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { usePagedList } from '../../../screens/members/usePagedList';
 import { useAppEnv } from '../../../shell/context';
+import { awaitsFullAccess, FullAccessDialog, rememberedOf, useConfirmations } from './FullAccess';
 
 export const AGENTS_PATH = '/settings/agents';
 
@@ -123,6 +124,11 @@ export function AgentTitle({ entry }: { readonly entry: AgentEntry }) {
           {t('agents.held')}
         </span>
       )}
+      {entry.passkeys > 0 && (
+        <span className="text-xs font-normal text-gray-500" data-testid="agents.item.passkeys">
+          {t('agents.passkeys', { count: String(entry.passkeys) })}
+        </span>
+      )}
     </span>
   );
 }
@@ -162,23 +168,48 @@ export function AgentCreated({ entry }: { readonly entry: AgentEntry }) {
   );
 }
 
-/** The menu of a live agent's row with "Disconnect"; an ended one has nothing left to disconnect. */
+/** The menu of a live agent's row with "Disconnect"; an ended one has nothing left to disconnect. An agent with full
+ *  access whose kind a log does not name yet, and which the person did not confirm in this browser, also has "Confirm
+ *  full access" (ADR-4749 group C); its dialog confirms it for every agent of the person that waits, so the entry is
+ *  gone from all their rows after one confirmation, also where an organization takes the statement later. */
 export function AgentMenu(props: { readonly entry: AgentEntry; readonly onDisconnect: (entry: AgentEntry) => void }) {
   const { entry, onDisconnect } = props;
+  const { app } = useAppEnv();
   const { t } = useI18n();
+  const [confirming, setConfirming] = useState(false);
+  const orgs = useStore((state) => state.orgs, app.store);
+  const taken = useConfirmations();
+  const offered = useMemo(
+    () => awaitsFullAccess(app.store, entry, rememberedOf(app)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- judged again when the logs change or a dialog confirmed
+    [app, entry, orgs, taken],
+  );
   return (
-    <RowMenu
-      name={entry.label === null ? t('agents.unknown') : entry.label.name}
-      testId="agents.item.menu"
-      items={[
-        {
-          id: 'disconnect',
-          label: t('agents.disconnect'),
-          danger: true,
-          testId: 'agents.item.disconnect',
-          onSelect: () => onDisconnect(entry),
-        },
-      ]}
-    />
+    <>
+      <RowMenu
+        name={entry.label === null ? t('agents.unknown') : entry.label.name}
+        testId="agents.item.menu"
+        items={[
+          ...(offered
+            ? [
+                {
+                  id: 'full-access',
+                  label: t('agents.full.open'),
+                  testId: 'agents.item.full-access',
+                  onSelect: () => setConfirming(true),
+                },
+              ]
+            : []),
+          {
+            id: 'disconnect',
+            label: t('agents.disconnect'),
+            danger: true,
+            testId: 'agents.item.disconnect',
+            onSelect: () => onDisconnect(entry),
+          },
+        ]}
+      />
+      {confirming && <FullAccessDialog entry={entry} onClose={() => setConfirming(false)} />}
+    </>
   );
 }

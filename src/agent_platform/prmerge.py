@@ -26,16 +26,21 @@ that base (`POST /v1/workgroups/{wg}/merge-requests`, ADR-1660 section 2), follo
   takes a draft out of draft.
 - **The person's own account** (ADR-3819, `personacts`). What the hub refuses, and every pull request of a repository it
   does not keep, a person may merge or take out of draft as they may on github.com: the act goes to the hub with every
-  open condition, the person confirms exactly it with their passkey, and the central executor writes it with their
-  GitHub account. For a repository the hub does not keep `pr merge` and `pr ready` do so by themselves; for every other
-  one only with `--own-account`, which a refused answer of `pr merge` names (`own_way`). `--method` is the merge method
-  of such a merge, without it the one the hub proposes. Never with `--all`, and never into a release base.
+  open condition, the person's agent with full access signs it or the person confirms exactly it with their passkey
+  (ADR-4749), and the central executor writes it with their GitHub account. For a repository the hub does not keep `pr
+  merge` and `pr ready` do so by themselves; for every other one only with `--own-account`, which a refused answer of
+  `pr merge` names (`own_way`). `--method` is the merge method of such a merge, without it the one the hub proposes.
+  Never with `--all`. Into a release base it goes as far as the hub's page offers it, as in the browser: a release of
+  DFXswiss/agent has its own approval (`release_approval_required`).
+- **Approve, close, reopen.** `pr approve`, `pr close` and `pr reopen` are acts of the person's own account alone, in
+  every repository (`pr_act`).
 - **What the hub checks.** At the current head, right before its single write: not a draft, the base is the
   integration branch, Review 1 and Review 2 of exactly the head without defects, the required checks green, no
   conflict, no protected path, the repository's and the workgroup's merge rules (ADR-1660 sections 4 and 5, ADR-1658).
   A refused request names every failing rule (`blockers`, ADR-1822); the tool prints them as the hub sent them.
-- **Never a release.** `pr merge` never asks for `staging` or `main`: a pull request into a release base is reported
-  as blocked (`release_pull`) without a request; a release stays `merge request --release` under a release grant.
+- **Never a release.** `pr merge` never asks the hub to merge into `staging` or `main`: a pull request into a release
+  base is reported as blocked (`release_pull`) without a request; a release stays `merge request --release` under a
+  release grant.
 - **One failure, one line.** A pull request whose task cannot be read (`task_unreadable`) is blocked on its own line
   (nothing was asked). When the hub did not answer a request as expected, the call may have reached it: the tool looks
   for the pull request's live request in the workgroup's list and follows it; without one the outcome is `unclear`
@@ -130,7 +135,8 @@ METHODS = ("squash", "merge", "rebase")
 NOT_LIFTED = frozenset(
     {"not_open", "release_pull", "stale_head", "base_mismatch", "conflict", "mode_needs_instruction"}
 )
-"""The blockers an act of the person does not pass over either. `not_mergeable` is none of them: the hub names it also
+"""The blockers for which a refused answer offers no act of the person: it does not pass over them either, and a
+release (`release_pull`) goes its own way first. `not_mergeable` is none of them: the hub names it also
 while only a rule of GitHub holds the merge, for example a missing approval, which the person may pass over where GitHub
 lets them (ADR-3726); the page of the act refuses a real conflict itself."""
 NEVER_ASKED = frozenset({"draft", "release_pull"})
@@ -482,7 +488,7 @@ def _offered(result: dict[str, Any], command: str) -> dict[str, Any]:
     if result["outcome"] != "blocked" or not codes or codes & NOT_LIFTED:
         return result
     way = {
-        "who": "a person whose GitHub account may do it there confirms it with their passkey (ADR-3819)",
+        "who": "on the order of a person whose GitHub account may do it there (ADR-3819)",
         "command": f"agent-platform {command} {result['pull']} --own-account",
     }
     return {**result, "own_way": way, "lines": [*lines_of(result), f"  > {way['who']}: {way['command']}"]}
@@ -491,17 +497,25 @@ def _offered(result: dict[str, Any], command: str) -> dict[str, Any]:
 def _own(
     account: Account, ref: str, act: str, *, orgs: list[str], method: str | None, wait: int
 ) -> dict[str, Any] | None:
-    """The act of the person (`personacts`), None where no organization of the user names the pull request. A release
-    of a repository the hub keeps is neither merged nor marked ready with it: its approval does both."""
+    """The act of the person (`personacts`), None where no organization of the user names the pull request. Which acts
+    the hub's page offers on a release is the hub's word alone, as in the browser."""
     repo, number = pulls.parse_ref(ref)
     found = personacts.page(account, orgs, repo, number)
     if found is None:
         return None
     org, page = found
-    if page["outside"] is None and mergerequests.is_release(page["base"]):
-        result = _blocked(f"{repo}#{number}", [_blocker("release_pull")])
-        return personacts.named({**result, "lines": lines_of(result)}, act)
     return personacts.give(account, org, page, act, method=method, wait=wait)
+
+
+def pr_act(account: Account, ref: str, act: str) -> dict[str, Any]:
+    """`pr approve|close|reopen <pull>`: the act of the person's own account, `blocked` `not_kept` where no
+    organization of the user names the pull request."""
+    repo, number = pulls.parse_ref(ref)
+    given = _own(account, ref, act, orgs=_orgs(account, None), method=None, wait=WAIT_DEFAULT)
+    if given is not None:
+        return given
+    result = _blocked(f"{repo}#{number}", [_blocker("not_kept")])
+    return _report({**result, "lines": lines_of(result)}, act)
 
 
 def _report(result: dict[str, Any], act: str, *, part: bool = False) -> dict[str, Any]:
@@ -687,9 +701,21 @@ def _merge(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 OWN_HELP = (
-    "past the hub's conditions with the person's own GitHub account, which they confirm with their passkey; a"
-    " repository the hub does not keep always goes this way"
+    "past the hub's conditions with the person's own GitHub account, only on their order: signed by their agent with"
+    " full access, else confirmed with their passkey; a repository the hub does not keep always goes this way"
 )
+
+
+def _act_of(act: str) -> Callable[[Account, Any, Context], dict[str, Any]]:
+    return lambda account, args, context: pr_act(account, args.pull, act)
+
+
+ACTS = (
+    ("approve", "approve a pull request at its current head", "genehmigen zustimmen freigeben approve review"),
+    ("close", "close a pull request without a merge", "schliessen ablehnen close abandon"),
+    ("reopen", "open a closed pull request again", "wieder öffnen reopen"),
+)
+"""`pr_act` as commands: the act, what it does and its words of the search."""
 
 
 def register(tree: Tree) -> None:
@@ -728,3 +754,16 @@ def register(tree: Tree) -> None:
     )
     ready.add_argument("pull", help=pulls.PULL_HELP)
     ready.add_argument("--own-account", action="store_true", help=OWN_HELP)
+    for act, what, words in ACTS:
+        given = tree.command(
+            group,
+            act,
+            _act_of(act),
+            f"{what} with your user's own GitHub account (ADR-3819), in every repository; only on your user's explicit"
+            " order for exactly this pull request",
+            writes=True,
+            example=f"agent-platform pr {act} <owner>/<name>#<n>",
+            words=words,
+            then="agent-platform pr show <owner>/<name>#<n>",
+        )
+        given.add_argument("pull", help=pulls.PULL_HELP)

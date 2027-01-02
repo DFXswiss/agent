@@ -69,6 +69,7 @@ def test_pair_hands_the_browser_a_private_redirect_file_never_the_link(
     redirect, url = opened_redirect(tool)
     [argument] = tool.opened()
     assert fragment(url) == link
+    assert link["v"] == "4"  # the newest certificate form this tool reads (ADR-5003)
     assert argument == redirect.as_uri()
     assert redirect.parent == tool.home
     assert link["p"] not in argument

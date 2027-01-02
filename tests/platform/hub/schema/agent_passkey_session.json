@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["key_id", "text"],
+    ["agent_id", "uuid"],
+    ["user_id", "uuid"],
+    ["credential_id", "bytea"],
+    ["public_key", "bytea"],
+    ["statement", "text"],
+    ["created_at", "timestamp with time zone"],
+    ["expires_at", "timestamp with time zone"],
+    ["ended_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "UPDATE"],
+  "notes": {
+    "columns": ["the browser sessions an agent's own passkey signed in (ADR-5003, migration 20270101132200_agent_key_forms)"],
+    "writer": ["never deleted (E-66, migration 20270101132200_agent_key_forms)"]
+  }
+}

@@ -4,7 +4,7 @@ Status: Accepted (2026-12-19); sets the target that [ADR-1528](1528-the-hosted-o
 It changes no permission, no runtime behaviour, no secret and no security control by itself.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): both kinds of agent are also equal to their person.
 Section 5 and gap G1 are superseded where they ask an agent with full access for the person's confirmation, and so is the sentence that personal confirmations stay required of both; the agent's own signature takes that place, for both kinds alike.
-Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, groups A to D).
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, groups A, B and D; group C is opened).
 
 - [KONZEPT](../KONZEPT.md): [E-49](../KONZEPT.md#e-49), [E-55](../KONZEPT.md#e-55), [E-74](../KONZEPT.md#e-74), [E-91](../KONZEPT.md#e-91)
 - Deviates from DESIGN.md: no
@@ -114,7 +114,8 @@ How it is built (`agent_hub.stepconfirm`, migration `20261219174500_step_confirm
 - An entry that makes an admin of an organization is decided by the content of its body as well (`orgs.routes.admin_gate`, ADR-1528 section 3): the hosted orchestrator takes it with the same confirmation.
   A local agent appends it without one, as before (since 2026-12-26; a difference between the two sides that this step keeps on purpose, the review's decision for the organization's KAS login, ADR-418).
 - An agent paired to a session that is not the hosted orchestrator (E-72) keeps the refusal.
-- An account without a passkey keeps the behaviour without the switch: it has no person's authenticator, and the hosted orchestrator exists only for an account with a passkey, because its pairing is confirmed by the person's browser session and an account's last passkey cannot be removed.
+- An account without a passkey has nobody who could confirm, so the gate asks nothing there and admits both kinds of agent (ADR-5003).
+  Before ADR-5003 it refused the hosted orchestrator, which then existed only for an account with a passkey.
 - Every stored, confirmed, declined and consumed confirmation is audited as `auth.step_confirmation` with the agent; the hub never deletes a row (E-66).
 - The agent tool waits for the person's decision and repeats exactly the same request, so a command that draws a new key each run (`credentials rotate`) completes; `confirmations list` and `confirmations decline` read and decline for both sides.
 - The agent tool in a session no longer refuses `passkey remove`, `agents confirm`, `agents revoke`, `credentials rotate`, `vault confirm`, `vault decide`, `vault send`, `vault vm`, `mailbox write` and `org catch-up --trust`: their hub route decides.
@@ -129,6 +130,7 @@ How it is built (`agent_hub.stepconfirm`, migration `20261219174500_step_confirm
 - An act of the person on GitHub (`POST /v1/orgs/{org}/person-acts`, [ADR-3819](3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md#the-command-line), 2026-12-28) is a step of this list too.
   Its confirmation shows the whole act instead of fields (`act`), and carries the request the person's own identity signed for it, which the hub never answers to an agent.
   Without a confirmation no agent gives one, whatever the switch says and whether the account has a passkey.
+  Since 2027-01-01 an agent with full access signs the act itself and needs no confirmation ([ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, group C).
 - Several steps need an authenticator of the person or are refused by their handler for every agent of an account with a passkey (adding an approval key, `POST /v1/me/agents`, making a session a main orchestrator): after the confirmation both sides get the same answer of the handler.
 - `tests/platform/hub/agents/test_local_hosted_parity.py` states both states of the switch: with it on no route of the gate differs between the two sides, with it off exactly the built G1 differs.
 

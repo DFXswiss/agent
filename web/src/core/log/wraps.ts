@@ -88,7 +88,8 @@ export function slotOf(value: { scope: string; scope_id: string; epoch: number; 
  * The agents that are revoked across the verified states of a user's logs (ADR-082 section 9.1): superseded (an agent
  * of the same user with a higher generation that was added without `alongside` exists in any state; ADR-432: an agent
  * added `alongside` supersedes nobody) or removed by its user, an agent of its user or itself in any state. A removal
- * by an admin only ends its membership in that org.
+ * by an admin only ends its membership in that org. An agent that another agent confirmed (`Principal.via`, ADR-5003)
+ * ends with every agent between it and the user.
  */
 export function revokedAgents(states: Iterable<OrgState>): Set<string> {
   const agents = [...states].flatMap((state) => [...state.principals.values()].filter((p) => p.kind === AGENT));
@@ -97,11 +98,13 @@ export function revokedAgents(states: Iterable<OrgState>): Set<string> {
     if (agent.alongside) continue;
     newest.set(agent.parent!, Math.max(newest.get(agent.parent!) ?? 0, agent.gen!));
   }
-  return new Set(
+  const ended = new Set(
     agents
       .filter((agent) => agent.removedByOwner || agent.gen! < (newest.get(agent.parent!) ?? 0))
       .map((agent) => agent.id),
   );
+  const confirmed = agents.filter((agent) => agent.via?.some((id) => ended.has(id)) === true);
+  return new Set([...ended, ...confirmed.map((agent) => agent.id)]);
 }
 
 /**

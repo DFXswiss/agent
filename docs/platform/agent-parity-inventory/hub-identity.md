@@ -229,6 +229,9 @@ U1 and U2 are repaired by #4749; their entries describe the code before it, and 
 
 ## Kept for the person today, to be opened
 
+Opened since by [ADR-5003](../adr/5003-the-steps-on-agents-sign-in-and-keys-are-open-to-the-full-access-agent.md): confirming and revoking agents (D6), making a session a main orchestrator (D7), removing a passkey (of D8), the rotation of the account's key (of D10), D11, D12, D14, D15 and D16.
+The entries below describe the state this inventory found.
+
 Each entry has four facts: what it blocks, which decision set it, what it protects, and what would change without it.
 Each names the group and the entry of ADR-4749 section 4 that opens it.
 D22 is the one entry that stays: it protects against a revoked agent and restricts no active one.
@@ -360,7 +363,7 @@ An act on GitHub (D13) needs the confirmation in every case.
 
 ### D13: an act on GitHub as the person
 
-- Group: C (C1).
+- Group: C (C1); **repaired** by #4990: an agent with full access signs the act itself (`agents/scope.py` `SELF_SIGNED`, `personacts/store.py` `_signs`), and the rest of this entry describes the code before.
 - Place: `agents/scope.py:113`; the refusal is in `personacts/routes.py:121`, outside this part.
 - Route: `POST /v1/orgs/{org}/person-acts`.
 - Blocks: the act until the person confirmed it, always, and for an account without a passkey altogether (`human_only`).
@@ -473,4 +476,4 @@ These lines name places other parts of the inventory cover; they are not analyse
 - `automation/engine.py:179` `_person`: a change an agent made counts as a change by no person, so rules for "a person" or "the one who made the change" passed over it without a message; **repaired** by #4749, see [hub-work.md](hub-work.md).
 - `modes/choice.py:54` `session_agent`: refuses `mode_needs_instruction` only to an orchestrator made from a session.
 - `orchestration/gate.py`: refuses an orchestrator's write on what another orchestrator of the same user leads (ADR-2807).
-- `personacts/routes.py:121`: `human_only` without the person's confirmation (D13).
+- `personacts/routes.py:121`: `human_only` without the person's confirmation (D13); **repaired** by #4990 for an agent that signs the act itself.

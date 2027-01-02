@@ -16,6 +16,15 @@
 // pairing-tagged sign-in, so the page confirms at once with the unlocked identity – no second gesture unless the hub
 // asks for one (`pairing_gesture_required`).
 //
+// The same confirmation is the user's one statement of the agent's full access (ADR-4749 group C): the agent acts on
+// GitHub with the user's own account and nothing is asked of the user later. The page says so before the confirmation.
+// An agent tool that reads the form gets a certificate that names the full access. For one that does not, the entry
+// `agent_access` states it, and the hub takes that entry only for an agent that is active: the page remembers the
+// confirmation in this browser (`Prefs.statedFull`), and the entry is written without the user once the agent has
+// claimed its pairing - by this page while it waits for a remote agent's claim (`grantFullAccess`), else by the job
+// `agents` (`carryFullAccess`), which also goes on in an organization that does not take the statement yet. The page
+// names such an organization once (`connect.github.later`); the user has nothing to do.
+//
 // A pairing from another computer (`m=remote`, ADR-067): the link's mode must agree with the hub's (else "This link
 // is not valid"), the page shows the warning of section 4.2 and asks for the agent code; "Confirm with passkey" stays
 // disabled until the typed code equals the one computed from the link and the hub's nonce (the page never shows it).
@@ -27,6 +36,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import { CeremonyCancelled } from '../../../core/account/ceremony';
 import { type SignIn, signIn } from '../../../core/account/login';
+import { grantFullAccess } from '../../../core/agents/grant';
 import { type PairingLink, pairingFragment, parsePairingLink } from '../../../core/agents/link';
 import { loadAgents } from '../../../core/agents/list';
 import {
@@ -39,7 +49,7 @@ import {
   type PreparedPairing,
   preparePairing,
 } from '../../../core/agents/pairing';
-import { formatCode } from '../../../core/crypto/agent';
+import { type AgentAccess, formatCode } from '../../../core/crypto/agent';
 import type { Identity } from '../../../core/crypto/keys';
 import { isRecord } from '../../../core/registry';
 import { useNow } from '../../countdown/useNow';
@@ -73,6 +83,10 @@ function resumedPairing(state: unknown): PairingLink | null {
   return parsePairingLink(pairingFragment(state.resume as unknown as PairingLink));
 }
 
+/** What the page gives the agent and says above the button: full access (ADR-5003). `preparePairing` signs exactly this
+ *  kind, and `data-signed` names the kind the signed bytes carry. */
+const ACCESS: AgentAccess = 'full';
+
 const READY: Status = { step: 'ready', notice: null };
 type Returned = Extract<Status, { step: 'returned' }>;
 
@@ -97,6 +111,9 @@ export function ConnectScreen() {
   const [pairing, setPairing] = useState<Pairing | null>(null);
   const [status, setStatus] = useState<Status>(() => (link === null ? { step: 'invalid' } : { step: 'loading' }));
   const prepared = useRef<PreparedPairing | null>(null);
+  // the code of a statement of full access an organization refused (module comment)
+  const [later, setLater] = useState<string | null>(null);
+  const [signed, setSigned] = useState<AgentAccess | null>(null);
   // after an invitation the code was typed there, before the passkey was created
   const agentCode = useAgentCode(resume === null ? (pairing?.agentCode ?? null) : null);
   const waiting = status.step === 'returned' && status.outcome === 'waiting';
@@ -110,6 +127,10 @@ export function ConnectScreen() {
       if (!live) return;
       const outcome = pairingOutcome(app.store.getState().agents.entries, link!.pairingId);
       if (outcome !== 'waiting') setStatus((current) => ({ ...(current as Returned), outcome }));
+      // the agent is active now: the hub takes the statement of the full access the user confirmed above
+      // (this effect ends with the wait, so its `live` says nothing here; a page that is gone shows nothing anyway)
+      if (outcome === 'connected')
+        await grantFullAccess(app.tasks, link!.pairingId).catch((caught: unknown) => setLater(errorCode(caught)));
     };
     void poll();
     const timer = setInterval(() => void poll(), POLL_MS);
@@ -148,13 +169,17 @@ export function ConnectScreen() {
     try {
       if (prepared.current === null) {
         const gen = await pairingGen(app.client, link!.pairingId);
-        prepared.current = await preparePairing(pairing!, link!, userId, identity, app.rootKey, gen);
+        prepared.current = await preparePairing(pairing!, link!, userId, identity, app.rootKey, gen, ACCESS);
+        setSigned(prepared.current.agent.access);
       }
-      await confirmPairing({ ...app.tasks, prefs: app.prefs }, prepared.current);
+      prepared.current = await confirmPairing({ ...app.tasks, prefs: app.prefs }, prepared.current);
+      setSigned(prepared.current.agent.access);
     } catch (caught) {
       fail(caught);
       return;
     }
+    // this confirmation is the user's one statement of the agent's full access (module comment)
+    app.prefs.addStatedFull(userId, [prepared.current.agent.id]);
     if (prepared.current.returnCode !== null) {
       setStatus({ step: 'returned', code: prepared.current.returnCode, outcome: 'waiting' });
       return;
@@ -236,9 +261,10 @@ export function ConnectScreen() {
           <p className="text-sm text-gray-700">{t('connect.stated')}</p>
           <RequesterMessage message={link.message} caption={t('connect.message')} testId="connect.message" />
           <Age requestedAt={pairing.requestedAt} />
-          <p className="font-semibold" data-testid="connect.access">
+          <p className="font-semibold" data-testid="connect.access" data-signed={signed ?? undefined}>
             {t('connect.access')}
           </p>
+          <p data-testid="connect.github">{t('connect.github')}</p>
           <p data-testid="connect.main">{t('connect.main')}</p>
           {pairing.remote ? (
             <RemoteWarning host={link.host} testId="connect.remote-warning" />
@@ -300,6 +326,11 @@ export function ConnectScreen() {
       {status.step === 'handover' && (
         <p role="status" data-testid="connect.handover">
           {t('connect.handover')}
+        </p>
+      )}
+      {later !== null && (
+        <p role="alert" data-testid="connect.github.later" data-code={later}>
+          {t('connect.github.later')}
         </p>
       )}
     </main>

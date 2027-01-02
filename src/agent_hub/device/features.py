@@ -58,6 +58,9 @@ certificate `v: 3`, and the entry `agent_access`. The hub refuses a batch with o
 not announced it, and a batch that adds a device (other than by its own `accept`) to an org whose log holds one
 (`agent_hub.orgs.append`, `409 peer_outdated`); a client signs the older certificate as long as a device lacks it.
 
+`log.agent_chain` (ADR-5003): the runner verifies an agent another agent of the same user confirmed: `chain` beside
+`access` with its certificate `v: 4`. The hub refuses entries with one under the same two conditions.
+
 `platform.analysis` (KOR-53, ADR-097 section 2): the runner answers the read tools `get_usage`, `list_audit`,
 `list_workgroup_operations` and `get_metrics` from the device routes of the workgroup. The hub creates an analysis task
 only while every active device assigned to a workgroup of the org has announced it and `agent.profiles`
@@ -151,6 +154,7 @@ executor that announced it.
 
 `github.person_act` (ADR-3726): the runner writes an act of a person on GitHub through that person's own connected
 account (`PERSON_ACT`). The hub offers the purpose `person_act` only to a central executor that announced it.
+`github.person_act_agent` (ADR-4749): it takes one the person's agent with full access signed (`PERSON_ACT_AGENT`).
 
 `capacity.move` (ADR-1284 decision 6): the runner takes part in the moves of ADR-631 - `child_elsewhere`, the release
 requests of `capacity_move` and the claims of `outside_claims` (`CAPACITY_MOVE`). The hub uses them only with devices
@@ -215,6 +219,9 @@ LOG_AGENTS_ALONGSIDE = "log.agents_alongside"
 LOG_AGENT_ACCESS = "log.agent_access"
 """The runner verifies the kind of access of an agent (ADR-4880): `access` of the certificate `v: 3` and the entry
 `agent_access`."""
+LOG_AGENT_CHAIN = "log.agent_chain"
+"""The runner verifies an agent another agent of the same user confirmed (ADR-5003): `chain` beside the certificate
+`v: 4`."""
 LOG_CAPACITY = "log.capacity"
 """The runner verifies a `device_certify` with a capacity of three counters (contracts/changes/VM-SLOTS.md)."""
 LOG_TRUST = "log.trust"
@@ -321,6 +328,10 @@ close, a reopening, a re-run or a start of a workflow - through that person's ow
 executor only. Every runner of the release announces it; the hub offers the purpose `person_act` only to a central
 executor that announced it and stores the request only for it (`403 device_not_assigned` for any other device, `409
 peer_outdated` for an executor without it)."""
+PERSON_ACT_AGENT = "github.person_act_agent"
+"""The runner takes a `github.person_act` that the person's agent with full access signed itself (ADR-4749, group C): it
+checks the agent's kind in its own verified log of the organization it decides for. The hub stores such a request only
+for an executor that announced it (`409 peer_outdated`); an older one ends it `act_invalid`."""
 CAPACITY_MOVE = "capacity.move"
 """The runner takes part in the moves of ADR-631 and ADR-1284 (protocol compatibility, no switch): it takes
 `child_elsewhere` in the registration answer of `subagent.request` (an older runner's parser refuses that answer,
@@ -633,7 +644,15 @@ Since `log.agent_access` (ADR-4880) every runner announces one more, so the larg
 hub of 80 keeps them all and has no room for another one, so the bound rises to 88
 (contracts/changes/AGENT-FEATURES-BOUND.md): at most 2,903 bytes of header value, and `devices[].features` takes 88. The
 token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully configured central
-executor."""
+executor.
+
+Since `log.agent_chain` (ADR-5003) every runner announces one more, so the largest valid announcement is 81 tokens and
+88 leaves room for seven. The token sorts early and stays; a hub of 80 cuts `work.placed`, the last sorted token, only
+of a fully configured central executor, and one of 72 or less cuts one more token for it.
+
+Since `github.person_act_agent` (ADR-4749) every runner announces one more, so the largest valid announcement is 82
+tokens and 88 leaves room for six. The token sorts early and stays; a hub of 80 cuts `wait.self_pull` beside
+`work.placed`, only of a fully configured central executor."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

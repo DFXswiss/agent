@@ -8,6 +8,7 @@ import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } f
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
+import { Prefs } from '../../src/core/account/prefs';
 import { loadAgents } from '../../src/core/agents/list';
 import { revokeAgent } from '../../src/core/agents/revoke';
 import { sealLabel } from '../../src/core/crypto/agent';
@@ -28,6 +29,14 @@ import { readOn, toEnd } from './reach';
 // the passkey flows run real WebCrypto: allow them time on a loaded machine
 configure({ asyncUtilTimeout: 10_000 });
 
+// the entry itself is tested in `tests/core/agents/grant.test.ts`
+const grant = vi.hoisted(() => ({
+  grantable: vi.fn((_store: unknown, _agentId: string) => false),
+  grantFullAccess: vi.fn(async (_context: unknown, _agents: readonly string[]) => undefined),
+  carryFullAccess: vi.fn(async () => false),
+}));
+vi.mock('../../src/core/agents/grant', () => grant);
+
 const T = '2026-11-23T12:00:00.000Z';
 const THIRD = '01a1ee56-5e00-7aaa-8d68-1fafbfc5d917';
 
@@ -35,6 +44,12 @@ const THIRD = '01a1ee56-5e00-7aaa-8d68-1fafbfc5d917';
 function disconnectIn(item: HTMLElement): HTMLElement {
   fireEvent.click(within(item).getByTestId('agents.item.menu.more'));
   return within(item).getByTestId('agents.item.disconnect');
+}
+
+/** Whether the row's menu, opened for it, has "Confirm full access"; one menu is open at a time. */
+function offersFullAccess(item: HTMLElement): boolean {
+  disconnectIn(item);
+  return within(item).queryByTestId('agents.item.full-access') !== null;
 }
 
 type World = Awaited<ReturnType<typeof agentWorld>>;
@@ -49,7 +64,17 @@ function AccountCards() {
   );
 }
 
-function mount(w: World, element: ReactNode, path = '/settings') {
+/** Preferences of a browser that keeps what it is given. */
+function browserPrefs(): Prefs {
+  const kept = new Map<string, string>();
+  return new Prefs({
+    getItem: (key) => kept.get(key) ?? null,
+    setItem: (key, value) => void kept.set(key, value),
+    removeItem: (key) => void kept.delete(key),
+  });
+}
+
+function mount(w: World, element: ReactNode, path = '/settings', prefs: Prefs = browserPrefs()) {
   const router = createMemoryRouter(
     [
       { path: '/settings', element },
@@ -58,7 +83,8 @@ function mount(w: World, element: ReactNode, path = '/settings') {
     ],
     { initialEntries: [path] },
   );
-  const app = appStandIn({ store: w.store, tasks: { ...w.context, now: () => Date.parse(T) }, client: w.client });
+  const tasks = { ...w.context, now: () => Date.parse(T) };
+  const app = appStandIn({ store: w.store, tasks, client: w.client, prefs });
   render(
     <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
       <I18nProvider value={createI18n('en')}>
@@ -66,6 +92,7 @@ function mount(w: World, element: ReactNode, path = '/settings') {
       </I18nProvider>
     </AppEnvProvider>,
   );
+  return prefs;
 }
 
 const auditRow = (seq: number, agent_id?: string) => ({
@@ -305,7 +332,11 @@ describe('AgentsSection', () => {
       ...extra,
     });
     agents = [
-      await row(AGENT, { own_identity: true, gen: 2 }),
+      await row(AGENT, {
+        own_identity: true,
+        gen: 2,
+        passkeys: [{ credential_id: 'AAAA', created_at: T, last_used_at: null }],
+      }),
       await row(OTHER, { held_identity: true }),
       await row(THIRD, { own_identity: true, remote: true, gen: 1, state: 'revoked' }),
     ];
@@ -328,6 +359,10 @@ describe('AgentsSection', () => {
       'Runs on its computer with its own key',
     );
     expect(within(items[0]!).queryByTestId('agents.item.held')).toBeNull();
+    expect(within(items[0]!).getByTestId('agents.item.passkeys')).toHaveTextContent(
+      'Passkeys of its own, which end with it: 1',
+    );
+    expect(within(items[1]!).queryByTestId('agents.item.passkeys')).toBeNull();
     expect(within(items[1]!).getByTestId('agents.item.held')).toHaveTextContent('Received a copy of your account key');
     expect(within(items[1]!).queryByTestId('agents.item.runs')).toBeNull();
     expect(within(items[2]!).queryByTestId('agents.item.runs')).toBeNull();
@@ -449,6 +484,99 @@ describe('AgentsSection', () => {
       'data-agent',
       OTHER,
     );
+  });
+
+  it('states the full access the person confirmed here before, without a word, when the list opens', async () => {
+    const FOURTH = '01a1ee56-5e00-7bbb-8d68-1fafbfc5d917';
+    grant.grantable.mockImplementation(() => true);
+    grant.grantFullAccess.mockReset().mockResolvedValue(undefined);
+    const agents = [
+      {
+        ...{ agent_id: FOURTH, state: 'active', label_ct: '', created_at: T, confirmed_at: T, claimed_at: T },
+        ...{ last_used_at: T, revoked_at: null, replaces: null, own_identity: true, gen: 1, full_access: true },
+      },
+    ];
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => answerOf(agents, target),
+      'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
+    });
+    const prefs = browserPrefs();
+    prefs.addStatedFull(USER, [FOURTH]);
+    mount(w, <AccountCards />, '/settings', prefs);
+    const [item] = await screen.findAllByTestId('agents.item');
+    // a log still owes it (an organization that did not take it, or one joined since): written, and nobody is asked
+    await waitFor(() => expect(grant.grantFullAccess.mock.calls.map(([, asked]) => asked)).toEqual([[FOURTH]]));
+    expect(screen.queryByTestId('agents.full.notice')).toBeNull();
+    expect(offersFullAccess(item!)).toBe(false);
+    expect(screen.queryByTestId('agents.full')).toBeNull();
+    grant.grantable.mockImplementation(() => false);
+  });
+
+  it('names the agents that wait in one line, takes one confirmation and never asks again after a refusal', async () => {
+    grant.grantable.mockImplementation((_store, agentId) => agentId !== THIRD);
+    grant.grantFullAccess.mockReset().mockRejectedValueOnce(new HubError('peer_outdated', 409));
+    const row = (agent_id: string, extra: Record<string, unknown>) => ({
+      ...{ agent_id, state: 'active', label_ct: '', created_at: T, confirmed_at: T, claimed_at: T, last_used_at: T },
+      ...{ revoked_at: null, replaces: null, own_identity: true, gen: 1, ...extra },
+    });
+    const agents = [
+      row(AGENT, { full_access: true }),
+      row(OTHER, { full_access: false, session_id: THIRD }), // made from a session
+      row(THIRD, { full_access: true }), // its logs name the kind already
+    ];
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => answerOf(agents, target),
+      'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
+    });
+    const prefs = mount(w, <AccountCards />);
+    const items = await screen.findAllByTestId('agents.item');
+    expect(items.map(offersFullAccess)).toEqual([true, false, false]);
+    // the one line above the list says that an agent waits, and opens the same dialog as the row's menu
+    expect(screen.getAllByTestId('agents.full.notice')).toHaveLength(1);
+    expect(screen.getByTestId('agents.full.notice')).toHaveTextContent('one-time confirmation of full access');
+    fireEvent.click(screen.getByTestId('agents.full.notice.open'));
+    expect(screen.getByTestId('agents.full.body')).toHaveTextContent('with your own account');
+    fireEvent.click(screen.getByTestId('agents.full.confirm'));
+    expect(await screen.findByTestId('agents.full.failed')).toHaveAttribute('data-code', 'peer_outdated');
+    // the confirmation is given and remembered: the rest follows by itself, and nothing offers it a second time
+    expect(screen.getByTestId('agents.full.failed')).toHaveTextContent('you need not confirm again');
+    expect(screen.queryByTestId('agents.full.confirm')).toBeNull();
+    expect(prefs.statedFull(USER)).toEqual([AGENT]);
+    fireEvent.click(screen.getByTestId('agents.full.cancel'));
+    await waitFor(() => expect(screen.queryByTestId('agents.full')).toBeNull());
+    expect(screen.queryByTestId('agents.full.notice')).toBeNull();
+    expect(items.map(offersFullAccess)).toEqual([false, false, false]);
+    expect(grant.grantFullAccess.mock.calls.map(([, agents]) => agents)).toEqual([[AGENT]]);
+  });
+
+  it('confirms the full access of every waiting agent of the person with one confirmation', async () => {
+    grant.grantable.mockImplementation(() => true);
+    grant.grantFullAccess.mockClear();
+    const row = (agent_id: string, extra: Record<string, unknown>) => ({
+      ...{ agent_id, state: 'active', label_ct: '', created_at: T, confirmed_at: T, claimed_at: T, last_used_at: T },
+      ...{ revoked_at: null, replaces: null, own_identity: true, gen: 1, ...extra },
+    });
+    const agents = [
+      row(AGENT, { full_access: true }),
+      row(THIRD, { full_access: true }),
+      row(OTHER, { full_access: false, session_id: THIRD }), // made from a session: never part of it
+    ];
+    const w = await world({
+      'GET /v1/me/agents': (_m, target) => answerOf(agents, target),
+      'GET /v1/me/audit': () => ({ rows: [], next_before: null }),
+    });
+    await loadAgents(w.context); // the person's whole list, as the shell holds it
+    mount(w, <AccountCards />);
+    const items = await screen.findAllByTestId('agents.item');
+    const offering = items.filter(offersFullAccess);
+    expect(offering).toHaveLength(2);
+    disconnectIn(offering[0]!);
+    fireEvent.click(within(offering[0]!).getByTestId('agents.item.full-access'));
+    fireEvent.click(screen.getByTestId('agents.full.confirm'));
+    await waitFor(() => expect(screen.queryByTestId('agents.full')).toBeNull());
+    // one call for both, none for the agent of a session
+    expect(grant.grantFullAccess.mock.calls.map(([, asked]) => [...asked].sort())).toEqual([[AGENT, THIRD].sort()]);
+    grant.grantable.mockImplementation(() => false);
   });
 
   it('shows the history without an orchestrator', async () => {

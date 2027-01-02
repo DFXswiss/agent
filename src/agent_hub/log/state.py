@@ -105,6 +105,9 @@ class Principal:
     """Agents: the kind of access its user signed (ADR-4880), `full` or `session`: in the certificate the agent was
     added with, or in a later `agent_access`. None: the log proves no kind (an agent added before ADR-4880); nobody
     may read it as `full`."""
+    via: tuple[str, ...] = ()
+    """Agents: the agents between the user and this one, the one the user confirmed first and the one that confirmed
+    this agent last (ADR-5003); empty for an agent the user confirmed. Once one of them is revoked, so is this one."""
     self_joined: bool = False
     """Platform devices: joined the org by their own `device_assign_org` (ADR-471); excluded while the verifier's
     platform log gives the org no platform access (`PlatformState.excluded`)."""
@@ -338,6 +341,7 @@ class OrgState:
                             "removed_by_owner": p.removed_by_owner,
                             **({"alongside": True} if p.alongside else {}),
                             **({"access": p.access} if p.access is not None else {}),
+                            **({"via": list(p.via)} if p.via else {}),
                         }
                         if p.parent is not None
                         else {}

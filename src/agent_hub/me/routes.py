@@ -20,8 +20,10 @@
   derive `KEK_i` from its PRF output) or `recovery` together with `new_recovery_id` (a new recovery code replaces
   the old one) and either a fresh passkey `assertion` of a `POST /v1/me/recovery/begin` ceremony or, without one,
   once after each finished recovery, by a session signed in with the passkey that recovery added (else
-  `403 forbidden`); `agent_hub.me.recovery_code` (KOR-01). Anything else is refused.
-- `POST /v1/me/recovery/begin`: the ceremony for that assertion.
+  `403 forbidden`); `agent_hub.me.recovery_code` (KOR-01). Anything else is refused. An agent with full access stages
+  the bundle of a passkey instead, which the person's own client then proves (`agent_hub.me.bundle_stage`, ADR-5003);
+  the code of an account with a passkey it orders, never makes (`human_only`).
+- `POST /v1/me/recovery/begin`: the ceremony for that assertion; of an agent the order of a new code.
 - `PUT /v1/me/settings`: `model_access`, `model_id` (null or a model of `/v1/config.models` allowed for the chosen
   access kind; `auto` allows every listed model) and `locale` (02-data-model.md section 2.1); optionally `fallback`
   `{own_to_dfx, operator_to_platform}` (ADR-081 section 1, KOR-50), without it the stored fallback settings stay. The
@@ -62,7 +64,9 @@ import psycopg.errors
 from pydantic import field_validator, model_validator
 
 from agent_core.signing import b64url_decode, b64url_encode
+from agent_hub.agents import steps
 from agent_hub.agents.notify import account_change
+from agent_hub.agents.store import has_passkey
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.auth.ceremonies import credential_reference
 from agent_hub.auth.fields import B64u16Id, BundleCt, Empty, ModelId, Strict, decode
@@ -73,7 +77,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import ordered, paging, views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.me import passkeys, recovery_code
+from agent_hub.me import bundle_stage, passkeys, recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.models import pending
 from agent_hub.notifications import preferences
@@ -285,10 +289,11 @@ def put_bundle(
     slot: str,
     body: BundlePut,
     *,
-    agent_id: uuid.UUID | None = None,
+    agent: Principal | None = None,
     session_key: str | None = None,
 ) -> dict[str, Any]:
-    """Store one identity-bundle slot of the caller (`agent_id`: the request of an agent of the user, ADR-056;
+    """Store one identity-bundle slot of the caller (`agent`: the request of an agent of the user, ADR-056, which
+    stages the bundle of a passkey and replaces the recovery code only of an account without a passkey, ADR-5003;
     `session_key`: the key ID of the caller's browser session)."""
     now = context.clock()
     ct = decode(body.bundle_ct)
@@ -301,7 +306,16 @@ def put_bundle(
         raise HubError("request_invalid")
     ceremony = None if body.assertion is None else recovery_code.take(context, user_id, body.assertion, now)
     notices: list[Notification] = []
+    if agent is not None and credential_id is not None:
+        with transaction(context.pool) as connection:
+            notices = bundle_stage.propose(connection, agent, credential_id, slot, ct, now)
+        publish_rows(notices, context.pool)
+        return {}
+    agent_id = None if agent is None else cast(uuid.UUID, agent.attributes["agent_id"])
     with transaction(context.pool) as connection:
+        if credential_id is None and agent is not None and has_passkey(connection, user_id):
+            # a code an agent made is known to it and would outlive its revocation: the person's client makes it
+            raise HubError("forbidden", detail={"reason": "human_only"})
         if credential_id is None:
             proven_by = (
                 None
@@ -325,6 +339,8 @@ def put_bundle(
                 session_key=session_key,
             )
             notices = account_change(connection, user_id, "recovery_replaced", now)
+            if agent is not None:
+                steps.taken(connection, agent, bundle_stage.ACT, slot, now, told=True)
         else:
             owned = connection.execute(
                 "UPDATE hub.passkey SET prf_seen = true WHERE credential_id = %s AND user_id = %s"
@@ -333,12 +349,12 @@ def put_bundle(
             ).fetchone()
             if owned is None:
                 raise HubError("forbidden")
-        replaced = connection.execute(
+            bundle_stage.settle(connection, user_id, slot, ct, now)
+        connection.execute(
             "INSERT INTO hub.identity_bundle (user_id, slot, ct, updated_at) VALUES (%s, %s, %s, %s)"
-            " ON CONFLICT (user_id, slot) DO UPDATE SET ct = EXCLUDED.ct, updated_at = EXCLUDED.updated_at"
-            " RETURNING xmax <> 0",
+            " ON CONFLICT (user_id, slot) DO UPDATE SET ct = EXCLUDED.ct, updated_at = EXCLUDED.updated_at",
             (user_id, slot, ct, now),
-        ).fetchone()
+        )
         if credential_id is not None:
             append_audit(
                 connection,
@@ -352,10 +368,6 @@ def put_bundle(
                     target_id=credential_reference(credential_id),
                 ),
             )
-        if credential_id is not None and replaced is not None and replaced[0]:
-            # an agent overwrote the bundle slot of a passkey (KOR-24)
-            target = credential_reference(credential_id)
-            notices = account_change(connection, user_id, "bundle_replaced", now, target=target)
     publish_rows(notices, context.pool)
     return {}
 
@@ -515,17 +527,16 @@ async def get_recovery_bundle(context: Context, principal: CurrentPrincipal) -> 
 
 @router.put("/v1/me/bundles/{slot}", auth="browser", right="user")
 async def put_bundle_slot(slot: str, body: BundlePut, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
-    agent = principal.attributes.get("agent_id") if principal.kind == "agent" else None
-    agent_id = agent if isinstance(agent, uuid.UUID) else None
+    agent = principal if principal.kind == "agent" else None
     session_key = principal.key_id if principal.kind == "session" else None
     return await asyncio.to_thread(
-        put_bundle, context, _user(principal), slot, body, agent_id=agent_id, session_key=session_key
+        put_bundle, context, _user(principal), slot, body, agent=agent, session_key=session_key
     )
 
 
 @router.post("/v1/me/recovery/begin", auth="browser", right="user")
 async def begin_recovery_rotation(_body: Empty, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
-    return await asyncio.to_thread(recovery_code.begin, context, _user(principal))
+    return await asyncio.to_thread(recovery_code.begin, context, principal)
 
 
 @router.put("/v1/me/settings", auth="browser", right="user")

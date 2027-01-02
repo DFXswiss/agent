@@ -19,6 +19,7 @@ from agent_hub.operations.device_state import API
 from agent_runner.subagents.guest_features import LABEL_CODES
 from tests.platform.hub.conftest import contracts_registry
 from tests.platform.hub.operations.support import NO_IDENTITY, NOT_CONTRACT, Ops
+from tests.platform.hub.operations.test_release_rules import orchestrator
 
 ROOT = Path(__file__).resolve().parents[4]
 LABEL_TYPES = ("github.create_issue", "github.update_issue", "github.update_pull_request")
@@ -318,3 +319,24 @@ def test_a_null_for_the_person_is_outside_the_contract(ops: Ops) -> None:
     body = ops.request(session, "github.update_pull_request", label_ci={**facts(), "person": None})
     response = ops.register(body, extensions=NOT_CONTRACT)
     assert (response.status_code, response.json()["error"]) == (400, "request_invalid")
+
+
+def test_the_hosted_orchestrator_sets_ci_as_its_person_may(ops: Ops) -> None:
+    """ADR-4749, group C. Red before: `label_forbidden`, although the person may set the label at any time."""
+    session = orchestrator(ops)
+    for op_type in LABEL_TYPES:
+        for named in (BLOCKED, facts(present=None, review1=None)):
+            assert decide(ops, session, op_type, named)[1]["state"] == "accepted"
+
+
+def test_the_opening_for_the_hosted_orchestrator_reaches_nobody_else(ops: Ops) -> None:
+    """A subagent of its session, an ordinary session of the same person, a name of a person in the labels, and a
+    device that names no facts stay refused."""
+    session = orchestrator(ops)
+    task = ops.desk.rows("SELECT task_id::text FROM hub.session WHERE id = %s", session)[0][0]
+    _other, ordinary = ops.session()
+    assert decide(ops, ordinary, LABEL_TYPES[2], BLOCKED)[1]["error_code"] == "label_forbidden"
+    assert decide(ops, session, LABEL_TYPES[2], {**BLOCKED, "person": True})[1]["error_code"] == "label_forbidden"
+    ops.desk.execute("UPDATE hub.session SET depth = 1 WHERE id = %s", session)  # a session below the main one
+    assert ops.desk.rows("SELECT depth FROM hub.session WHERE task_id = %s", task) == [(1,)]
+    assert decide(ops, session, LABEL_TYPES[2], BLOCKED)[1]["error_code"] == "label_forbidden"

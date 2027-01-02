@@ -392,6 +392,50 @@ class Estate:
                     now,
                 ),
             ),
+            # a step confirmation an agent confirmed with its own proof, an agent's own passkey with an ended session
+            # and a closed staged bundle, every column filled (ADR-5003)
+            (
+                "INSERT INTO hub.step_confirmation (id, user_id, method, route, target, request_sha256, created_at,"
+                " expires_at, decided_at, outcome, used_at, agent_id, proven_agent, proof_id)"
+                " SELECT %s, %s, 'DELETE', '/v1/me/approval-passkeys/{credential_id}',"
+                " '/v1/me/approval-passkeys/AAAA', %s, %s, %s, %s, 'confirmed', %s, agent, agent, agent"
+                " FROM (SELECT %s::uuid AS agent) a",
+                (
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(32),
+                    now,
+                    now + timedelta(minutes=5),
+                    now,
+                    now,
+                    new_id(),
+                ),
+            ),
+            (
+                "INSERT INTO hub.agent_passkey (credential_id, agent_id, user_id, public_key, sign_count, created_at,"
+                " last_used_at, removed_at) VALUES (%s, %s, %s, %s, 3, %s, %s, %s)",
+                (secrets.token_bytes(16), new_id(), writer.id, b"\x04" + secrets.token_bytes(64), now, now, now),
+            ),
+            (
+                "INSERT INTO hub.agent_passkey_session (key_id, agent_id, user_id, credential_id, public_key,"
+                " statement, created_at, expires_at, ended_at)"
+                " VALUES (%s, %s, %s, %s, %s, 'agent-session-v1', %s, %s, %s)",
+                (
+                    "session." + secrets.token_hex(16),
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(16),
+                    b"\x04" + secrets.token_bytes(64),
+                    now,
+                    now + timedelta(hours=1),
+                    now,
+                ),
+            ),
+            (
+                "INSERT INTO hub.bundle_stage (id, user_id, slot, ct, agent_id, created_at, closed_at, outcome)"
+                " VALUES (%s, %s, 'passkey:AAAA', %s, %s, %s, %s, 'kept')",
+                (new_id(), writer.id, secrets.token_bytes(48), new_id(), now, now),
+            ),
             # the claim, a lead and a watched task of the writer's orchestrators, ended, every column filled
             (
                 "INSERT INTO hub.orchestrator_claim (user_id, holder_agent, holder_name, since, expires_at, way,"
@@ -1508,10 +1552,10 @@ class Estate:
                 # that waits for its first read (migration 20261228191500_person_acts_any_repository)
                 "INSERT INTO hub.person_pull (person_id, org_id, repo, number, asked_at, read_at, outcome, account_id,"
                 " role, state, draft, base, head, head_sha, node_id, conflict, word, author_id, waiting, stale, frozen,"
-                " methods, method, acts, ruled) VALUES"
+                " methods, method, acts, ruled, working_base) VALUES"
                 " (%s, %s, 'dfxswiss/example', 172, %s, %s, 'read', 101, 'admin', 'open', true, 'develop',"
                 " 'feature/example', repeat('c', 40), 'PR_kwDOAAAAAA', false, 'draft', 101, false, false, false,"
-                " ARRAY['merge', 'squash'], 'squash', '[]', ARRAY['merge'])",
+                " ARRAY['merge', 'squash'], 'squash', '[]', ARRAY['merge'], 'main')",
                 (writer.id, org, now, now),
             ),
             (

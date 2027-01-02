@@ -713,6 +713,7 @@ Notes to the formulas:
     It reads once per named read, once per write whose read is over 30 s old, and again while GitHub computes.
     Each read brings the pages of H-116 and the merge methods with it.
     The repository's settings and the rules of the base are judged apart from the same answers, so no request is sent twice for it.
+    A pull request into the default branch `main`, `master` or `staging` takes up to three more reads, `GET /repos/{o}/{r}/branches/{branch}` of the base, `develop` and `staging`, which tell a working branch from a release base (ADR-4749).
     A read GitHub does not answer is made once more at once, but not after a throttle.
 26. H-104 sends `POST …/statuses/{sha}` with the operation `status.hub` for a head whose entry is a commit status from before ADR-3794, until its next push.
 27. H-126 is sent only by a build of a head with a skipped run no list names (ADR-695, addendum of 2026-12-31); any other head costs nothing.

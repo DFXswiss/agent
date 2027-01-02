@@ -7,7 +7,9 @@ every ten minutes. The tool has no background of its own besides `claude watch`,
 
 - `prepare`, before every command that writes into an org or stores a credential (an event, a log entry, a record):
   the removal of revoked agents of the user that are still active in a log (`revoke.cleanup`, ADR-082 section 4) and
-  the agent's own `agent_add` where its user is a member and it is missing (`selfadd`);
+  the agent's own `agent_add` where its user is a member and it is missing (`selfadd`); for the agent that holds the
+  account's identity, the full access one log states for an agent of the account in every log that names it without
+  a kind (`stateaccess.carry`);
   for every org of the user whose verified log owes a batch the user may send (`membership.owed_planner`: for an admin
   the unassignment of decertified platform devices; the rotation of every scope a member left by itself, `pending`,
   and of every released workgroup the hub flags after a person left support, ADR-096, for an admin or a writer of the
@@ -28,7 +30,8 @@ wraps; the platform log only for an admin of an org with platform devices or for
 A failing step never stops the command, but the command does not answer success then: the step stands in `refused` as
 `upkeep.<step>` (`agent_platform.refusals`: `ok: false`, `partly_refused`, everything the command did stays in the
 answer). The result gets `upkeep` only when a step did something or failed, with
-`removed_agents` (`{org_id, agent_id, changed, seq, rotated}`), `agent_added` (`{org_id, seq}`), `rotated` (`{org_id,
+`removed_agents` (`{org_id, agent_id, changed, seq, rotated}`), `agent_added` (`{org_id, seq}`), `agent_access`
+(`{org_id, agents}`), `rotated` (`{org_id,
 scope, scope_id, epoch}`), `unassigned_devices`, `credentials` (the check's result when it rotated, is blocked or
 waits), `resigned` (`{agents, <name>_resealed?, <name>_rewrap_error?}` when replaced agents were handled),
 `unconfirmed_orgs` (`trust.pending`: the organizations an agent of the user joined that wait for the person's
@@ -43,7 +46,7 @@ import sys
 from collections.abc import Callable
 from typing import Any
 
-from agent_platform import credkey, keywraps, membership, refusals, revoke, selfadd, trust
+from agent_platform import credkey, keywraps, membership, refusals, revoke, selfadd, stateaccess, trust
 from agent_platform.account import Account
 from agent_platform.errors import PlatformError
 
@@ -92,9 +95,12 @@ def prepare(account: Account, report: Report) -> None:
     if added:
         report["agent_added"] = added
     orgs = _orgs(account, report)
+    read: list[str] = []
     for org in orgs:
         try:
-            if not owes(account, org):
+            owed = owes(account, org)
+            read.append(org)  # its verified log is held now
+            if not owed:
                 continue
             done = membership.rotate_pending(account, org)
         except PlatformError as error:
@@ -103,6 +109,12 @@ def prepare(account: Account, report: Report) -> None:
         report.setdefault("rotated", []).extend({"org_id": org, **item} for item in done["rotated"])
         if done["unassigned_devices"]:
             report.setdefault("unassigned_devices", []).extend(done["unassigned_devices"])
+    # only the logs that were read: one that was not is named above, and nothing is asked of the hub twice
+    stated, unstated = stateaccess.carry(account, read) if read else ([], [])
+    for org, refusal in unstated:
+        _note(report, "agent_access", org, refusal)
+    if stated:
+        report["agent_access"] = stated
     try:
         waiting = trust.pending(account, orgs)
     except PlatformError as error:

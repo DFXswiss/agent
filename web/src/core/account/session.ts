@@ -42,7 +42,7 @@ import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { anonClient, type AnonRequest } from './anon';
 import type { PreparedOrg } from './genesis';
-import { passkeyBundle, sameIdentity, type SignIn, slotOf } from './login';
+import { passkeyBundle, sameIdentity, settledBundle, type SignIn, slotOf } from './login';
 import type { Prefs } from './prefs';
 
 export type SessionPersist = Pick<
@@ -139,6 +139,8 @@ export class AppSession {
   #session: Session | null = null;
   /** b64u ID of the passkey that certified the current session. */
   #credentialId: string | null = null;
+  /** The sign-in with a bundle the user's agent staged, until the identity is there to settle it (ADR-5003). */
+  #staged: SignIn | null = null;
   #runner: JobRunner | null = null;
   #reader: EventReader | null = null;
   #live: { readonly org: string; readonly connection: Promise<LiveConnection | null> } | null = null;
@@ -283,10 +285,13 @@ export class AppSession {
     });
     this.#session = session;
     this.#credentialId = signIn.credentialId;
+    this.#staged = signIn.stagedCt === null ? null : signIn;
     setSession(this.store, signIn.userId, { keyId: signIn.keyId, expiresAt: signIn.expiresAt });
     sessionRenewed(this.store);
     this.#userPrefs(signIn.userId);
-    if (this.store.getState().me.identity === null) setPhase(this.store, 'locked');
+    const { identity } = this.store.getState().me;
+    if (identity === null) setPhase(this.store, 'locked');
+    else void this.#settleStaged(identity).catch(() => undefined);
   }
 
   #userPrefs(userId: string): void {
@@ -437,7 +442,22 @@ export class AppSession {
     if (this.store.generation !== generation) return false;
     setPhase(this.store, 'unlocked');
     this.#startInterval();
+    void this.#settleStaged(identity).catch(() => undefined);
     return true;
+  }
+
+  /**
+   * Settles the key bundle the user's agent staged for the passkey of this sign-in (ADR-5003 section 8): the staged one
+   * counts once this client opened it to `identity`, else the one in force is written again. Nobody waits for it; after
+   * a refusal the next sign-in with the passkey settles it.
+   */
+  async #settleStaged(identity: Identity): Promise<void> {
+    const signIn = this.#staged;
+    this.#staged = null;
+    if (signIn === null) return;
+    const bundle = await settledBundle(signIn, identity);
+    if (bundle === null || this.userId !== signIn.userId) return;
+    await this.client.request('PUT', `/v1/me/bundles/${slotOf(signIn)}`, { body: { bundle_ct: bundle } });
   }
 
   /**
@@ -747,6 +767,7 @@ export class AppSession {
     this.#reader = null;
     this.#session = null;
     this.#credentialId = null;
+    this.#staged = null;
     await this.#deps.persist.clearSession().catch(() => undefined);
     this.store.reset();
   }

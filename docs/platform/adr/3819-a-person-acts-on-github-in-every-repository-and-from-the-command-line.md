@@ -3,7 +3,10 @@
 Status: Accepted (2026-12-28), on the owner's order of that day under rule [E-102](../KONZEPT.md#e-102): what the owner can do on github.com is possible through agent.dfx.swiss, in every repository and also with an agent.
 It extends [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md), whose decisions stay valid, and amends [ADR-1750](1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) gap G1 by one step of the person.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): the section "The command line" is superseded where an act asked by an agent with full access waits for the person's confirmation and their browser's signature.
-Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, C1 and C2).
+Since 2027-01-01 (pull request #4990) that agent signs the act itself, and the central executor takes the kind of access only from its own verified log.
+The confirmation described here stays for an agent whose full access the logs do not name yet.
+The same pull request adds `pr approve`, `pr close`, `pr reopen` and `workflow-run start --own-account`, and lets the command line act on a release base as the page does.
+It also narrows `release_base`: in a repository the hub does not keep, the base is no release base when it is GitHub's default branch and neither `develop` nor `staging` exists there.
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-93](../KONZEPT.md#e-93), [E-101](../KONZEPT.md#e-101), [E-58](../KONZEPT.md#e-58), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no
