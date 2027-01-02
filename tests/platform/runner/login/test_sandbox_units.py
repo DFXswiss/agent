@@ -1439,6 +1439,76 @@ def test_consents_count_from_the_person_and_the_persons_agent_with_full_access_a
         "runner.login consents_refused reason=closed request_id=req-1\n",
         *["runner.login consents_refused reason=hub_unanswered request_id=req-1\n"] * 3,
     ]
+    # a person's consents hold by the person; only an agent's are asked for again before they are submitted
+    assert by_agent.allowed is by_user.allowed is by_admin.allowed is None
+    assert by_full.allowed is not None and by_full_admin.allowed is not None
+
+
+def test_an_agents_consents_are_submitted_only_while_its_full_access_and_its_request_hold() -> None:
+    """Full access by the device's verified log and the hub's word that it still serves the request hold at the moment
+    the consents of a new account are submitted (ADR-5431 section 2): the device asks both again directly before it
+    ticks a box or presses the button. An agent that lost full access or was revoked since the plan was made submits
+    nothing, and the login ends with the code instead of being handed to anybody; a hub without an answer refuses
+    nobody and submits nothing either."""
+    lines: list[str] = []
+    state: dict[str, Any] = {"full": True, "closed": None}
+    asked: list[str] = []
+    boxes = [{"mark": "box-0", "kind": "terms", "required": True, "checked": False}]
+    made: list[Scripted] = []
+
+    async def confirm() -> None:
+        asked.append("hub")
+        if state["closed"] is not None:
+            raise RequestClosed(str(state["closed"]))
+
+    async def respond(_body: dict[str, object]) -> None:
+        return None
+
+    async def box(_flow: Any, _url: str, _workdir: Path) -> Scripted:
+        made.append(Scripted([page("register", boxes=boxes, marks=["name", "submit"]), page("code", code="C#S")]))
+        return made[-1]
+
+    flow: Any = SimpleNamespace(
+        id="req-1",
+        user="alice",
+        request=SimpleNamespace(user="full-agent", person=False, agent_of="alice"),
+        context=SimpleNamespace(
+            config=SimpleNamespace(login_automation=True),
+            log=SimpleNamespace(write=lines.append, flush=lambda: None),
+        ),
+        full_agent=lambda: state["full"],
+        confirm=confirm,
+        remaining=lambda: 30.0,
+        respond=respond,
+    )
+    opts = dataclasses.replace(FAST, sandbox=box)
+    stored = requests.Stored("a@x.example", (BOX, "a@x.example"))
+    wanted = {"account": {"name": "Ada", "consents": ["terms"]}}
+
+    async def login(full: bool, closed: str | None) -> str:
+        state.update(full=True, closed=None)
+        plan = await requests._plan(flow, wanted, stored)
+        assert plan is not None
+        state.update(full=full, closed=closed)  # what changed between the plan and the page of the new account
+        return await requests._automate(flow, "https://x.example/oauth/authorize", plan, opts, Path("."), extended=True)
+
+    async def main() -> list[str]:
+        codes = [await login(True, None)]
+        for full, closed in ((False, None), (True, "key_revoked"), (True, "hub_unreachable")):
+            with pytest.raises(requests.Failed) as failed:
+                await login(full, closed)
+            codes.append(failed.value.code)
+        return codes
+
+    assert asyncio.run(main()) == ["C#S", "forbidden", "forbidden", "upstream_unreachable"]
+    served, lost, revoked, silent = made
+    ticked = ["click [data-agent-login='box-0']", "click [data-agent-login='submit']"]
+    assert served.actions[-2:] == ticked
+    for refused in (lost, revoked, silent):
+        assert not any(action.startswith("click") for action in refused.actions)
+    # once for the plan and once before the submit; an agent without full access in the log is refused by the log alone
+    assert asked == ["hub", "hub", "hub", "hub", "hub", "hub", "hub"]
+    assert "runner.login consents_refused reason=no_full_access request_id=req-1\n" in lines
 
 
 def test_an_e_mail_page_seen_again_keeps_the_mailbox() -> None:

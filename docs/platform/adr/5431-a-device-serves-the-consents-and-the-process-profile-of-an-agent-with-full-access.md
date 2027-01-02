@@ -30,6 +30,9 @@ The device has to tell an agent with full access from the agent of a session, an
 - `requests.service.full_agent_of` is the one decision, and both handlers call it through `Flow.full_agent`.
   It passes only when `crypto.log.wraps.require_full_agent` passes (ADR-4880 section 7): the log names the agent as an active agent of this person with the kind of access `full`.
   A log that proves no kind never passes, and neither does the kind `session`.
+- The log that decides also certifies the keys: the key the request's signature was verified with and the key the answers are sealed to (`Incoming.user_sig`, `Incoming.user_kem`) are the keys that log names for the agent (`same_keys`).
+  An agent of the same ID with other keys in another log proves nothing there, and no answer is sealed to a key the deciding log does not certify.
+  The same holds for the admin of a request about an organization: `RequestService.org_owner` serves the request only under the keys the organization's log names for that member (`key_unknown` otherwise).
 - The log is that of exactly one organization, which the device names itself:
   - for a request about an organization (`owner` of the sealed body, ADR-1892) the log of that organization;
   - for every other request the log of the person's private organization on this device (`own_org`): private, with the person as its only user.
@@ -45,6 +48,8 @@ The device has to tell an agent with full access from the agent of a session, an
   Such a request ends `failed` `forbidden`.
 - Without an answer of the hub nothing is done either, but nobody was refused: the request ends `failed` `upstream_unreachable`.
   That holds when the hub cannot be reached and when it answers that it serves nobody right now (`RequestClosed.unanswered`).
+- The consents are given later than the plan is made, so both hold at the moment they are given: directly before the device ticks a box or presses the button of the new account, it reads full access from its verified log as it stands then and asks the hub again (`Plan.allowed`, `login.requests._consents_allowed`).
+  An agent that lost full access or was revoked in between submits nothing, and the login ends `failed` with the same codes; it is not handed on for a person to finish.
 - A request of the person itself needs no question and gets none.
 
 ### 3. Who gains nothing
