@@ -30,7 +30,8 @@ what the hub says is no longer stored is gone in the same moment.
 **The swap** (`_exchange`), one transaction of the first connection:
 
 1. `SHARE UPDATE EXCLUSIVE` on `hub.event`, without waiting (`_keep_vacuum_off`): a vacuum holds the same lock, and no
-   request of the hub is in its way. Then the retention's place.
+   request of the hub is in its way. Under it the copy catches up (`_follow`), so no vacuum can begin any more. Then the
+   retention's place.
 2. `ACCESS EXCLUSIVE`, asked for once: every request for the table waits from here on. It is never reached over a weaker
    lock that stops the appends. A transaction that had read the table and then appends would wait for that weaker lock,
    this command for the transaction, and PostgreSQL would end the append (`deadlock detected`). So it goes first.
@@ -56,8 +57,8 @@ they were; the next one follows after a pause. The trigger of the log is created
 
 **A vacuum** of the table keeps its lock for as long as it works, perhaps for hours. It is never ended: every lock this
 command waits for it gives up before PostgreSQL's `deadlock_timeout`, after which the server would end an automatic one.
-The copy and its log stay and follow the table, and the command looks again every `VACUUM_RETRY_SECONDS`, for
-`vacuum_wait_seconds`, and names the worker (step `vacuum`).
+The copy and its log stay, and the command looks again every `VACUUM_RETRY_SECONDS`, for `vacuum_wait_seconds`. Once a
+minute it names the worker (step `vacuum`) and brings the copy up to date.
 
 **The old table stays** in `event_swap_old` with every row until `drop_old` (`--drop-old`), which frees its space.
 `drop_old` first compares the two tables (`compare_old`, alone with `--check-old`) and refuses when they disagree: every
@@ -113,7 +114,8 @@ ATTEMPT_LOCK_TIMEOUTS = 2
 waits for it stays below the 500 ms an endpoint may take (ADR-1191)."""
 VACUUM_MODE = "SHARE UPDATE EXCLUSIVE"
 """The lock a vacuum takes."""
-VACUUM_RETRY_SECONDS = 5
+VACUUM_RETRY_SECONDS = 0.25
+"""So soon a waiting run looks again: a longer pause would leave the next vacuum the time to begin first."""
 DEFAULT_VACUUM_WAIT_SECONDS = 6 * 3600
 """How long a finished copy waits for a vacuum of the table. One of some tens of GB can take hours."""
 TELL_SECONDS = 60
@@ -431,10 +433,16 @@ def _take(run: Swap, columns: list[str], source: sql.SQL, values: tuple[Any, ...
     return int(row[0]), int(row[1])
 
 
-def _retry(run: Swap, attempt: Callable[[], Any], schema: str = LIVE, patience: float | None = None) -> tuple[Any, int]:
+def _retry(
+    run: Swap,
+    attempt: Callable[[], Any],
+    schema: str = LIVE,
+    patience: float | None = None,
+    meanwhile: Callable[[], object] = lambda: None,
+) -> tuple[Any, int]:
     """What `attempt` answers, and the number of attempts it took. Waiting for a vacuum is no attempt: it goes on for
-    `patience` seconds, by default the run's."""
-    failed, waited = 0, 0
+    `patience` seconds, by default the run's, and `meanwhile` runs once a minute."""
+    failed, waited = 0, 0.0
     if patience is None:
         patience = run.settings.vacuum_wait_seconds
     while True:
@@ -444,9 +452,10 @@ def _retry(run: Swap, attempt: Callable[[], Any], schema: str = LIVE, patience: 
             own = [run.holder.info.backend_pid, run.worker.info.backend_pid]
             holder = _one(run.worker, VACUUMS, (f"{schema}.event", own))
             if waited >= patience:
-                raise Busy(f"{holder} kept {schema}.event for {waited} s") from None
+                raise Busy(f"{holder} kept {schema}.event for {waited:.0f} s") from None
             if waited % TELL_SECONDS == 0:
-                run.emit("vacuum", holder=holder, waited=waited)
+                run.emit("vacuum", holder=holder, waited=int(waited))
+                meanwhile()
             waited += VACUUM_RETRY_SECONDS
             run.sleep(VACUUM_RETRY_SECONDS)
         except (
@@ -833,12 +842,20 @@ def _book(connection: Executes) -> int:
     return int(_one(connection, f"SELECT COALESCE(sum(events), 0) FROM {NEW}.left_sum"))
 
 
+def _follow(run: Swap, columns: list[str]) -> None:
+    """Bring the copy up to date while the hub works. The keys taken out of the log stay as dead rows until a vacuum;
+    without truncating, no append waits for it."""
+    run.worker.execute(f"VACUUM (TRUNCATE false, SKIP_DATABASE_STATS) {NEW}.log".encode())
+    _catch_up(run, columns)
+
+
 def _exchange(run: Swap, columns: list[str]) -> tuple[float, int]:
     """One attempt of the swap (module docstring); how long a request may have waited for it, in seconds, and the number
     of rows left out."""
     holder = run.holder
     with holder.transaction():
         _keep_vacuum_off(holder)
+        _follow(run, columns)
         _lock_timeout(holder, run.settings.lock_timeout_ms)
         if run.place is not None:
             # before the table, in the order of the retention, which holds its place while it deletes
@@ -895,15 +912,10 @@ def swap(run: Swap, free_bytes: int) -> None:
     _alone(run)
     _by_key(run)
     columns = copy_or_clean(run, free_bytes)
-
-    def attempt() -> tuple[float, int]:
-        # the keys taken out of the log stay as dead rows until a vacuum; without truncating, no append waits for it
-        run.worker.execute(f"VACUUM (TRUNCATE false, SKIP_DATABASE_STATS) {NEW}.log".encode())
-        _catch_up(run, columns)
-        return _exchange(run, columns)
-
     try:
-        (waited, left_out), attempts = _retry(run, attempt)
+        (waited, left_out), attempts = _retry(
+            run, lambda: _exchange(run, columns), meanwhile=lambda: _follow(run, columns)
+        )
     except BaseException as error:
         _clean(run, error)
         raise
