@@ -49,8 +49,9 @@ The hub does not know which repositories a controller serves.
 3. The device reads such a start in a list of its own (`poll_only`) with its workgroup.
    The controller compares it with the one that bears the head's run and ends another one `other_workgroup`, whoever gave the start.
    The hub only believes to know the bearing workgroup there, so an admin's start is compared like a member's.
-   The same list holds the starts an admin gave in a workgroup of a listed repository without a grant in it (`by_admin`).
+   The same list holds the starts an admin gave in a workgroup of a listed repository without a write grant in it (`by_admin`).
    There the hub knows the workgroup itself, as for every member's start, so the controller compares nothing.
+   A rerun among them is compared all the same, like every rerun: it counts only from the workgroup that bears the head's run and ends `other_workgroup` from another one.
    Each entry says which of the two it is (`outside`), and `by_admin` is false for every start outside.
    Without the word the controller compares, so the unknown case fails closed.
    It ends the start `not_from_session` when no session of the platform created the pull request, because nobody bears its checks then.
