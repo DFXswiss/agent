@@ -386,6 +386,20 @@ What the fourth amendment says of waiting routes in its points 2, 4 and 5 is rep
    The statement is prepared at its first use now, no longer at its sixth (`agent_hub.attention.store._send_inputs`).
    The served hub prepares it on its connections before it serves; this is for a connection opened after a restart of the database or one that dropped the statement for others.
    The test of the row warms the connections of the routes since then, as the served hub does before it serves, so it no longer measures cold connections.
+   - **Measured** on 2027-01-02 in one test VM of one core, the code before and after this amendment three times in turn, both with warmed connections.
+     Each figure is the slowest of 15 rounds in ms, and the time of a request counts from before the holder's locking statement.
+
+     | Request | Behind a push, before | After | Behind a reconciliation, before | After |
+     | --- | --- | --- | --- | --- |
+     | involvement | 236 | 82 | 180 | 85 |
+     | close | 199 | 71 | 156 | 65 |
+     | reopen | 240 | 115 | 211 | 156 |
+     | create | 285 | 179 | 236 | 198 |
+
+     The holder itself takes longer now, 280 instead of 183 ms for a push, because the routes work beside it instead of waiting.
+     Behind a read, whose hold is short, the slowest request took 111 instead of 189 ms.
+     On a slower VM of two cores, twelve runs of the repaired code gave no request over 500 ms.
+     The list holds the slowest of four measuring runs on one core, 402 ms; the other three gave 172 to 225 ms.
 6. **Rejected.**
    A `lock_timeout` in the route would answer with an error what is no error.
    A push in several transactions would let a read take a merge state for current that the push has outdated.
