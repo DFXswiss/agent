@@ -1028,14 +1028,24 @@ def test_no_answers_in_turn_order_reads_without_end(length: int) -> None:
     assert played == 16**length
 
 
-def test_a_settled_run_a_stored_row_brings_back_is_a_try() -> None:
+@pytest.mark.parametrize(
+    "answers",
+    [
+        [
+            [(run_of(25, "", None), True), (run_of(27, "", "success", ended=3), False)],
+            [(run_of(25, "CI", "failure", ended=2), False)],
+        ],
+        [
+            [(run_of(21, "", "failure", ended=3), True)],
+            [(run_of(21, "", None), True), (run_of(20, "CI", "failure", ended=2), True)],
+        ],
+    ],
+    ids=["a_newer_run_left_out", "beside_an_older_run"],
+)
+def test_a_settled_run_a_stored_row_brings_back_is_a_try(answers: list[list[Listed]]) -> None:
     """Two answers in turn: each settles what was awaited, and the rows of the next listing bring the run back, so every
     second reconciliation read for ever although no answer left a run out."""
     found = reader.Reader(None)
-    answers: list[list[Listed]] = [
-        [(run_of(25, "", None), True), (run_of(27, "", "success", ended=3), False)],
-        [(run_of(25, "CI", "failure", ended=2), False)],
-    ]
     try:
         model = Model(answers[0])
         model.remember(found)
