@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner sends the steps of a start after vm_ready only with its outbox, so behind a backlog the hub reads a session that works or whose start failed as vm_ready"}

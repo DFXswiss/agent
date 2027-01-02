@@ -3897,7 +3897,7 @@ covers that.
   - Verdict: moves
   - Kind: schedule, threshold, choose
   - Where: `src/agent_runner/terminal/requests.py` `ready`, `wake`, `_attach` (145-187, 410); `src/agent_runner/prompts/deliver.py` `wake_session` (972)
-  - Decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s), and that it goes back to `suspended` when the wake could not be sent.
+  - Decides: that a suspended session is resumed (with the VM choice of SE-35) when a person's window asks for it, how long its pane is awaited (180 s from the start of the request, the resume included), and that it goes back to `suspended` when the wake could not be sent.
     Whether the terminal is granted is the hub's answer: the device grants it only after the header `Agent-Terminal-Held` and refuses it at a hub of an older release (ADR-4681 section 8).
     The release brings the hub before the runners, so that refusal is short-lived.
   - Package: WP-07
@@ -6872,6 +6872,8 @@ covers that.
   - Items: CT-10
 - Module: `src/agent_runner/sync/shutdown.py`
   - Items: none - flush on stop
+- Module: `src/agent_runner/sync/starts.py`
+  - Items: none - sends the steps of a start before the older items, the hub decides what they change (ADR-048)
 - Module: `src/agent_runner/sync/tasks.py`
   - Items: CT-28
 - Module: `src/agent_runner/sync/ws.py`

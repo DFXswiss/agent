@@ -16,7 +16,7 @@ from agent_guest import contract_version
 from agent_hub.contexts.device_state import EXCLUDE
 from agent_runner.contexts import archive as archive_module
 from agent_runner.contexts import store, vm_retire
-from agent_runner.contexts.archive import PIECE_BYTES
+from agent_runner.contexts.archive import LARGE_PIECE_BYTES, PIECE_BYTES
 from agent_runner.contexts.checkpoint import (
     MAX_ATTEMPTS,
     Checkpointer,
@@ -25,6 +25,7 @@ from agent_runner.contexts.checkpoint import (
     exclude_rule,
     retry_delay,
 )
+from agent_runner.contexts.pace import Pace
 from agent_runner.contexts.session_state import CHECKPOINT_STATES, OBSERVERS
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.encoding import b64u_decode
@@ -164,6 +165,21 @@ def test_a_large_archive_is_split_into_many_chunks(rig: Rig) -> None:
         assert obj.manifest["chunks"] == 6
         assert sorted(index for oid, index in ck.store.chunks if oid == obj.object_id) == list(range(6))
         assert obj.bytes == obj.manifest["size"] > 5 * PIECE_BYTES
+
+    run(rig, body)
+
+
+def test_a_fast_link_gets_large_pieces(rig: Rig) -> None:
+    """The answers to the small pieces of the first checkpoint are fast, so the next one is cut into large ones."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, data=bulky(random.Random(5).randbytes(5 * PIECE_BYTES)))
+        ck.contexts.pace = Pace(clock=lambda: 0.0)
+        worker = Checkpointer(ck.contexts)
+        assert await worker.take(await due_now(ck, sid)) == "taken"
+        assert await worker.upload_round() == 1
+        assert [obj.manifest["chunks"] for obj in await objects(ck)] == [6]
+        assert ck.contexts.pace.piece_bytes() == LARGE_PIECE_BYTES
 
     run(rig, body)
 

@@ -10,6 +10,7 @@
 - `src/agent_runner/encoding.py` | none - base64url coding only
 - `src/agent_runner/files.py` | MI-15
 - `src/agent_runner/failplace.py` | none - log and alarm formatting (`PassAlarm.CLEAN_PASSES` only debounces a log alarm)
+- `src/agent_runner/jsontext.py` | none - formal check of a JSON value
 - `src/agent_runner/logstamp.py` | none - log transport (`MAX_PENDING`, `CLOSE_S` only protect memory and exit)
 - `src/agent_runner/httpshare.py` | none - shared transport (`GUEST_TRANSPORTS` is a memory bound)
 - `src/agent_runner/inbox/__init__.py` | none - empty file
