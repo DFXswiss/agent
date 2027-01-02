@@ -2275,9 +2275,13 @@ the hub's textfile reports it per device (`agent_hub_device_start_failures`, ale
 least three prompts wait longer than 10 seconds for their delivery is no candidate of a new session while a device that
 passed the points before has fewer than three; when every such device has that many, all stay eligible.
 The same holds for a device whose reports run more than 5 minutes behind: the hub time less the device time of the newest transition it reported for one of its open sessions, as the watchdog reads it, within the last 20 minutes.
+It holds as well for a device whose reports do not come at all: its heartbeat, which does not pass the outbox, named an open session further on than the hub reads it, and the report of that is still missing after more than 5 minutes (`watchdog.unheard`).
+The hub counts from the heartbeat that first showed it, and takes the larger of the two delays.
+A device that has nothing to report names its sessions as the hub reads them and is not delayed.
+Neither is one whose report the hub refused: a later sample of its VM start queue (`hub.device_vm_queue`) came through the same outbox, so nothing waits there.
+Without any such sample the hub cannot tell the two apart and counts no missing report.
 A start on such a device waits although no prompt does, since the device creates the session in its VM only once the hub took the report of the VM.
-A move, a child, a placed test run and a placed work VM are tested for their room only after the order, so there such a
-device comes after every other one instead: it still takes the work when no other device has the room for it.
+A move, a child, a placed test run, a placed work VM, a CI check, a central build, the build of a VM image and a measuring VM leave no such device out: there it comes after every other one, and it still takes the work when no other device has the room for it.
 A move that only evens out idle work (ADR-1452) never goes to such a device.
 A prompt waits for a session on a connected device that could take it now: a session in `prompt_delivering` (a main
 session only with an undelivered prompt of the queue) or an `idle` or `suspended` main session with one, from the
@@ -6915,6 +6919,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     `transition_resets: true`: this hub takes null for `agent_version` and `model_id` of a `session_transition`, and a runner sends null only to a hub that sends this one;
     `starts_ahead: true`: this hub takes the steps of a start before the older items of the device's outbox (`ahead` of `POST /v1/device/outbox`, ADR-048), and a runner sends them ahead only to a hub that sends this one;
     `start_steps_ahead: true`: this hub takes the steps after `vm_ready` the same way, and a runner sends those ahead only to a hub that sends this one;
+    `operation_answers_later: true`: this hub takes `later` in a registration (§8.3, ADR-5802), and a runner sends it only to a hub that sends this one;
     `prompt_queue` (KOR-46, §4.6.4): pending prompts of this device's sessions received from the author's agent and those whose withdrawal is requested - its presence tells the runner that the hub takes `triggered_by` and `session.prompt_withdrawn`;
     ADR-081 (KOR-50): `sessions[]` also carry `fallback:{own_to_dfx,operator_to_platform}` (the owner's settings) and `model_consent` (the task's consent); `dfx_keys` only for the elected issuer, `dfx_key_held` only for an org device (one per organization it serves);
     a runner sends the items and fields of ADR-081 only to a hub whose state carries `model_fallback.api >= 1` and the cause `renewed` of `session.model_switched` (HOT-26) only with `model_fallback.api >= 2` and the cause `github_quota` of `session_wait` (HOT-52) only with `model_fallback.api >= 3` and its cause `model_retry` (FIX-02 amendment 2026-12-11) only with `model_fallback.api >= 4`;
@@ -7108,6 +7113,11 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Right: device:session
   - Request → Response: §8.3 → decision; while the feature `placed_test_runs` is on, the hub places a `test.run`'s VM by itself (ADR-1776, WORK-START with the kind `run`; for the test run this ends the deviation of E-78 that ML-19 names), a registration with `workspace_copy` is refused `400 request_invalid` and no decision names `handed_to` (ADR-631 addendum of 2026-12-12).
     The switch's environments are in `src/agent_hub/features.json`; while it is off the runner runs a `test.run` on the session's device as before and the deviation of E-78 stays open.
+    A registration with `later: true` that is not decided within 100 ms is answered `{queued: <operation_id>}` (§8.3, ADR-5802).
+- Endpoint: `POST /v1/device/operations/answer` **(ADR-5802, `agent_hub.operations.later`)**
+  - Right: device
+  - Request → Response: `{operation_id}` → the decision of the device's registration that was answered `queued`, as §8.3 answers it, or `{queued}` again after at most 200 ms;
+    `404 not_found` for a registration this process of the hub does not hold: of another device, decided more than 60 s ago, or from before a restart
 - Endpoint: `POST /v1/device/orchestrator-pairings`, `GET /v1/device/sessions/{session}/orchestrator`
   - Right: device:session
   - Request → Response: the keys an orchestrator session drew, with the device's signature `device_sig`, and the session's orchestrator work with the task owner's signed handover (KOR-57, ADR-082 §6; `11-agent-access.md` §4 and §11); `GET /v1/device/state` adds `orchestrators:[{session_id,step:"keys"|"handover",pairing_id}]`
@@ -8773,7 +8783,8 @@ JSON bodies except tar streams.
     any other failure `503 unavailable` with `detail.cause` (`file_changed`, `owner_unknown`, `out_of_memory` or the error number of a failed file operation such as `enospc`; CHECKPOINT-CAUSE)
 - Endpoint: `POST /v1/contexts/{id}/stage`
   - Request → Response: body `application/x-tar` (a context archive, ≤ 16 GiB; every transcript `.jsonl` line complete JSON) → `{files,bytes}`; root-only staging for the session `{id}` that `POST /v1/sessions` with `restore` creates;
-    optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the staging is encrypted with the session folder's key (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable`); an existing session that is not `suspended` `409 state_conflict`
+    optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the staging is encrypted with the session folder's key (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable`); an existing session that is not `suspended` `409 state_conflict`;
+    the transcript of an archive whose `cwd` is `/srv/sessions/<uuid>/work` is staged for a new sandbox with these paths as they are (only the archived session's own directory, where the transcript names it beside them, is replaced), and the session is then shown its directory under that ID (`RESTORE-KEEPS-PATH`, 05-runner.md §4.3)
 - Endpoint: `POST /v1/sessions/{id}/pings`
   - Request → Response: `{ping_id,kind:"whiteboard.entry"|"subagent.finished"|"operation.finished",level?,ref}` → `{}`
 - Endpoint: `POST /v1/sessions/{id}/monitor/check` **(ADR-940 P2)**
@@ -9101,6 +9112,10 @@ all others → `{}`.
 `{operation_id,session_id,task_id,wg_id,type,requested_at,local_check:"passed"|"rejected",error_code?,dedupe:{epoch,tag}|null,params_event,github_identity?,triggered_by?,label_ci?:{requested,present,review1,person?},review_once?:{review,run,head,defects,blocks_merge,model?,posted:[{comment_id,defects,blocks_merge,model?}],pull},merge_release?:{base_release,head_release},dispatch_pull?:{epoch,tags,workflow?},ready_target?:{wanted,repo?,number?,head_sha?,pull?:{epoch,tag}},review_record?:{repo,number,head_sha,run,passes,models,findings},visual_record?:{repo,number,head_sha,base_sha,result,defects,files,digest},visual_comment?:{repo,number},local_ci_record?:{repo,number,head_sha,base_sha,ran_at,private,omitted?,jobs}|{repo,number,unreadable},release_record?:{repo,number,head_sha,type,outcome,findings},notice_record?:{repo,number,closes,waits_for},pull_page?:{repo},mirror_target?,rerun_target?:{repo,run_id,own,fork,event,branch,workflow},git_mirror?:{repo}}`
 →`{state:"accepted"|"duplicate"|"denied"|"rejected",error_code?,duplicate_of?,original:{state,result_event_id?}?,child_session_id?,child_elsewhere?,executor_id?,dispatch_pull?:{tag}|{refused},ready_target?:{accepted}|{refused},review_record?:{accepted,decides?}|{refused},local_ci_record?:{accepted,post?}|{refused},release_record?:{accepted,post}|{refused},notice_record?:{accepted}|{refused},pull_page?:{prefix},rerun_target?:{refused},git_mirror?:{url,ticket}}`
 (the ADR-631 fields and `executor_id` below).
+Answer before the decision (ADR-5802): the registrations of the whole hub are decided one after the other under the audit lock, so one may wait for its turn.
+A device whose state names `operation_answers_later: true` may add `later: true`; a registration that is not decided within 100 ms is then answered `{queued: <operation_id>}` and goes on.
+`queued` decides nothing: the runner carries nothing out, asks after 250 ms and then after pauses that double up to 1 s at `POST /v1/device/operations/answer`, and sends the registration again after a `404`, which joins the running one or is answered from the database as `replayed`.
+Without `later` the request stays open until the decision, as before.
 Hub checks in this order: H1 session belongs to device and is not stopped; H2 actor (task owner) has `wg:write`
 now; H3 type known and enabled; H3a the label `ci` (ADR-983): a type that can set labels (`github.create_issue`,
 `github.update_issue`, `github.update_pull_request`, `web.request`) is `rejected` with `runner_outdated` when its registration names no

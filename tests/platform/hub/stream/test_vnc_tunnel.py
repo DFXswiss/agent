@@ -376,21 +376,23 @@ def test_revoking_the_agent_ends_the_screen_it_has_open(hub: HubHarness, live: L
 def test_after_a_gap_a_key_revoked_on_its_way_is_not_paired(
     hub: HubHarness, live: LiveHub, desk: Desk, monkeypatch: pytest.MonkeyPatch, last: str
 ) -> None:
-    """The agent is revoked right after the signature gate admitted its end, and the word of it is lost in a gap of the
-    live bus: the hub looks the key up again before the pairing and closes both ends, whichever comes last; a key that
-    is still valid is paired."""
+    """The agent is revoked right after the hub admitted the last end, and the word of it is lost in a gap of the live
+    bus: the hub looks the key up again before the pairing and closes both ends, whichever comes last; a key that is
+    still valid is paired. A device that comes after the revocation is not admitted at all (ADR-4880)."""
     writer, device = desk.scene.writer, desk.scene.device
-    agent, load = _agent(hub, writer), routes.client_row
+    agent, find = _agent(hub, writer), f"{last}_row"
+    load = getattr(routes, find)
     monkeypatch.setattr(relay.TUNNELS, "gap_at", None)  # the gap of this test ends with it
 
     def revoked_meanwhile(*args: Any, **kwargs: Any) -> Any:
+        row = load(*args, **kwargs)
         with hub.pool.connection() as connection:
             connection.execute(
                 "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, user_ct = NULL WHERE id = %s",
                 (hub.clock(), agent.agent_id),
             )
         relay.TUNNELS.gap()
-        return load(*args, **kwargs)
+        return row
 
     def joined(key: SigningKey, request_id: str) -> list[ClientConnection]:
         ends = {"client": (key, f"/v1/vnc/{request_id}")}
@@ -400,8 +402,10 @@ def test_after_a_gap_a_key_revoked_on_its_way_is_not_paired(
     refused, persons = _open(desk, writer, slot=uuid7()), _open(desk, writer, slot=uuid7())
     _sent_by(hub, refused, agent)
     with monkeypatch.context() as patch:
-        patch.setattr(routes, "client_row", revoked_meanwhile)
+        patch.setattr(routes, find, revoked_meanwhile)
         ends = joined(agent.signing_key(), refused)
+    with pytest.raises(InvalidStatus):
+        _connect(live, _device_key(desk, device), f"/v1/device/vnc/{refused}")
     for end in ends:
         with pytest.raises(ConnectionClosed) as closed:
             end.recv(timeout=10)

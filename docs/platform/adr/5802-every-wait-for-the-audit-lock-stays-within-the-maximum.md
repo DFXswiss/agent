@@ -62,6 +62,7 @@ Every hold of a push is short now, so its wait is short as well; it has no bound
 - **The signal worker of the notifications** (`signal notifications`, `agent_hub.notifications.rules`).
 - **Jobs that wait in the lock's queue without a round**:
   - `stream.presence_expire`, `audit.event_batch`, `ops.log_access`, `ops.collect` and `ops.alerts`;
+  - `agents.unclaimed_purge` and `agents.restore_bound`;
   - the steps of `agent_hub.attention.signals`, `agent_hub.attention.standstill`, `agent_hub.cistart.store` and `agent_hub.coordinator.hubleads`;
   - those of `agent_hub.mergepolicy.constraints`, `agent_hub.models.access`, `agent_hub.records.outside_write` and `agent_hub.records.outside_merge`;
   - those of `agent_hub.sessions.model_retry` and `agent_hub.sessions.signals`.
