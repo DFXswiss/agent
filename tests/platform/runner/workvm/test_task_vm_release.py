@@ -349,7 +349,7 @@ def test_a_resume_of_another_main_session_holds_the_task_vm_until_its_caller_has
     """Review 2 of #604: the resume of a stopped task VM by another live main session left the queue once the VM ran,
     and its caller counted itself (a call) or answered (a request) only after a wait - a release in between deleted the
     VM under it. The resume is a start in flight until its caller has the VM: the release here comes right after the
-    resume left the queue (a call) or while the request reads the running VM, and is answered `in_use`."""
+    resume left the queue (a call) or ended (a request, before it counts as a use), and is answered `in_use`."""
     live_session(world, OTHER)
     seen: list[Any] = []
 
@@ -362,13 +362,14 @@ def test_a_resume_of_another_main_session_holds_the_task_vm_until_its_caller_has
                 seen.append(await vms.release(session(), {}))
 
         if by == "request":
-            ensure_running = vms.ensure_running
+            resume = vms._resume
 
-            async def reads(vm: Any) -> Any:
+            async def resumes(vm: Any, session_id: str | None = None, *, wait: bool = True) -> Any:
+                resumed = await resume(vm, session_id, wait=wait)
                 await release_now()
-                return await ensure_running(vm)
+                return resumed
 
-            vms.ensure_running = reads  # type: ignore[method-assign]
+            vms._resume = resumes  # type: ignore[method-assign]
             answered = await vms.request(session(OTHER), {"cpus": 4})
         else:
             leave = vms._leave
@@ -564,9 +565,9 @@ def test_giving_way_keeps_the_pool_entries_while_the_volume_is_away(world: World
 
 
 def test_the_credit_passes_change_nothing_while_the_volume_is_away(world: World) -> None:
-    """The reconcile step stops the work VMs and closes the browser sessions of an organization without credit on
-    every desired state: a stop that fails without the slot homes deletes the VM, and a deletion counts as done while
-    the disk stays. Both wait for the volume and act on the next desired state after it is back."""
+    """The reconcile step ends the work VMs (deleted, ADR-5782) and closes the browser sessions of an organization
+    without credit on every desired state: without the slot homes a deletion counts as done while the disk stays. Both
+    wait for the volume and act on the next desired state after it is back."""
 
     async def body(vms: WorkVms) -> tuple[list[str], list[str], dict[str, str], list[str], list[str]]:
         browsers = await open_browser(vms)
@@ -582,7 +583,7 @@ def test_the_credit_passes_change_nothing_while_the_volume_is_away(world: World)
     assert (stopped, closed) == ([], [])
     assert kept == {"browser": "running", "task": "running"}
     assert (len(stopped_after), len(closed_after)) == (1, 1)
-    assert states(world) == {"browser": "deleted", "task": "stopped"}
+    assert states(world) == {"browser": "deleted", "task": "deleted"}
 
 
 def test_the_browser_idle_pass_and_its_sweep_change_nothing_while_the_volume_is_away(world: World) -> None:
@@ -749,7 +750,7 @@ def test_the_sweep_deletes_nothing_on_a_stale_look_at_the_volume(world: World) -
     assert orphan not in world.instances
 
 
-def test_the_idle_pass_stops_no_vm_whose_job_list_fails_on_a_stale_look_at_the_volume(world: World) -> None:
+def test_the_idle_pass_ends_no_vm_whose_job_list_fails_on_a_stale_look_at_the_volume(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[list[str], list[str]]:
         await vms.request(session(), {"cpus": 4})
         world.now = START + timedelta(hours=1)  # idle long enough
@@ -762,7 +763,7 @@ def test_the_idle_pass_stops_no_vm_whose_job_list_fails_on_a_stale_look_at_the_v
     held, stopped = world.run(body)
     assert (held, len(stopped)) == ([], 1)
     assert any(line.startswith("runner.workvm deletion_held step=idle_pass workvm_id=") for line in world.logs)
-    assert states(world) == {"task": "stopped"}
+    assert states(world) == {"task": "deleted"}  # ADR-5782: an idle VM is deleted, never kept stopped
 
 
 def test_the_daemon_round_looks_at_the_volume_afresh(world: World) -> None:
@@ -833,7 +834,7 @@ def test_the_start_reconciliation_deletes_nothing_when_its_look_mounts_the_volum
     assert not any("reason=restart" in line for line in world.logs)
 
 
-def test_the_idle_pass_stops_nothing_when_its_look_mounts_the_volume_back(world: World) -> None:
+def test_the_idle_pass_ends_nothing_when_its_look_mounts_the_volume_back(world: World) -> None:
     async def body(vms: WorkVms) -> tuple[list[str], dict[str, str], list[str]]:
         await vms.request(session(), {"cpus": 4})
         world.now = START + timedelta(hours=1)  # idle long enough
@@ -845,7 +846,7 @@ def test_the_idle_pass_stops_nothing_when_its_look_mounts_the_volume_back(world:
     assert (held, kept, len(stopped)) == ([], {"task": "running"}, 1)
     (line,) = held_lines(world, "idle_pass")
     assert line.endswith(" cause=volume_was_away")
-    assert states(world) == {"task": "stopped"}
+    assert states(world) == {"task": "deleted"}
 
 
 def test_the_sweep_looks_once_outside_the_locks_and_deletes_nothing_when_its_look_mounts_the_volume_back(

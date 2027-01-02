@@ -14,6 +14,7 @@ import pytest
 
 from agent_hub.attention import store as attention
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.crypto.encoding import format_time
 from agent_hub.jobs import Job
 from agent_hub.operations import jobs
 from agent_hub.registry import JOBS, concat_sequences
@@ -50,7 +51,8 @@ def test_accepted_without_executing_expires_after_30_minutes(
     assert ops.desk.rows("SELECT finished_at FROM hub.operation WHERE id = %s", waiting) == [(now,)]
     assert ops.transitions(waiting)[-1] == (3, "expired", "timeout", None)
     assert ops.slot_holder("slow") is None
-    audit = ops.audit(waiting)[-1]
+    (audit,) = ops.audit(waiting)
+    ((accepted,),) = ops.desk.rows("SELECT decided_at FROM hub.operation WHERE id = %s", waiting)
     assert audit[:4] == ("operation.expired", "failed", "hub", None)
     assert audit[4] == {
         "type": "github.comment",
@@ -58,6 +60,8 @@ def test_accepted_without_executing_expires_after_30_minutes(
         "duplicate_of": None,
         "local_check": None,
         **NO_IDENTITY,
+        "accepted_at": format_time(accepted),
+        "started_at": None,
     }
     contracts_registry().validate("audit/operation.expired.json", audit[4])
     sent = [dict(entry.data) for entry in published.items() if entry.frame == "operation"]
