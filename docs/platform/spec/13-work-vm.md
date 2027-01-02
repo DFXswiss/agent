@@ -2287,7 +2287,13 @@ search is not switched on: open a search page with url, like a person."
   The field itself is covered from then on: in every snapshot it is a field with the value `"••••"`, whatever it holds or its type is, in every picture dots, and no name is read from it.
   A field that takes only a part of the value is emptied, also of what stood in it before, and the action fails.
   It is a part when a character of the value is missing, whatever the field adds and however long it gets.
-  Another writing of the whole value stays and is masked as well: another order or case, no accents, dots in place of characters, dropped spaces or line breaks, other separators (`.,:;/()+_-`) as long as it is not shorter, and a phone number with `+` in place of its first zeros.
+  Another writing of the whole value stays and is masked as well; these are all there are:
+  - another order or case, Latin and Greek letters without their accents, other kinds of quotes and dashes;
+  - dots in place of characters, one for each;
+  - dropped spaces or line breaks;
+  - a separator (`.,:;/()+_-`) between other characters replaced by another one or a space, when the field has as many between its characters;
+  - a phone number in its international form (`+` or `00`) that ends with all its digits in order, its first zeros aside;
+  - an e-mail address with its domain in ASCII.
   Everywhere else the helper masks the value, and it refuses a screenshot that would show it.
   One browser takes either `browser_evaluate` or vault values, whichever comes first, and refuses the other one until it is closed and opened again.
   A helper that starts again in the same VM after a vault value was typed begins with an empty profile.

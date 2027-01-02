@@ -133,6 +133,7 @@ for (const name of Object.keys(shows)) {
 <button id="cut">cut</button><button id="squeeze">squeeze</button>
 <button id="former">former</button><button id="capitals">capitals</button><button id="tell">tell</button>
 <button id="turn">turn</button><button id="plain">plain</button><button id="group">group</button>
+<input id="mail" type="email" aria-label="Mail"><button id="written">written</button>
 <button id="label" aria-labelledby="edit">label</button>
 <p id="said"></p><div id="links"></div>
 <script>
@@ -143,6 +144,9 @@ document.getElementById('cut').onclick = () => {
 };
 document.getElementById('squeeze').onclick = () => {
   code.addEventListener('input', () => { code.value = [...code.value].slice(0, 9).reverse().join(''); });
+};
+document.getElementById('written').onclick = () => {
+  said.textContent = 'It is ' + document.getElementById('mail').value;
 };
 document.getElementById('group').onclick = () => {
   code.addEventListener('input', () => { code.value = code.value && code.value.slice(0, 2) + '-'; });
@@ -761,6 +765,24 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([held, value]) => ho
         ("\u2022\u2022\u2022\u20225678", "12345678", True),
         ("\u2022\u20225678", "12345678", False),
         ("\u2022\u2022-", "123", False),
+        ("Geheim42", "Geheim42\u00b4", False),
+        ("Geheim42", "Geheim42\u00a8", False),
+        ("\u0915", "\u0915\u093f", False),
+        ("it's - so", "it\u2019s \u2013 so", True),
+        ("12 345", "12345-", False),
+        ("12345X", "12345-", False),
+        ("Value 42", "Value-42", True),
+        ("2027 01 02", "2027-01-02", True),
+        ("079123 45", "079-123 45", False),
+        ("+41 79 123 45 6", "079 123 45 61", False),
+        ("0041 79 123 45 6", "079 123 45 61", False),
+        ("+41 79 123 45 67", "(079) 123 45 67", True),
+        ("0041 79 123 45 67", "+41 79 123 45 67", True),
+        ("+41 (0)79 123 45 67", "+41 79 123 45 67", True),
+        ("+4112", "1234", False),
+        ("hans@xn--mller-kva.ch", "hans@m\u00fcller.ch", True),
+        ("hans@xn--mller-kva.c", "hans@m\u00fcller.ch", False),
+        ("p@ss", "p@ss/w\u00f6rd", False),
     ]
     pairs = json.dumps([case[:2] for case in cases])
     ran = subprocess.run(
@@ -798,6 +820,15 @@ def test_what_a_field_adds_makes_up_for_no_character_of_a_vault_secret(
     assert ("Sent" in typed["snapshot"]) is kept  # a part is found before anything is submitted
     told = fresh.call("browser_click", target="#tell")
     assert ("It is \u2022\u2022\u2022\u2022" in told["snapshot"]) is kept  # the field holds it, or nothing
+
+
+def test_a_field_for_an_address_keeps_one_of_an_international_domain(fresh: Helper, site: str) -> None:
+    fresh.call("browser_navigate", url=f"{site}/fields")
+    typed = fresh.call("browser_type", target="#mail", secret=sealed(fresh, site, "hans@m\u00fcller.ch"))
+    assert typed["ok"] is True, typed["error"]
+    told = fresh.call("browser_click", target="#written")
+    assert "It is \u2022\u2022\u2022\u2022" in told["snapshot"]
+    assert "xn--" not in json.dumps([typed, told])  # the browser writes the domain so
 
 
 def test_the_name_of_a_download_is_masked_and_in_no_path(fresh: Helper, site: str) -> None:
