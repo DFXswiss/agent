@@ -4,9 +4,13 @@ unlinked pull request, the refusals, the rights (also of the user's agent, ADR-0
 
 from __future__ import annotations
 
+import asyncio
+import threading
 import time
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -15,7 +19,7 @@ import pytest
 from agent_hub.agents.pinning import family_of
 from agent_hub.audit import turns
 from agent_hub.audit.chain import AUDIT_LOCK
-from agent_hub.contexts import involvement
+from agent_hub.contexts import involvement, routes
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.operations import limits
@@ -494,6 +498,46 @@ def test_reports_behind_the_audit_lock_leave_connections_to_the_reads(
             assert ops.fleet.client(ops.device).get("/v1/device/state").status_code == 200
             assert _waits(other) == turns.WRITERS.most
         assert [answer.result() for answer in answers] == [(200, {"replayed": False})] * len(operations)
+
+
+def test_a_report_cancelled_in_the_queue_still_announces_its_commit(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A request that is cancelled while it waits for its turn leaves its work in the queue: it commits later, and what
+    follows the commit (frames, wakes) goes out with it."""
+    free, begun = threading.Event(), threading.Event()
+    order: list[str] = []
+    monkeypatch.setattr(routes, "device_id", lambda principal: principal)
+    monkeypatch.setattr(routes, "device_view", lambda *_found: None)
+    context: Any = SimpleNamespace(
+        config=SimpleNamespace(platform_root_key=b""),
+        pool=SimpleNamespace(connection=lambda: nullcontext(SimpleNamespace(transaction=nullcontext))),
+    )
+
+    def holds() -> None:
+        begun.set()
+        free.wait(LIMIT)
+
+    def work(_connection: Any, _view: Any, _device: Any) -> str:
+        order.append("work")
+        return "answer"
+
+    async def scene() -> None:
+        ahead = [asyncio.create_task(turns.WRITERS.run(holds)) for _ in range(turns.WRITERS.most)]
+        await asyncio.to_thread(begun.wait, LIMIT)
+        queued = asyncio.create_task(routes._device_work(context, None, work, audits=True, then=order.append))
+        await asyncio.sleep(STEP)
+        queued.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await queued
+        assert order == []
+        free.set()
+        await asyncio.gather(*ahead)
+        until = time.monotonic() + LIMIT
+        while len(order) < 2:
+            assert time.monotonic() < until, order
+            await asyncio.sleep(STEP)
+
+    asyncio.run(scene())
+    assert order == ["work", "answer"]
 
 
 def _waits(connection: Any) -> int:
