@@ -150,6 +150,7 @@ def test_a_refusal_of_a_session_with_thousands_of_orders_answers_within_the_maxi
     owner: psycopg.Connection[Any],
     migrated_db: HubDatabase,
     caplog: pytest.LogCaptureFixture,
+    *,
     shape: str,
     subscription_kind: str,
 ) -> None:

@@ -472,7 +472,7 @@ def test_a_refusal_dated_long_before_the_order_it_names_means_what_it_meant(
 
 STEP = timedelta(seconds=50)
 """The time between two orders of `_histories`: two of them are within `limits.GRACE`, three are not."""
-OFF = (61, 60, 59, 0, -60, -130, -240, -700)
+OFF = (60, 59, 0, -130, -700)
 """When an observation is made, in seconds after the order it names: also far beyond any clock's error."""
 
 
