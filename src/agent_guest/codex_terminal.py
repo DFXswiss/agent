@@ -111,20 +111,11 @@ EMPTY_LISTS: dict[str, dict[str, Any]] = {
 class Typed:
     """What a person asked for in the terminal, for the session's one worker: ``prompt`` (``text``), ``compact`` or
     ``renew``. ``done`` takes the program's answer, None when it was not carried out; only the first one counts, as a
-    suspend may refuse what the worker has just taken."""
+    suspend may refuse what the worker has just taken (``sessions.SessionManager._queue_typed``)."""
 
     kind: str
     text: str
     done: Callable[[dict[str, Any] | None], None]
-
-    def __post_init__(self) -> None:
-        answer, answered = self.done, threading.Lock()
-
-        def once(found: dict[str, Any] | None) -> None:
-            if answered.acquire(blocking=False):
-                answer(found)
-
-        object.__setattr__(self, "done", once)
 
 
 class Handler(Protocol):
@@ -196,18 +187,20 @@ class Client:
         self.closed = False
         self._pending: deque[bytes] = deque()
         self._size = 0
+        self._until: float | None = None
+        """Set by ``finish``: nothing more is taken, and what waits has until then to reach the client."""
         self._ready = threading.Condition()
 
     def send(self, payload: bytes, opcode: int = 1) -> None:
         with self._ready:
-            if self.closed:
+            if self.closed or self._until is not None:
                 return
             if self._size + len(payload) > MAX_PENDING:
                 self._drop()
                 return
             self._pending.append(frame(payload, opcode))
             self._size += len(payload)
-            self._ready.notify_all()  # the writer, also while `flush` waits
+            self._ready.notify()
 
     def write_loop(self) -> None:
         while True:
@@ -224,13 +217,21 @@ class Client:
                 return
             with self._ready:
                 self._size = sum(map(len, self._pending))
-                self._ready.notify_all()
+                done = self._until is not None and (not self._size or time.monotonic() >= self._until)
+                if done and not self.closed:
+                    self._drop()
 
-    def flush(self) -> None:
-        """Wait until the client got what was said to it, at most ``POLL_SECONDS``: a refusal just before the terminal
-        closes must reach the screen, and a screen that does not read holds nothing up."""
+    def finish(self) -> None:
+        """Close once the client got what was said to it: a refusal just before the terminal closes must reach the
+        screen. The writer does it, within ``SEND_SECONDS`` and one more line, so the caller, which may hold the
+        sessions' lock, never waits for a screen that does not read."""
         with self._ready:
-            self._ready.wait_for(lambda: self.closed or not self._size, POLL_SECONDS)
+            if self.closed or self._until is not None:
+                return
+            if self._size:
+                self._until = time.monotonic() + SEND_SECONDS
+            else:
+                self._drop()
 
     def _drop(self) -> None:
         self.closed = True
@@ -330,6 +331,9 @@ class Tap:
 
     transport: StdioTransport
     clock: Callable[[], float] = time.monotonic
+    before_close: Callable[[], None] | None = None
+    """Called before the clients' connections close, whoever closes them (the guest, or its protocol after a failure):
+    what the session still owes them an answer for is refused then."""
     clients: list[Client] = field(default_factory=list, init=False)
     _forwarded: dict[str, _Forwarded] = field(default_factory=dict, init=False)
     _next: int = field(default=1, init=False)
@@ -376,13 +380,14 @@ class Tap:
             return chunk
 
     def close(self) -> None:
+        if self.before_close is not None:
+            self.before_close()
         with self._ready:
             self._closed = True
             self._ready.notify_all()
             clients = list(self.clients)
         for client in clients:
-            client.flush()  # a text that was not taken is refused just before
-            client.close()
+            client.finish()
         self.transport.close()  # the pump sees it with its next look and ends
 
     # -- the program's output -------------------------------------------------------------------------------------
@@ -598,8 +603,7 @@ class Endpoint:
             with contextlib.suppress(OSError):
                 os.unlink(self.path)
         for client in list(self._served):
-            client.flush()
-            client.close()
+            client.finish()
 
     def _accept_loop(self, server: socket.socket) -> None:
         while not self._closed:

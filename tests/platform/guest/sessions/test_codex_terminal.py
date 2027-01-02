@@ -313,10 +313,7 @@ class Seen:
     def send(self, payload: bytes) -> None:
         self.sent.append(json.loads(payload))
 
-    def flush(self) -> None:
-        """What it was sent is with it at once."""
-
-    def close(self) -> None:
+    def finish(self) -> None:
         self.closed = True
 
 
@@ -1104,6 +1101,7 @@ def test_a_new_conversation_the_program_refuses_ends_the_session(window: Running
     window.program.fail_renew = True
     screen = window.screen()
     screen.send({"id": 1, "method": "thread/start", "params": {}})
+    assert screen.message()["error"]["message"] == codex_terminal.BUSY  # before the protocol closes the connection
     wait_for(lambda: state_of(window.context) == "failed")
     screen.close()
 
@@ -1149,7 +1147,7 @@ def test_a_person_shortens_the_conversation(
 @pytest.mark.parametrize(
     ("said", "answers"),
     [
-        ([{"result": []}], []),
+        ([{"result": []}], [None]),
         (
             [
                 *_turn("failed")[:2],
@@ -1161,9 +1159,9 @@ def test_a_person_shortens_the_conversation(
     ids=["no answer", "after it was accepted"],
 )
 def test_a_broken_compaction_ends_the_session(
-    window: Running, said: list[dict[str, Any]], answers: list[dict[str, Any]]
+    window: Running, said: list[dict[str, Any]], answers: list[dict[str, Any] | None]
 ) -> None:
-    """The client never gets a second answer, and the protocol that ended with it ends the session."""
+    """The client gets one answer, never a second one, and the protocol that ended with it ends the session."""
     window.program.compacts = said
     terminal = window.manager._codex[SESSION].terminal
     assert terminal is not None
@@ -1203,7 +1201,7 @@ def test_a_worker_told_to_stop_takes_nothing_more_from_the_terminal(window: Runn
     assert running.terminal.submit(Typed("prompt", "x", answers.append)) is False
 
 
-@pytest.mark.parametrize("end", ["suspend", "reload", "the program ended"])
+@pytest.mark.parametrize("end", ["suspend", "reload", "the program ended", "failed", "the control process closes"])
 def test_a_person_is_told_of_a_text_that_was_not_taken(
     window: Running, monkeypatch: pytest.MonkeyPatch, end: str
 ) -> None:
@@ -1226,6 +1224,10 @@ def test_a_person_is_told_of_a_text_that_was_not_taken(
         window.manager.suspend_piped(SESSION)
     elif end == "reload":
         assert window.manager.reload(SESSION, (), "The tools changed.")
+    elif end == "failed":
+        assert window.manager.fail_running(SESSION, "hook_unavailable")
+    elif end == "the control process closes":
+        window.manager.close()
     else:
         ended.set()
     while (answer := screen.message()).get("id") != 1:
@@ -1234,21 +1236,133 @@ def test_a_person_is_told_of_a_text_that_was_not_taken(
     screen.close()
 
 
-def test_a_screen_that_does_not_read_holds_no_close_up(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(codex_terminal, "POLL_SECONDS", 0.05)
+def test_a_closing_terminal_waits_for_no_screen_and_says_what_it_owes() -> None:
+    """The refusal reaches a screen that reads; the caller, which may hold the sessions' lock, waits for none."""
     left, right = socket.socketpair()
     client = Client(left, 1)
-    client.flush()  # nothing was said
-    client.send(b"x")
-    client.flush()  # nobody writes it out
-    assert client._size == 1
+    tap = Tap(Pipe(), before_close=lambda: client.send(b"refused"))
+    tap.join(client)
+    tap.close()  # nobody writes or reads
+    assert not client.closed
+    client.finish()  # again: nothing changes
+    client.send(b"late")
     writer = threading.Thread(target=client.write_loop, daemon=True)
     writer.start()
-    client.flush()
-    assert Screen(right).frame() == (1, b"x")
-    client.close()
+    screen = Screen(right)
+    assert screen.frame() == (1, b"refused")
+    with pytest.raises(EOFError):
+        screen.exact(1)
     writer.join(5)
+    assert not writer.is_alive()
+    client.finish()  # closed already
     right.close()
+
+
+def test_a_closing_terminal_gives_a_slow_screen_a_bounded_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(codex_terminal, "SEND_SECONDS", 0.0)
+    left, right = socket.socketpair()
+    client, screen = Client(left, 1), Screen(right)
+    client.send(b"first")
+    client.send(b"second")
+    client.finish()
+    client.write_loop()
+    assert client.closed
+    assert screen.frame() == (1, b"first")
+    with pytest.raises(EOFError):
+        screen.exact(1)
+    right.close()
+
+
+def test_a_turn_that_breaks_off_before_its_answer_is_refused(window: Running, monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken(*_args: Any, **_named: Any) -> None:
+        raise OSError("no space left")
+
+    monkeypatch.setattr(window.manager, "_codex_run", broken)
+    terminal = window.manager._codex[SESSION].terminal
+    assert terminal is not None
+    answers: list[Any] = []
+    assert terminal.submit(Typed("prompt", "Typed.", answers.append))
+    wait_for(lambda: state_of(window.context) == "failed")
+    assert answers == [None]
+
+
+def test_a_request_is_open_until_its_answer_was_sent(window: Running) -> None:
+    """A suspend between the two would close the terminal before the answer."""
+    running = window.manager._codex[SESSION]
+    assert running.terminal is not None
+    open_then: list[int] = []
+    sent = threading.Event()
+
+    def done(_answer: dict[str, Any] | None) -> None:
+        open_then.append(len(running.typed or ()))
+        sent.set()
+
+    assert running.terminal.submit(Typed("renew", "", done))
+    assert sent.wait(5)
+    wait_for(lambda: running.typed == [])
+    assert open_then == [1]
+
+
+def test_a_pause_after_an_interrupt_comes_before_a_new_conversation_that_waits(
+    window: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person is told that it was not taken, and the program never began it."""
+    running, reached = window.manager._codex[SESSION], threading.Event()
+    assert running.terminal is not None
+    settle, renew = window.manager._settle, running.protocol.renew  # type: ignore[union-attr]
+
+    def held(found: sessions._CodexRunning) -> None:
+        reached.set()
+        settle(found)
+
+    def begun() -> Any:
+        found = renew()
+        reached.set()
+        return found
+
+    monkeypatch.setattr(window.manager, "_settle", held)
+    monkeypatch.setattr(running.protocol, "renew", begun)
+    running.settle_until = window.manager.monotonic() + 60
+    answers: list[Any] = []
+    assert running.terminal.submit(Typed("renew", "", answers.append))
+    assert reached.wait(5)
+    program = window.program
+    window.manager.suspend_piped(SESSION)
+    assert answers == [None]
+    assert [item["method"] for item in program.requests].count("thread/start") == 1
+    assert state_of(window.context) == "suspended"
+
+
+def test_a_new_conversation_the_program_began_is_never_refused(
+    window: Running, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    running = window.manager._codex[SESSION]
+    assert running.terminal is not None
+    renew = running.protocol.renew  # type: ignore[union-attr]
+    began, go = threading.Event(), threading.Event()
+
+    def slow() -> Any:
+        found = renew()
+        began.set()
+        go.wait(5)
+        return found
+
+    monkeypatch.setattr(running.protocol, "renew", slow)
+    answers: list[Any] = []
+    assert running.terminal.submit(Typed("renew", "", answers.append))
+    assert began.wait(5)
+    running.settle_until = window.manager.monotonic() + 60  # an interrupt is noted before the program answers it
+    with pytest.raises(sessions.SessionError, match="state_conflict"):
+        window.manager.suspend_piped(SESSION)
+    assert window.manager.reload(SESSION, (), "The tools changed.") is False
+    assert answers == []
+    go.set()
+    wait_for(lambda: answers == [{"thread": {"id": SECOND_THREAD}}] and not running.typed)
+    session = window.context.state.session(SESSION)
+    assert session is not None
+    assert session.claude_session_id == SECOND_THREAD
+    window.manager.suspend_piped(SESSION)
+    assert state_of(window.context) == "suspended"
 
 
 def test_the_second_program_takes_the_longest_prompt_of_the_platform(window: Running) -> None:

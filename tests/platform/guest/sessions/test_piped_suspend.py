@@ -357,6 +357,47 @@ def test_a_typed_text_the_worker_holds_is_run_or_refused_openly(
     assert state_of(context) == "suspended"
 
 
+def test_a_pause_comes_before_a_text_typed_behind_the_turn_it_interrupts(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5515: the text began a turn as soon as the interrupted one ended and cleared the deadline, so the
+    suspend that followed the interrupt was refused."""
+    monkeypatch.setattr(delivery, "INTERRUPT_SETTLE_SECONDS", 60)
+    launcher = launched(manager, context)
+    working(manager, context, launcher)
+    worker, held, answers = manager._codex[SESSION], threading.Event(), list[Any]()
+    settle = manager._settle
+
+    def holds(running: sessions._CodexRunning) -> None:
+        held.set()
+        settle(running)
+
+    monkeypatch.setattr(manager, "_settle", holds)
+    launcher.transports[-1].behave = "hold"  # a turn of the text would still run at the suspend
+    assert typed_in(manager, context, worker, answers)
+    control_routes.interrupt(context, SESSION)
+    wait_for(lambda: held.is_set() or "Typed." in all_turns(launcher))
+    control_routes.suspend(context, SESSION)
+    assert (state_of(context), answers) == ("suspended", [None])
+    assert "Typed." not in all_turns(launcher)
+
+
+def test_an_interrupt_without_a_pause_only_delays_a_typed_text(
+    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(delivery, "INTERRUPT_SETTLE_SECONDS", 0.05)
+    launcher = launched(manager, context)
+    working(manager, context, launcher)
+    worker, answers = manager._codex[SESSION], list[Any]()
+    assert typed_in(manager, context, worker, answers)
+    control_routes.interrupt(context, SESSION)
+    wait_for(lambda: len(records(context, "session.output")) == 2)
+    assert turns(launcher)[-1] == "Typed."
+    assert [set(answer) for answer in answers] == [{"turn"}]
+    assert worker.settle_until is None
+    manager.stop(SESSION)
+
+
 def test_a_suspend_is_refused_while_something_waits_for_the_worker(
     manager: sessions.SessionManager, context: ControlContext
 ) -> None:
