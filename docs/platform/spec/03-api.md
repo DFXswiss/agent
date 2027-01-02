@@ -1314,7 +1314,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     exactly one of `session_id` - the acting session of a succeeded operation, `id` the operation - and `user_id` - a person who asked, role `asked`; `sealed` the body of `04-crypto.md` §4.11a bound to the row's task and origin);
     `tasks` every task named, the link's task first (at most 100), `{task_id,state,created_at,sessions,sessions_truncated}` with its sessions oldest first (at most 200: `{session_id,parent_session_id,depth,state,model_id,model_label?,created_at,ended_at}`, main sessions and the subagents under them);
     neither link nor row: the empty form (`link` null, no rows, no tasks), so a `404` means a hub without this route; the clients show `truncated`, `tasks_truncated` and `sessions_truncated` as an incomplete list; read audit `read.workgroup.pr_involvement`.
-    With `?before=&limit=` (LISTS-TOOK-PART; `limit` default 10, max 20) one page of the tasks, the one that took part last first, with `next_before` and `total` (every task once; null: more than 1000, not counted): `involved` holds at most 10 rows of each task of the page, `sessions` its 20 oldest and those the rows name, `link` stands on every page;
+    With `?before=&limit=` (LISTS-TOOK-PART; `limit` default 10, max 20) one page of the tasks, the one that took part last first, with `next_before` and `total` (every task once, the stored number): `involved` holds at most 10 rows of each task of the page, `sessions` its 20 oldest and those the rows name, `link` stands on every page;
     `first_review_at` is the time of the first review of the pull request or null, and a row with the role `reviewed` carries `review`, the number of its reviewing session within the task (absent behind the 1000 oldest reviews of a tag)
 - Endpoint: `POST /v1/workgroups/{wg}/pr-involvement` **(ADR-650)**
   - Right: wg:write
@@ -1330,7 +1330,7 @@ The platform never writes an allowed-signers list: the line of a retired approva
     with `&made=1` such a page (10 tasks without `limit`) and beside it, whatever its tasks, `made` `[{wg_id,epoch,tag,row}]`, the at most 10 oldest rows of all named tags in which a session created or adopted the pull request,
     and `made_tasks`, the tasks of these rows, then of the links of devices, then of those of persons, each the oldest first, at most 10: the candidates for who answers for the pull request, of which the client takes the first it can verify (LISTS-TOOK-PART-MADE); only with it `limit` may be 0, for a page without a task and `next_before` null;
     with `&sort=` `newest` (the order without it) or `oldest` such a page in that order, the second one the first the other way round, over every task the hub reads for `total`:
-    the tasks of at most 1000 pairs of a task and a tag with involvement rows, and the tasks of the links, which are read apart and count toward no such pair; with more pairs `total` is null (anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
+    of one tag with tasks the order and `total` are stored (KONZEPT E-101); of several the tasks of at most 1000 stored pairs of a task and a tag are merged, and with more pairs `total` is null (anything else `400 request_invalid` at `/sort`; no order by title or person, which the hub holds only sealed; LISTS-TOOK-PART-SORT);
     the hub finds the tags through the keys of `pr_link` and `pr_involvement` (no scan over tasks, no GitHub call); read audit `read.me.pr_involvement`
 - Endpoint: `POST /v1/me/pr-involvement` **(LISTS-TOOK-PART-MADE)**
   - Right: user
@@ -1568,6 +1568,15 @@ The platform never writes an allowed-signers list: the line of a retired approva
     counted by the hub from the database; `org_subscription_requests`: the part of it that is the organizations' the caller administers, ADR-1892, 0 without one, SUB-OVERVIEW-COUNTS): `summary` is the answer of `GET /v1/orgs/{org}/attention/summary` for every org the caller is an active member of, newest org first as in `GET /v1/me`;
     `total` every counter summed over them – the tiles of the sub-page of the situations, their sum and "Finished today" over every organization of the user, computed by the hub and shown by the web client and `status --overview` as they are
     (the web client's start page shows none of the situations and links that sub-page, 06-web.md §4.0, ADR-3861)
+- Endpoint: `GET /v1/me/attention/organizations` **(new, LISTS-ELSEWHERE)**
+  - Right: user (active memberships and readable workgroups only)
+  - Request → Response: `?of=&without=&since=&before=&limit=` → `{rows:[{org_id,tasks}],total,next_before}`: the caller's organizations other than `without` with at least one task of `of`, each with their number, newest organization first as in `GET /v1/me`; `limit` default 10, max 10;
+    `of` (required) is a situation of the open tasks (`answer`, `person`, `merge`, `decision`, `stuck`, `paused`, `pull`, `result`, `todo`, `unknown`, `pending` or `working`), `open` for all open tasks (`open_total`), or `done` for the closed ones since `since` (`closed_since`); `without` (required) is the organization the page shows itself;
+    `total` is how many organizations these are, the same on every page, and null while the hub has not counted them or for a `without` the caller is no member of.
+    From a change of the caller's memberships or accesses until the hub counted it, `rows` is empty and `total` null, except for `of=done`.
+    The numbers and the total are stored and counted outside the request after every change (KONZEPT E-101, job `attention.organizations`), and the frame `attention_orgs` (§5) tells the person's open pages;
+    only those of `of=done` are counted while the hub answers, because its day begins at the browser's local midnight: `since` is allowed only there, at most two days back (else `400 request_invalid` at `/since`), default the last 24 h.
+    Read log `read.me.attention.organizations`
 - Endpoint: `GET /v1/me/open-steps` **(new, ADR-2911)**
   - Right: user (rows of readable workgroups only)
   - Request → Response: `?before=&limit=` → `{items:[{task:task_row,attention:attention_row}],next_before,total}`: the tasks that wait for the caller (`needs_decision/assigned` with the caller as `ref_id`) across every organization of the caller, `total` their number whatever the page;
@@ -2547,6 +2556,9 @@ score among the points), and among several devices with room the first in the sc
 terms of the former order of the devices (CPU over its bound, the headroom step, the free RAM as a rank) are gone.
 
 #### 4.6.3 Follow-up prompts
+
+> Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): a follow-up to an agent whose job is done starts a successor from the archive at the hub, and the branch for a `suspended` session below falls away.
+> This section changes with the pull requests of steps 5, 8 and 9 of ADR-5806 and describes today's state until each of them is merged.
 
 The prompt is routed to the main session.
 Main session `idle` → device delivers it; `suspended` → device
@@ -6177,7 +6189,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     Default `24h`; another `range` or `sort` and an `after` that is no `next_after` are `400 request_invalid`.
 - Method and path: `GET /v1/platform/alerts` **(new, ADR-4754)**
   - Auth, right: browser, `platform:admin`
-  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the jobs `alerts.evaluate` and `alerts.connections` stored it last, at most 1449 rows (read resource `platform.alerts`).
+  - Answer: `{alerts:[{rule, title, severity, component, operator, threshold, for_seconds, labels, device_name, state, since, value, reason, evaluated_at, stale_at}]}`: every alert rule of the platform (`08-monitoring.md` §6.5) as the jobs `alerts.evaluate` and `alerts.connections` stored it last, at most 1470 rows (read resource `platform.alerts`).
     A rule has one row, or one per series that is not in order; the rows stand in the stored order: firing critical, firing warning, pending, no data, in order.
     `state` is `firing`, `pending`, `no_data` or `ok`; `no_data` names its `reason`, and the reason `more_series` says that a rule has more series that are not in order than the list shows.
     From `stale_at` on a reader shows the state as unknown, also an `ok`.
@@ -6808,6 +6820,8 @@ A refused client waits the
   - Data: `{}` – an item of the operations page appeared, left, changed or was measured again (ADR-4753, §4.17), to the user channel of each platform admin; the client reads `GET /v1/platform/operations` again
 - Frame: `platform_ops_sources`
   - Data: `{}`: an operations source was registered or retired, or results were stored, also unchanged ones, or ended (ADR-4755, §4.11c), to the user channel of each platform admin; the page reads the list again
+- Frame: `attention_orgs`
+  - Data: `{}`: how many tasks of a situation the organizations of the person have changed, the closed tasks of a workgroup the person reads did, or the person's memberships or accesses did (LISTS-ELSEWHERE, §4.6), to the person's user channel after the count; content-free, a page that shows `GET /v1/me/attention/organizations` reads it again
 - Frame: `device_waiting`
   - Data: `{device_id, operations_waiting}`: the operations of the device that wait for their start changed (§4.5), to the browsers of each organization that lists the device and to the user channel of each person who reads the platform overview.
     Of this value and that of a list the newer `at` counts; after a reconnect the client reads its list again
@@ -7335,7 +7349,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Request → Response: `{session_id,epoch,tag,sealed?}` → `{replayed}`: the opaque tag of a pull request a session of the task created - the main session or a subagent (a subagent's link was refused with `400` at `/session_id` before DRAFT-PR) - (ADR-072 §8) and its sealed body (`04-crypto.md` §4.11a, KOR-48;
     absent or null from an older runner), rights as for a chunk but without the main-session condition; the epoch must be one of the workgroup (`400` at `/epoch`); the same tag for the same task again `replayed` (from the session that registered it with another `sealed`, the body is replaced: CI-02), for another task `409 id_conflict` (the first task keeps it);
     a tag a person linked is replaced by the device's link (audit `pr.linked {epoch, replaced:true}`, ADR-084 §1).
-    **PR-LINK-CREATOR:** a tag an adoption of another session holds becomes the link of a session whose `created` row the hub has (`pr-involvement`; the same audit, `{replayed: false}`);
+    **PR-LINK-CREATOR:** a tag held by another session that only adopted the pull request or brought its base in becomes the link of a session whose `created` row the hub has (`pr-involvement`; the same audit, `{replayed: false}`);
     while the session has no row of the pull request yet, or one that says `adopted` for less than a day, the answer is `404 not_found`, also in the same task, and the runner asks again.
     An older hub refuses `sealed` (`request_invalid` at `/sealed`); the runner then registers once more without it
     **PR-LINK-SAME:** the optional `aliases` `[{epoch,tag}]` (at most 64) are the tags of the same pull request under the workgroup's other epochs the device holds, at most one per epoch and none under the epoch of `tag` (`400 request_invalid` at `/aliases` otherwise).
@@ -7344,7 +7358,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Right: device:wg
   - Request → Response: → `{task_id,session_id,linked_by,sealed,created_at,outcome,outcome_at}` as `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, for a workgroup the device is assigned to; any other workgroup, and an unknown or malformed epoch or tag, `404 not_found`.
     The CI area of a runner opens `sealed` with the workgroup key and takes only a link a session registered: the attribution of a pull request another device's session created (16-ci-runners.md §18.6); read audit `read.device.pr_link`.
-    **PR-LINK-OPENED-AS:** the answer also carries `opened_as`, how the link's session came to the pull request by its involvement rows: `created`, else `adopted`, else `worked` (`github.merge_base`), null without such a row and for a person's link
+    **PR-LINK-OPENED-AS:** the answer also carries `opened_as`, how the link's session came to the pull request by its involvement rows: `created`, else `adopted`, else `worked` (`github.merge_base`), null without such a row and for a person's link.
+    A creation counts no more where the session later adopted a pull request of the same tag with another ID of GitHub (a repository made anew), as far as the hub keeps both IDs
 - Endpoint: `GET /v1/device/github-events?after=` **(ADR-798 addendum 1)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: `{events:[{seq, event, action?, epoch?, sealed?, received_at}], next, more, epoch?, hooks:[{owner, delivered_at?}]}`: GitHub's webhook deliveries after `after`, their routed fields `{head_sha, number, repo, state}` only sealed for the platform key of `epoch` (`04-crypto.md` §4.15;
@@ -7873,7 +7888,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     The controller releases exactly their checks, and only for the `wg_id` that bears the head's run.
     Each also has `age_ms`: how long before the answer the hub took it, rounded up: the larger of what the hub's wall clock and a clock nobody sets back say, or `null` for a start its process did not take, as after a restart of the hub, and while the wall clock is behind the start (`agent_hub.cistart.age`).
     By it the controller tells whether the pull request left the head after the start was given, and it ends a start without an age (ADR-4463 point 13).
-    `poll_only` are the other starts the hub refused before ADR-4463, with `rerun`, `outside` and `by_admin` and in no other list: those of pull requests outside the core repositories (`outside`), and those of an admin in a workgroup they hold no grant in (`by_admin`).
+    `poll_only` are the other starts the hub refused before ADR-4463, with `rerun`, `outside` and `by_admin` and in no other list: those of pull requests outside the core repositories (`outside`), among them the one an admin gives in the workgroup they name while the hub knows no creation, and those of a listed repository that an admin gives in a workgroup they hold no write grant in (`by_admin`).
     A start `outside` is never `by_admin`, whoever gave it, because a controller from before `outside` compares no workgroup of one that is.
     The controller compares the `wg_id` of every start of the list with the bearer, except one the hub says is not `outside` and `by_admin`; it reads no fact at GitHub for any of them, and one from before the list takes none.
     The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, then in the places that are left the hub's own and the starts of `past_review` and `poll_only`, of which the hub's own keep a half where both want more.
@@ -8036,7 +8051,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     a listed core repository's pull request then gets one more `core_pull_task` of the role `created` under an ID of its own.
     **ADR-608 amendment of 2026-12-12:** a new row of `created`, `adopted` or `resolved_conflicts` for a tag no link names yet links that tag to the session's task with the row's sealed body, as the device's `POST /v1/device/pr-links` would (audit `session.pr_linked {epoch}`, the task's attention record and its `task` frame), so the conflict watch assigns it;
     a tag linked already, to whichever task, stays as it is.
-    One exception: the link of a session that only adopted the pull request becomes that of the session whose `created` row comes later, in that row's transaction (task, session and sealed body; audit `pr.linked {epoch, replaced: true}`; the attention record and the `task` frame of both tasks; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05)).
+    One exception: the link of a session that only adopted the pull request or brought its base in becomes that of the session whose `created` row comes later.
+    It moves in that row's transaction (task, session and sealed body; audit `pr.linked {epoch, replaced: true}`; the attention record and the `task` frame of both tasks; [16 §18.6](16-ci-runners.md#186-pull-requests-of-every-pool-device-decided-2026-12-05)).
     The row changed to `created` links like a new one, and the session's own link that an adoption sealed gets the body of this row (audit `session.pr_resealed {epoch}`).
     **PR-LINK-SAME:** the optional `aliases` mark the pull request's links with the oldest one as for `POST /v1/device/pr-links`, for a new row and a replay alike.
     **ADR-1137 §6:** the body may carry `pull {repo, number}` (`repo` `owner/name`, `number` 1–2147483647), the pull request in the clear, which a device sends only for a repository of `GET /v1/device/core-repos`;
@@ -8722,7 +8738,7 @@ JSON bodies except tar streams.
   - Request → Response: `{workspace_max_bytes,transcript_max_bytes,trees?,exclude?}` → `application/x-tar`: context archive v1 (ADR-072 §2 and addendum 2026-12-12: `context.json`, `transcript/…`, never the workspace - the hub stores no copies of code;
     `exclude` (`guest/objects.json#/$defs/context_exclude`, the hub's `contexts.exclude`, ADR-072 addendum 2026-12-12 "a checkpoint holds no picture"): every picture of a conversation line becomes its `image_placeholder` (its other fields name what an export of workspace files into the hub's storage leaves out; no runner orders one since the ADR-631 addendum of 2026-12-12);
     a guest with the change `CHECKPOINT-EXCLUDE` answers an order without it `400 request_invalid` with `detail.cause` `decision_missing`;
-    `trees` `[{dir,files,format?,executable?}]`, the blobs of each repository directory's newest commit, change `CONTEXT-NO-WORKSPACE`, and its executable files where the runner knows them, change `CONTEXT-TREE-MODES`:
+    `trees` `[{dir,files,format?,executable?,executable_bits?}]`, the blobs of each repository directory's newest commit, change `CONTEXT-NO-WORKSPACE`, and its executable files where the runner knows them, by name (change `CONTEXT-TREE-MODES`) or as one bit per path (change `CONTEXT-MODE-BITS`), never both:
     `context.json` names `workspace: "none"` and `unsaved {changed,deleted,outside,unread,paths}`, paths and counts of what git does not hold (`unread`: entries the walk could not read);
     without it `workspace: "omitted_too_large"` with zero counts and no `unsaved`, not counted - never `empty`, a complete state for an older runner; `workspace_max_bytes` is no longer used); any state with directories;
     optional header `X-Folder-Key` (ADR-776 section 4, `GUEST-FSCRYPT`): the session folder's key, added before the guest reads (a malformed one `400 request_invalid`, a refusal of the kernel `503 unavailable` with `detail.cause` `folder_key`);

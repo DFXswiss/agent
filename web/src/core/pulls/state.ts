@@ -106,8 +106,9 @@ export function storedTotal({ total, ids, nextCursor }: LinkList): number | null
   return total > ids.length || (total === ids.length && nextCursor === null) ? total : null;
 }
 
-/** The number of the read that wrote each link of a store last (`listPage` with `read`). */
-const writers = new WeakMap<Store, Map<string, number>>();
+/** The number of the read that wrote each link of a store last (`listPage` with `read`), of the store's generation
+ *  `generation`: the first page after a sign-out drops the links of before, which the store no longer holds. */
+const writers = new WeakMap<Store, { generation: number; readonly links: Map<string, number> }>();
 
 /** A page of a list: the links enter `links`; the first page replaces the IDs and the hub's figures (`counts` and
  *  `stalePeople`, each absent from an older hub), a further one appends and keeps them. A link whose kept state changed
@@ -133,10 +134,14 @@ export function listPage(
 ): void {
   let wrote = writers.get(store);
   if (wrote === undefined) {
-    wrote = new Map();
+    wrote = { generation: store.generation, links: new Map() };
     writers.set(store, wrote);
   }
-  const written = wrote;
+  if (wrote.generation !== store.generation) {
+    wrote.links.clear();
+    wrote.generation = store.generation;
+  }
+  const written = wrote.links;
   store.update('pulls', (state) => {
     const known = linkList(state, key);
     const links = { ...state.links };

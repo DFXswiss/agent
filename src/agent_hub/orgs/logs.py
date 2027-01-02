@@ -294,13 +294,15 @@ def org_row_shared(connection: Connection, org_id: UUID) -> Callable[[], OrgRow 
     return read
 
 
-def org_rows(connection: Connection, org_ids: Iterable[UUID | str]) -> list[OrgRow]:
-    """The rows of those of `org_ids` that are organizations, by ID, in one statement and without a lock."""
+def org_rows(connection: Connection, org_ids: Iterable[UUID | str], *, lock_free: bool = False) -> list[OrgRow]:
+    """The rows of those of `org_ids` that are organizations, by ID, in one statement and without a lock; with
+    `lock_free` those another transaction holds no lock on, locked as `org_row` does with `lock`, without a wait."""
     wanted = sorted({str(org) for org in org_ids})
     if not wanted:
         return []
+    suffix = " FOR UPDATE SKIP LOCKED" if lock_free else ""
     rows = connection.execute(
-        f"SELECT {_ORG_COLUMNS} FROM hub.org WHERE id = ANY(%s::uuid[]) ORDER BY id", (uuid_array(wanted),)
+        f"SELECT {_ORG_COLUMNS} FROM hub.org WHERE id = ANY(%s::uuid[]) ORDER BY id{suffix}", (uuid_array(wanted),)
     ).fetchall()
     return [_org(record) for record in rows]
 
