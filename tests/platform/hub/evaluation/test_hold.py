@@ -27,7 +27,7 @@ from agent_hub.openpulls import noted
 from agent_hub.pulls import frames, review_source, told
 from tests.platform.hub.conftest import FIXED_NOW, FixedClock, HubDatabase
 from tests.platform.hub.pulls.decisions import EARLIER, JUDGE, NO_EXECUTOR, UNJUDGED, UNREAD, judge
-from tests.platform.hub.pulls.routes.support import SHA_A, SHA_B, Seed
+from tests.platform.hub.pulls.routes.support import SHA_B, Seed
 from tests.platform.hub.quiet import quiet
 
 Connection = psycopg.Connection[Any]
@@ -198,6 +198,41 @@ def test_the_end_of_the_facts_is_ordered_before_the_writes_and_by_the_present_ti
     assert steps == [(hold.JOB, 2 + hold.AFTER_SECONDS), ("frame", 0.0), (frames.COUNTS, 0.0)]
 
 
+@pytest.mark.usefixtures("executor", "framed")
+def test_facts_that_end_while_a_page_is_read_begin_the_next_pass_at_once(
+    seed: Seed,
+    clock: FixedClock,
+    *,
+    woken: list[tuple[str, float]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The facts end 10 ms into a read of 30 ms, which took them for valid by the time it began. Red before: an end in
+    the past ordered nothing, so the page said ready until the interval of the job."""
+    age = review_source.FACTS_MAX_AGE_S
+    judged(seed, 1, built_at=seed.now - timedelta(seconds=age) + timedelta(milliseconds=10))
+    read = hold.page
+
+    def slow(*args: Any) -> Any:
+        found = read(*args)
+        clock.advance(0.03)
+        return found
+
+    monkeypatch.setattr(hold, "page", slow)
+    hub = context(seed.pool, clock)
+    assert hold.run_job(hub) == 1
+    assert shown(seed.pool)[1] == NOTHING_HOLDS
+    [(name, after)] = woken
+    assert name == hold.JOB
+    assert 0 <= after <= hold.AFTER_SECONDS
+    clock.advance(after)
+    assert hold.run_job(hub) == 1
+    assert shown(seed.pool)[1] == held(UNREAD)
+    assert hold.run_job(hub) == 0
+    assert len(woken) == 1  # the end is over: nothing more is ordered for it
+    assert "defect of the event path" not in caplog.text
+
+
 def test_a_hub_that_cannot_merge_says_so_and_only_for_its_organizations(
     seed: Seed, clock: FixedClock, woken: list[tuple[str, float]], framed: list[str]
 ) -> None:
@@ -297,6 +332,13 @@ def test_a_row_another_writer_holds_is_stored_right_after_it(
     assert hold.run_job(hub) == 0
     assert woken == [(hold.JOB, hold.RETRY_SECONDS)]  # nothing is left over
     assert "defect of the event path" not in caplog.text
+    # a row the timed pass skipped was announced by no event either, so the pass that stores it says so
+    seed.run("UPDATE hub.core_pull_decision SET rule_version = 'mp-before' WHERE number = 1", {})
+    with writer.transaction():
+        writer.execute("UPDATE hub.core_pull SET labels = ARRAY['held again'] WHERE number = 1")
+        assert hold.run_job(hub) == 0
+    assert hold.run_job(hub) == 1
+    assert "defect of the event path" in caplog.text
 
 
 @pytest.mark.usefixtures("executor", "framed")
@@ -304,7 +346,8 @@ def test_what_the_timer_alone_found_is_logged_as_a_lost_event(
     seed: Seed, clock: FixedClock, woken: list[tuple[str, float]], caplog: pytest.LogCaptureFixture
 ) -> None:
     """CONTRIBUTING.md, the hard rule on events: the periodic pass is a safety net, and whatever it makes up for is a
-    defect of the event path that shows in the log. Red before: it corrected silently."""
+    defect of the event path that shows in the log with the repair itself. Red before: the next pass wrote the line, and
+    a wake of anything else in between, such as an event of another organization, took it back."""
     repos = [judged(seed, number) for number in (1, 2)]
     hub = context(seed.pool, clock)
 
@@ -319,8 +362,9 @@ def test_what_the_timer_alone_found_is_logged_as_a_lost_event(
     with caplog.at_level(logging.WARNING, logger="agent_hub.evaluation"):
         assert hold.run_job(hub) == 2  # the first pass of the process finds what happened while it was down
         policy_moved("mp-before")
+        assert lost() == []
         assert hold.run_job(hub) == 2
-        assert lost() == []  # an event may be on its way while the pass reads
+        woken.append((hold.JOB, 0.0))  # of another organization: it says nothing of these two
         assert hold.run_job(hub) == 0
         [line] = lost()
         assert f"repo={min(repos)}" in line or f"repo={max(repos)}" in line
@@ -333,16 +377,16 @@ def test_what_the_timer_alone_found_is_logged_as_a_lost_event(
         assert hold.run_job(hub) == 2
         assert hold.run_job(hub) == 0
         assert lost() == []  # an event began it
-        seed.run("UPDATE hub.core_pull_decision SET head_sha = %(sha)s, assessed_sha = %(sha)s", {"sha": SHA_A})
-        assert hold.run_job(hub) == 2
-        woken.append((hold.JOB, 0.0))  # the event came while the timed pass read
-        assert hold.run_job(hub) == 0
-        assert lost() == []
 
 
 @pytest.mark.usefixtures("executor", "framed")
 def test_a_pass_that_failed_leaves_its_cause_to_the_next(
-    seed: Seed, clock: FixedClock, woken: list[tuple[str, float]], monkeypatch: pytest.MonkeyPatch
+    seed: Seed,
+    clock: FixedClock,
+    *,
+    woken: list[tuple[str, float]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     judged(seed, 1)
     hub = context(seed.pool, clock)
@@ -358,7 +402,7 @@ def test_a_pass_that_failed_leaves_its_cause_to_the_next(
         with pytest.raises(psycopg.OperationalError):
             hold.run_job(hub)
     assert hold.run_job(hub) == 1
-    assert hold.WATCH.late == []  # the event of the failed pass brought it
+    assert "defect of the event path" not in caplog.text  # the event of the failed pass brought it
 
 
 @pytest.mark.usefixtures("executor", "woken")
@@ -389,17 +433,19 @@ def test_the_next_pass_is_ordered_once_for_the_first_facts_that_end_soon(woken: 
     def built(*left: float) -> Sequence[datetime]:
         return [now - timedelta(seconds=review_source.FACTS_MAX_AGE_S - seconds) for seconds in left]
 
-    hold._order([], now)
-    hold._order(built(-1), now)  # over already: this pass said so
-    hold._order(built(hold.AHEAD_SECONDS + 1), now)  # another pass reads them before
+    hold._order([], now, now)
+    hold._order(built(-1), now, now)  # over when the page was read: this pass said so
+    hold._order(built(hold.AHEAD_SECONDS + 1), now, now)  # another pass reads them before
     assert woken == []
-    hold._order(built(400, 4, 2, -5), now)
-    hold._order(built(2, 3), now)  # that moment, and one after which the pass for it looks itself
+    hold._order(built(400, 4, 2, -5), now, now)
+    hold._order(built(2, 3), now, now)  # that moment, and one after which the pass for it looks itself
     assert [name for name, _after in woken] == [hold.JOB]
     assert woken[0][1] == pytest.approx(2 + hold.AFTER_SECONDS)
-    hold._order(built(1), now)
+    hold._order(built(1), now, now)
     assert [name for name, _after in woken] == [hold.JOB, hold.JOB]
     assert woken[1][1] == pytest.approx(1 + hold.AFTER_SECONDS)
+    hold._order(built(-1, -2), now - timedelta(seconds=3), now)  # both ended while the page was read: one pass, now
+    assert woken[2:] == [(hold.JOB, 0.0)]
 
 
 def test_the_events_that_change_the_hold_begin_the_next_pass(

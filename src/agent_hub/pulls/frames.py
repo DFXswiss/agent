@@ -4,7 +4,8 @@ After every write that changed what a read of the stored pull requests answers, 
 organizations whose rows changed, after its transaction committed: each organization's browsers get one content-free
 frame `pulls` (`{org_id}`) and read the pull requests again. The pull reader (`agent_hub.pulls.reader`) and the
 webhook hand-off of ADR-1137 section 3 share this one function. `tell_persons` sends it to persons instead, with the
-count of what they read over all their organizations (`agent_hub.release.totals`).
+commit of what only they read: the count over all their organizations (`agent_hub.release.totals`) and the pull requests
+they ignore (`agent_hub.pulls.routes`).
 
 A writer of what the page "Pull Requests" counts calls `counted` instead: it also wakes the job `pulls.course`, whose
 chart over time then follows by the event (KONZEPT E-105, ADR-1516 section 17). `tell` notes of which organizations an
@@ -50,9 +51,10 @@ def send(org_ids: Iterable[UUID | str]) -> list[UUID]:
 
 def tell_persons(connection: psycopg.Connection[Any], persons: Mapping[UUID, UUID]) -> None:
     """One frame `pulls` to each person, naming one of the person's organizations (`{person: organization}`): for what a
-    page reads over every organization of the person, since an open page hears the frames of one organization alone.
-    The running transaction sends them with its commit (`agent_hub.stream.bus.tell`), so a process that stops right
-    after it leaves no page untold; for rare changes alone."""
+    page reads over every organization of the person, since an open page hears the frames of one organization alone, and
+    for what the person alone reads in the one named. The running transaction sends them with its commit
+    (`agent_hub.stream.bus.tell`), so a process that stops right after it leaves no page untold; for rare changes
+    alone."""
     for person, org in sorted(persons.items()):
         tell_committed(connection, Published(Audience("user", person), FRAME, {"org_id": str(org)}))
 

@@ -357,11 +357,12 @@ async def post_ignore(body: IgnoreRequest, context: Context, principal: CurrentP
         row = ignores.add(connection, org_id, user, body.repo.lower(), body.number, now=now)
         if row.changed:
             _audit(connection, user=user, action="pull_ignore.add", org=org_id, row=row, now=now)
+            frames.tell_persons(connection, {user: org_id})  # the person's other pages, also where no count changes
         return row
 
     row = await _member(context, principal, org, work)
     if row.changed:
-        wake(frames.COUNTS)  # the person's own counts follow, and their frame `pulls` (`agent_hub.pulls.counts`)
+        wake(frames.COUNTS)  # the person's own counts follow, and the frame `pulls` of them (`agent_hub.pulls.counts`)
     return {"id": str(row.id), "pull_id": str(row.pull_id), "added": row.changed}
 
 
@@ -376,6 +377,7 @@ async def remove_ignore(
         if row is None:
             raise HubError("not_found")
         _audit(connection, user=user, action="pull_ignore.remove", org=org_id, row=row, now=now)
+        frames.tell_persons(connection, {user: org_id})  # as in `post_ignore`
         return row
 
     row = await _member(context, principal, org, work)

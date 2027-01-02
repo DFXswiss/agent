@@ -139,62 +139,101 @@ def test_a_review_of_the_source_that_does_not_count_puts_no_draft_into_review(se
     assert states() == [(0, 1)]
 
 
-def test_newer_counts_of_another_hub_are_never_replaced(
+def test_an_older_snapshot_never_replaces_the_count_of_another_hub(
     seed: Quiet, clock: FixedClock, woken: list[tuple[str, float]], framed: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """One pull request is counted. This hub's pass takes its snapshot after the close; it is opened again, and the
+    pass of another hub comes before this one writes. Red before: the other hub found its row unchanged and wrote
+    nothing, so PostgreSQL saw no conflict and this hub stored none open after it, until the next event."""
     repo = seed.repo("invented/one")
     seed.pull(repo, 1)
-    hub = context(seed.pool, clock)
-    counts.run_job(hub)
+    here, there = context(seed.pool, clock), context(seed.pool, clock)
+    counts.run_job(here)
     framed.clear()
-    seed.pull(repo, 2)
     store = counts.store
 
     def overtaken(connection: Connection, *args: Any, **kwargs: Any) -> int:
         connection.execute("SELECT 1 FROM hub.core_pull LIMIT 1").fetchone()  # this hub's snapshot is taken
-        seed.pull(repo, 3)
-        with seed.pool.connection() as other, other.transaction():
-            store(other, *args, **kwargs)
+        seed.run("UPDATE hub.core_pull SET state = 'open', closed_at = NULL", {})
+        with monkeypatch.context() as patch:
+            patch.setattr(counts, "store", store)
+            counts.run_job(there)
         return store(connection, *args, **kwargs)
 
+    seed.run("UPDATE hub.core_pull SET state = 'closed', closed_at = %(now)s", {"now": seed.now})
     with monkeypatch.context() as patch:
         patch.setattr(counts, "store", overtaken)
-        assert counts.run_job(hub) == 0
-    assert (woken, framed) == ([(counts.JOB.name, counts.RETRY_SECONDS)], [])
-    assert opened(seed.pool) == (3, 3, 0)
+        counts.run_job(here)
+    # the other hub waits for nothing and comes again; its snapshot is then younger than the count stored before
+    for name, _after in list(woken):
+        assert name == counts.JOB.name
+        counts.run_job(there)
+    assert opened(seed.pool) == (1, 1, 0)
+    assert woken == [(counts.JOB.name, counts.RETRY_SECONDS)]
+    assert framed == [ORG, ORG]
+
+
+@pytest.mark.usefixtures("framed")
+def test_an_organization_another_hub_counts_delays_no_other_one(
+    seed: Quiet,
+    clock: FixedClock,
+    *,
+    writer: Connection,
+    woken: list[tuple[str, float]],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """The pass that follows has the cause of the one that left the organization: after an event nothing was lost, and
+    what a timed pass left and the next one finds is still a lost event."""
+    repo = seed.repo("invented/one")
+    other = Quiet(seed.pool, OTHER, seed.now)
+    far = other.repo("invented/two")
+    hub = context(seed.pool, clock)
+    counts.run_job(hub)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
+        for event, lines in ((True, 0), (False, 2)):
+            before = opened(seed.pool)[0]
+            seed.pull(repo, 1 + before)
+            other.pull(far, 1 + before)
+            if event:
+                woken.append((counts.JOB.name, 0.0))
+            with counts.held(writer, UUID(ORG)):
+                counts.run_job(hub)
+            assert (opened(seed.pool)[0], opened(seed.pool, org=OTHER)[0]) == (before, before + 1)
+            assert woken[-1] == (counts.JOB.name, counts.RETRY_SECONDS)
+            counts.run_job(hub)
+            assert opened(seed.pool)[0] == before + 1
+            assert sum("defect of the event path" in one.getMessage() for one in caplog.records) == lines
 
 
 @pytest.mark.usefixtures("framed")
 def test_what_the_timer_alone_found_is_logged_as_a_lost_event(
     seed: Quiet, clock: FixedClock, woken: list[tuple[str, float]], caplog: pytest.LogCaptureFixture
 ) -> None:
+    """With the repair itself. Red before: the next pass wrote the line, and a wake of anything else in between, such
+    as an event of another organization, took it back."""
     repo = seed.repo("invented/one")
     hub = context(seed.pool, clock)
 
-    def lost() -> int:
-        found = sum("defect of the event path" in record.getMessage() for record in caplog.records)
+    def lost() -> list[str]:
+        found = [one.getMessage() for one in caplog.records if "defect of the event path" in one.getMessage()]
         caplog.clear()
         return found
 
     with caplog.at_level(logging.WARNING, logger="agent_hub.pulls"):
         counts.run_job(hub)  # the first pass of the process finds what happened while it was down
         counts.run_job(hub)
-        assert lost() == 0
+        assert lost() == []
         seed.pull(repo, 1)
         counts.run_job(hub)
-        assert lost() == 0  # an event may be on its way while the pass reads
+        woken.append((counts.JOB.name, 0.0))  # of another organization: it says nothing of this one
         counts.run_job(hub)
-        assert lost() == 1
+        [line] = lost()
+        assert f"org={ORG} " in line
         seed.pull(repo, 2)
         woken.append((counts.JOB.name, 0.0))
         counts.run_job(hub)
         counts.run_job(hub)
-        assert lost() == 0  # an event began it
-        seed.pull(repo, 3)
-        counts.run_job(hub)
-        woken.append((counts.JOB.name, 0.0))  # the event came while the timed pass read
-        counts.run_job(hub)
-        assert lost() == 0
+        assert lost() == []  # an event began it
 
 
 def test_what_an_event_announced_or_outdated_begins_the_next_pass(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -4,6 +4,10 @@
 // pull request, its checks or what holds its merge changed, `useChanges`), after every (re)connect of the live channel
 // and every `GLANCE_REFRESH_MS` while the page is visible, the safety net for a frame that was lost (`useFreshReload`).
 //
+// One read runs at a time, to its end, and its answer is shown. Whatever asks for a read meanwhile, however often, is
+// one more read right after it: so a stream of frames faster than the hub's answers never keeps an answer from the page,
+// and the last frame is always followed by a read that began after it (KONZEPT E-105).
+//
 // - `loading` until the first answer, `off` when the hub has no glance (`404 not_found`: the switch `task_glance` is
 //   off, or an older hub; it is not asked again while the page is open) or the first read failed (a later read may
 //   bring it): the page then looks and works as it did before the glance.
@@ -35,7 +39,13 @@ export type GlanceRead =
 
 const LOADING: GlanceRead = { status: 'loading' };
 
-/** The glance of `row` (module comment); `again` reads it at once. */
+/** The reads of one task while its page is open: whether one runs, and whether another one follows it. */
+interface Reads {
+  running: boolean;
+  more: boolean;
+}
+
+/** The glance of `row` (module comment); `again` reads it at once, or right after the read that runs. */
 export function useGlance(
   row: TaskRow,
   attention: AttentionRow | null,
@@ -43,25 +53,36 @@ export function useGlance(
   const { app } = useAppEnv();
   const [read, setRead] = useState<GlanceRead>(LOADING);
   const task = row.task_id;
-  // the newest read wins: an older answer that arrives later is dropped
-  const counter = useRef(0);
+  const reads = useRef<Reads>({ running: false, more: false });
   // a hub without the glance does not get asked again while the page is open
   const absent = useRef(false);
   const again = useCallback(() => {
-    if (absent.current) return;
-    const mine = ++counter.current;
-    loadTaskGlance(app.tasks, task).then(
-      (glance) => {
-        if (mine !== counter.current) return;
-        absent.current = glance === null;
-        setRead(glance === null ? { status: 'off' } : { status: 'ready', glance, failed: null });
-      },
-      (failure: unknown) => {
-        if (mine !== counter.current) return;
-        const code = sendErrorCode(failure);
-        setRead((known) => (known.status === 'ready' ? { ...known, failed: code } : { status: 'off' }));
-      },
-    );
+    const mine = reads.current;
+    const start = () => {
+      if (absent.current) return;
+      mine.running = true;
+      mine.more = false;
+      loadTaskGlance(app.tasks, task).then(
+        (glance) =>
+          ended(() => {
+            absent.current = glance === null;
+            setRead(glance === null ? { status: 'off' } : { status: 'ready', glance, failed: null });
+          }),
+        (failure: unknown) =>
+          ended(() => {
+            const code = sendErrorCode(failure);
+            setRead((known) => (known.status === 'ready' ? { ...known, failed: code } : { status: 'off' }));
+          }),
+      );
+    };
+    const ended = (show: () => void) => {
+      if (mine !== reads.current) return; // the page shows another task or is left
+      show();
+      mine.running = false;
+      if (mine.more) start();
+    };
+    if (mine.running) mine.more = true;
+    else start();
   }, [app, task]);
   // the first read at once; every later change of the row or the record after the frames settled
   const first = useRef(true);
@@ -87,11 +108,12 @@ export function useGlance(
       again();
     }, GLANCE_PULLS_MS);
   }, [again, changes]);
-  // another task or the end of the page: what still waits is of the glance before
+  // another task or the end of the page: what still waits or runs is of the glance before
   useEffect(
     () => () => {
       if (waiting.current !== null) clearTimeout(waiting.current);
       waiting.current = null;
+      reads.current = { running: false, more: false };
     },
     [again],
   );

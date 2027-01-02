@@ -34,16 +34,17 @@ It begins at once after the events that change its answer (`wake`): a changed de
 `openpulls.step` and the merge executor), a change of the merge freeze, of the repositories the hub merges in
 (`agent_hub.pulls.sync`) and of what the executor may write (`agent_hub.dfx_app.provider`), and what an event of GitHub
 or a review record announced or outdated (`agent_hub.pulls.told`). Two things have no event of their own, so the pass
-orders the one that follows: the age of the facts, for the moment the next ones end (`_order`), and a row it skipped,
-`RETRY_SECONDS` later. The interval is only the safety net: what a pass finds that the timer alone began is logged as a
-defect of the event path (`WATCH`, KONZEPT E-105).
+orders the one that follows: the age of the facts, for the moment the next ones end, at once where that moment passed
+while it read them (`_order`), and a row it skipped, `RETRY_SECONDS` later. The interval is only the safety net: what a
+pass finds that the timer alone began is logged as a defect of the event path right after its commit (`LOST`, KONZEPT
+E-105), whatever wakes the job afterwards.
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Collection, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, LiteralString
 from uuid import UUID
@@ -267,28 +268,23 @@ class _Watch:
     ends: datetime | None = None
     """The end of some facts a pass is ordered for."""
     owed: bool = False
-    """The pass that comes next has a cause already: the one before skipped a row, or it failed."""
-    late: list[tuple[UUID, int]] = field(default_factory=list)
-    """The pull requests the newest pass changed when the timer alone began it, judged when the next one begins."""
+    """The pass that comes next has the cause of an event already: the one before skipped a row, or it failed."""
 
 
 WATCH = _Watch()
 LOST = (
     "evaluation.hold repo=%s number=%d and %d more changed by the timed pass: no event that changed what holds the"
-    " merge woke the job (a defect of the event path)"
+    " merge had woken the job (a defect of the event path)"
 )
-"""The log line of what only the timed pass found (`_timed`)."""
+"""The log line of what only the timed pass found, written with each batch of the repair: a later wake says nothing of
+what it was for, so it can excuse none."""
 
 
 def _timed(now: datetime) -> bool:
     """Whether the timer alone begins this pass: no event woke the job since the pass before began, and that one
-    ordered none that is due. What the timed pass before changed is logged here, unless an event came since: then that
-    one was on its way while the pass read, and nothing was lost (as `agent_hub.webhooks.relay` judges it)."""
+    ordered none that is due and skipped nothing an event had announced."""
     told = wakes(JOB) - WATCH.own
     event = told != WATCH.seen
-    late, WATCH.late = WATCH.late, []
-    if late and not event:
-        LOG.warning(LOST, *late[0], len(late) - 1)
     ended = WATCH.ends is not None and WATCH.ends <= now
     timed = WATCH.started and not event and not ended and not WATCH.owed
     WATCH.started, WATCH.seen = True, told
@@ -303,18 +299,19 @@ def _wake(after: float) -> None:
     wake(JOB, after=after)
 
 
-def _order(built: Sequence[datetime], now: datetime) -> None:
-    """Order the pass for the moment the first facts of `built` that count at `now` count no longer: at once after the
-    page that read them and by the present time, so neither the writes of the pass nor its other pages delay it. None
-    where a pass is ordered for that moment or an earlier one already, and none for one further ahead than
-    `AHEAD_SECONDS`, before which another pass reads the same facts."""
+def _order(built: Sequence[datetime], read: datetime, now: datetime) -> None:
+    """Order the pass for the moment the first facts of `built` that counted for the page, by its time `read`, count no
+    longer: right after the page that read them and by the present time `now`, so neither the writes of the pass nor its
+    other pages delay it. Where that moment passed while the page was read, the page took them for valid and the pass
+    follows at once. None where a pass is ordered for that moment or an earlier one already, and none for one further
+    ahead than `AHEAD_SECONDS`, before which another pass reads the same facts."""
     valid = timedelta(seconds=review_source.FACTS_MAX_AGE_S)
-    ends = min((at + valid for at in built if at + valid >= now), default=None)
+    ends = min((at + valid for at in built if at + valid >= read), default=None)
     if ends is None or ends - now > timedelta(seconds=AHEAD_SECONDS):
         return
     if WATCH.ends is None or ends < WATCH.ends:
         WATCH.ends = ends
-        _wake((ends - now).total_seconds() + AFTER_SECONDS)
+        _wake(max(0.0, (ends - now).total_seconds() + AFTER_SECONDS))
 
 
 def _tell(stored: Sequence[Changed]) -> None:
@@ -336,27 +333,28 @@ def run_job(context: Any) -> int:
     WATCH.owed = not timed  # until this pass ended: one that fails leaves its cause to the next
     hub = of_hub(context)
     after = decide.FIRST
-    stored: list[tuple[UUID, int]] = []
+    stored = 0
     skipped = False
     while True:
         now = context.clock()
         with transaction(context.pool) as connection:
             connection.execute(overview.NO_JIT)
             changed, last, times = page(connection, asked(hub, now), after)
-        _order(times, context.clock())
+        _order(times, now, context.clock())
         for start in range(0, len(changed), WRITE_ROWS):
             items = changed[start : start + WRITE_ROWS]
             with transaction(context.pool) as connection:
                 written = write(connection, items)
             if written:
                 _tell(written)
-                stored += [item.key for item in written]
+                stored += len(written)
+                if timed:
+                    LOG.warning(LOST, *written[0].key, len(written) - 1)
             skipped = skipped or len(written) < len(items)
         if last is None:
             break
         after = (last[2], last[3])
-    WATCH.owed = skipped
-    WATCH.late = stored if timed else []
+    WATCH.owed = skipped and not timed
     if skipped:
         _wake(RETRY_SECONDS)  # what the writer that held the row changed, or what it kept from being stored
-    return len(stored)
+    return stored

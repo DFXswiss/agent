@@ -13,27 +13,30 @@ ones. A read takes the person's row, else the one of everybody (`CHOSEN`), by th
   the row of a person holds them as the one of everybody does.
 
 A pass counts each organization in one transaction of `REPEATABLE READ`, one repository per statement, and writes only
-the rows that changed; then the browsers of the organization read again (the frame `pulls`). Where another hub stored
-newer counts since its snapshot, PostgreSQL refuses the write and the pass follows `RETRY_SECONDS` later, so older
-figures never replace newer ones.
+the rows that changed; then the browsers of the organization read again (the frame `pulls`). Two hubs count an
+organization one after the other (`held`): the snapshot of a pass is taken while it holds the organization, so it is
+younger than every count stored before, and older figures never replace newer ones. Where another hub holds it, the pass
+waits for nothing and follows `RETRY_SECONDS` later.
 
 It begins at once after what changes its answer (`wake`): what an event of GitHub or a review record changed of a pull
 request or of the list of repositories (`agent_hub.pulls.told.outdated`), what holds the merges
 (`agent_hub.evaluation.hold`), and a pull request a person ignores or no longer ignores (`agent_hub.pulls.routes`). The
 interval is only the safety net: what a pass finds that the timer alone began is logged as a defect of the event path
-(KONZEPT E-105)."""
+right after its commit (KONZEPT E-105), whatever wakes the job afterwards."""
 
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
-from dataclasses import dataclass, field
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
 from typing import Any, LiteralString
 from uuid import UUID
 
 import psycopg
 
 from agent_hub import features
+from agent_hub.db import advisory
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job, wake, wakes
 from agent_hub.pulls import frames, overview, owner, review_source
@@ -172,7 +175,8 @@ OF_ORG: LiteralString = (
 
 def store(connection: Connection, org: UUID | str, now: Any, *, records: bool) -> int:
     """Count the open pull requests of one organization; how many rows changed. `records` is the switch
-    `records_decide` (`review_source.params`). The caller gives one snapshot."""
+    `records_decide` (`review_source.params`). The caller gives one snapshot, taken while it holds the organization
+    (`held`)."""
     params = {"org": org, "now": now, **review_source.params(records)}
     changed = 0
     for (repo,) in connection.execute(REPOS, params).fetchall():
@@ -181,58 +185,100 @@ def store(connection: Connection, org: UUID | str, now: Any, *, records: bool) -
     return changed + connection.execute(OF_ORG, params).rowcount
 
 
+LOCK: LiteralString = (
+    "SELECT pg_catalog.pg_try_advisory_lock(pg_catalog.hashtextextended('core_pull_count:' || %s::uuid, 0))"
+)
+UNLOCK: LiteralString = (
+    "SELECT pg_catalog.pg_advisory_unlock(pg_catalog.hashtextextended('core_pull_count:' || %s::uuid, 0))"
+)
+
+
+class Contended(Exception):
+    """Another hub counts the organization."""
+
+
+@contextmanager
+def held(connection: Connection, org: UUID) -> Iterator[None]:
+    """Hold the counts of the organization for the block, whose transaction the caller opens in it on this `connection`,
+    idle until then; `Contended` while another hub holds them, so nobody waits.
+
+    The lock is one of the session, as `agent_hub.pulls.shown.held` takes its own: taken in a transaction that ended
+    before the caller's begins and given back after that one ended. A lock within the transaction of `REPEATABLE READ`
+    would come too late, since the statement that asks for it already takes the snapshot, and PostgreSQL refuses an
+    older figure only where the newer count wrote the same row: one that found it unchanged leaves no trace."""
+    with connection.transaction():
+        row = connection.execute(LOCK, (org,)).fetchone()
+    if row is None or not row[0]:
+        raise Contended(str(org))
+    try:
+        yield
+    finally:
+        advisory.unlock(connection, UNLOCK, (org,), key=org, owner=frames.COUNTS)
+
+
 @dataclass
 class _Watch:
-    """What the job knows of how its passes began, in the process alone (`agent_hub.jobs.wakes` counts every wake)."""
+    """What the job knows of how its passes began, in the process alone: the runner counts every wake
+    (`agent_hub.jobs.wakes`), those of the events and those the job orders itself."""
 
     started: bool = False
+    own: int = 0
+    """The wakes the job ordered itself (an organization another hub held)."""
     seen: int = 0
-    """The wakes before the newest pass began."""
-    late: list[UUID] = field(default_factory=list)
-    """The organizations the newest pass changed when the timer alone began it, judged when the next one begins."""
+    """The wakes of the events before the newest pass began."""
+    owed: bool = False
+    """The pass that comes next has the cause of an event already: the one before left an organization, or it failed."""
 
 
 WATCH = _Watch()
 LOST = (
-    "pulls.counts org=%s and %d more changed by the timed pass: no event that changed a pull request woke the job (a"
-    " defect of the event path)"
+    "pulls.counts org=%s changed by the timed pass: no event that changed a pull request had woken the job (a defect of"
+    " the event path)"
 )
+"""The log line of what only the timed pass found, written with the repair: a later wake says nothing of what it was
+for, so it can excuse none."""
 
 
 def _timed() -> bool:
-    """Whether the timer alone begins this pass. What the timed pass before changed is logged here, unless an event came
-    since: that one was on its way while the pass read, and nothing was lost."""
-    told = wakes(frames.COUNTS)
-    event = told != WATCH.seen
-    late, WATCH.late = WATCH.late, []
-    if late and not event:
-        LOG.warning(LOST, late[0], len(late) - 1)
-    timed = WATCH.started and not event
+    """Whether the timer alone begins this pass: no event woke the job since the pass before began, and that one left
+    nothing an event had announced."""
+    told = wakes(frames.COUNTS) - WATCH.own
+    timed = WATCH.started and told == WATCH.seen and not WATCH.owed
     WATCH.started, WATCH.seen = True, told
     return timed
+
+
+def _count(context: Any, org: UUID, *, records: bool) -> int:
+    """Count one organization while this hub holds it (`held`), by a snapshot taken then; how many rows changed."""
+    with context.pool.connection() as connection, held(connection, org), connection.transaction():
+        connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        connection.execute(overview.NO_JIT)
+        return store(connection, org, context.clock(), records=records)
 
 
 def run_job(context: Any) -> int:
     """One pass of the job (module docstring); the number of rows it changed."""
     timed = _timed()
+    WATCH.owed = not timed  # until this pass ended: one that fails leaves its cause to the next
     records = context.config.features.enabled(features.RECORDS_DECIDE)
     with transaction(context.pool) as connection:
         orgs: Sequence[UUID] = [row[0] for row in connection.execute(ORGS).fetchall()]
-    changed, moved = 0, []
+    changed, left = 0, False
     for org in orgs:
         try:
-            with transaction(context.pool) as connection:
-                connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-                connection.execute(overview.NO_JIT)
-                found = store(connection, org, context.clock(), records=records)
-        except psycopg.errors.SerializationFailure:
-            wake(frames.COUNTS, after=RETRY_SECONDS)  # another hub stored this organization since the snapshot
+            found = _count(context, org, records=records)
+        except Contended:
+            left = True
             continue
         if found:
             changed += found
-            moved.append(org)
             frames.send([org])
-    WATCH.late = moved if timed else []
+            if timed:
+                LOG.warning(LOST, org)
+    WATCH.owed = left and not timed
+    if left:
+        WATCH.own += 1
+        wake(frames.COUNTS, after=RETRY_SECONDS)  # what changed since the other hub's snapshot
     return changed
 
 

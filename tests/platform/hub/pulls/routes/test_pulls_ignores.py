@@ -12,6 +12,8 @@ from typing import Any
 import pytest
 
 from agent_hub.pulls import counts, ignores, read, routes
+from agent_hub.stream.bus import STREAM_CHANNEL, decode
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.pulls.routes.support import Seed
@@ -237,6 +239,33 @@ def test_a_stranger_ignores_nothing(desk: Desk, seed: Seed) -> None:
     get(desk, "/ignores", status=404, actor=stranger)
     row = ignore(desk, "dfxswiss/agent", 1)
     unignore(desk, row["id"], status=403, actor=stranger)
+
+
+def test_every_change_of_the_list_reaches_the_other_pages_of_the_person(
+    desk: Desk, seed: Seed, migrated_db: HubDatabase
+) -> None:
+    """KONZEPT E-105, also for a merged pull request, which no count holds: the frame `pulls` leaves with the commit, to
+    the person alone. Red before: only changed counts sent one, so another tab kept the merged list of before."""
+    estate(seed)
+    reader = ("user", str(desk.scene.reader.id), {"org_id": str(desk.scene.org)})
+    with migrated_db.connect(migrated_db.writer_role, autocommit=True) as listener:
+        listener.execute(f"LISTEN {STREAM_CHANNEL}")
+
+        def told() -> list[tuple[str, str, Json]]:
+            """Who got a frame `pulls` since the last look, with its data."""
+            items = [decode(one.payload).item for one in listener.notifies(timeout=0.2) if one.payload]
+            return [(one.audience.kind, str(one.audience.id), dict(one.data)) for one in items if one.frame == "pulls"]
+
+        row = ignore(desk, "dfxswiss/agent", 5)
+        assert told() == [reader]
+        assert seed.count() == 0  # no count changed, so the job tells nobody
+        assert ignore(desk, "dfxswiss/agent", 5)["added"] is False
+        ignore(desk, "dfxswiss/agent", 77, status=404)
+        assert told() == []  # nothing changed
+        unignore(desk, row["id"])
+        assert told() == [reader]
+        unignore(desk, row["id"], status=404)
+        assert told() == []
 
 
 def test_the_reads_leave_out_what_the_caller_ignores(desk: Desk, seed: Seed, monkeypatch: pytest.MonkeyPatch) -> None:

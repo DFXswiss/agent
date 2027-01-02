@@ -931,6 +931,28 @@ describe('live', () => {
     expect(glanceReads(t)).toBe(before + 1);
   });
 
+  it('shows every answer, the first one too, while frames come faster than the hub answers', async () => {
+    let running = 0;
+    let most = 0;
+    const { t } = await glancePage({
+      route: async (w, row) => {
+        most = Math.max(most, ++running);
+        await new Promise((resolve) => setTimeout(resolve, 400));
+        running -= 1;
+        return { glance: base(w, row, { last_step: { ...(base(w, row).last_step as Json), state: 'executing' } }) };
+      },
+    });
+    for (let count = 0; count < 6; count += 1) {
+      act(() => frames.pulls(t.store, { org_id: t.org }));
+      await act(() => new Promise((resolve) => setTimeout(resolve, 300)));
+    }
+    // the last frame is 300 ms old and the stream of them never paused
+    expect(screen.getByTestId('task.screen')).toHaveAttribute('data-glance', 'ready');
+    expect(stepState()).toHaveAttribute('data-state', 'executing');
+    expect(most).toBe(1);
+    expect(glanceReads(t)).toBeGreaterThan(2);
+  });
+
   it('reads nothing any more for a frame `pulls` once the page is left', async () => {
     const { t } = await glancePage();
     await shown();
@@ -1039,31 +1061,49 @@ describe('edges', () => {
     expect(screen.getByTestId('glance.pull.title')).toHaveTextContent('Without a title');
   });
 
-  it('drops an older answer that arrives after a newer one', async () => {
+  it('shows the answer of the read that runs and reads once more after all frames that came meanwhile', async () => {
     const pending: { resolve: (value: unknown) => void; reject: (error: unknown) => void }[] = [];
     const { t, row } = await glancePage({
       route: () => new Promise((resolve, reject) => pending.push({ resolve, reject })),
     });
-    const frame = (at: string) =>
-      act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, last_activity_at: at }]));
-    await waitFor(() => expect(pending).toHaveLength(1));
-    frame('2026-11-21T11:00:00.000Z');
-    await waitFor(() => expect(pending).toHaveLength(2));
+    /** Frames of both kinds, each long enough after the one before to ask for a read of its own. */
+    const burst = async (minute: number) => {
+      for (let count = 0; count < 2; count += 1) {
+        const at = `2026-11-21T11:0${minute}:0${count}.000Z`;
+        act(() => putTasks(t.store, [{ ...t.store.getState().tasks.tasks[TASK]!, last_activity_at: at }]));
+        act(() => frames.pulls(t.store, { org_id: t.org }));
+        await act(() => new Promise((resolve) => setTimeout(resolve, GLANCE_PULLS_MS * 1.5)));
+      }
+    };
     const at = (state: string): Json => ({
       glance: base(t, row, { last_step: { ...(base(t, row).last_step as Json), state } }),
     });
-    await act(async () => pending[1]!.resolve(at('succeeded')));
+    await waitFor(() => expect(pending).toHaveLength(1));
+    await burst(0);
+    expect(pending).toHaveLength(1);
     await act(async () => pending[0]!.resolve(at('executing')));
     await shown();
+    expect(stepState()).toHaveAttribute('data-state', 'executing');
+    expect(pending).toHaveLength(2);
+    // a read that fails is followed by the one the frames asked for as well
+    await burst(1);
+    expect(pending).toHaveLength(2);
+    await act(async () => pending[1]!.reject(new HubError('unavailable', 503)));
+    expect(screen.getByTestId('glance.failed')).toBeInTheDocument();
+    expect(pending).toHaveLength(3);
+    await act(async () => pending[2]!.resolve(at('succeeded')));
     expect(stepState()).toHaveAttribute('data-state', 'succeeded');
-    frame('2026-11-21T11:01:00.000Z');
-    await waitFor(() => expect(pending).toHaveLength(3));
-    frame('2026-11-21T11:02:00.000Z');
-    await waitFor(() => expect(pending).toHaveLength(4));
-    await act(async () => pending[3]!.resolve(at('failed')));
-    await act(async () => pending[2]!.reject(new HubError('unavailable', 503)));
-    expect(stepState()).toHaveAttribute('data-state', 'failed');
     expect(screen.queryByTestId('glance.failed')).toBeNull();
+    // no frame came since: nothing follows
+    await act(() => new Promise((resolve) => setTimeout(resolve, GLANCE_PULLS_MS * 1.5)));
+    expect(pending).toHaveLength(3);
+    // what runs when the page is left is shown nowhere, and nothing follows it
+    act(() => frames.pulls(t.store, { org_id: t.org }));
+    await waitFor(() => expect(pending).toHaveLength(4));
+    await burst(2);
+    cleanup();
+    await act(async () => pending[3]!.resolve(at('failed')));
+    expect(pending).toHaveLength(4);
   });
 });
 

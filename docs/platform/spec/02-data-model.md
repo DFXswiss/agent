@@ -3269,6 +3269,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Keys: UNIQUE NULLS NOT DISTINCT (`org_id`, `repo_id`, `user_id`) (`core_pull_count_once`)
   - Notes: how many open pull requests each listed core repository has (hub migration `20270101183200_core_pull_count`), written by the job `pulls.counts` (`agent_hub.pulls.counts`) when a number changed.
     Every event of a pull request, of what holds its merge or of the caller's ignore list wakes the job, and it sends the frame `pulls` after its commit.
+    Two hubs count an organization one after the other, by a session-level advisory lock taken before the snapshot of the count.
     `open` to `ignored` are the counts of `GET /v1/orgs/{org}/pulls/summary`, `listed` to `listed_superseded` the `total` of `GET /v1/orgs/{org}/pulls` without a release pull request, in all and by class, and the `state_*` the counts of `GET /v1/orgs/{org}/github/{owner}`.
     A person who ignores a pull request has rows of their own without the ignored ones; the `state_*` are the same for every member.
     Derived (§2.10, class `3c`) and in no export: a restored hub counts it again.
