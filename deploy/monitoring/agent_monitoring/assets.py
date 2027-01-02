@@ -66,6 +66,7 @@ RULE_UIDS = (
     "agent-runner-outbox-backlog",
     "agent-runner-subscription-unmeasurable",
     "agent-runner-workvm-unresponsive",
+    "agent-runner-workvm-stopped",
     "agent-runner-vm-memory",
     "agent-runner-vm-disk-low",
     "agent-runner-workvm-boundary",

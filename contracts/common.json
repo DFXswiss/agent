@@ -1654,6 +1654,14 @@
         "work_vms_running": {
           "$ref": "#/$defs/count"
         },
+        "work_vms_stopped": {
+          "$ref": "#/$defs/count",
+          "description": "the work VMs of the device that run no more and are not deleted yet: stopped ones and those whose deletion failed (WORKVM-DELETED.md); 0 in the normal state"
+        },
+        "work_vms_stopped_bytes": {
+          "$ref": "#/$defs/count",
+          "description": "the bytes the VMs of work_vms_stopped hold on the device (WORKVM-DELETED.md); one whose files the device cannot read counts with its whole disk"
+        },
         "sessions_per_vm": {
           "$ref": "#/$defs/count",
           "description": "tolerated in a heartbeat only, as cpu_load_pct (VM-SLOTS.md): a limit an older runner still reports; accepted and dropped by the hub"
@@ -1786,6 +1794,8 @@
             "vms_running": {},
             "sessions_active": {},
             "work_vms_running": {},
+            "work_vms_stopped": {},
+            "work_vms_stopped_bytes": {},
             "sessions_per_vm": {},
             "vms_max": {},
             "macs_total": {},
@@ -1836,6 +1846,8 @@
               "vms_running",
               "sessions_active",
               "work_vms_running",
+              "work_vms_stopped",
+              "work_vms_stopped_bytes",
               "sessions_per_vm",
               "vms_max",
               "macs_total",

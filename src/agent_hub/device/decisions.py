@@ -16,10 +16,10 @@ statement, together with the device's kind and class, and builds `decisions` fro
   one area only, and a provider that returns `OMIT` leaves its field out.
 - the fields of WP-00: `vm_size` `{cpus, memory_mib, disk_gib}` (the session-VM warm pool and the golden image; RAM and
   disk follow the cores in the table of the device's class, `agent_hub.vm_size`, and the field is left out for a device
-  without a class or for cores its class does not offer), `idle` `{session_s, vm_s, workvm_s, workvm_keep_stopped_s,
-  browser_s, mac_s, mac_lost_s}`, `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`, `workvm` `{max_size,
-  max_size_by_person}` (the cores of the largest work VM, and whether a person set them for this one device, `_workvm`:
-  only such a value holds a test VM or a CI VM, ADR-2054 as corrected since), `context` `{interval_s,
+  without a class or for cores its class does not offer), `idle` `{session_s, vm_s, workvm_s, browser_s, mac_s,
+  mac_lost_s}` (and for older runners `FORMER_KEEP`), `queue` `{workvm_s, mac_s}`, `pool` `{session, workvm}`,
+  `workvm` `{max_size, max_size_by_person}` (the cores of the largest work VM, and whether a person set them for this
+  one device, `_workvm`: only such a value holds a test VM or a CI VM, ADR-2054 as corrected since), `context` `{interval_s,
   workspace_mib, transcript_mib, wait_s}`, `log_max_mib`, `browser` `{live_max_kbps, search_url}` and
   `guest_operator_root`. A leaf without a stored value is left out, and so
   is a group without any leaf: the device then refuses the work that needs it with `decision_missing <field>` and
@@ -117,7 +117,6 @@ LEAVES: Mapping[str, Leaf] = {
     "idle.session_s": _integer(60, 604_800),
     "idle.vm_s": _integer(60, 604_800),
     "idle.workvm_s": _integer(60, 604_800),
-    "idle.workvm_keep_stopped_s": _integer(600, 2_592_000),
     "idle.browser_s": _integer(60, 3600),
     "idle.mac_s": _integer(60, 604_800),
     "idle.mac_lost_s": _integer(30, 86_400),
@@ -300,15 +299,22 @@ PRESSURE_IDLE_SECONDS = 300
 (module docstring): long enough for a person to answer without a restart of the VM, a sixth of the default."""
 GIVES_WAY = ("session_s", "vm_s")
 """The leaves of `idle` that give way to waiting sessions: only they hold a session VM."""
+FORMER_KEEP = {"workvm_keep_stopped_s": 86_400}
+"""What is left in `idle` of the time a device kept the disk of a stopped work VM (ADR-5898 step 3). No decision: no
+work VM is kept stopped any more, and a runner since then reads past it. A runner before it offers no work VM without this
+leaf and restarts itself when it changes, so the hub sends its former default until `runner_version.MINIMUM` has passed
+the last such runner (contracts/changes/WORKVM-DELETED.md). A value stored for the former decision is not read."""
 _stored_idle = _group("idle")
 
 
 def _idle(request: DecisionRequest) -> object:
-    """`idle`: its stored leaves; while sessions wait for room those of `GIVES_WAY` at most `PRESSURE_IDLE_SECONDS`."""
+    """`idle`: its stored leaves, with `FORMER_KEEP`; while sessions wait for room those of `GIVES_WAY` at most
+    `PRESSURE_IDLE_SECONDS`."""
     leaves = _stored_idle(request)
-    if not request.waits or not isinstance(leaves, dict):
+    if not isinstance(leaves, dict):
         return leaves
-    return {name: min(value, PRESSURE_IDLE_SECONDS) if name in GIVES_WAY else value for name, value in leaves.items()}
+    short = {name: min(leaves[name], PRESSURE_IDLE_SECONDS) for name in GIVES_WAY if request.waits and name in leaves}
+    return {**leaves, **short, **FORMER_KEEP}
 
 
 _stored_workvm = _group("workvm")
@@ -528,7 +534,6 @@ FORMER_DEFAULTS: Mapping[tuple[str | None, str], object] = {
     (None, "idle.session_s"): 1800,
     (None, "idle.vm_s"): 1800,
     (None, "idle.workvm_s"): 600,
-    (None, "idle.workvm_keep_stopped_s"): 86_400,
     (None, "idle.browser_s"): 600,
     (None, "idle.mac_s"): 3600,
     (None, "idle.mac_lost_s"): 300,

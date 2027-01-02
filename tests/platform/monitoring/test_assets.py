@@ -206,6 +206,7 @@ SPEC_RULES = {
     "agent-runner-outbox-backlog": "15m",  # ADR-062: a conflict the hub answers too slowly holds the outbox
     "agent-runner-subscription-unmeasurable": "0m",
     "agent-runner-workvm-unresponsive": "0m",  # HOT-45: the runner counts the two minutes
+    "agent-runner-workvm-stopped": "5m",  # ADR-5898: a pass of the runner deletes it first
     "agent-runner-vm-memory": "5m",  # 08 section 1.1
     "agent-runner-vm-disk-low": "5m",  # ADR-539: the guest frees space itself first
     "agent-runner-workvm-boundary": "0m",  # HOT-57: the runner checks every minute itself
@@ -470,6 +471,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert evaluator("agent-runner-self-check-failed") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-unresponsive") == "max by (server) (agent_runner_workvm_unresponsive)"
     assert evaluator("agent-runner-workvm-unresponsive") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-workvm-stopped") == "max by (server) (agent_runner_workvm_stopped)"
+    assert evaluator("agent-runner-workvm-stopped") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-boundary") == "max by (server) (1 - agent_runner_workvm_boundary_ok)"
     assert evaluator("agent-runner-workvm-boundary") == {"type": "gt", "params": [0]}
     assert expr("agent-runner-workvm-volume") == "max by (server) (1 - agent_runner_workvm_volume_ok)"

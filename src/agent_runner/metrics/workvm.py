@@ -2,9 +2,9 @@
 
 Every work VM that is not deleted (`runner.workvm`: `starting`, `running`, `stopping`, `stopped`, `deleting`) is one
 entry per sampling round, attributed to the session it belongs to: its own session (scope `session`), else the session
-that requested the task VM. A stopped work VM keeps its disk, so the platform overview (`GET /v1/platform/fleet`)
-lists it with its size; only a starting or running one has host values and a runtime. The values come from the same
-host probes as the workgroup VMs (`agent_runner.metrics.vm.host_values`: VZ `%cpu` and physical footprint, disk file
+that requested the task VM. A stopped work VM holds its disk until it is deleted (ADR-5898), so the platform overview
+(`GET /v1/platform/fleet`) lists it with its size; only a starting or running one has host values and a runtime. The
+values come from the same host probes as the workgroup VMs (`agent_runner.metrics.vm.host_values`: VZ `%cpu` and physical footprint, disk file
 blocks, hostagent bytes) over the instances of each slot's Lima home (`limactl list` through the slot's command). Every
 entry carries the configured vCPUs, memory and disk.
 

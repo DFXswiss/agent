@@ -253,7 +253,7 @@ def _workvm_slots(snapshot: Snapshot) -> list[Metric]:
     held.add((("state", "free"),), slots.free)
     waiting = _gauge("agent_runner_workvm_requests_waiting", "Requests waiting for a work VM slot.")
     waiting.add((), slots.waiting)
-    stopped = _gauge("agent_runner_workvm_stopped", "Stopped work VMs (disk kept, no slot held).")
+    stopped = _gauge("agent_runner_workvm_stopped", "Work VMs that are stopped and not deleted.")
     stopped.add((), slots.stopped)
     memory = _gauge(
         "agent_runner_workvm_memory_free_bytes",

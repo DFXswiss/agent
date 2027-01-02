@@ -82,6 +82,7 @@
   "rule.agent-runner-outbox-backlog": "Agent runner outbox waits for the hub",
   "rule.agent-runner-subscription-unmeasurable": "Agent subscription not measurable",
   "rule.agent-runner-workvm-unresponsive": "Agent work VM does not answer",
+  "rule.agent-runner-workvm-stopped": "Agent work VM stopped and not deleted",
   "rule.agent-runner-vm-memory": "Agent VM short of memory inside",
   "rule.agent-runner-vm-disk-low": "Agent VM short of disk inside",
   "rule.agent-runner-workvm-boundary": "Agent work VM boundary not loaded",

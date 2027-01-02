@@ -211,6 +211,8 @@ OPTIONAL_KEYS = (
     "vms_running",
     "sessions_active",
     "work_vms_running",
+    "work_vms_stopped",
+    "work_vms_stopped_bytes",
     "memory_free_mib",
     "memory_measured_free_mib",
     "memory_promised_mib",
@@ -231,7 +233,8 @@ OPTIONAL_KEYS = (
     "disk_measured_s",
 )
 """The optional counters the hub reads from a stored capacity (the five disk figures of a work start:
-`agent_hub.capacity.disk`; the container's size of the free figure, `free_share`). The load measurement of a heartbeat
+`agent_hub.capacity.disk`; the container's size of the free figure, `free_share`; the two of the stopped work VMs are
+served only and decide nothing). The load measurement of a heartbeat
 (`LOAD_KEYS`) is
 not among them: it is stored in `hub.device_load` and on the device's two load columns, never in `device.capacity`
 (`agent_hub.stream.presence.heartbeat`). Neither are `cpu_load_pct` and `cpu_load_max_pct` (the load average and the

@@ -6,14 +6,15 @@
 | `POST /v1/device/work-placements/report` | `device`: the target of the placement (`404 not_found` for any other) |
 | `POST /v1/device/work-placements/cancel` | `device`: the source of the placement (`404 not_found` for any other) |
 
-`cancel` takes three bodies: `{placement_id, reason}` ends one placement; `{placement_id, action}` stops its VM and
-keeps the disk (`stop`, `store.stop`) or starts the kept disk again on the same device (`resume`, `store.resume`), and
+`cancel` takes three bodies: `{placement_id, reason}` ends one placement; `{placement_id, action}` stops its VM (`stop`,
+`store.stop`: the placement ends and the target deletes the VM with its disk, ADR-5898 step 3) or asks for a stopped one
+again (`resume`, `store.resume`, of older runners: there is none any more), and
 answers `{state, kept_until, reason, resumed_at}`; and `{held}` is the source's list of every placement it still holds,
-sent once a minute per device; the hub ends those with a VM or a kept disk that two reports in a row did not name
+sent once a minute per device; the hub ends those with a VM that two reports in a row did not name
 (`store.held`) and answers them in `ended`. The list is judged against the caller's own placements alone. The answer's
 `standing` says how the named ones stand, so the source polls only those it leaves out (`store.standing`). A report, a
 stop and a resume name in `resumed_at` the resume they belong to, so a late one of an older attempt changes nothing
-(`store`, "A stopped VM keeps its disk").
+(`store`, "No stopped VM stays").
 
 The switch `work_vm_anywhere` gates only new placements (`agent_hub.capacity.starts.dispatch`), not these routes: a
 placement made while it was on is reported and ended after it went off as before. While the switch is off the job
@@ -52,7 +53,6 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr
 
 from agent_hub.db.pool import transaction
 from agent_hub.device.keys import ActiveDevice, device_id
-from agent_hub.features import WORK_VM_ANYWHERE
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.stream.publish import hint
@@ -79,7 +79,7 @@ class ReportRequest(Closed):
 
 
 class KeepRequest(Closed):
-    """The body of `POST /v1/device/work-placements/cancel` that keeps the placement: its VM stops, or runs again."""
+    """The body of `POST /v1/device/work-placements/cancel` that stops the VM, or asks for a stopped one again."""
 
     placement_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
     action: Literal["stop", "resume"]
@@ -114,7 +114,7 @@ async def _write[T](context: HubContext, work: Callable[[Any], T]) -> T:
 
 @router.post("/v1/device/work-placements/report", auth="device", right="device")
 async def post_report(context: Context, principal: ActiveDevice, body: ReportRequest) -> dict[str, Any]:
-    """The target's report of a placement (`store.report`). A refusal (also of a resume, which is `stopped` again), a
+    """The target's report of a placement (`store.report`). A refusal, a
     lost or ended VM and a VM that booted hint `reconcile` to the source, so its next poll of the work start places the
     VM again or records where it runs. `alive` of a VM that runs changes nothing, so it hints nothing: every target
     sends it every 30 s for each of its VMs."""
@@ -166,15 +166,7 @@ async def post_cancel(
             return store.cancel(connection, device, placement_id=placement_id, reason=body.reason, now=now)
         if body.action == "stop":
             return store.stop(connection, device, placement_id=placement_id, now=now, resumed_at=body.resumed_at)
-        return store.resume(
-            connection,
-            device,
-            placement_id=placement_id,
-            now=now,
-            online=context.config.device_online_seconds,
-            switched_on=context.config.features.enabled(WORK_VM_ANYWHERE),
-            resumed_at=body.resumed_at,
-        )
+        return store.resume(connection, device, placement_id=placement_id, now=now, resumed_at=body.resumed_at)
 
     answer = await _write(context, work)
     hint(UUID(answer.pop("target")), "reconcile")

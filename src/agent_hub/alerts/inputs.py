@@ -12,7 +12,8 @@
   kept as long as the longest window that reads it, and removed then (`KEPT_MARGIN`, at most `PRUNED` rows per metric
   and pass). They are working values of the rules, not a history: the operator's monitoring holds that.
 - **The devices**: the connection of each active platform device (the other end of the connection its runner reports),
-  and the newest samples not older than `STALE_SECONDS` of the VMs. The connections alone (`presences`) are the input
+  the newest samples not older than `STALE_SECONDS` of the VMs, and of each device with such a sample how many stopped
+  work VMs its capacity names (`work_vms_stopped`, ADR-5898). The connections alone (`presences`) are the input
   of the job `alerts.connections` as well, which begins with the event of their change.
 """
 
@@ -52,6 +53,11 @@ VMS = (
     " ON m.entity_kind = l.entity_kind AND m.entity_id = l.entity_id AND m.ts = l.ts"
     " WHERE l.entity_kind = ANY('{vm,workvm}') AND l.ts >= %s"
 )
+STOPPED = (
+    "SELECT d.id::text, (d.capacity ->> 'work_vms_stopped')::bigint FROM hub.device d"
+    " WHERE d.id = ANY(%s::uuid[]) AND d.capacity ->> 'work_vms_stopped' IS NOT NULL"
+)
+"""A device whose runner reports no such count is left out."""
 KINDS = {"vm": "agent", "workvm": "work"}
 """The label `kind` of the runner's memory metric per kind of entity."""
 KEEP = (
@@ -186,7 +192,8 @@ def devices(connection: Any, now: datetime, connected: Mapping[str, datetime | N
             set_aside[device] += 1
         if alarm is not None:
             memory[(device, vm, KINDS[entity])] = alarm
-    return rules.Devices(connected, set_aside, memory)
+    stopped = dict(connection.execute(STOPPED, (list(set_aside),)).fetchall())
+    return rules.Devices(connected, set_aside, memory, stopped)
 
 
 def keep(connection: Any, figures: Figures) -> None:

@@ -50,7 +50,12 @@ def test_every_rule_is_measured_or_says_why_not() -> None:
         # every rule about the hub itself is evaluated: its figures are the hub's own
         assert rule.measure is not None or not rule.id.startswith("agent-hub-"), rule.id
     evaluated = [rule.id for rule in rules.RULES if rule.measure is not None and not rule.id.startswith("agent-hub-")]
-    assert evaluated == ["agent-runner-hub-disconnected", "agent-runner-vm-broken", "agent-runner-vm-memory"]
+    assert evaluated == [
+        "agent-runner-hub-disconnected",
+        "agent-runner-vm-broken",
+        "agent-runner-workvm-stopped",
+        "agent-runner-vm-memory",
+    ]
 
 
 def test_every_evaluated_rule_has_a_case_of_the_operators_tests() -> None:

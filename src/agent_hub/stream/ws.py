@@ -73,6 +73,8 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
         "vms_running",
         "sessions_active",
         "work_vms_running",
+        "work_vms_stopped",
+        "work_vms_stopped_bytes",
         "macs_total",
         "macs_free",
         "macs_assigned",
@@ -101,7 +103,7 @@ OPTIONAL_CAPACITY_KEYS = frozenset(
 """Counters and settings a runner may add to its capacity (ADR-075 section 2; the dedicated Macs of ADR-325; the
 inputs of the capacity warning, contracts/changes/CAPACITY-STATE.md; the load measurement of ADR-819,
 contracts/changes/E-71.md; the disk figures of a work start, contracts/changes/WORK-DISK.md; the container's size of
-the free figure, contracts/changes/FREE-FIGURE.md)."""
+the free figure, contracts/changes/FREE-FIGURE.md; the stopped work VMs, contracts/changes/WORKVM-DELETED.md)."""
 DROPPED_CAPACITY_KEYS = frozenset(
     {
         "cpu_load_pct",

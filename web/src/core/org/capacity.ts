@@ -16,6 +16,10 @@ export interface Capacity {
   readonly vms_running?: number;
   readonly sessions_active?: number;
   readonly work_vms_running?: number;
+  /** The work VMs that are stopped and not deleted yet, and the bytes they hold; 0 in the normal state
+   *  (contracts/changes/WORKVM-DELETED.md). */
+  readonly work_vms_stopped?: number;
+  readonly work_vms_stopped_bytes?: number;
   /** The stock of dedicated Macs (ADR-325 section 9): boxes not retired, free, assigned, being erased or set up. */
   readonly macs_total?: number;
   readonly macs_free?: number;

@@ -84,7 +84,7 @@
       "additionalProperties": false
     },
     {
-      "description": "The placement after a stop or a resume. stopped: the target keeps the disk until kept_until; after a resume the reason says why the VM does not run (device_offline: the target is not reachable now, device_outdated: it may get no work VM now, device_lost: it fell silent, start_timeout: the VM did not run in time). placed or accepted with kept_until: the target starts the kept disk, and the poll of the work start answers running or stopped. running: the VM runs, a success and no end; a repeated resume answers it once its VM started, and so does a request of an older attempt while a newer one runs. The terminal states are ended, refused, lost and cancelled: the VM and its disk are gone, and the reason says why (cancelled with keep_expired: kept_until passed, also when a stop is repeated after it).",
+      "description": "The placement after a stop or a resume (contracts/changes/WORKVM-DELETED.md): a stop ends it, cancelled with the reason stopped, and no disk is kept. running: the VM runs; a resume of a running placement and a request of an older attempt answer it. placed or accepted with kept_until: a resume a hub before that change began is under way. The terminal states are ended, refused, lost and cancelled: the VM and its disk go, and the reason says why (keep_expired: the placement was still stopped from before that change; device_lost, start_timeout, device_outdated: a resume under way that did not get its VM). stopped comes only from a hub before that change, whose target keeps the disk until kept_until.",
       "type": "object",
       "properties": {
         "state": {
@@ -122,7 +122,7 @@
           ]
         },
         "resumed_at": {
-          "description": "The newest attempt, null before the first one: the time of the newest resume, or that value moved on by a repeated stop; the source names it in its next stop or resume.",
+          "description": "The newest attempt of a placement a hub before contracts/changes/WORKVM-DELETED.md resumed, null for every other one; the source names it in its next stop or resume.",
           "anyOf": [
             {
               "$ref": "../common.json#/$defs/time"
