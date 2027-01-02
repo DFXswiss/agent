@@ -985,12 +985,14 @@ def test_the_list_answers_how_each_placement_stands_as_its_poll_does(scene: Move
 def test_the_list_leaves_out_what_a_poll_has_to_judge(scene: Moves) -> None:
     """A VM that did not start yet, one that resumes, one whose target fell silent past its lease and one whose session
     is over: the source polls these, and the poll judges them as before."""
-    _session, starts = _placed(scene)
-    _session, resumes = _running(scene)
-    act(scene, "stop", resumes)
-    act(scene, "resume", resumes)
     over, ended = _running(scene)
     session, silent = _running(scene)
+    _session, resumes = _running(scene)
+    act(scene, "stop", resumes)
+    _session, starts = _placed(scene)
+    assert set(standing(scene, starts, resumes, ended, silent)) == {resumes, ended, silent}
+    assert report(scene, scene.room, starts, "accepted").json() == {"state": "accepted"}
+    act(scene, "resume", resumes)
     assert set(standing(scene, starts, resumes, ended, silent)) == {ended, silent}
     scene.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", over)
     assert set(standing(scene, starts, resumes, ended, silent)) == {silent}
