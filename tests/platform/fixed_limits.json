@@ -1480,6 +1480,9 @@
    "PASS_LIMIT": "page",
    "SWEEP_LIMIT": "page"
   },
+  "src/agent_hub/openpulls/store.py": {
+   "FORMER_LIMIT": "page"
+  },
   "src/agent_hub/openpulls/wakes.py": {
    "LIMIT": "retry",
    "MAX_TOTAL": "retry",
@@ -2972,6 +2975,9 @@
    "MAX_FEED": "size",
    "MAX_PACKAGE": "time"
   },
+  "src/agent_runner/jsontext.py": {
+   "MAX_DEPTH": "structure"
+  },
   "src/agent_runner/login/automation.py": {
    "MAX_EMAIL": "size",
    "MAX_STEPS": "retry"
@@ -3172,9 +3178,6 @@
   },
   "src/agent_runner/operations/hold.py": {
    "MAX_ASK_AGAIN": "time"
-  },
-  "src/agent_runner/operations/journal.py": {
-   "MAX_DEPTH": "structure"
   },
   "src/agent_runner/operations/local_ci_record.py": {
    "MAX_JOBS": "answer",

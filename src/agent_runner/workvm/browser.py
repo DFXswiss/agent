@@ -50,7 +50,8 @@ import json
 import secrets
 import tarfile
 import time
-from collections.abc import AsyncIterator, Callable, Mapping, Sequence
+from collections import Counter
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -117,6 +118,8 @@ NO_BROWSER = "The session has no open browser. Open one first."
 NO_SECRETS = "The browser of this sandbox is too old to take a vault item. Close it and open a new one."
 BLANK = "about:blank"
 MASK = "••••"
+HANDED = "file"
+"""The name a file of the helper has on its way to a person's tool (`Browsers._hand_over`)."""
 CALL_TIMEOUT = 27.0
 PROBE_TIMEOUT = 10.0
 START_PROBE_TIMEOUT = 45.0
@@ -241,6 +244,8 @@ class Browsers:
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     persons: dict[str, int] = field(default_factory=dict)
     """The sessions whose browser's screen a person has now, with the number of connections (`person`)."""
+    arriving: Counter[str] = field(default_factory=Counter)
+    """Per session the steps of a person's tool that arrive or run now (`receiving`)."""
 
     @property
     def db(self) -> Any:
@@ -285,6 +290,18 @@ class Browsers:
                 else:
                     del self.persons[session_id]
                 self._prune(session_id)
+
+    @contextlib.contextmanager
+    def receiving(self, session_id: str) -> Iterator[None]:
+        """A step of a person's tool arrives with its files and runs; the idle pass leaves the session's browser open
+        meanwhile, and the step itself starts the idle time again."""
+        self.arriving[session_id] += 1
+        try:
+            yield
+        finally:
+            self.arriving[session_id] -= 1
+            if not self.arriving[session_id]:
+                del self.arriving[session_id]
 
     # -- executors ---------------------------------------------------------------------------------------------
 
@@ -638,11 +655,12 @@ class Browsers:
         return {"path": target, "name": found.name, "bytes": found.bytes}, None
 
     async def _hand_over(self, vm: WorkVm, found: File, exchange: Exchange) -> tuple[dict[str, Any] | None, str | None]:
-        """Bring the helper's file into the `exchange`: `(file, None)` or `(None, error)`."""
+        """Bring the helper's file into the `exchange`: `(file, None)` or `(None, error)`. Its name is told to the
+        tool only: no command line carries it."""
         packed, brought = exchange.scratch / "brought.tar", exchange.scratch / "brought"
         try:
-            await self.workvms.pack_file(vm, found.path, found.name, packed)
-            size = await bulkio.run(sync.unpack_single, packed, found.name, brought)
+            await self.workvms.pack_file(vm, found.path, HANDED, packed)
+            size = await bulkio.run(sync.unpack_single, packed, HANDED, brought)
         except RunnerError:
             return None, "The file could not be brought out of the browser VM."
         exchange.brought = brought
@@ -909,14 +927,15 @@ class Browsers:
 
     async def idle_pass(self) -> list[str]:
         """Browser sessions without a call for their `idle_seconds` close (`browser_idle`); a session whose call
-        runs now or whose screen a person has is skipped, and one whose VM may not end now (`_endable`) waits for a
-        later round. Then browser VMs no open browser session refers to go (`sweep`)."""
+        runs now, whose files arrive or whose screen a person has is skipped, and one whose VM may not end now
+        (`_endable`) waits for a later round. Then browser VMs no open browser session refers to go (`sweep`)."""
         now, endable = self.now(), await self._endable()
         closed = await self._close_all(
             "browser_idle",
             lambda row: (
                 endable(row.workvm_id)
                 and row.session_id not in self.persons
+                and row.session_id not in self.arriving
                 and now - row.last_call_at >= timedelta(seconds=row.idle_seconds)
             ),
             wait=False,

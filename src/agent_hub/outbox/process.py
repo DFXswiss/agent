@@ -114,10 +114,11 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    it is neither checked nor stored, no handler runs, no scope head is taken for it and it ends no part. Every runner
    sends `platform.read`, one from before that rule also the others; refusing them would write an audit row each and
    keep the push from rule 2a.
-3b. **Tasks once.** The tasks of the operation steps and of the session transitions the part applied are settled after
-   its last item, each once and all together (`ItemContext.settles` and `PushContext.owed`,
-   `agent_hub.sessions.taskstate.settle_all`): behind the audit lock the steps took, before the scope heads. Settled per
-   step they were most of the statements of a part, and the whole hub waits for that lock.
+3b. **Tasks once.** The tasks of the operation steps and of the session transitions the part applied, and of the waiting
+   prompts it withdrew or the guest refused (ADR-4783), are settled after its last item, each once and all together
+   (`ItemContext.settles` and `PushContext.owed`, `agent_hub.sessions.taskstate.settle_all`): behind the audit lock
+   those items took, before the scope heads. Settled per step they were most of the statements of a part, and the whole
+   hub waits for that lock.
    **No state a transition brought is skipped** (`_settles_first`): before a transition that takes a session of such a
    task to another state than the transitions that left it, and before an item whose handler may read the derived task,
    the tasks left so far are settled. So a turn that began and ended within one part still ends for the people who wait
@@ -1218,8 +1219,8 @@ def _with_rows(push: PushContext, run: Callable[[], Handled]) -> Handled:
 
 
 def _settle(push: PushContext, kept: Sequence[tuple[Planned, ItemContext]]) -> Effects:
-    """Rule 3b: the tasks of the operation steps of `kept` and those the session transitions left since the last call
-    settled, each once; what to send of them after the commit."""
+    """Rule 3b: the tasks the items of `kept` name (`ItemContext.settles`) and those the session transitions left since
+    the last call settled, each once; what to send of them after the commit."""
     effects = Effects()
     owed, push.owed = push.owed, {}
     tasks = {task for _entry, item in kept for task in item.settles} | owed.keys()

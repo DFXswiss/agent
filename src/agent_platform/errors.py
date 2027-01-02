@@ -1790,6 +1790,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "step_field"): (
         "The step misses the fields `fields`, or has them although its command takes none of that name. Nothing ran."
     ),
+    ("invalid_argument", "step_value"): (
+        "A value of the step is missing, of the wrong kind, too long or out of range, or two that exclude each other "
+        "are given: a click takes a target or a point (x 0-1279, y 0-799), navigate an address or a history step, a "
+        "download a target or an address, wait at least one of text, gone, url or ms. Addresses begin with http:// or "
+        "https://, and --idle is 60 to 3600. Nothing ran."
+    ),
     ("invalid_argument", "step_file"): (
         "A step names a file by its plain name, and the command line names its path: `--file <path>` for each file to "
         "upload, each name once, 100 MiB together. Nothing ran."

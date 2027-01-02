@@ -104,9 +104,13 @@ it delivered all the same, and it counts from then on. An order belongs to the t
 orders of the responsible task alone, and what it orders next asks only what that task and its sessions were given. When
 another task becomes responsible at the same head, the pass retires the orders nobody took yet of the former one, also
 while the new one works and for a pull request of any author, and records each on the former task (`_retire_former`).
-A hub of an earlier release, which may serve devices during a deployment, does not read `retired_at` and finds the
-orders of a device by their session alone. So a retired order keeps its session in `retired_session` instead of
-`session_id`, until such a report moves it back.
+One transaction retires at most `FORMER_LIMIT` of them, since it holds the global audit lock; while more are left the
+step is `busy` and orders nothing, and the next one goes on, so a replacement follows only the last of them.
+A hub from before #4958, which may serve devices during a deployment, does not read `retired_at` and finds the orders of
+a device by their session alone. So an order this guard retires keeps its session in `retired_session` instead of
+`session_id`, until such a report moves it back. A guard from #4958 up to #5420 sets `retired_at` alone: such a hub
+lists its retired orders still, and no later pass moves their session (ADR-1517 section 10, "A hub from before the
+retirement", names the pairs of releases).
 
 **Told again** (rule E-105; `_told_again`). A notice may be kept back for a moment when its device asks after the hint
 of the order (`wakes.WITHHELD`), and the end of that moment makes no new order. So each decision that finds the notice
@@ -122,8 +126,9 @@ silence begins with the latest of the first notice (of any head) the device did 
 of the session's own wait and the end of its last turn, so a turn of the session ends it, and a device that is silent
 again after it is recorded again. A notice of a closed pull request is not on offer, so the silence begins at the
 earliest when the pull request was opened again (`wakes.reopened`). A notice of a new head is on offer for `GUARD_AFTER`
-first, since its device may take it at once. The notice stays listed while it holds, and once it was handed the next
-wake follows as before. A retired one counts for the silence only when it was on offer for `GUARD_AFTER`.
+first, since its device may take it at once. The time a wait kept it back does not count, and the times before, between
+and after such waits count together (`wakes.Known.free`). The notice stays listed while it holds, and once it was handed
+the next wake follows as before. A retired one counts for the silence only when it was on offer for `GUARD_AFTER`.
 
 **Counted** (the same order: a real blocker is commented and counted, never kept silent). A pull request rule 1 leaves
 alone (a person-wait) gets the order `waits`, and
@@ -208,16 +213,17 @@ every other order ("Retired"); then it told nobody, and the word is still owed. 
 **Locks.** First comes the turn of the pull request (`_turn`), before anything is read: an advisory lock of the
 transaction, tried and never waited for. Two hubs of a deployment can decide one pull request at once; without it the
 pass that read first could write its older wait over the newer one. The other one answers `busy` and decides on its next
-pass. The row `hub.core_pull_wait` of an own pull request, which only the guard writes (`wakes.seen`), comes before
-every lock below and is held until the transaction ends. It names the pull request without a foreign key, so writing it
-takes no lock on `hub.core_pull`: the registration of a review record takes the audit lock first and then that row
-(`agent_hub.pulls.records.PULL`). The global audit lock follows and is waited for, since the order is audited. That
-wait, and every other one of a step, is bounded, and a refused one comes first in a pass that follows soon
-(`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock comes after it, so that no writer of a prompt waits
-behind that wait, and is only tried (`tasks.service.PROMPT_LOCK`), then the task row without waiting
-(`watch._task_free`): a pull request whose task another writer holds is decided by the next pass
-(ADR-1191 section 3; one still owed after an event is tried again after `agent_hub.coordinator.jobs.HELD_S`). While the
-switch `pull_supervision` is on, the lock of
+pass. The row `hub.core_pull_wait` of an own pull request, which only the guard writes (`wakes.seen`),
+comes before every lock below and is held until the transaction ends. A notice or start writes it once more at the end
+(`wakes.ordered`), under the turn as well, so no other transaction holds it then. It names
+the pull request without a foreign key, so writing it takes no lock on `hub.core_pull`: the registration of a
+review record takes the audit lock first and then that row (`agent_hub.pulls.records.PULL`). The global audit lock
+follows and is waited for, since the order is audited. That wait, and every other one of a step, is bounded,
+and a refused one comes first in a pass that follows soon (`jobs.sweep`, `agent_hub.jobs.turns`). The task's prompt lock
+comes after it, so that no writer of a prompt waits behind that wait, and is only tried (`tasks.service.PROMPT_LOCK`),
+then the task row without waiting (`watch._task_free`): a pull request whose task another writer holds is decided by
+the next pass (ADR-1191 section 3; one still owed after an event is tried again after
+`agent_hub.coordinator.jobs.HELD_S`). While the switch `pull_supervision` is on, the lock of
 the pull request follows, tried as well (`agent_hub.supervision.facts.pull_lock`, keyed by its row), and rule 5 reads
 the supervision's rows only under it. The supervision takes the same lock of every pull request of the task it decides
 before it reads the guard's orders (`agent_hub.supervision.store.step`): of two sweeps that decide one pull request at
@@ -239,7 +245,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub import personwaits
 from agent_hub.attention.derive import CREDIT_EMPTY, MODEL_QUOTA, QUOTA_CHOICE, QUOTA_WAIT, SUSPENDED, URGENCY_HOLD
-from agent_hub.audit.chain import AuditRow, append_audit, wait_audit_lock
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits, wait_audit_lock
 from agent_hub.automerge import ignores, owners
 from agent_hub.contexts import watch
 from agent_hub.coordinator import store as coordinator
@@ -255,7 +261,7 @@ from agent_hub.sessions.derive import CLOSED, IDLE, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import create_main_session
 from agent_hub.sessions.prompts import OPEN_PULL_REASON
-from agent_hub.sessions.taskstate import HUB, TaskRow, audit, lock_task, read_task, write_state
+from agent_hub.sessions.taskstate import HUB, TaskRow, audit, audit_row, lock_task, read_tasks, write_state
 from agent_hub.supervision.facts import HEAD_ROLES, pull_lock
 from agent_hub.tasks.completion import RUNNING
 
@@ -273,7 +279,8 @@ FIRST = (UUID(int=0), 0)
 """The position before every pull request (`candidates`)."""
 NOTICE, START, GAVE_UP = "notice", "start", "gave_up"
 BUSY = "busy"
-"""The kind of a step that decided nothing: another writer holds the task or the pull request."""
+"""The kind of a step that decided nothing and is repeated a moment later: another writer holds the task or the pull
+request, or orders of former tasks are left to retire first (`_begin`)."""
 WAITS, NO_TASK = "waits", "no_task"
 """The kinds that count a pull request the guard leaves alone (module docstring, "Counted"), once per head."""
 RETIRED = "retired"
@@ -498,7 +505,7 @@ def _notice_record(
 @dataclass(frozen=True)
 class Step:
     """What the rule decided for one pull request: `kind` one of `left` (rules 1 to 6, or nothing to decide),
-    `busy` (another writer holds the task), `told` (ordered before), `notice`, `start`, `gave_up`, `limit` or `unheard`;
+    `busy` (`BUSY`), `told` (ordered before), `notice`, `start`, `gave_up`, `limit` or `unheard`;
     `device` the device to tell of a notice, a new one or one it did not take yet (the hint `notice_now`), `why` the
     rule that left it alone."""
 
@@ -744,6 +751,8 @@ def _order(
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)",
         (uuid7(), *place, kind, session, now, review2_model, refused, kept, silent_since),
     )
+    if pull.own and kind in (NOTICE, START):
+        wakes.ordered(connection, pull.pull_id, now)
     _notice_record(connection, pull, kind, now, review2_model=review2_model)
     detail: dict[str, Any] = {"pull_id": str(pull.pull_id), "number": pull.number, "step": kind}
     if next_step is not None:
@@ -971,10 +980,13 @@ _FORMER = (
     " JOIN hub.session s ON s.id = o.session_id AND s.state <> ALL(%s)"
     " WHERE o.repo_id = %s AND o.number = %s AND o.head_sha = %s AND o.kind IN ('notice', 'start')"
     " AND o.delivered_at IS NULL AND o.retired_at IS NULL AND o.task_id IS DISTINCT FROM %s::uuid"
-    " ORDER BY o.ordered_at, o.id"
+    " ORDER BY o.ordered_at, o.id LIMIT %s"
 )
-"""The orders of the head that sessions of other tasks than the responsible one were not handed yet and still could be,
-by the index `core_pull_order_head`."""
+"""The oldest orders of the head that sessions of other tasks than the responsible one were not handed yet and still
+could be, by the index `core_pull_order_head`."""
+FORMER_LIMIT = 50
+"""The orders of former tasks one transaction retires at most (`_retire_former`), since it holds the global audit lock
+meanwhile, for which every other writer of the hub waits."""
 _RETIRE = (
     "UPDATE hub.core_pull_order SET retired_at = %s, retired_session = session_id, session_id = NULL"
     " WHERE id IN (SELECT id FROM hub.core_pull_order WHERE id = ANY(%s)"
@@ -982,7 +994,7 @@ _RETIRE = (
 )
 """Retire the orders nobody else holds: a device's report holds its order while it waits for the audit lock, which the
 guard has here, so an order that is being reported is left to that report. The session moves to `retired_session`, so no
-listing finds the order, whatever release it is of (module docstring, "Retired")."""
+listing finds an order retired here, whatever release the listing is of (module docstring, "Retired")."""
 
 
 def _retire(
@@ -1003,33 +1015,41 @@ def _retire(
     _take_back(connection, pull, now, ended)
 
 
-def _retire_former(connection: Connection, pull: Pull, now: datetime) -> None:
+def _retire_former(connection: Connection, pull: Pull, now: datetime) -> bool:
     """Retire the orders made for a task that is responsible for the pull request no longer (module docstring,
     "Retired"), whoever its author is and whatever the responsible task does now: what that one is ordered next asks
-    nothing of them, so both would get the same work. The other task is only read: its row takes no lock."""
-    place = (list(ENDED), pull.repo_id, pull.number, pull.head_sha, pull.task_id)
-    former = connection.execute(_FORMER, place).fetchall()
-    if not former:
-        return
+    nothing of them, so both would get the same work. The other tasks are only read: their rows take no lock. At most
+    `FORMER_LIMIT` at once, the oldest first; whether that were all."""
+    place = (list(ENDED), pull.repo_id, pull.number, pull.head_sha, pull.task_id, FORMER_LIMIT + 1)
+    found = connection.execute(_FORMER, place).fetchall()
+    if not found:
+        return True
+    former = found[:FORMER_LIMIT]
     wait_audit_lock(connection)
     # the hub never deletes a task (E-66), and an order with a session has one
-    made_for = {task: cast(TaskRow, read_task(connection, task)) for task in {row[3] for row in former}}
+    made_for = read_tasks(connection, {row[3] for row in former})
     _take_back(connection, pull, now, {row[0]: (made_for[row[3]], row[1], row[2]) for row in former})
+    return len(found) <= FORMER_LIMIT
 
 
 def _take_back(
     connection: Connection, pull: Pull, now: datetime, ended: dict[UUID, tuple[TaskRow, UUID, str | None]]
 ) -> None:
     """Retire the orders (`_RETIRE`), each given with the task and the session it was made for and its step, and audit
-    each one on that task."""
+    each one on that task, all of them with one append and in the order given."""
     if not ended:
         return
-    for (order,) in connection.execute(_RETIRE, (now, list(ended))).fetchall():
-        task, session, word = ended[order]
+    retired = {order for (order,) in connection.execute(_RETIRE, (now, list(ended))).fetchall()}
+    written = []
+    for order, (task, session, word) in ended.items():
+        if order not in retired:
+            continue
         detail: dict[str, Any] = {"pull_id": str(pull.pull_id), "number": pull.number, "step": RETIRED}
         if word is not None and word != wakes.UNKNOWN:
             detail["next_step"] = word
-        audit(connection, HUB, AUDIT, task, now, detail=detail, session_id=session)
+        written.append(audit_row(HUB, AUDIT, task, now, detail=detail, session_id=session))
+    if written:
+        append_audits(connection, written)
 
 
 @dataclass(frozen=True)
@@ -1160,6 +1180,16 @@ def _show(connection: Connection, task: TaskRow, now: datetime, effects: Effects
     attention.refresh(connection, task.id, now, effects)
 
 
+def _kept_back(pull: Pull, now: datetime, found: wakes.Known | None) -> Step | None:
+    """Why a notice no device took says nothing of its device yet: it is kept back now (`_holds`, `wakes.offer`), so
+    nobody can take it, or what was kept back was not on offer for `GUARD_AFTER` in all (`wakes.Known.free`)."""
+    holds = _holds(pull, now, found)
+    if holds is not None:
+        return holds
+    free = None if found is None else found.free
+    return Step("told", due=free + GUARD_AFTER) if free is not None and free > now - GUARD_AFTER else None
+
+
 def _unheard(
     connection: Connection,
     pull: Pull,
@@ -1175,7 +1205,8 @@ def _unheard(
     notice the device did not take within `REPEAT_AFTER` - of the first order it did not take, of the end of the
     session's own wait, of the end of its last turn and of the last time the pull request was opened again, the latest
     of them - the order `unheard`, once per silence and head (module docstring, "A silent device"), and never before the
-    present notice was on offer for `GUARD_AFTER`. A session already silent keeps the beginning of that silence."""
+    present notice was on offer for `GUARD_AFTER`, without the waits that kept it back (`_kept_back`). A session
+    already silent keeps the beginning of that silence."""
     ordered_at, delivered = order
     if not pull.own or delivered:
         return Step("told", due=ordered_at + REPEAT_AFTER if delivered else None)
@@ -1196,9 +1227,9 @@ def _unheard(
     if recorded is not None and recorded[0] > since:
         return Step("left", why=wakes.UNHEARD)
     found = _known(pull, review2_model)
-    holds = _holds(pull, now, found)
-    if holds is not None:  # the notice is kept back meanwhile (`wakes.offer`), so nobody can take it
-        return holds
+    kept_back = _kept_back(pull, now, found)
+    if kept_back is not None:
+        return kept_back
     began = wakes.silent_since(connection, task.id, newest[0]) or offered
     _order(
         connection,
@@ -1321,7 +1352,9 @@ def _begin(
 ) -> tuple[Pull | None, Step | UUID]:
     """The pull request as it is once its turn is held, and the task to decide on or why it is left alone (`_unlocked`);
     `busy`, with nothing read, while another transaction has the turn. The orders of a formerly responsible task end
-    here, before any rule that leaves the pull request alone (`_retire_former`)."""
+    here, before any rule that leaves the pull request alone (`_retire_former`). While more of them are left than one
+    transaction retires, it answers `busy` as well: what it retired is committed, nothing is ordered beside the rest,
+    and the decision is repeated a moment later."""
     if not _turn(connection, repo_id, number):
         return None, Step(BUSY, due=now)
     pull = read_pull(connection, repo_id, number)
@@ -1329,7 +1362,8 @@ def _begin(
         # before every rule, so that a wait is dated while the task works or its turn just ended (`wakes.seen`)
         known = wakes.seen(connection, pull.pull_id, now) if pull.own else None
         pull = replace(pull, records=records, decides=decides, known=known)
-        _retire_former(connection, pull, now)
+        if not _retire_former(connection, pull, now):
+            return pull, Step(BUSY, why="former", due=now)
     return pull, _unlocked(connection, pull, now)
 
 

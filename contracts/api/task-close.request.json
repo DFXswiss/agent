@@ -4,6 +4,11 @@
   "title": "POST /v1/tasks/{task}/close request",
   "description": "Body of POST /v1/tasks/{task}/close (03-api.md section 4.6).",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "unprompted": {
+      "type": "boolean",
+      "description": "Close the task only when the caller owns it and it holds no prompt (409 conflict otherwise, ADR-5285)."
+    }
+  },
   "additionalProperties": false
 }
