@@ -31,7 +31,8 @@ The light check runs it (`scripts/light_consistency.py`), and other repositories
 `.github/actions/ci-workflow-table`.
 
 `measure` reads GitHub's REST API with `GITHUB_TOKEN` or `GH_TOKEN`: per cell the newest 20 successful first attempts
-since the last change of the workflow file on the default branch, or since `--since`.
+that ran the present version of the workflow file, on a branch the version of that branch and on a pull request the one
+of the default branch; with `--since` only those created since then.
 
 agent-resources: cpus=1
 """
@@ -44,6 +45,7 @@ import os
 import re
 import subprocess
 import sys
+import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -80,7 +82,9 @@ DEPLOYING = re.compile(
     r"\bdocker (?:buildx )?push\b|\bdocker buildx build\b.*--push\b|\bkubectl (?:apply|rollout|set)\b|\bhelm upgrade\b"
     r"|\bwrangler\b.*\bdeploy\b|\b(?:npm|pnpm|yarn)\b.*\b(?:publish|deploy)|\bmake [\w-]*deploy|\bfastlane\b"
 )
-"""A command of a step that deploys. Other text of a script proves nothing: the release gate has a function `publish`."""
+"""A command of a step that deploys. Other text of a script proves nothing: the release gate has its own `publish`."""
+ASKED = re.compile(r"\b(?:pr|pull request) #?[0-9]+\b", re.IGNORECASE)
+"""The title of a run that names its pull request: a gate the platform starts on the default branch does."""
 
 Json = Any
 Get = Callable[[str, dict[str, str | int]], Json]
@@ -257,7 +261,8 @@ def value_at(record: Json | None, name: str, column: str) -> Decimal | None:
 
 def judge(record: Json, base: Json | None, changed: set[str]) -> tuple[list[str], list[str]]:
     """The values over a limit: those the change itself brings, and the open defects. A change brings the time of a
-    workflow file among `changed` that is higher than at the base, and a total that rose in the column of such a time."""
+    workflow file among `changed` that is higher than at the base, and a total that rose in a column with such a time.
+    A mean is rounded up and a total adds the cells as shown, so no overrun is rounded away."""
     red: list[str] = []
     defects: list[str] = []
 
@@ -366,9 +371,64 @@ def queries(row: Json, column: str, release: dict[str, str]) -> list[dict[str, s
 
 def belongs(run: Json, column: str) -> bool:
     """A first attempt; in the column of the pull request none of a long-lived branch, which is a release or a start by
-    hand. GitHub names the default branch for a run a comment started."""
-    own = column != "PR" or run["event"] == "issue_comment" or run["head_branch"] not in BRANCHES
+    hand. GitHub names the default branch for a run a comment started, and the platform starts the gate of a pull
+    request there: the title of that run names the pull request."""
+    gate = run["event"] == "workflow_dispatch" and ASKED.search(run["display_title"])
+    own = column != "PR" or run["event"] == "issue_comment" or run["head_branch"] not in BRANCHES or gate
     return bool(run["run_attempt"] == 1 and own)
+
+
+def version(get: Get, repo: str, file: str, ref: str | None) -> str | None:
+    """The version of a workflow file at a branch or commit, without one on the default branch; None: it is not there."""
+    try:
+        return str(get(f"repos/{repo}/contents/{WORKFLOWS}{file}", {"ref": ref} if ref else {})["sha"])
+    except urllib.error.HTTPError as error:
+        if error.code != 404:
+            raise
+        return None
+
+
+def newest_runs(get: Get, repo: str, file: str, column: str, query: Json, since: str | None) -> list[Json]:
+    """The newest runs of one run list that belong to the column and ran the present version of the file. A change on
+    the default branch says nothing about another branch, which still runs its own version."""
+    branch = query.get("branch")
+    present = version(get, repo, file, branch)
+    if present is None:
+        return []
+    if since is None:
+        changes = get(
+            f"repos/{repo}/commits", {"path": WORKFLOWS + file, "per_page": 1, **({"sha": branch} if branch else {})}
+        )
+        since = changes[0]["commit"]["committer"]["date"]
+    found: list[Json] = []
+    versions: dict[str, str | None] = {}
+    for page in range(1, PAGES + 1):
+        params = {**query, "status": "success", "created": f">={since}", "per_page": 100, "page": page}
+        answer = get(f"repos/{repo}/actions/workflows/{file}/runs", params)["workflow_runs"]
+        for run in answer:
+            if not belongs(run, column):
+                continue
+            head = run["head_sha"]
+            if head not in versions:
+                versions[head] = version(get, repo, file, head)
+            if versions[head] == present:
+                found.append(run)
+            if len(found) == MAX_RUNS:
+                return found
+        if len(answer) < 100:
+            break
+    return found
+
+
+def jobs_of(get: Get, repo: str, run: Json) -> list[Json]:
+    """Every job of a run: a large matrix has more than one page of them."""
+    jobs: list[Json] = []
+    while True:
+        params: dict[str, str | int] = {"per_page": 100, "page": len(jobs) // 100 + 1}
+        answer = get(f"repos/{repo}/actions/runs/{run['id']}/jobs", params)["jobs"]
+        jobs += answer
+        if len(answer) < 100:
+            return jobs
 
 
 def covered(jobs: list[Json]) -> set[int]:
@@ -422,23 +482,11 @@ def measured(
     every part the workflow files have stays `not measured`."""
     runs: list[Json] = []
     for file in row["files"]:
-        start = since
-        if start is None:
-            newest = get(f"repos/{repo}/commits", {"path": WORKFLOWS + file, "per_page": 1})
-            start = newest[0]["commit"]["committer"]["date"]
         for query in queries(row, column, release):
-            found: list[Json] = []
-            for page in range(1, PAGES + 1):
-                params = {**query, "status": "success", "created": f">={start}", "per_page": 100, "page": page}
-                answer = get(f"repos/{repo}/actions/workflows/{file}/runs", params)["workflow_runs"]
-                found += [run for run in answer if belongs(run, column)]
-                if len(answer) < 100 or len(found) >= MAX_RUNS:
-                    break
-            runs += found
+            runs += newest_runs(get, repo, file, column, query, since)
     checks, ships = [], []
     for run in sorted(runs, key=lambda run: str(run["created_at"]), reverse=True)[:MAX_RUNS]:
-        jobs = get(f"repos/{repo}/actions/runs/{run['id']}/jobs", {"per_page": 100})["jobs"]
-        check_run, deploy_run = spans(run, jobs, deploy)
+        check_run, deploy_run = spans(run, jobs_of(get, repo, run), deploy)
         checks += [check_run] if check_run else []
         ships += [deploy_run] if deploy_run else []
     if not deploy:

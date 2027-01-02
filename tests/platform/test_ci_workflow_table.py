@@ -12,8 +12,10 @@ import json
 import os
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from decimal import Decimal
+from email.message import Message
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -117,9 +119,11 @@ def test_an_incomplete_total_says_so_and_a_bracketed_time_is_left_out() -> None:
 
 
 def test_the_mean_is_rounded_up_to_one_decimal() -> None:
-    """A mean of 3:02 is over the limit, so its cell must not read 3.0."""
+    """A mean of 3:01 is over the limit, so its cell must not read 3.0."""
     assert m.minutes({"runs": [[1, "push", T0, "2027-01-01T10:03:00Z"]]}) == Decimal("3.0")
-    assert m.minutes({"runs": [[1, "push", T0, "2027-01-01T10:03:02Z"]]}) == Decimal("3.1")
+    over = {"runs": [[1, "push", T0, "2027-01-01T10:03:01Z"]]}
+    assert m.minutes(over) == Decimal("3.1")
+    assert m.over_limit(record(PR=over)) == [("check", "PR", Decimal("3.1"))]
     assert m.minutes({"runs": []}) is None
 
 
@@ -338,27 +342,76 @@ def job(name: str, start: str, end: str, conclusion: str = "success") -> dict[st
     return {"name": name, "started_at": start, "completed_at": end, "conclusion": conclusion}
 
 
-def run(number: int, event: str, head: str, attempt: int = 1) -> dict[str, Any]:
+def run(number: int, event: str, head: str, attempt: int = 1, title: str = "check") -> dict[str, Any]:
     created = f"2027-01-01T10:00:{number:02d}Z"
-    return {"id": number, "event": event, "head_branch": head, "run_attempt": attempt, "created_at": created}
+    return {
+        "id": number,
+        "event": event,
+        "head_branch": head,
+        "head_sha": f"sha-{number}",
+        "run_attempt": attempt,
+        "created_at": created,
+        "display_title": title,
+    }
 
 
 class GitHub:
-    """Runs by (file, event, branch), the jobs of every run, and the questions asked."""
+    """Runs by (file, event, branch), the jobs of every run, the questions asked, and the version of every workflow file
+    at a branch or commit: `v1`, or the one `versions` names; None: the file is not there."""
 
-    def __init__(self, runs: dict[tuple[str, str, str | None], list[Any]], jobs: list[Any]) -> None:
-        self.runs, self.jobs = runs, jobs
+    def __init__(
+        self,
+        runs: dict[tuple[str, str, str | None], list[Any]],
+        jobs: list[Any],
+        versions: dict[str | None, str | None] | None = None,
+    ) -> None:
+        self.runs, self.jobs, self.versions = runs, jobs, versions or {}
         self.asked: list[tuple[str, dict[str, Any]]] = []
 
     def __call__(self, path: str, params: dict[str, Any]) -> Any:
         self.asked.append((path, params))
         if path.endswith("/commits"):
             return [{"commit": {"committer": {"date": T0}}}]
-        if path.endswith("/jobs"):
-            return {"jobs": self.jobs}
-        found = self.runs.get((path.split("/")[-2], params["event"], params.get("branch")), [])
+        if "/contents/" in path:
+            version = self.versions.get(params.get("ref"), "v1")
+            if version is None:
+                raise urllib.error.HTTPError(path, 404, "Not Found", Message(), None)
+            return {"sha": version}
         page = params["page"]
+        if path.endswith("/jobs"):
+            return {"jobs": self.jobs[100 * (page - 1) : 100 * page]}
+        found = self.runs.get((path.split("/")[-2], params["event"], params.get("branch")), [])
         return {"workflow_runs": found[100 * (page - 1) : 100 * page]}
+
+
+def test_only_runs_of_the_present_version_of_the_file_on_their_branch_count() -> None:
+    runs = {("check.yml", "push", "main"): [run(2, "push", "main"), run(1, "push", "main")]}
+
+    def ids(versions: dict[str | None, str | None]) -> tuple[list[int], GitHub]:
+        github = GitHub(runs, [job("test", T0, T90)], versions)
+        cell = m.measured(github, "o/r", RECORD["rows"][0], "main", {}, since=None, deploy=[])
+        return [entry[0] for entry in cell["runs"]], github
+
+    # the default branch has a newer version already, and main changed between its two runs
+    found, github = ids({None: "v3", "main": "v2", "sha-2": "v2"})
+    assert found == [2]
+    assert {params["sha"] for path, params in github.asked if path.endswith("/commits")} == {"main"}
+    assert ids({"main": None})[0] == []
+
+
+def test_another_error_than_a_missing_file_is_no_missing_file() -> None:
+    def refused(path: str, params: dict[str, Any]) -> Any:
+        raise urllib.error.HTTPError(path, 403, "Forbidden", Message(), None)
+
+    with pytest.raises(urllib.error.HTTPError):
+        m.version(refused, "o/r", "check.yml", None)
+
+
+def test_the_jobs_of_a_large_matrix_are_read_to_the_last_page() -> None:
+    jobs = [job("test", T0, T90)] * 100 + [job("test", T0, T300), job("roll", T0, T300)]
+    github = GitHub({("ship.yml", "push", "main"): [run(0, "push", "main")]}, jobs)
+    cell = m.measured(github, "o/r", RECORD["rows"][1], "main", {}, since=T0, deploy=["roll"])
+    assert cell == {"runs": [[0, "push", T0, T300]], "deploy": {"runs": [[0, "push", T0, T300]]}}
 
 
 def test_the_measurement_replaces_every_cell_by_recorded_runs(repo: Path) -> None:
@@ -398,6 +451,10 @@ def test_the_column_of_the_pull_request_leaves_out_long_lived_branches() -> None
     assert not m.belongs(run(1, "pull_request", "staging"), "PR")
     # GitHub names the default branch for a run a comment started
     assert m.belongs(run(1, "issue_comment", "develop"), "PR")
+    # the platform starts the gate of a pull request there too, and a start by hand names none
+    assert m.belongs(run(1, "workflow_dispatch", "develop", title="gate pr 12 dispatch"), "PR")
+    assert not m.belongs(run(1, "workflow_dispatch", "develop", title="platform-static for 12ab"), "PR")
+    assert not m.belongs(run(1, "pull_request", "develop", title="Release PR 12"), "PR")
     assert m.belongs(run(1, "push", "develop"), "develop")
 
 
