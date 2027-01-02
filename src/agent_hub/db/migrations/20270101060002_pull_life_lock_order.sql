@@ -22,8 +22,10 @@
 -- All pending migrations run in one transaction, which keeps every lock to its end.
 -- 20270101060010_list_totals_lock_order locks twenty-three tables they change together, so none of them is held while
 -- another one is awaited. 20270102023500_pull_life_release adds a column to one more, which a running hub reads and
--- writes beside them: `pull_life`. So all twenty-four are locked here, in the order of their names and each as strongly
--- as these migrations need it; the next steps then have theirs and wait for nobody.
+-- writes beside them: `pull_life`. 20270101060005_core_check_lock_order, the step after this one, takes `core_check` for
+-- 20270102084700_core_check_counted_at, which a running hub writes in the same transactions as `core_pull`; taken only
+-- there it would be awaited while this step's locks are held. So all twenty-five are locked here, in the order of their
+-- names and each as strongly as these migrations need it; the next steps then have theirs and wait for nobody.
 --
 -- It tries all of them without waiting and, when a request holds one, gives back what it has and tries again; the run
 -- fails after 60 seconds and changes nothing. The weaker lock before it, the order of the names and why the version is
@@ -34,17 +36,17 @@ DO $$
 DECLARE
   last_try timestamptz := clock_timestamp() + interval '60 seconds';
 BEGIN
-  LOCK TABLE hub.access_candidate, hub.access_pending, hub.core_branch_place, hub.core_pull, hub.core_pull_facts,
-    hub.core_pull_merge_release, hub.core_pull_order, hub.core_pull_overview, hub.core_pull_wait, hub.core_repo,
-    hub.device_request, hub.installation_reach, hub.merge_grant, hub.merge_request, hub.org_member, hub.pr_involvement,
-    hub.pr_link, hub.pull_life, hub.pull_record_pull, hub.rules_release, hub.task_attention, hub.task_mode, hub.wg,
-    hub.wg_access
+  LOCK TABLE hub.access_candidate, hub.access_pending, hub.core_branch_place, hub.core_check, hub.core_pull,
+    hub.core_pull_facts, hub.core_pull_merge_release, hub.core_pull_order, hub.core_pull_overview, hub.core_pull_wait,
+    hub.core_repo, hub.device_request, hub.installation_reach, hub.merge_grant, hub.merge_request, hub.org_member,
+    hub.pr_involvement, hub.pr_link, hub.pull_life, hub.pull_record_pull, hub.rules_release, hub.task_attention,
+    hub.task_mode, hub.wg, hub.wg_access
     IN SHARE UPDATE EXCLUSIVE MODE;
   LOOP
     BEGIN
-      LOCK TABLE hub.core_branch_place, hub.core_pull, hub.core_pull_merge_release, hub.core_pull_order,
-        hub.core_pull_overview, hub.core_pull_wait, hub.device_request, hub.installation_reach, hub.merge_request,
-        hub.pull_life, hub.rules_release, hub.task_mode
+      LOCK TABLE hub.core_branch_place, hub.core_check, hub.core_pull, hub.core_pull_merge_release,
+        hub.core_pull_order, hub.core_pull_overview, hub.core_pull_wait, hub.device_request, hub.installation_reach,
+        hub.merge_request, hub.pull_life, hub.rules_release, hub.task_mode
         IN ACCESS EXCLUSIVE MODE NOWAIT;
       LOCK TABLE hub.core_pull_facts, hub.core_repo, hub.merge_grant, hub.org_member, hub.pr_involvement, hub.pr_link,
         hub.pull_record_pull, hub.task_attention, hub.wg, hub.wg_access
