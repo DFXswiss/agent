@@ -754,30 +754,42 @@ def _moved(
         watch.forget_task(connection, session.wg_id, epoch, tag)
 
 
+_OF_THE_OLD_PULL = (
+    "EXISTS (SELECT 1 FROM hub.core_pull_task c, unnest(%(epochs)s::integer[], %(tags)s::text[]) AS o(epoch, tag)"
+    " JOIN hub.pr_involvement a ON a.wg_id = %(wg)s AND a.epoch = o.epoch AND a.tag = o.tag"
+    " JOIN hub.core_pull_task t ON t.id = a.id"
+    " WHERE c.id = i.id AND a.session_id = i.session_id AND a.role = 'adopted' AND a.at > i.at"
+    " AND t.pull_id <> c.pull_id)"
+)
+"""Whether the `created` row `i` is of an older pull request than the one the tags name now: its session later adopted
+one of another ID of GitHub, in a repository made anew under the name (the rule of `_OPENED_BY_LINK`)."""
 _ROLE_OF_HOLDER = (
     "EXISTS (SELECT 1 FROM unnest(%(epochs)s::integer[], %(tags)s::text[]) AS n(epoch, tag)"
     " JOIN hub.pr_involvement i ON i.wg_id = l.wg_id AND i.epoch = n.epoch AND i.tag = n.tag"
-    " WHERE i.session_id = l.session_id AND i.role IN ({roles}))"
+    " WHERE i.session_id = l.session_id AND {which})"
 )
-_CREATOR, _NO_CREATOR = "'created'", "'adopted', 'resolved_conflicts'"
+_CREATOR = f"i.role = 'created' AND NOT {_OF_THE_OLD_PULL}"
+_NO_CREATOR = "i.role IN ('adopted', 'resolved_conflicts')"
 _ADOPTED_LINK = (
     "SELECT l.task_id FROM hub.pr_link l WHERE l.wg_id = %(wg)s AND l.epoch = %(epoch)s AND l.tag = %(tag)s"
     " AND l.session_id <> %(session)s"
-    f" AND {_ROLE_OF_HOLDER.format(roles=_NO_CREATOR)} AND NOT {_ROLE_OF_HOLDER.format(roles=_CREATOR)}"
+    f" AND {_ROLE_OF_HOLDER.format(which=_NO_CREATOR)} AND NOT {_ROLE_OF_HOLDER.format(which=_CREATOR)}"
 )
 """The link of a tag while it is another session's that took the pull request over or only worked on it and did not
 create it (`take_adopted`), by the keys of `hub.pr_link` and `pr_involvement_pull`. The holder's rows count under every
 tag of the pull request the request names: its row keeps the tag of its time, its own link may carry that of a newer
-key."""
+key. Its creation of an older pull request under the same tags does not count (`_OF_THE_OLD_PULL`)."""
 
 
 _OPENED_AS = (
     "SELECT i.role, i.created_at FROM unnest(%(epochs)s::integer[], %(tags)s::text[]) AS n(epoch, tag)"
     " JOIN hub.pr_involvement i ON i.wg_id = %(wg)s AND i.epoch = n.epoch AND i.tag = n.tag"
-    " WHERE i.session_id = %(session)s AND i.role IN ('created', 'adopted')"
+    " WHERE i.session_id = %(session)s AND (i.role = 'adopted'"
+    f" OR (i.role = 'created' AND NOT {_OF_THE_OLD_PULL}))"
     " ORDER BY i.role = 'created' DESC, i.created_at DESC LIMIT 1"
 )
-"""How the session came to the pull request, by its own rows: as its creator where one says so."""
+"""How the session came to the pull request, by its own rows: as its creator where one says so, unless that one is of an
+older pull request under the same tags (`_OF_THE_OLD_PULL`)."""
 CREATOR_WAIT = timedelta(days=1)
 """How long the link of a session known only as an adopter waits for its row to change to `created` (`_awaited`): its
 device may have decided since that the session opened the pull request, and says so with that row."""

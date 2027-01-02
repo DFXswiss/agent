@@ -3036,6 +3036,8 @@ whatever session or task (`agent_hub.contexts.store.take_adopted`), and under an
 its own.
 The link of a session that only brought the base in (`github.merge_base`) is the creator's in the same way, where its
 row came before the creator's.
+A session's `created` row counts no more once it adopted a pull request of another ID of GitHub under the same tag (a
+repository made anew under the name): it neither keeps that session's link nor takes another's.
 A link of the creator that comes before that row is answered `404 not_found` while such a link holds the place, which
 every runner asks again, and takes the link over itself where the row is there already.
 The runner also keeps a link due that a hub answered `id_conflict` before it took the row

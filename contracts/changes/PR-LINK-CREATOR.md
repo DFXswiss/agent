@@ -14,6 +14,8 @@ registered anything.
   `resolved_conflicts`), which came first where the creator's device could not reach the hub.
 - The link of a session with a `created` row stays, also where that session adopted or worked on the pull request as
   well, and so do a person's link and one of a session without any such row.
+  A `created` row counts no more where its session later adopted a pull request of another ID of GitHub under the same
+  tag, which is that of a repository made anew under the name.
 - `POST /v1/device/pr-links` of a session whose row has not come yet, or says `adopted` for less than a day, answers
   `404 not_found` while such a link of another session holds the tag (before: `409 id_conflict` for another task and
   `replayed` for the same one).
@@ -41,6 +43,9 @@ The result is who holds the link, and whether the creator's outcomes reach the h
 | H1 | R2 | as H2 | `409` before the row is asked again; the row takes over; `replayed` |
 | H0 | any | the adopter has no link for 30 minutes, so the creator's is first | the same |
 
+- The table is about a link of an adoption.
+  A hub before #5745 leaves a link that another task's `github.merge_base` made first where it is: the creator's link is
+  `409` there, and the next one after the update takes the link over.
 - A creator later than those 30 minutes meets the adopter's own link on H0: `409`, final for every runner.
 - After the update to H2 the next link of such a session takes the link over, since the hub has its row.
 - R2 sends every refused link of a creation whose row the hub has once more (runner migration

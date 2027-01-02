@@ -263,27 +263,44 @@ def test_later_work_and_a_creation_at_once_leave_the_link_to_the_creator(ops: Op
     worked, _answer = ops.decide(worker, "github.merge_base")
     ops.finish(worked)
 
-    def registers(session: str, operation: str, role: str) -> Callable[[Any], None]:
-        def run(connection: Any) -> None:
-            replayed = involvement.register(
-                connection,
-                cast(Any, _View()),
-                UUID(ops.device.id),
-                session_id=session,
-                operation_id=operation,
-                epoch=1,
-                tag=tag(1),
-                role=role,
-                sealed=sealed(ops, session),
-                now=ops.hub.clock(),
-                effects=Effects(),
-            )
-            assert not replayed
-
-        return run
-
-    contended(ops, registers(worker, worked, "resolved_conflicts"), registers(creator, creation, "created"))
+    later = registers(ops, creator, creation, "created")
+    contended(ops, registers(ops, worker, worked, "resolved_conflicts"), later)
     assert holder(ops) == (ops.scene.sessions[creator][0], creator)
+
+
+def registers(ops: Ops, session: str, operation: str, role: str) -> Callable[[Any], None]:
+    """The registration of the session's row on a connection of the test, which decides when it commits."""
+
+    def run(connection: Any) -> None:
+        replayed = involvement.register(
+            connection,
+            cast(Any, _View()),
+            UUID(ops.device.id),
+            session_id=session,
+            operation_id=operation,
+            epoch=1,
+            tag=tag(1),
+            role=role,
+            sealed=sealed(ops, session),
+            now=ops.hub.clock(),
+            effects=Effects(),
+        )
+        assert not replayed
+
+    return run
+
+
+@pytest.mark.parametrize("role", sorted(involvement.LINKING))
+def test_every_row_that_links_waits_for_the_workgroup_s_lock(ops: Ops, role: str) -> None:
+    """Nothing but the workgroup's lock of `same` is held here, so a row that did not ask for it would not wait: each
+    role that may make the link asks for it before it reads the link."""
+    _task, session = ops.session()
+    kind = "github.merge_base" if role == "resolved_conflicts" else "github.create_pull_request"
+    operation, _answer = ops.decide(session, kind)
+    ops.finish(operation)
+    wg = UUID(ops.scene.wg)
+    contended(ops, lambda connection: same.serialize(connection, wg), registers(ops, session, operation, role))
+    assert holder(ops)[1] == session
 
 
 def test_an_adopter_s_own_link_under_a_newer_key_is_the_creator_s_as_well(ops: Ops) -> None:
@@ -402,6 +419,49 @@ def test_a_creation_counts_only_for_the_pull_request_it_opened(
     rotate(ops, 2)
     assert resolve(ops, session, 2, aliases=aliases(1)) == NEW
     assert opened_as(ops, 1, 2) == [said if first == "created" else "created"] * 2
+
+
+def created_then_adopted(ops: Ops, session: str, before: int | None, after: int | None) -> None:
+    """The session created the pull request of GitHub's ID `before` and adopted that of `after` under the same tag."""
+    for role, pull_id in (("created", before), ("adopted", after)):
+        operation = finished(ops, session)
+        assert row(ops, session, role, operation=operation) == NEW
+        named(ops, operation, pull_id)
+        ops.hub.clock.advance(60)
+
+
+IDS = pytest.mark.parametrize(
+    ("before", "after", "anew"), [(7001, 7002, True), (7001, 7001, False), (None, 7002, False), (7001, None, False)]
+)
+"""GitHub's IDs of a session's creation and its later adoption, and whether they show a repository made anew."""
+
+
+@IDS
+def test_the_creation_of_an_older_pull_request_protects_no_link(
+    ops: Ops, before: int | None, after: int | None, *, anew: bool
+) -> None:
+    """The holder of the link created the pull request of the number in the old repository and only adopted the one of
+    the new repository: the link is the creator's of that one. Without two different IDs its creation counts."""
+    holding, creator = two(ops)
+    created_then_adopted(ops, holding, before, after)
+    assert holder(ops)[1] == holding
+    assert link(ops, creator) == (NOT_YET if anew else REFUSED)
+    assert row(ops, creator, "created") == NEW
+    assert holder(ops)[1] == (creator if anew else holding)
+
+
+@IDS
+def test_the_creation_of_an_older_pull_request_takes_no_link(
+    ops: Ops, before: int | None, after: int | None, *, anew: bool
+) -> None:
+    """The other way round: the session that asks for the link created the old repository's pull request only, so it
+    does not take the link of another adopter of the new one."""
+    adopter, asking = two(ops)
+    created_then_adopted(ops, asking, before, after)
+    assert row(ops, adopter, "adopted") == NEW
+    given_back(ops, adopter)
+    assert link(ops, asking) == (NOT_YET if anew else NEW)
+    assert holder(ops)[1] == (adopter if anew else asking)
 
 
 def named(ops: Ops, operation: str, pull_id: int | None) -> None:
