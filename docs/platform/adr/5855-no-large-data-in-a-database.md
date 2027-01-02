@@ -246,11 +246,11 @@ Findings this record names and does not decide.
   A column or table that needs an entry and has none fails, and so does an entry that matches nothing any more.
   Whether a new entry has the decision it needs is for the review.
 
-The numbers at commit `386e6f62` of `develop`, where this record was made.
+The numbers with commit `cdeffb57` of `develop` taken in.
 
 | | Hub | Runner store |
 | --- | --- | --- |
-| Tables | 554 and 8 derived archives | 119 |
+| Tables | 555 and 8 derived archives | 119 |
 | Columns that can hold large data | 1,609 | 350 |
 | Largest value enforced by a CHECK | 1,140 | 137 |
 | Largest value enforced by the writing code | 0 | 0 |
