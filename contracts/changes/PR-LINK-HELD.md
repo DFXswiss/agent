@@ -20,7 +20,7 @@ This contract names what holds it beside that answer.
 - `by` is the person who set it, and `via` how: `person`, `session`, or null for a setting of before this change.
 - `task_id` is the task of that link, null only for `other_workgroup`.
 - `reason` is the last reason the hub stored while it still decided the link, null without one or where it is the stop of an older head.
-- Where several links are set `off`, the link's own setting is named, then one of the same workgroup, then the newest.
+- Where several links are set `off`, the link's own setting is named, then the newest of the same workgroup, then any one of another workgroup.
 - The job `contexts.link_states` works it out and stores it in `hub.pr_link_state.shown`; a request only reads the stored row (KONZEPT E-101).
 - It explains and decides nothing: a merge reads the settings themselves.
 

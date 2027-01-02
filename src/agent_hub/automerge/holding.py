@@ -19,9 +19,10 @@ is. Any other wait says its reason in the view.
 The job `contexts.link_states` stores the field with the rest of a row (KONZEPT E-101), so no request works it out. It
 decides nothing: a merge reads `store.PULL_OFF` and its siblings.
 
-**Which `off`** (`_HOLDERS`): several links may hold one pull request. The own one is named first, then one of the same
-workgroup, which the person who reads it can take back, then the newest. The rows are found by exactly the searches
-that hold the merge (`merging.requests.off_rows`, `LINKS_OFF_ROWS`), only for the links that show `off`."""
+**Which `off`** (`_HOLDERS`): several links may hold one pull request. The own one is named first, then the newest
+of the same workgroup, which the person who reads it can take back, then any one of another workgroup. The rows are
+found by exactly the searches that hold the merge (`merging.requests.off_rows`, `LINKS_OFF_ROWS`), only for the links
+that show `off`."""
 
 from __future__ import annotations
 
@@ -40,27 +41,38 @@ Place = tuple[int, str]
 """A link of the workgroup: `(epoch, tag)`."""
 Held = dict[str, Any]
 
-_HOLDERS = (
-    "SELECT l.epoch, l.tag, h.link, h.set_by, h.set_at, h.set_via, h.task_id"
-    " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
-    " JOIN hub.pr_link l ON l.wg_id = %(wg)s AND l.epoch = k.epoch AND l.tag = k.tag CROSS JOIN LATERAL ("
-    "SELECT CASE WHEN o.own THEN 'own' WHEN o.wg_id = l.wg_id THEN 'other' ELSE 'other_workgroup' END AS link,"
-    " hs.set_by, hs.set_at, hs.set_via, CASE WHEN o.wg_id = l.wg_id THEN hl.task_id END AS task_id FROM ("
-    "SELECT l.wg_id, l.epoch, l.tag, true UNION ALL SELECT r.wg_id, r.epoch, r.tag, false FROM "
-    + store.CORE_PULL.format(link="l")
+_ROWS = (
+    store.CORE_PULL.format(link="l")
     + " CROSS JOIN LATERAL ("
     + merge_requests.off_rows("q", "mp.repo_id", "mp.number")
     + " UNION ALL SELECT y.* FROM "
     + store.OUTSIDE_PULLS.format(link="l")
     + f" CROSS JOIN LATERAL ({merge_requests.LINKS_OFF_ROWS}) y) r(wg_id, epoch, tag)"
-    ") o(wg_id, epoch, tag, own)"
-    " JOIN hub.pr_link_auto_merge hs ON hs.wg_id = o.wg_id AND hs.epoch = o.epoch AND hs.tag = o.tag"
-    " AND hs.setting = 'off'"
-    " JOIN hub.pr_link hl ON hl.wg_id = o.wg_id AND hl.epoch = o.epoch AND hl.tag = o.tag"
-    " ORDER BY o.own DESC, o.wg_id = l.wg_id DESC, hs.set_at DESC, hl.epoch DESC, hl.tag LIMIT 1) h"
 )
-"""The `off` that holds each of the links, one row each (module docstring, "Which `off`"). It runs after `store.links`,
-which turned the compilation of such a statement off for the transaction (`store.NO_JIT`)."""
+"""The links `r` set `off` that hold the pull request of the link `l`."""
+_HOLDERS = (
+    "SELECT l.epoch, l.tag, CASE WHEN os.wg_id IS NOT NULL THEN 'own' WHEN s.wg_id IS NOT NULL THEN 'other'"
+    " ELSE 'other_workgroup' END, hs.set_by, hs.set_at, hs.set_via,"
+    " CASE WHEN hs.wg_id = l.wg_id THEN hl.task_id END"
+    " FROM unnest(%(epochs)s::int[], %(tags)s::text[]) k(epoch, tag)"
+    " JOIN hub.pr_link l ON l.wg_id = %(wg)s AND l.epoch = k.epoch AND l.tag = k.tag"
+    " LEFT JOIN hub.pr_link_auto_merge os ON os.wg_id = l.wg_id AND os.epoch = l.epoch AND os.tag = l.tag"
+    " AND os.setting = 'off'"
+    f" LEFT JOIN LATERAL (SELECT r.wg_id, r.epoch, r.tag FROM {_ROWS}"
+    " JOIN hub.pr_link_auto_merge rs ON rs.wg_id = r.wg_id AND rs.epoch = r.epoch AND rs.tag = r.tag"
+    " WHERE os.wg_id IS NULL AND r.wg_id = %(wg)s ORDER BY rs.set_at DESC, r.epoch DESC, r.tag LIMIT 1) s ON true"
+    f" LEFT JOIN LATERAL (SELECT r.wg_id, r.epoch, r.tag FROM {_ROWS}"
+    " WHERE os.wg_id IS NULL AND s.wg_id IS NULL LIMIT 1) o ON true"
+    " JOIN hub.pr_link_auto_merge hs ON hs.wg_id = COALESCE(os.wg_id, s.wg_id, o.wg_id)"
+    " AND hs.epoch = COALESCE(os.epoch, s.epoch, o.epoch) AND hs.tag = COALESCE(os.tag, s.tag, o.tag)"
+    " AND hs.setting = 'off'"
+    " JOIN hub.pr_link hl ON hl.wg_id = hs.wg_id AND hl.epoch = hs.epoch AND hl.tag = hs.tag"
+)
+"""The `off` that holds each of the links, one row each (module docstring, "Which `off`"). Each search runs only where
+the one before found none, and the one over every workgroup ends at its first row: some pull requests have hundreds of
+links set `off`, and reading all of them for the newest took over a second on a cold database
+(`test_opt_out_timing.py`). It runs after `store.links`, which turned the compilation of such a statement off for the
+transaction (`store.NO_JIT`)."""
 _CLOSED = "SELECT t.id, t.closed_at FROM hub.task t WHERE t.id = ANY(%s)"
 
 
