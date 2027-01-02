@@ -17,13 +17,14 @@ pass):
 - nothing is about to give it work (`agent_hub.operations.resting._KEPT`): no continuation of a refused turn is due or
   waits, no credit or model pause cut its turn, its device did not fail within a turn, no instruction routed to it is
   open, and no instruction it gave a subagent of its own runs;
-- its parent has no `subagent.instruct` that is open, was created or ended within `DELIVERY_BOUND`: which subagent an
-  instruction names lies in its sealed parameters, so each subagent of that parent may be the one, and its next turn
-  may not have begun yet;
-- no operation of it is `accepted` or `executing` (a test run, a question to a person, an approval), its device
-  reported no running job of it (`hub.child_jobs`), and no work VM of it was reported with a job running within
-  `DELIVERY_BOUND` (`hub.workvm_assignment`);
-- no subagent of its own lives;
+- its parent has no `subagent.instruct` that is open or ended within `DELIVERY_BOUND`: which subagent an instruction
+  names lies in its sealed parameters, so each subagent of that parent may be the one, and its next turn may not have
+  begun yet. One the hub refused gives nobody work;
+- no operation of it is `accepted` or `executing` (a test run, a question to a person, an approval) or ended within
+  `DELIVERY_BOUND`: its runner wakes it with that end, and the turn for it may not have begun yet. Its device reported
+  no running job of it (`hub.child_jobs`), and no work VM of it was reported with a job running within `DELIVERY_BOUND`
+  (`hub.workvm_assignment`);
+- no subagent of its own lives, and none ended within `DELIVERY_BOUND`, whose end its runner wakes it with as well;
 - no ping of its turn end that the hub itself wrote for its parent is undelivered (`hub.session_ping`, the safety net
   of ADR-4685). The runner tells a parent the end of a subagent's turn on the device, and the hub gets no receipt of
   that: for it `DELIVERY_BOUND` since the turn end stands, as it did for the review subagents before;
@@ -38,34 +39,65 @@ pass):
   has no report of what a subagent's workspace holds, so it cannot know that a subagent that may commit and push left
   nothing unsaved; until that is decided, such a subagent and one without a profile end as before.
 
-**The job** `sessions.end_finished` runs every `INTERVAL_SECONDS`. A pass reads the next `BATCH` resting subagents in
-the order of their IDs from where the pass before stopped (`_RESTING`, the partial index `session_child_rested`; the
-cursor lives in the process, and after the last one it begins again), judges them in one statement (`_FINISHED`) and
-ends each finished one in a transaction of its own (`_end`): the global audit lock first, waited for briefly
-(`agent_hub.audit.chain.brief_audit_lock`), then the task's row and the subagent's, then the judgement once more under
-these locks, so an instruction that arrived in between keeps the subagent. While another transaction holds a lock
-longer, the pass ends and the next one reads the same subagents again. A failure of one subagent is logged and stops no
-other. Several hub processes may run passes at the same time: the second one finds the subagent `stopping`.
+**The events** (KONZEPT E-105). Whoever stores the end of something that keeps a subagent signals it after the commit,
+and `agent_hub.sessions.signals` notes which subagents to look at, and when (`agent_hub.sessions.due`):
 
-The bound is a time that passes, not an event of a source, so a pass of a job finds it, as the hub's other delayed
-decisions are found (`hub.session_ping.next_at`, the coordinator's waits). The change itself reaches the user at once:
-the transition publishes the `session` frame and the task's derived state with its commit.
+| Event, and the one place that stores it | Looked at |
+|---|---|
+| the turn of the subagent ended (`agent_hub.sessions.transitions.record_all`) | it, after `DELIVERY_BOUND` |
+| it came to rest otherwise, as by a pause or after a resume (there) | it, at once |
+| a subagent of its own ended (there) | it, after `DELIVERY_BOUND` |
+| an operation ended (`operation.finished`) | its session and the subagents of that session, after `DELIVERY_BOUND` |
+| its device reported the end of its jobs (`agent_hub.operations.remote.jobs`) | it, at once |
+| its parent was told its end (`agent_hub.notifications.steps.told`, `_settle`) | it, at once |
+| a terminal tunnel to it was closed (`agent_hub.terminal.routes`) | it, at once |
+| its device came online (`device.presence`) | the subagents on the device, at once |
+
+Two ends have no such place. A job in a work VM is known from the samples of its device alone
+(`hub.workvm_assignment`), and a sample that says so no longer is no event of its end. And a tunnel whose hub process
+died writes no closing row; the life of its request runs out instead. Both are found by the walk below.
+
+**The job** `sessions.end_finished` is woken by these events (`run`). A pass takes the notes that are due and judges at
+most `BATCH` subagents of them (`_end_noted`); what is left, and the next time a note falls due, is the next pass. A
+bound that runs out is thereby found within a moment, without a pass that looks for it.
+
+Beside that, at most once in `INTERVAL_SECONDS`, a pass walks on through the resting subagents (`end_finished`), as the
+safety net for an event that was lost: the next `BATCH` in the order of their IDs from where the walk before stopped
+(`_RESTING`, the partial index `session_child_rested`; the cursor lives in the process, and after the last one it
+begins again). A subagent the walk ends that no note named is a defect of the event path, and the next pass logs it as
+one (`_judge_walk`; a pass later, because an event may be stored a moment before it is noted). The notes live in the
+memory of one process, so those of before its start are lost, and another process that runs beside it in a rollout has
+its own: what the walk ends before it went round once from `DELIVERY_BOUND` after the start on is no defect.
+
+Both judge their subagents in one statement (`_FINISHED`) and end each finished one in a transaction of its own
+(`_end`): the global audit lock first, waited for briefly (`agent_hub.audit.chain.brief_audit_lock`), then the task's
+row and the subagent's, then the judgement once more under these locks, so an instruction that arrived in between keeps
+the subagent. While another transaction holds a lock longer, the pass ends and the next one reads the same subagents
+again. A failure of one subagent is logged, stops no other and is tried again after `INTERVAL_SECONDS`. Several hub
+processes may run passes at the same time: the second one finds the subagent `stopping`.
+
+The end itself reaches the user at once: the transition publishes the `session` frame and the task's derived state with
+its commit.
 """
 
 from __future__ import annotations
 
 import logging
-from datetime import datetime
-from typing import Any
+import time
+from collections.abc import Sequence
+from datetime import datetime, timedelta
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import psycopg
 
 from agent_hub.audit.chain import AuditHeld, brief_audit_lock
 from agent_hub.db.pool import transaction
+from agent_hub.jobs import next_pass
 from agent_hub.operations import resting
 from agent_hub.operations.remote import CONTROL_HINT, INSTRUCT
 from agent_hub.profiles.model import WRITE, of_classes
+from agent_hub.sessions import due
 from agent_hub.sessions.derive import STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task
@@ -76,8 +108,13 @@ Connection = psycopg.Connection[Any]
 LOG = logging.getLogger("agent_hub.sessions")
 JOB = "sessions.end_finished"
 INTERVAL_SECONDS = 30.0
+"""The distance of two walks of the safety net (module docstring)."""
+SPACING_SECONDS = 0.5
+"""The least distance of the beginnings of two passes, however many events wake the job."""
+HELD_SECONDS = 1.0
+"""When a pass that met a held lock is repeated."""
 BATCH = 20
-"""Resting subagents per pass."""
+"""Subagents per pass: of the notes that are due, and once more of the walk."""
 REASON = "job_done"
 """The reason of the `stopping` transition and of its audit row `session.stopping`
 (`contracts/common.json#/$defs/session_end_reason`)."""
@@ -86,12 +123,28 @@ TERMINAL = "terminal.attach"
 (`agent_hub.requests.store.TTL_BY_KIND`), so an older beginning is no open terminal."""
 WRITES = tuple(sorted(of_classes((WRITE,))))
 """The operation types with which a session saves work (`agent_hub.profiles.model`)."""
-_FIRST = UUID(int=0)
+_FIRST = due.FIRST
 _RESTING = (
     "SELECT s.id FROM hub.session s WHERE s.depth > 0 AND s.state IN ('idle', 'suspended') AND s.id > %(after)s"
     " ORDER BY s.id LIMIT %(batch)s"
 )
 """The next resting subagents after the cursor (`session_child_rested`, whose predicate these literals are)."""
+_NOTED = {
+    due.SESSION: (
+        "SELECT x.id FROM (SELECT s.id FROM hub.session s WHERE s.id = %(key)s AND s.depth > 0"
+        " AND s.state IN ('idle', 'suspended')"
+        " UNION ALL SELECT c.id FROM hub.session c WHERE c.parent_session_id = %(key)s"
+        " AND c.state IN ('idle', 'suspended')) x WHERE x.id > %(after)s ORDER BY x.id LIMIT %(batch)s"
+    ),
+    due.DEVICE: (
+        "SELECT s.id FROM hub.session s WHERE s.device_id = %(key)s AND s.depth > 0"
+        " AND s.state IN ('idle', 'suspended') AND s.state NOT IN ('stopped', 'failed') AND s.id > %(after)s"
+        " ORDER BY s.id LIMIT %(batch)s"
+    ),
+}
+"""The resting subagents a note names (`agent_hub.sessions.due`), after the last one of it a pass judged: a session and
+its own subagents by `session_pkey` and `session_parent`, those of a device by the sessions of it that have not ended
+(`session_device_open`, whose predicate the third literal condition is) or by `session_child_rested`."""
 _SAVES_NOTHING = (
     "(s.agent_profile IS NOT NULL"
     " AND NOT COALESCE(jsonb_exists_any(s.agent_profile -> 'operations', %(writes)s::text[]), true))"
@@ -109,16 +162,18 @@ one, which is near the end for a session that rests."""
 _INSTRUCTED = (
     "EXISTS (SELECT 1 FROM hub.operation o WHERE o.session_id = s.parent_session_id"
     f" AND o.type = '{INSTRUCT}' AND (o.state IN ('received', 'accepted', 'executing')"
-    " OR o.created_at > %(rested)s OR o.finished_at > %(rested)s) OFFSET 0)"
+    " OR o.finished_at > %(rested)s) OFFSET 0)"
 )
 """SQL over `hub.session s`: its parent instructs a subagent, or did within `DELIVERY_BOUND` (`operation_instruct`,
 which holds the instructions alone with the columns asked for)."""
 _OPERATES = (
-    "EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = s.task_id AND o.session_id = s.id"
+    "(EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = s.task_id AND o.session_id = s.id"
     " AND o.state IN ('accepted', 'executing') OFFSET 0)"
+    " OR EXISTS (SELECT 1 FROM hub.operation e WHERE e.session_id = s.id AND e.finished_at > %(rested)s OFFSET 0))"
 )
 """SQL over `hub.session s`: an operation of it has not ended (`operation_task_running`, whose predicate these literals
-are). One that is only `received` is decided or expired within minutes and belongs to a turn that still runs."""
+are) or ended within `DELIVERY_BOUND` (`operation_session_finished`). One that is only `received` is decided or expired
+within minutes and belongs to a turn that still runs."""
 _VM_JOB = (
     "EXISTS (SELECT 1 FROM hub.workvm_assignment a WHERE a.session_id = s.id AND a.executing"
     " AND a.ts > %(rested)s OFFSET 0)"
@@ -127,10 +182,10 @@ _VM_JOB = (
 `DELIVERY_BOUND` (`workvm_assignment_executing`). The row of a VM that went keeps its last value and is never sampled
 again, so an old one says nothing."""
 _HAS_CHILD = (
-    "EXISTS (SELECT 1 FROM hub.session c WHERE c.parent_session_id = s.id AND c.state NOT IN ('stopped', 'failed')"
-    " OFFSET 0)"
+    "EXISTS (SELECT 1 FROM hub.session c WHERE c.parent_session_id = s.id"
+    " AND (c.state NOT IN ('stopped', 'failed') OR c.ended_at > %(rested)s) OFFSET 0)"
 )
-"""SQL over `hub.session s`: a subagent of its own has not ended (`session_parent`)."""
+"""SQL over `hub.session s`: a subagent of its own has not ended, or did within `DELIVERY_BOUND` (`session_parent`)."""
 _UNTOLD = (
     "EXISTS (SELECT 1 FROM hub.session_ping g WHERE g.ref = s.id::text AND g.kind = 'subagent.finished'"
     " AND g.delivered_at IS NULL OFFSET 0)"
@@ -144,7 +199,7 @@ _ATTACHED = (
 """SQL over `hub.session s`: a terminal tunnel to it began within the life of its request (`TERMINAL`) and has no
 later end (module docstring; `audit_terminal_connect`, `audit_terminal_close`)."""
 _FINISHED = (
-    "SELECT s.id, s.task_id FROM hub.session s"
+    "SELECT s.id, s.task_id, s.parent_session_id, s.device_id FROM hub.session s"
     " JOIN hub.session p ON p.id = s.parent_session_id AND p.state NOT IN ('stopping', 'stopped', 'failed')"
     " JOIN hub.device_presence v ON v.device_id = s.device_id AND v.disconnected_at IS NULL"
     " AND v.last_heartbeat_at > %(rested)s"
@@ -153,24 +208,51 @@ _FINISHED = (
     f" AND NOT {_INSTRUCTED} AND NOT {_OPERATES} AND NOT {_VM_JOB} AND NOT {_HAS_CHILD} AND NOT {_UNTOLD}"
     f" AND NOT {_ATTACHED} ORDER BY s.id"
 )
-"""The finished ones among some subagents, each with its task (module docstring). Every question is a subquery the
+"""The finished ones among some subagents (`Finished`; module docstring). Every question is a subquery the
 planner cannot turn into a join (`OFFSET 0`, a scalar subquery, or an `OR` of them), so each is one probe of its index
 per subagent asked for, whatever the planner guesses for the tables."""
 
 
+class Finished(NamedTuple):
+    """A subagent whose job is done."""
+
+    id: UUID
+    task_id: UUID
+    parent_id: UUID
+    device_id: UUID
+
+
 class _Cursor:
-    """The last subagent of the newest complete pass of this process."""
+    """The last subagent of the newest complete walk of this process."""
 
     last: UUID = _FIRST
 
 
-def finished(connection: Connection, subagents: list[UUID], now: datetime) -> list[tuple[UUID, UUID]]:
-    """Those of the `subagents` whose job is done, each with its task (module docstring), read without a lock."""
+class _Walk:
+    """The walks of this process (module docstring, "The job")."""
+
+    began: datetime | None = None
+    """When the first pass ran."""
+    at: float | None = None
+    """When the newest walk began, by the process's clock."""
+    rounds: int = 0
+    """How many rounds through all resting subagents began `DELIVERY_BOUND` or more after `began`. The first of them
+    still ends what the notes of an earlier process would have named."""
+    ended: tuple[tuple[Finished, bool], ...] = ()
+    """What the newest walk ended, each with whether an event of this process must have named it."""
+
+
+def finished(connection: Connection, subagents: Sequence[UUID], now: datetime) -> list[Finished]:
+    """Those of the `subagents` whose job is done (module docstring), read without a lock."""
     from agent_hub.requests.store import TTL_BY_KIND  # noqa: PLC0415 - the requests area imports many others
 
-    rested = now - DELIVERY_BOUND
-    values = {"ids": subagents, "rested": rested, "attached": now - TTL_BY_KIND[TERMINAL], "writes": list(WRITES)}
-    return [(row[0], row[1]) for row in connection.execute(_FINISHED, values).fetchall()]
+    values = {
+        "ids": list(subagents),
+        "rested": now - DELIVERY_BOUND,
+        "attached": now - TTL_BY_KIND[TERMINAL],
+        "writes": list(WRITES),
+    }
+    return [Finished(*row) for row in connection.execute(_FINISHED, values).fetchall()]
 
 
 def _end(context: Any, subagent: UUID, task_id: UUID, now: datetime) -> bool:
@@ -192,20 +274,94 @@ def _end(context: Any, subagent: UUID, task_id: UUID, now: datetime) -> bool:
     return True
 
 
-def end_finished(context: Any) -> int:
-    """The job `sessions.end_finished` (module docstring); how many subagents it ended."""
+def _end_each(context: Any, found: Sequence[Finished], now: datetime) -> tuple[list[Finished], bool]:
+    """End each of `found`: those this pass ended, and whether it stopped at a lock another transaction holds."""
+    ended = []
+    for each in found:
+        try:
+            if _end(context, each.id, each.task_id, now):
+                ended.append(each)
+        except (AuditHeld, psycopg.errors.LockNotAvailable):
+            return ended, True
+        except Exception as error:
+            LOG.error("end_finished.failed session=%s error=%s", each.id, type(error).__name__, exc_info=error)
+            due.DUE.note((due.SESSION, each.id), now + timedelta(seconds=INTERVAL_SECONDS))
+    return ended, False
+
+
+def _end_noted(context: Any) -> tuple[int, bool]:
+    """End the finished ones of the next `BATCH` subagents whose notes are due (module docstring, "The job"): how many,
+    and whether a held lock stopped it. At most `BATCH` notes are taken, each read by one statement."""
     now = context.clock()
+    subagents: dict[UUID, None] = {}
+    with context.pool.connection() as connection:
+        for _ in range(BATCH):
+            room = BATCH - len(subagents)
+            taken = due.DUE.take(now) if room else None
+            if taken is None:
+                break
+            (kind, key), after = taken
+            rows = connection.execute(_NOTED[kind], {"key": key, "after": after, "batch": room}).fetchall()
+            subagents.update(dict.fromkeys(row[0] for row in rows))
+            if len(rows) == room:
+                due.DUE.back((kind, key), now, rows[-1][0])
+        found = finished(connection, list(subagents), now) if subagents else []
+    ended, held = _end_each(context, found, now)
+    if held:
+        done = {each.id for each in ended}
+        for each in found:
+            if each.id not in done:
+                due.DUE.back((due.SESSION, each.id), now)
+    return len(ended), held
+
+
+def end_finished(context: Any) -> int:
+    """One walk of the safety net (module docstring, "The job"); how many subagents it ended."""
+    now = context.clock()
+    if _Cursor.last == _FIRST and _Walk.began is not None and now >= _Walk.began + DELIVERY_BOUND:
+        _Walk.rounds += 1
     with context.pool.connection() as connection:
         rows = connection.execute(_RESTING, {"after": _Cursor.last, "batch": BATCH}).fetchall()
         resting_now = [row[0] for row in rows]
         found = finished(connection, resting_now, now) if resting_now else []
-    ended = 0
-    for subagent, task_id in found:
-        try:
-            ended += _end(context, subagent, task_id, now)
-        except (AuditHeld, psycopg.errors.LockNotAvailable):
-            return ended  # the cursor stays: the next pass reads these subagents again
-        except Exception as error:
-            LOG.error("end_finished.failed session=%s error=%s", subagent, type(error).__name__, exc_info=error)
-    _Cursor.last = resting_now[-1] if len(resting_now) == BATCH else _FIRST
+    ended, held = _end_each(context, found, now)
+    _Walk.ended += tuple((each, _Walk.rounds > 1) for each in ended)
+    if not held:  # else the cursor stays: the next walk reads these subagents again
+        _Cursor.last = resting_now[-1] if len(resting_now) == BATCH else _FIRST
+    return len(ended)
+
+
+def _judge_walk() -> None:
+    """Log what the walk before ended and no event named (module docstring, "The job"). A note that names it still waits
+    here: only a pass takes notes, and none ran since."""
+    ended, _Walk.ended = _Walk.ended, ()
+    for each, expected in ended:
+        if due.DUE.holds((due.SESSION, each.id), (due.SESSION, each.parent_id), (due.DEVICE, each.device_id)):
+            continue
+        if expected:
+            LOG.warning(
+                "end_finished.unannounced session=%s: the safety net ended a finished subagent that no event announced;"
+                " this is a defect of the event path",
+                each.id,
+            )
+        else:
+            LOG.info("end_finished.found session=%s: finished before this process heard of it", each.id)
+
+
+def run(context: Any) -> int:
+    """The job `sessions.end_finished` (module docstring); how many subagents the pass ended."""
+    began = time.monotonic()
+    if _Walk.began is None:
+        _Walk.began = context.clock()
+    _judge_walk()
+    ended, held = _end_noted(context)
+    if not held and (_Walk.at is None or began - _Walk.at >= INTERVAL_SECONDS):
+        _Walk.at = began
+        ended += end_finished(context)
+    if held or _Walk.at is None:
+        next_pass(JOB, HELD_SECONDS)
+        return ended
+    walk = _Walk.at + INTERVAL_SECONDS - time.monotonic()
+    noted = due.DUE.wait(context.clock())
+    next_pass(JOB, walk if noted is None else min(walk, noted))
     return ended

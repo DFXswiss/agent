@@ -5384,6 +5384,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Since pull request #4657 the commit of a stored delivery wakes `webhooks.relay` by a database notification, and its pass every second is only the safety net (ADR-4518 section 2); `pulls.read` is unchanged.
     A Reload reads what the hub stored last and orders no comparison with the source.
     A periodic comparison does not log an event it finds as a defect of the event path everywhere.
+    Two ends that keep a finished subagent have no event, so the walk of the job `sessions.end_finished` every 30 seconds finds them ([ADR-4700](adr/4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md), amendment PR-5811): a job in a work VM the samples of its device no longer name, and a terminal tunnel whose hub process died without its closing row.
     [spec/06-web.md](spec/06-web.md) section 1 marks the reads by an interval that document describes.
     [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at individual places, `README.md` the poll of `agent knock`.
     `AGENTS.md` does not name the rule yet

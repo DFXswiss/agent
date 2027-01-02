@@ -4,7 +4,8 @@ that grows with the hub's history.
 
 - `finished._RESTING`, the next resting subagents after the cursor, once per pass;
 - `finished._FINISHED`, the judgement of a batch, once per pass, and of one subagent, once more under the locks before
-  each end.
+  each end;
+- `finished._NOTED`, the resting subagents an event names: those of a main session and those of a device.
 
 All are figures of the row `WORK sessions.end_finished`, and the rows of the response times alone judge them
 (ADR-3753). The volume: `MAINS` working main sessions with `CHILDREN` subagents each, one of them resting with its job
@@ -30,7 +31,7 @@ import pytest
 from psycopg_pool import ConnectionPool
 
 from agent_hub.requests.store import TTL_BY_KIND
-from agent_hub.sessions import finished
+from agent_hub.sessions import due, finished
 from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
@@ -208,6 +209,10 @@ def _resting(connection: psycopg.Connection[Any], values: dict[str, Any], *, pre
     return [row[0] for row in connection.execute(finished._RESTING, values, prepare=prepare).fetchall()]
 
 
+def _read(query: Callable[[], psycopg.Cursor[Any]]) -> list[Any]:
+    return query().fetchall()
+
+
 @pytest.mark.timing
 def test_the_reads_of_the_end_of_finished_subagents_at_volume(hub_pool: Pool, seeded: None) -> None:
     now = FIXED_NOW
@@ -227,11 +232,26 @@ def test_the_reads_of_the_end_of_finished_subagents_at_volume(hub_pool: Pool, se
         }
         plan = _plan(connection, finished._FINISHED, judged)
         assert not [scan for scan in SCANNED if scan in plan], plan
-        for index in ("operation_instruct", "audit_terminal_connect", "audit_terminal_close"):
+        for index in (
+            "operation_instruct",
+            "operation_session_finished",
+            "audit_terminal_connect",
+            "audit_terminal_close",
+        ):
             assert index in plan, plan
-        assert [child for child, _task in finished.finished(connection, batch, now)] == batch
+        assert [child.id for child in finished.finished(connection, batch, now)] == batch
         figure(WORK, _slowest(partial(finished.finished, connection, batch, now)), "the judgement of a batch")
         figure(WORK, _slowest(partial(finished.finished, connection, batch[:1], now)), "the judgement of one")
+        [(parent, device)] = connection.execute(
+            "SELECT parent_session_id, device_id FROM hub.session WHERE id = %s", (batch[0],)
+        ).fetchall()
+        for kind, key, count in ((due.SESSION, parent, 1), (due.DEVICE, device, finished.BATCH)):
+            named = {**cursor, "key": key}
+            plan = _plan(connection, finished._NOTED[kind], named)
+            assert "Seq Scan" not in plan, plan
+            query = partial(connection.execute, finished._NOTED[kind], named)
+            assert len(_read(query)) == count
+            figure(WORK, _slowest(partial(_read, query)), f"the subagents of a {kind}")
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:
             figure(WORK, _slowest(partial(_resting, connection, cursor, prepare=True)), "resting subagents, generic")

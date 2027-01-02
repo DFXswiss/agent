@@ -2004,6 +2004,9 @@
   "src/agent_hub/scheduler/waiting.py": {
    "WAITING_MAX": "time"
   },
+  "src/agent_hub/sessions/due.py": {
+   "NOTES_MAX": "size"
+  },
   "src/agent_hub/sessions/model_retry.py": {
    "MAX_RETRIES": "retry",
    "RAISED_MAX": "page"

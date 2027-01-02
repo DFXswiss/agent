@@ -149,8 +149,9 @@ This amendment is step 2 of the rule that an agent ends with its job, which pull
 2. **Finished** is a subagent that rests (`idle` or `suspended`) and whose newest turn ended regularly at least 15 minutes ago (`supervision.rules.DELIVERY_BOUND`, the bound of point 5), counted from the time the hub heard of that end.
    A turn the model provider refused and the platform continues ([ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md)), and one a credit or model pause cut, is no end of the job.
 3. **Nothing of it is open.**
-   No operation of it goes on, its device reported no running job in one of its work VMs, no subagent of its own lives, no instruction routed to it is open, and no person's terminal tunnel to it is open.
-   Its parent has no `subagent.instruct` that goes on, or was created or ended less than 15 minutes ago, because the hub cannot read which subagent it is for.
+   No operation of it goes on or ended less than 15 minutes ago, and no subagent of its own lives or ended less than 15 minutes ago: its runner wakes it with either end, and the turn for it may not have begun yet.
+   Its device reported no running job in one of its work VMs, no instruction routed to it is open, and no person's terminal tunnel to it is open.
+   Its parent has no `subagent.instruct` that goes on or ended less than 15 minutes ago, because the hub cannot read which subagent it is for.
    Its parent has neither ended nor is ending, and its device is online.
 4. **The result reached the parent.**
    The runner tells the parent the end of a turn on the device, and the hub gets no receipt of that.
@@ -163,8 +164,15 @@ This amendment is step 2 of the rule that an agent ends with its job, which pull
 
 Consequences:
 
-- One migration with five partial indexes, built concurrently (`20270102122142_finished_subagents`); no table and no column changes.
+- One migration with six partial indexes, built concurrently (`20270102122142_finished_subagents`); no table and no column changes.
 - `state_reason` of a session row may be `job_done` while the session is `stopping` (contracts/changes/PR-5811.md).
 - The answer of an ended subagent is read from the outbox of its device as for every stopped one, which keeps it for about an hour after the hub acknowledged it; keeping it longer is a later step of #5806.
 - A job in a work VM that no report names to the hub, and a background process in the subagent's own VM, end with the subagent, as they do for `subagent.stop`.
-- The bound is a time that passes, not an event of a source, so a pass of the job every 30 seconds finds it, as the coordinator's pass found it before; the transition itself reaches the open pages with its commit ([E-105](../KONZEPT.md#e-105)).
+- An event wakes the job, not an interval ([E-105](../KONZEPT.md#e-105)).
+  Whoever stores the end of something that keeps a subagent signals it after the commit: the end of a turn, of an operation, of a subagent of its own and of a reported job, the delivery of the hub's ping, the close of a terminal tunnel, and its device coming online.
+  The hub notes the subagents it concerns with the time they fall due, at once or 15 minutes after an event that keeps them that long, and the job begins then (`agent_hub.sessions.due`, `agent_hub.sessions.signals`).
+  The transition itself reaches the open pages with its commit.
+- A walk through the resting subagents every 30 seconds stays as the safety net.
+  It logs each subagent it ends that no event named as a defect of the event path.
+  The notes live in the memory of one hub process: what a restart loses, and what another process heard while two run beside each other in a rollout, the walk finds, and it logs no defect before it went round once from 15 minutes after the start on.
+- Two ends have no event and are left to the walk, recorded in part D of the KONZEPT: a job in a work VM, which the hub knows from the samples of its device alone, and a terminal tunnel whose hub process died without writing its closing row.

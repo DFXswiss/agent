@@ -2,12 +2,15 @@
 -- transaction: none
 -- requires: 20270101031700_session_ping_subagent
 --
--- The job `sessions.end_finished` looks every 30 s at the next resting subagents and ends those whose job is done
--- (`agent_hub.sessions.finished`). Each of its questions is one probe of an index that holds only the rows it asks for:
+-- The job `sessions.end_finished` judges the subagents an event names, and as a safety net walks through the resting
+-- ones, and ends those whose job is done (`agent_hub.sessions.finished`). Each of its questions is one probe of an
+-- index that holds only the rows it asks for:
 --
--- - `session_child_rested`: the resting subagents alone, by their ID, which the job walks in passes;
+-- - `session_child_rested`: the resting subagents alone, by their ID, which the walk reads in passes;
 -- - `operation_instruct`: the instructions a session gave its subagents, so the question whether one is open or ended a
 --   moment ago reads those alone and never the other operations of that session;
+-- - `operation_session_finished`: the ended operations of a session by their end, so the question whether one ended a
+--   moment ago reads none of the older ones;
 -- - `workvm_assignment_executing`: the work VMs of a session in which a job runs now, as its runner reports them;
 -- - `audit_terminal_connect` and `audit_terminal_close`: the two rows the hub writes for a person's terminal tunnel, by
 --   the session the tunnel attaches and by the request it belongs to, so the question whether a terminal is open at a
@@ -23,8 +26,11 @@ DROP INDEX CONCURRENTLY IF EXISTS hub.session_child_rested;
 CREATE INDEX CONCURRENTLY session_child_rested ON hub.session (id)
   WHERE depth > 0 AND state IN ('idle', 'suspended');
 DROP INDEX CONCURRENTLY IF EXISTS hub.operation_instruct;
-CREATE INDEX CONCURRENTLY operation_instruct ON hub.operation (session_id, created_at)
+CREATE INDEX CONCURRENTLY operation_instruct ON hub.operation (session_id)
   INCLUDE (state, finished_at) WHERE type = 'subagent.instruct';
+DROP INDEX CONCURRENTLY IF EXISTS hub.operation_session_finished;
+CREATE INDEX CONCURRENTLY operation_session_finished ON hub.operation (session_id, finished_at)
+  WHERE finished_at IS NOT NULL;
 DROP INDEX CONCURRENTLY IF EXISTS hub.workvm_assignment_executing;
 CREATE INDEX CONCURRENTLY workvm_assignment_executing ON hub.workvm_assignment (session_id)
   WHERE executing;

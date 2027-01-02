@@ -7025,8 +7025,12 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   The hub ends a child whose job is done (ADR-4700 point 5 and its amendment PR-5811, the hub's job `sessions.end_finished`, `agent_hub.sessions.finished`): it lists the child `stopping` with the reason `job_done`, and the child's device stops it as it stops every child listed so, so no runner needs a change for it.
   The hub decides this alone (KONZEPT E-76, E-88).
   Finished is a child that rests (`idle` or `suspended`) and whose newest turn ended regularly at least 15 minutes ago, by the time the hub heard of that end.
-  None of this may be open: an operation of the child (`accepted` or `executing`), a job its device reported running in one of its work VMs, a child of its own that has not ended, a continuation of a refused turn or a pause that cut its turn (ADR-4686), an instruction routed to it, an instruction of its parent that is open or was created or ended within those 15 minutes, a ping of its turn end the hub wrote for its parent and that is undelivered, and a person's terminal tunnel to it.
+  Nothing of it may be open:
+  an operation of the child that is `accepted` or `executing` or ended within those 15 minutes (its runner wakes it with that end),
+  a job its device reported running in one of its work VMs, a child of its own that has not ended or ended within those 15 minutes, a continuation of a refused turn or a pause that cut its turn (ADR-4686),
+  an instruction routed to it, an instruction of its parent that is open or ended within those 15 minutes, a ping of its turn end the hub wrote for its parent and that is undelivered, and a person's terminal tunnel to it.
   Its parent has neither ended nor is ending, and its device is online.
+  The end of each of these wakes that job, at once or for the end of the 15 minutes; a walk through the resting children every 30 seconds is only its safety net (KONZEPT E-105).
   The hub has no receipt of the ping the runner gives the parent on the device; the 15 minutes since the turn end stand for it.
   The hub has no report of what a child's workspace holds either, so for now it ends only a child whose rights profile allows no operation of the class `write`; a child that may commit and push, and one without a profile, end as before.
   A child ended so answers `get_subagent_result` as every stopped child does, and a further job of its parent goes to a new child that gets everything it needs in its instruction.

@@ -152,5 +152,5 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
     elif not chooses_vms(item.connection, item.device):
         link_session_vm(item, body.session_id)
     if body.jobs is not None:
-        remote.jobs(item.connection, body.session_id, body.jobs, item.now)  # ADR-631 section 5
+        remote.jobs(item.connection, body.session_id, body.jobs, item.now, item.effects)  # ADR-631 section 5
     item.effects.extend(applied.effects)

@@ -16,7 +16,8 @@ and runs `record_starts` for each in a transaction of its own. A task already do
 from its newest start on, so a repeated pass changes nothing and costs little. Several hub processes may run passes at
 the same time: a start found twice is stored once.
 
-`sessions.end_finished` ends the subagents whose job is done (`agent_hub.sessions.finished`, ADR-4700 point 5).
+`sessions.end_finished` ends the subagents whose job is done (`agent_hub.sessions.finished`, ADR-4700 point 5). The
+events that can finish one wake it (`agent_hub.sessions.signals`); its interval is their safety net (KONZEPT E-105).
 """
 
 from __future__ import annotations
@@ -68,7 +69,9 @@ JOBS = [
     Job(
         finished.JOB,
         finished.INTERVAL_SECONDS,
-        finished.end_finished,
+        finished.run,
         initial_delay_seconds=finished.INTERVAL_SECONDS,
+        wakeable=True,
+        spacing_seconds=finished.SPACING_SECONDS,
     ),
 ]

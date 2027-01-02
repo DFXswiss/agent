@@ -36,7 +36,8 @@ The hub names the stored number in its answer to the join (`HELD_HEADER`), and t
 another proof. After the commit the task's attention record follows the signal `HELD` (`agent_hub.attention.signals`).
 
 Audit (metadata only, `agent_hub.vnc.relay`): `terminal.connect {session_id, access}` and `terminal.close {reason,
-seconds, bytes}`.
+seconds, bytes}`. After that row an open terminal keeps a subagent no longer, which the hub signals (`freed`,
+`agent_hub.sessions.finished`).
 """
 
 from __future__ import annotations
@@ -45,6 +46,7 @@ import asyncio
 import contextlib
 import json
 import re
+from collections.abc import Mapping
 from datetime import datetime
 from functools import partial
 from typing import Any
@@ -64,6 +66,7 @@ from agent_hub.release import review_runs
 from agent_hub.requests import store
 from agent_hub.sessions import taskstate
 from agent_hub.sessions.derive import CLOSED, FINAL
+from agent_hub.sessions.due import FREED_SIGNAL
 from agent_hub.vnc import relay
 from agent_hub.vnc.routes import addressed, auditor, hub_context, open_root
 
@@ -147,6 +150,11 @@ def device_join(context: Any, device: UUID, request_id: UUID | None, named: str 
     return row
 
 
+def freed(detail: Mapping[str, int | str]) -> None:
+    """The closed tunnel keeps its session no longer (`agent_hub.sessions.due.FREED_SIGNAL`)."""
+    signals.emit(FREED_SIGNAL, session_id=UUID(str(detail["session_id"])), bound=0)
+
+
 def paired(session: str, access: str) -> str:
     """The pairing message of both ends (module docstring)."""
     return json.dumps({"type": "paired", "session": session, "access": access}, separators=(",", ":"))
@@ -188,6 +196,7 @@ async def client_tunnel(websocket: WebSocket, principal: CurrentPrincipal, sessi
             texts={relay.CLIENT: text, relay.DEVICE: text},
             connect={"session_id": session, "access": access},
             prefix=PREFIX,
+            closed=freed,
         )
     finally:
         watcher.cancel()
@@ -230,4 +239,5 @@ async def device_tunnel(websocket: WebSocket, principal: ActiveDevice, request: 
         audit=auditor(context, row),
         prefix=PREFIX,
         accept=partial(websocket.accept, headers=kept),
+        closed=freed,
     )

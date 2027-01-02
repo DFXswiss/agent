@@ -12,8 +12,14 @@
     ["head_sha", "text"]
   ],
   "primary_key": ["vm_id", "session_id"],
+  "indexes": [
+    "(session_id) WHERE executing"
+  ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
   "notes": {
+    "indexes": [
+      "#5811, migration 20270102122142_finished_subagents: the work VMs of a session that carry a job"
+    ],
     "columns": [
       "what each work VM carries now as its runner reports it (FLEET-ASSIGNMENT, migration 20261221090000_workvm_assignment)"
     ],

@@ -71,6 +71,7 @@ from agent_hub.outbox.bodies import ChildPromptBody
 from agent_hub.scheduler import load
 from agent_hub.sessions import child_wait
 from agent_hub.sessions.derive import FINAL, STOPPED, STOPPING
+from agent_hub.sessions.due import FREED_SIGNAL
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
 
@@ -367,7 +368,7 @@ def with_jobs_read(session_ids: list[str]) -> Read:
     )
 
 
-def jobs(connection: Connection, session_id: UUID | str, running: bool, now: datetime) -> None:
+def jobs(connection: Connection, session_id: UUID | str, running: bool, now: datetime, effects: Any) -> None:
     """The device of a child on another device than its parent reports whether a job runs in one of the child's work
     VMs or of a session below it there (`jobs` of its `session_transition`; the handler checked that the child runs on
     the pushing device). The report of any other session is left out: only a child elsewhere keeps its parent's task by
@@ -375,9 +376,11 @@ def jobs(connection: Connection, session_id: UUID | str, running: bool, now: dat
     The hub deletes and overwrites nothing (E-66): a run is one row from its first running report (`reported_at`, kept
     by every repeated one) to the report that none runs (`ended_at`); a running report after an end opens a new row."""
     if not running:
-        connection.execute(
+        over = connection.execute(
             "UPDATE hub.child_jobs SET ended_at = %s WHERE session_id = %s AND ended_at IS NULL", (now, session_id)
         )
+        if over.rowcount:  # the job keeps the child no longer (`agent_hub.sessions.finished`)
+            effects.signal(FREED_SIGNAL, session_id=UUID(str(session_id)), bound=0)
         return
     connection.execute(
         "INSERT INTO hub.child_jobs (id, session_id, reported_at) SELECT %s, c.id, %s FROM hub.session c"

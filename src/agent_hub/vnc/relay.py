@@ -159,11 +159,13 @@ class Tunnels:
         key: str | None = None,
         valid: Valid | None = None,
         accept: Callable[[], Awaitable[None]] | None = None,
+        closed: Callable[[Mapping[str, int | str]], None] | None = None,
     ) -> None:
         """Hold `end` as the `side` of the request's tunnel for at most `seconds` (module docstring); `texts` are the
         pairing messages this end names for the sides (default `PAIRED`), `connect` its part of the connect audit row,
         `prefix` the area of the audit actions (`<prefix>.connect`, `<prefix>.close`), `key` the key the client end
-        ends with, `valid` the lookup of that key, `accept` how this end is accepted (default `end.accept`)."""
+        ends with, `valid` the lookup of that key, `accept` how this end is accepted (default `end.accept`),
+        `closed` what the end that writes the close row tells afterwards, with the detail of the connect row."""
         known = self.pairs.get(request_id)
         if known is not None and side in known.ends:
             await end.close(POLICY_VIOLATION)
@@ -213,6 +215,8 @@ class Tunnels:
                 reason = pair.reason or f"{side}_left"
                 detail: dict[str, int | str] = {"reason": reason, "seconds": seconds_open, "bytes": pair.bytes}
                 await audit(f"{prefix}.close", detail)
+                if closed is not None:
+                    closed(pair.detail)
 
     async def _serve(self, side: str, end: End, pair: Pair, seconds: float) -> None:
         started = self.clock()

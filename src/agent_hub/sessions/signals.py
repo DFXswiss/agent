@@ -12,6 +12,11 @@
 - `run.placement` (`task_id`; `agent_hub.runplace.routes`, `agent_hub.runplace.jobs`, `agent_hub.capacity.starts`): an
   attempt of a test of the task was placed, began the test or ended. The writers of an attempt never take the audit
   lock a task state needs, so the state follows here.
+- `subagent.freed` (`session_id`, `bound`; `agent_hub.sessions.due.FREED_SIGNAL`), `operation.finished` (`session_id`;
+  `agent_hub.operations.steps`) and `device.presence` with `online` 1: something that kept a subagent is over. It is
+  noted for the job `sessions.end_finished` (`agent_hub.sessions.finished`, "The events"), which is woken when the
+  subagent may be finished now; one that falls due after the bound needs no wake, because every pass plans the next one
+  by the notes. The note takes the hub's clock from the context of the worker and reads nothing.
 
 The work runs on the notification worker with the hub context it is bound to (`agent_hub.notifications.signals`), so a
 failure is logged and never reaches the emitter. One statement reads the tasks of a device by partial indexes; they are
@@ -42,10 +47,14 @@ from uuid import UUID
 from agent_hub import signals
 from agent_hub.attention import signals as records
 from agent_hub.audit.chain import wait_audit_lock
+from agent_hub.jobs import wake
 from agent_hub.notifications import signals as worker
+from agent_hub.operations.steps import FINISHED_SIGNAL
+from agent_hub.sessions import due, finished
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, settle_all
 from agent_hub.sessions.work import RETIRED_SQL
+from agent_hub.supervision.rules import DELIVERY_BOUND
 
 LOG = logging.getLogger("agent_hub.sessions")
 BATCH = 10
@@ -136,8 +145,39 @@ def on_placement(_name: str, ids: Mapping[str, Any]) -> None:
     _queue(task, lambda context: follow_tasks(context, [task], "follow_placement_failed"))
 
 
+def _look(key: due.Key, *, bound: bool) -> None:
+    """Note for the job `sessions.end_finished` whom to look at now, or after `DELIVERY_BOUND` (module docstring)."""
+
+    def work(context: Any) -> None:
+        now = context.clock()
+        due.DUE.note(key, now + DELIVERY_BOUND if bound else now)
+        if not bound:
+            wake(finished.JOB)
+
+    worker.queue(work)
+
+
+def on_freed(_name: str, ids: Mapping[str, Any]) -> None:
+    """`subagent.freed`: the subagent may be finished, at once or after the bound."""
+    _look((due.SESSION, UUID(str(ids["session_id"]))), bound=ids["bound"] == 1)
+
+
+def on_operation_finished(_name: str, ids: Mapping[str, Any]) -> None:
+    """`operation.finished`: the session of the operation may be finished after the bound and, when it was an
+    instruction, each of its subagents."""
+    _look((due.SESSION, UUID(str(ids["session_id"]))), bound=True)
+
+
+def on_online(_name: str, ids: Mapping[str, Any]) -> None:
+    """`device.presence`: the finished subagents of a device that came online can be ended now."""
+    if ids["online"] == 1:
+        _look((due.DEVICE, UUID(str(ids["device_id"]))), bound=False)
+
+
 SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
-    "device.presence": [on_device],
+    "device.presence": [on_device, on_online],
     "device.retired": [on_device],
     "run.placement": [on_placement],
+    due.FREED_SIGNAL: [on_freed],
+    FINISHED_SIGNAL: [on_operation_finished],
 }

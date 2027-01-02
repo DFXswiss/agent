@@ -21,6 +21,8 @@
     ["on_behalf_of", "uuid"]
   ],
   "indexes": [
+    "(((detail ->> 'session_id'::text)), at) WHERE (action = 'terminal.connect'::text)",
+    "(target_id, seq) WHERE (action = 'terminal.close'::text)",
     "(org_id, on_behalf_of, seq DESC) INCLUDE (action, at) WHERE ((org_id IS NOT NULL) AND (on_behalf_of IS NOT NULL))",
     "(org_id, actor_id, seq DESC) INCLUDE (action, at, wg_id) WHERE ((org_id IS NOT NULL) AND (actor_id IS NOT NULL))",
     "(org_id, wg_id, seq DESC) INCLUDE (at) WHERE ((org_id IS NOT NULL) AND (wg_id IS NOT NULL))",
