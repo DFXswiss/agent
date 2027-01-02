@@ -115,11 +115,17 @@ interface Held {
   readonly status: PullsStatus;
 }
 
-/** The pages of `query` that hold the rows `held`, read again: their rows, the total of the first and `next` of the last.
- *  They are asked for together, each after the last row of the page before it, so a long list shows a change as soon as a
- *  short one (KONZEPT E-105); one after the other, each page would add its time to every frame. The hub orders them by
- *  falling number. Where pull requests came or went since, what is missing between two pages or at the end is read
- *  after them, while `current` holds. */
+/** At most so many reads of one list run at once: each frame begins them again, and a session may ask 600 a minute. */
+const AT_ONCE = 3;
+/** So many rows after the one before begins each of them. They overlap by the rest of a page, so as many pull requests
+ *  may come between two of them without a gap. */
+const STEP = 40;
+
+/** The pages of `query` that hold the rows `held`, read again: as many rows, the total and `next` of the last one.
+ *  They are asked for together, so a long list shows a change as soon as a short one (KONZEPT E-105); one after the
+ *  other, each page would add its time to every frame. The last of `AT_ONCE` reads takes all that follows in a longer
+ *  list: without `limit` the hub answers up to 1,000 rows. Where more came or went than the reads overlap, one more such
+ *  read follows with what is still missing, while `current` holds; it reads nothing beyond the rows the list holds. */
 async function readPages(
   tasks: TasksContext,
   org: string,
@@ -127,11 +133,21 @@ async function readPages(
   held: readonly RepoPull[],
   current: () => boolean,
 ): Promise<PullPage> {
-  const read = (after: string) => loadPulls(tasks, org, { ...query, total: undefined, after });
-  const ends = held.filter((_, index) => (index + 1) % query.limit === 0 && index + 1 < held.length);
-  const [first, ...further] = await Promise.all([loadPulls(tasks, org, query), ...ends.map((end) => read(end.id))]);
-  if (further.length === 0) return first;
+  if (held.length <= query.limit) return loadPulls(tasks, org, query);
+  const size = Math.ceil(held.length / query.limit) * query.limit;
+  const read = (after: string, limit: number | undefined) =>
+    loadPulls(tasks, org, { ...query, total: undefined, limit, after });
+  const starts: RepoPull[] = [];
+  for (let at = STEP; at < Math.min(size, AT_ONCE * STEP) && at <= held.length; at += STEP) starts.push(held[at - 1]!);
+  const [first, ...further] = await Promise.all([
+    loadPulls(tasks, org, { ...query, limit: PULL_PAGE }),
+    ...starts.map((start, index) =>
+      read(start.id, size > AT_ONCE * STEP && index === AT_ONCE - 2 ? undefined : PULL_PAGE),
+    ),
+  ]);
   let { pulls, next } = first;
+  // The hub orders by repository and number, both falling. The number alone says which row comes first, since every
+  // read of a list names one repository (`PullQuery.repo`); a list over several would have to compare both.
   const last = () => pulls.at(-1)?.number ?? 0;
   const add = (page: PullPage) => {
     const below = page.pulls.filter((pull) => pull.number < last());
@@ -140,12 +156,12 @@ async function readPages(
     pulls = [...pulls, ...below];
   };
   for (const [index, page] of further.entries()) {
-    // what was opened since pushed rows out of the page before
-    while (next !== null && last() > ends[index]!.number && current()) add(await read(next));
-    if (next !== null) add(page);
+    // more came than the reads overlap: between the two rows are missing, and the read below takes all that follows
+    if (next === null || last() > starts[index]!.number) break;
+    add(page);
   }
-  const size = (further.length + 1) * query.limit;
-  while (next !== null && pulls.length < size && current()) add(await read(next)); // what was closed left fewer
+  while (next !== null && pulls.length < size && current())
+    add(await read(next, size - pulls.length > PULL_PAGE ? undefined : PULL_PAGE));
   const shown = pulls.slice(0, size);
   return { pulls: shown, next: shown.length < pulls.length ? shown.at(-1)!.id : next, total: first.total };
 }

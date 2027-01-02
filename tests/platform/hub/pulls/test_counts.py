@@ -309,6 +309,33 @@ def test_the_frame_of_a_persons_own_counts_goes_to_members_alone(
     assert told_to == [("user", str(stays), ORG), ("user", str(left), OTHER)]
 
 
+@pytest.mark.usefixtures("woken")
+def test_a_pass_that_cannot_read_the_members_leaves_the_change_to_the_next_one(
+    seed: Quiet, clock: FixedClock, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: the counts were stored already, so the next pass found nothing changed, and the person's pages heard
+    of it only with the next change of something else."""
+    told_to = _tell_all(monkeypatch)
+    seed.member(PERSON)
+    pull = seed.pull(seed.repo("invented/one"), 1)
+    other = Quiet(seed.pool, OTHER, seed.now)
+    far = other.repo("invented/two")
+    hub = context(seed.pool, clock)
+    counts.run_job(hub)
+    told_to.clear()
+    seed.ignore(pull)
+    other.pull(far, 1)
+    with monkeypatch.context() as patch:
+        patch.setattr(counts, "MEMBERS", "SELECT 1 / 0")
+        with pytest.raises(psycopg.errors.DivisionByZero):
+            counts.run_job(hub)
+    assert told_to == []
+    assert opened(seed.pool, PERSON) == (1, 1, 0)  # nothing of it is stored
+    assert counts.run_job(hub) == 4  # the person's two rows, and the two of the organization after it
+    assert opened(seed.pool, PERSON) == (0, 0, 1)
+    assert told_to == [("user", str(PERSON), ORG), ("org", OTHER, OTHER)]
+
+
 @pytest.mark.usefixtures("framed")
 def test_an_organization_a_timed_pass_could_not_count_is_logged_by_the_pass_that_counts_it(
     seed: Quiet,

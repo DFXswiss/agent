@@ -179,7 +179,6 @@ def test_an_event_of_every_pull_request_reaches_the_page_within_a_second(
     def listed(*entries: CoreRepo, names: tuple[str, ...] = ()) -> None:
         with owner.transaction():
             result = sync.write_list(owner, ORG, entries, {}, clock(), overview_names=names)
-            sync._show(owner, ORG, result)
         sync._announce(result)
 
     took: dict[str, float] = {}

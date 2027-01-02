@@ -6317,7 +6317,7 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     `repair_owner` of a repository is `{owner_id, wg_id, set_at}`, null without the setting.
   - Every count leaves out the open pull requests the caller ignores; `ignored` names how many open ones it left out, per repository and in total **(ADR-1035 amendment 1)**.
   - The counts of pull requests, per repository and in `totals`, are stored before the request (`hub.core_pull_count`, [KONZEPT E-101](../KONZEPT.md#e-101)): every event that changes one wakes the job `pulls.counts`, which sends the frame `pulls` after it stored them.
-    Where only the counts of persons who ignore pull requests changed, only those of them get it who are members of the organization at that moment.
+    Where only the counts of persons who ignore pull requests changed, only those of them get it who are members of the organization when the job counts.
   - The query picks the repositories of `repos` (contracts/changes/LISTS-REPOSITORIES.md); `totals`, `blocked` and `ignored` stay those of every listed one.
     `show` is `blocked` or `superseded` (with superseded pull requests), `repo` one repository (`owner/name` or an alias).
     `sort` is `name`, `open`, `merge_ready`, `red`, `conflict`, `draft` or `open_issues`, each with `_asc` or `_desc`; equal ones keep the order they were listed in, and a repository without the figure stands last.

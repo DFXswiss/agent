@@ -4,10 +4,10 @@ After every write that changed what a read of the stored pull requests answers, 
 organizations whose rows changed, after its transaction committed: each organization's browsers get one content-free
 frame `pulls` (`{org_id}`) and read the pull requests again. The pull reader (`agent_hub.pulls.reader`) and the
 webhook hand-off of ADR-1137 section 3 share this one function. A rare change that no later write shows again sends the
-frame with its own commit instead (`tell_org`). `tell_persons` sends it to persons instead, with the commit of what only
-they read: the count over all their organizations (`agent_hub.release.totals`) and the pull requests they ignore
-(`agent_hub.pulls.routes`), and `send_persons` after the commit, as `send` does: the counts a job stored for a person
-alone (`agent_hub.pulls.counts`).
+frame with its own commit instead (`tell_org`). `tell_persons` sends it to persons instead, with the
+commit of what only they read: the count over all their organizations (`agent_hub.release.totals`) and the pull requests
+they ignore (`agent_hub.pulls.routes`), and `send_persons` after the commit, as `send` does: the counts a job stored for
+a person alone (`agent_hub.pulls.counts`).
 
 A writer of what the page "Pull Requests" counts calls `counted` instead: it also wakes the job `pulls.course`, whose
 chart over time then follows by the event (KONZEPT E-105, ADR-1516 section 17). `tell` notes of which organizations an

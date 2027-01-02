@@ -176,17 +176,18 @@ describe('the read of the pull requests', () => {
     act(() => frames.pulls(t.store, { org_id: t.org }));
     expect(pages[2]!.query).toMatchObject({ limit: 50 });
     expect(pages[2]!.query).not.toHaveProperty('after');
-    // the second is asked for with the first
-    expect(pages[3]!.query).toMatchObject({ after: 'p101', limit: 50 });
+    // what follows is asked for with the first page, each read with ten rows of the one before
+    expect(pages[3]!.query).toMatchObject({ after: 'p111', limit: 50 });
+    expect(pages[4]!.query).toMatchObject({ after: 'p71', limit: 50 });
     await settle(() => pages[2]!.resolve({ pulls: many(150, 50), next: 'p101', total: null }));
-    // the first page alone is not shown: the reader keeps the place until the second is there
+    await settle(() => pages[3]!.resolve({ pulls: many(110, 50), next: 'p61', total: null }));
+    // the first rows alone are not shown: the reader keeps the place until the last are there
     expect(result.current.status).toMatchObject({ next: 'p51' });
-    await settle(() => pages[3]!.resolve({ pulls: many(100, 49), next: null, total: null }));
-    expect(pages).toHaveLength(4);
-    expect(result.current.status).toMatchObject({ next: null });
-    expect((result.current.status as { pulls: readonly RepoPull[] }).pulls).toHaveLength(99);
+    await settle(() => pages[4]!.resolve({ pulls: many(70, 19), next: null, total: null }));
+    expect(pages).toHaveLength(5);
+    expect(result.current.status).toMatchObject({ pulls: many(150, 99), next: null });
     rerender({ cls: 'red' });
-    expect(pages[4]!.query).toMatchObject({ cls: 'red', limit: 50 });
+    expect(pages[5]!.query).toMatchObject({ cls: 'red', limit: 50 });
   });
 
   it('asks for the number of all of them with the first page only', async () => {
@@ -253,14 +254,13 @@ describe('the read of the pull requests', () => {
     await settle(() => pages[1]!.resolve({ pulls: [pull(3), pull(2)], next: 'p2', total: null }));
     expect(result.current.status).toMatchObject({ pulls: [pull(4), pull(3), pull(2)], next: 'p2', more: false });
     expect(pages[2]!.query).not.toHaveProperty('after');
-    // the fifth is new and pushed the third out of the first page: it is read after the two pages
-    await settle(() => {
-      pages[2]!.resolve({ pulls: [pull(5), pull(4)], next: 'p4', total: null });
-      pages[3]!.resolve({ pulls: [pull(2)], next: null, total: null });
-    });
-    expect(pages[4]!.query).toMatchObject({ after: 'p4' });
-    await settle(() => pages[4]!.resolve({ pulls: [pull(3), pull(2)], next: null, total: null }));
-    expect(result.current.status).toMatchObject({ pulls: [pull(5), pull(4), pull(3), pull(2)], next: null });
+    // one read holds both short pages; the fifth is new, and the list stays as long as its two pages
+    expect(pages[2]!.query).toMatchObject({ limit: 50 });
+    await settle(() =>
+      pages[2]!.resolve({ pulls: [pull(5), pull(4), pull(3), pull(2), pull(1)], next: null, total: null }),
+    );
+    expect(pages).toHaveLength(3);
+    expect(result.current.status).toMatchObject({ pulls: [pull(5), pull(4), pull(3), pull(2)], next: 'p2' });
   });
 
   it('reads the next page asked for while the list is read right after it, before the frames that came', async () => {
@@ -342,16 +342,21 @@ describe('a list of several pages on a hub that answers each read after 300 ms',
   /** The list with `loaded` pages: each answer is what the hub held when it was asked. */
   async function list(loaded: number) {
     pages.length = 0;
-    const hub = { rows: many(1000, 400) };
+    const hub = { rows: many(1000, 400), running: 0, most: 0 };
     const t = await taskWorld();
     vi.useFakeTimers();
     serve = (read) => {
-      const { after, limit } = read.query as { after?: string; limit: number };
+      const { after, limit = 1000 } = read.query as { after?: string; limit?: number };
+      hub.running += 1;
+      hub.most = Math.max(hub.most, hub.running);
       const from = after === undefined ? Infinity : Number(after.slice(1));
       const below = hub.rows.filter((row) => row.number < from);
       const pulls = below.slice(0, limit);
       const next = below.length > limit ? pulls.at(-1)!.id : null;
-      setTimeout(() => read.resolve({ pulls, next, total: null }), ANSWER_MS);
+      setTimeout(() => {
+        hub.running -= 1;
+        read.resolve({ pulls, next, total: null });
+      }, ANSWER_MS);
     };
     const { result } = renderHook(() => usePulls(t.org, { repo: 'a/b' }), { wrapper: wrapper(t) });
     const pass = (ms: number) =>
@@ -399,6 +404,47 @@ describe('a list of several pages on a hub that answers each read after 300 ms',
     },
   );
 
+  /** What changes the list of a class: a pull request leaves it, comes into it, or very many come at once. */
+  const leaves = (rows: readonly RepoPull[]) => rows.filter((row) => row.number !== 990);
+  const enters = (rows: readonly RepoPull[]) => [...rows, pull(990)].sort((a, b) => b.number - a.number);
+  const floods = (rows: readonly RepoPull[]) => [...many(1300, 300), ...rows];
+  type Change = (rows: readonly RepoPull[]) => readonly RepoPull[];
+
+  // Each change comes right after the hub took its answer to the read before, and that read has a change to show as well.
+  it.each<[string, number, Change, Change, number]>([
+    ['enters a class', 2, leaves, enters, 2],
+    ['enters a class', 4, leaves, enters, 2],
+    ['leaves a class', 2, (rows) => [pull(1001), ...rows], leaves, 2],
+    ['leaves a class', 4, (rows) => [pull(1001), ...rows], leaves, 2],
+    ['leaves a class after very many came', 2, floods, leaves, 3],
+    ['is one of very many that came', 2, leaves, floods, 3],
+    ['is one of very many that came', 4, leaves, floods, 3],
+  ])(
+    'shows within a second a pull request a running read missed that %s, with %i pages',
+    async (_name, loaded, before, change, answers) => {
+      const t = await list(loaded);
+      t.hub.rows = before(t.hub.rows);
+      t.frame();
+      await t.pass(1);
+      t.hub.rows = change(t.hub.rows);
+      t.frame();
+      await t.pass(answers * ANSWER_MS);
+      expect(answers * ANSWER_MS).toBeLessThan(1000);
+      expect(t.shown()).toEqual(t.hub.rows.slice(0, loaded * 50));
+    },
+  );
+
+  it.each([2, 3, 7])('asks for at most three reads at once, with %i pages', async (loaded) => {
+    const t = await list(loaded);
+    t.hub.rows = floods(t.hub.rows);
+    const before = pages.length;
+    t.frame();
+    await t.pass(2 * ANSWER_MS);
+    expect(t.shown()).toEqual(t.hub.rows.slice(0, loaded * 50));
+    expect(t.hub.most).toBe(3);
+    expect(pages.length - before).toBe(4); // and one for what came between them, however much
+  });
+
   it('shows every change within a second while frames come faster than the hub answers', async () => {
     const t = await list(2);
     for (let turn = 0; turn < 6; turn += 1) {
@@ -426,7 +472,7 @@ describe('a list of several pages on a hub that answers each read after 300 ms',
     const t = await list(3);
     t.hub.rows = change(t.hub.rows);
     t.frame();
-    await t.pass(3 * ANSWER_MS + 50); // the pages, and at most two reads of what is missing
+    await t.pass(2 * ANSWER_MS); // the reads at once, and at most one of what is missing
     expect(t.shown()).toEqual(t.hub.rows.slice(0, 150));
   });
 });

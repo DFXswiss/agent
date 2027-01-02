@@ -21,6 +21,7 @@ took 185 of the 208 ms a client's clock showed under coverage. The test prints t
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 import psycopg
@@ -40,6 +41,8 @@ ROUNDS = 10
 BOUND_MS = maximum.DEFAULT_MS
 PAGE = 50
 """Rows per page of a list page."""
+STEP, READERS, BURSTS = 40, 2, 20
+"""The rows between two reads at once of one list (`STEP` of the web), the open pages and the frames measured."""
 RARE, RARE_ROWS = "rare", 3
 """An author of few pull requests: so many of each state (`FEW`)."""
 SUMMARY, LIST = "GET /v1/orgs/{org}/pulls/summary", "GET /v1/orgs/{org}/pulls"
@@ -195,12 +198,12 @@ def _hold(figures: timing.Timings, measured: dict[str, list[float]]) -> None:
     assert longest.largest * 1000 <= BOUND_MS, longest
 
 
-@pytest.mark.timing
-def test_every_short_page_answers_within_the_maximum(
-    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def _seed(
+    desk: Desk, owner: psycopg.Connection[Any], database: HubDatabase, patch: pytest.MonkeyPatch
+) -> dict[str, Any]:
+    """The volume of the first part; the parameters of its statements."""
     # the reads are measured, not the rate limit of one browser session within the fixed test clock
-    monkeypatch.setitem(limits.PER_MINUTE, "session", 10_000)
+    patch.setitem(limits.PER_MINUTE, "session", 10_000)
     params = {"org": desk.scene.org, "user": desk.scene.reader.id, "now": desk.hub.clock()}
     for statement in SEED.split(";"):
         if statement.strip():
@@ -210,7 +213,43 @@ def test_every_short_page_answers_within_the_maximum(
     settle(owner, desk.hub.clock())
     count(owner, desk.hub.clock())
     # the seed's checkpoint and autovacuum before the first timed call
-    quiet(migrated_db, *SEEDED, "hub.core_pull_decision")
+    quiet(database, *SEEDED, "hub.core_pull_decision")
+    return params
+
+
+@pytest.mark.timing
+def test_the_reads_of_a_long_list_at_once_answer_within_the_maximum(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """What the list page asks for on one frame (`web/src/ui/screens/repos/hooks.ts`, `readPages`): two pages and, for a
+    list of more than 120, all that follows, at the same time; here for `READERS` open pages at once."""
+    _seed(desk, owner, migrated_db, monkeypatch)
+    figures = HubFigures()
+    monkeypatch.setattr(timing, "TIMINGS", figures)
+    url = f"/v1/orgs/{desk.scene.org}/pulls"
+
+    def read_page(query: dict[str, str]) -> list[dict[str, Any]]:
+        response = desk.scene.reader.browser.get(url, params=query, extensions=NOT_CONTRACT)
+        assert response.status_code == 200, response.text
+        return list(response.json()["pulls"])
+
+    first = {"repo": REPO, "limit": str(PAGE)}
+    second = {**first, "after": read_page(first)[STEP - 1]["id"]}
+    rest = {"repo": REPO, "after": read_page(second)[STEP - 1]["id"]}
+    with ThreadPoolExecutor(3 * READERS) as threads:
+        for _ in range(BURSTS):
+            found = list(threads.map(read_page, [first, second, rest] * READERS))
+            assert [len(pulls) for pulls in found[:2]] == [PAGE, PAGE]
+            assert len(found[2]) > PULLS / 2 - 2 * PAGE
+    assert len(figures.requests) == 2 + 3 * READERS * BURSTS
+    _hold(figures, {f"{3 * READERS} reads at once": figures.requests})
+
+
+@pytest.mark.timing
+def test_every_short_page_answers_within_the_maximum(
+    desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    params = _seed(desk, owner, migrated_db, monkeypatch)
     figures = HubFigures()
     measured: dict[str, list[float]] = {}
     call = _caller(desk, figures, measured)

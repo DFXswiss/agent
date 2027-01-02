@@ -283,30 +283,41 @@ MEMBERS: LiteralString = (
     "SELECT m.principal_id FROM hub.org_member m WHERE m.org_id = %(org)s AND m.principal_id = ANY(%(persons)s::uuid[])"
     + MEMBER
 )
-"""Which of `persons` are members of the organization now."""
+"""Which of `persons` are members of the organization in the snapshot of the count."""
 
 
-def _tell(context: Any, org: UUID, changed: Collection[UUID | None]) -> None:
+@dataclass(frozen=True)
+class _Counted:
+    """What a count changed: how many rows, and who reads them (`_tell`)."""
+
+    rows: int = 0
+    everybody: bool = False
+    members: tuple[UUID, ...] = ()
+    """The persons of the changed rows who are members; only where no row of everybody changed."""
+
+
+def _tell(org: UUID, counted: _Counted) -> None:
     """After the commit: the frame `pulls` to the organization where a count of everybody changed, else only to the
     persons whose own counts did. Nobody else reads those (`CHOSEN`), so what one person ignores makes no page of
     another one read again. A person who left the organization keeps the ignored pull requests and the counts of them,
-    which hold again after a return, but reads neither until then: the frame goes to its members of this moment."""
-    if None in changed:
+    which hold again after a return, but reads neither until then: the frame goes to members alone."""
+    if counted.everybody:
         frames.send([org])
-        return
-    persons = [person for person in changed if person is not None]
-    with transaction(context.pool) as connection:
-        members = connection.execute(MEMBERS, {"org": org, "persons": persons}).fetchall()
-    frames.send_persons(org, (row[0] for row in members))
+    else:
+        frames.send_persons(org, counted.members)
 
 
-def _count(context: Any, org: UUID, *, records: bool) -> list[UUID | None]:
-    """Count one organization while this hub holds it (`held`), by a snapshot taken then; whose rows changed
-    (`store`)."""
+def _count(context: Any, org: UUID, *, records: bool) -> _Counted:
+    """Count one organization while this hub holds it (`held`), by a snapshot taken then. The members to tell are read
+    in the same transaction: where that fails nothing is stored, so the next pass finds the change again and tells."""
     with context.pool.connection() as connection, held(connection, org), connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         connection.execute(overview.NO_JIT)
-        return store(connection, org, context.clock(), records=records)
+        changed = store(connection, org, context.clock(), records=records)
+        if not changed or None in changed:
+            return _Counted(len(changed), everybody=bool(changed))
+        members = connection.execute(MEMBERS, {"org": org, "persons": changed}).fetchall()
+        return _Counted(len(changed), members=tuple(row[0] for row in members))
 
 
 def run_job(context: Any) -> int:
@@ -331,11 +342,11 @@ def run_job(context: Any) -> int:
         except Contended:
             left.add(org)
             continue
-        if found:
+        if found.rows:
             if org in WATCH.timed:
                 LOG.warning(LOST, org)
-            changed += len(found)
-            _tell(context, org, found)
+            changed += found.rows
+            _tell(org, found)
         WATCH.timed.discard(org)
     WATCH.timed &= left
     WATCH.left = frozenset(left)
