@@ -120,9 +120,12 @@ runs do not pass."""
 _CHECKS_RED, _CHECKS_NONE, _CHECKS_RUNNING = "checks_red", "checks_none", "checks_running"
 _MERGE_STATE = "merge_state"
 _REVIEW2, _REVIEW2_DEFECTS = "review2_missing", "review2_defects"
+CONFLICT = "conflict"
+"""The step of a pull request in conflict with its base, which has a prompt of its own (`store`, "A conflict that was
+told")."""
 _ORDER = (
     "superseded",
-    "conflict",
+    CONFLICT,
     "review1_defects",
     _REVIEW2_DEFECTS,
     _CHECKS_RED,

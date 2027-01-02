@@ -88,7 +88,11 @@ itself. It decides centrally **who** watches what and keeps the result:
   with it to different pull requests it stores no end, and `checking` only by the tie of the link's own watch row.
   A stored `merged` is final. Any other link of a
   closed task keeps its last state and stays open: its state is not read, so it is never dropped as finished.
-- **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
+- **Once per conflict**: a conflict is the pull request on one head until a report reads it `clean`. The device's
+  `conflict_key` names the link and the head, never the tip of the base branch, so a push to the base branch is no new
+  conflict; a report that reads `clean` forgets what was told (`_FORGET`), so a conflict that comes back on the same head
+  is told again. A runner before this rule still names the base tip in its key and is served as before.
+  A notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
   pull request `merged` or `closed`) drops it, while `checking` (pending data, or a link the device could not read
   this round) changes nothing but `polled_at` - the stored state keeps the time it was read, so the hub stops calling
@@ -311,7 +315,7 @@ DEVICE_REASONS: tuple[str, ...] = get_args(DeviceReason)
 records act, `identity`/`not_connected` no GitHub identity of the task, `repo_not_allowed` outside the workgroup's
 repositories, `quota` the account's quota is kept for persons, `github` GitHub refused the read, `failed` another
 failure) or did not tell its conflict (`conflict`: `handed` handed and not taken yet, `waiting` a person's prompt, a
-pause or the session's lock comes first, `in_turn` the session in its turn took the same files on the same head,
+pause or the session's lock comes first, `in_turn` the session in its turn took the conflict of an earlier head,
 `keeper` left to the branch keeper's round). Stored with the link's state (`pr_link_watch.reason`)."""
 UNOPENED = "unopened"
 """The device reason of a link the device cannot open (`DEVICE_REASONS`): it hands no `tell` of its report's answer to
@@ -573,7 +577,7 @@ resolved conflict), those of links the device read with its last report first: a
 against a notice that can be handed out.
 A notice of a conflict that a newer one replaced since is still handed out: the device hands its
 text only for the conflict it names and otherwise takes only the person sealed into it (a session the hub started has
-no turn of its own, and `develop` moves while it starts)."""
+no turn of its own, and the head may move while it starts)."""
 _LINK = (
     f"SELECT {_TASK}, CASE WHEN i.task_id IS NULL THEN t.state ELSE 'open' END, n.id, n.state, n.device_id, t.org_id,"
     f" {_PENDING} FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
@@ -803,9 +807,10 @@ def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime, nam
     row, also a `checking` one (state `checking`, both times that report's: the link enters the assignment order; `pr
     list` reads a kept `checking` fresh). `conflict_at` is the time the conflict became untold: its first report, or
     the first report of a newer key once a session of the watching task was told of the key it replaces; a newer key of
-    a conflict nobody was told of keeps it (the key binds the base tip, which `develop` moves within minutes, so a reset
-    per key would defer `tell` and `untold` without end). `conflict_since` spans every key; a kept `conflict_at` is read
-    as `_CONFLICT_AT`. Only a state that settles it (`clean`, `merged`, `closed`) drops the waiting notice. The pull
+    a conflict nobody was told of keeps it (a reset per key would defer `tell` and `untold` with every push to the
+    head). `conflict_since` spans every key; a kept `conflict_at` is read as `_CONFLICT_AT`. Only a state that settles
+    it (`clean`, `merged`, `closed`) drops the waiting notice, and `clean` also forgets what was told (`_FORGET`): the
+    next conflict is a new one, also on the same head. The pull
     request the item names (`named`, `_named`) is kept by the same write as in a report's batch (`_UPSERT`, `_POLLED`:
     the statements of `_watch_all` for one link), no statement of its own."""
     previous = connection.execute(
@@ -858,6 +863,12 @@ _POLLED_MANY = (
 )
 """`_polled` of several links in one statement, keeping the pull request an item names (`_CORE_PULL`; none named: the
 kept one stays)."""
+_FORGET = ", ".join(
+    f"{column} = CASE WHEN EXCLUDED.state = 'clean' THEN NULL ELSE hub.pr_link_watch.{column} END"
+    for column in ("told_key", "told_at", "told_session_id")
+)
+"""A report that reads `clean` ends the conflict, so what was told of it is forgotten (module docstring, "Once per
+conflict"); every other state keeps it."""
 _UPSERT_MANY = (
     "INSERT INTO hub.pr_link_watch (wg_id, epoch, tag, state, conflict_key, checked_at, polled_at, conflict_since,"
     " conflict_at, reason, repo_id, number) SELECT k.wg, k.epoch, k.tag, k.state, k.conflict_key,"
@@ -870,6 +881,7 @@ _UPSERT_MANY = (
     " DO UPDATE SET state = EXCLUDED.state, conflict_key = EXCLUDED.conflict_key,"
     " checked_at = GREATEST(EXCLUDED.checked_at, hub.pr_link_watch.checked_at),"
     " polled_at = EXCLUDED.polled_at, conflict_since = EXCLUDED.conflict_since, conflict_at = EXCLUDED.conflict_at,"
+    f" {_FORGET},"
     " reason = EXCLUDED.reason, repo_id = COALESCE(EXCLUDED.repo_id, hub.pr_link_watch.repo_id),"
     " number = CASE WHEN EXCLUDED.repo_id IS NULL THEN hub.pr_link_watch.number"
     " ELSE EXCLUDED.number END" + _RETIED.format(row="hub.pr_link_watch")
@@ -1035,7 +1047,7 @@ def _written(item: Item, previous: tuple[Any, ...] | None, now: datetime) -> _Wr
     of the watching task, conflict_at`, None without a row): the one rule of the per-item `_watch` and of a report's
     batch (`_watch_all`)."""
     drops = item.state in ("clean", *ENDED_STATES)
-    told = None if previous is None else cast(str | None, previous[3])
+    told = None if previous is None or item.state == "clean" else cast(str | None, previous[3])
     if item.state == "checking" and previous is not None:
         return _Written(True, (), drops, told)
     conflict = item.state == "conflict"
@@ -1043,8 +1055,8 @@ def _written(item: Item, previous: tuple[Any, ...] | None, now: datetime) -> _Wr
     if conflict:
         kept = previous if previous is not None and previous[0] == "conflict" else None
         since = now if kept is None else kept[2]
-        # the time a conflict nobody was told of counts from: a newer key (the base moved) keeps it, unless a session
-        # of the watching task was told of the key it replaces (`kept[3]`, `_TOLD`); else `develop` resets it forever
+        # the time a conflict nobody was told of counts from: a newer key (the head moved) keeps it, unless a session
+        # of the watching task was told of the key it replaces (`kept[3]`, `_TOLD`); else every push would reset it
         carried = kept is not None and (kept[1] == item.conflict_key or kept[3] != kept[1])
         at = cast(tuple[Any, ...], kept)[4] if carried else now
     row = (

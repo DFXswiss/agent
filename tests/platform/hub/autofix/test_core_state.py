@@ -21,7 +21,7 @@ from agent_hub.autofix import pulls as port
 from agent_hub.crypto.ids import uuid7
 from tests.platform.hub.autofix.test_autofix import fetch, job, later, rows
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.contexts.test_pr_watch import scene
+from tests.platform.hub.contexts.test_pr_watch import item, report, scene
 
 HEAD, BASE, BASE2 = "1" * 40, "a" * 40, "b" * 40
 
@@ -188,6 +188,70 @@ def test_a_write_of_the_central_state_orders_once_and_a_base_push_waits_for_the_
     core.write(5, "mergeable", "clean", mergeable="clean", mergeable_base_sha=BASE2, mergeable_current=True)
     assert jobs.sweep(job(checkpoints)) == 1
     assert [row[0] for row in rows(checkpoints)] == ["outdated"]
+
+
+def told_by_the_watch(checkpoints: Checkpoints, core: Core, number: int, session: str) -> None:
+    """The device reports the conflict of its link told to `session`, and the watch row names the pull request."""
+    assert report(checkpoints, item(told_session_id=session))[0] == 200
+    core.desk.execute("UPDATE hub.pr_link_watch SET repo_id = %s, number = %s", core.repo, number)
+
+
+@pytest.mark.parametrize("ordered", [False, True], ids=["before the order", "after the order"])
+def test_a_conflict_the_watch_told_gets_no_order(checkpoints: Checkpoints, ordered: bool) -> None:
+    """A notice and an order never both reach a session for one conflict: what the session was told by its device's
+    watch is not ordered, and an order no device got yet ends. A clean read and then a conflict are a new one."""
+    task, session = scene(checkpoints)
+    core = Core(checkpoints)
+    core.branch("develop", BASE)
+    core.pull(5)
+    core.task(5, task)
+    core.write(5, "mergeable", "conflict")
+    if ordered:
+        assert jobs.sweep(job(checkpoints)) == 1
+    told_by_the_watch(checkpoints, core, 5, session)
+    assert jobs.sweep(job(checkpoints)) == int(ordered)
+    for tip in "bcd":  # a push to the base changes nothing
+        later(checkpoints, store.SAME_HEAD_S)
+        core.push("develop", tip * 40)
+        core.write(5, "mergeable", "conflict", mergeable_base_sha=tip * 40, mergeable_current=True)
+        assert jobs.sweep(job(checkpoints)) == 0
+    assert [row[0] for row in rows(checkpoints)] == ["outdated"] * ordered
+    assert fetch(checkpoints) == []
+    later(checkpoints, 1)
+    core.write(5, "mergeable", "clean", mergeable="clean")
+    assert report(checkpoints, item("clean"))[0] == 200
+    jobs.sweep(job(checkpoints))
+    later(checkpoints, 1)
+    core.write(5, "mergeable", "conflict", mergeable="conflict")
+    assert report(checkpoints, item())[0] == 200
+    assert jobs.sweep(job(checkpoints)) == 1
+    assert len(fetch(checkpoints)) == 1
+
+
+def test_a_conflict_the_guard_named_gets_no_order_beside_it(checkpoints: Checkpoints) -> None:
+    """A notice of the guard of open pull requests that names the conflict stands for the order of that head; one that
+    was taken back before a device took it told nobody."""
+    task, session = scene(checkpoints)
+    core = Core(checkpoints)
+    core.branch("develop", BASE)
+    core.pull(5)
+    core.task(5, task)
+    core.write(5, "mergeable", "conflict")
+    core.desk.execute(
+        "INSERT INTO hub.core_pull_order (id, org_id, repo_id, number, head_sha, task_id, kind, session_id, ordered_at,"
+        " next_step) VALUES (%s, %s, %s, 5, %s, %s, 'notice', %s, %s, 'conflict')",
+        uuid7(),
+        core.org,
+        core.repo,
+        HEAD,
+        task,
+        session,
+        core.now(),
+    )
+    assert jobs.sweep(job(checkpoints)) == 0
+    core.desk.execute("UPDATE hub.core_pull_order SET retired_at = %s", core.now())
+    assert jobs.sweep(job(checkpoints)) == 1
+    assert [row[0] for row in rows(checkpoints)] == ["ordered"]
 
 
 def test_a_conflict_is_ordered_at_the_tip_github_s_recorded_base_does_not_follow(checkpoints: Checkpoints) -> None:

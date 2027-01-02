@@ -306,28 +306,42 @@ def test_an_ended_pull_request_outdates_its_open_order(checkpoints: Checkpoints,
 # --------------------------------------------------------------------------------------------- part A: no repeats
 
 
-def test_never_twice_for_the_same_pull_request_head_and_base(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
-    """Point 4 and decision 4: the same head and base once until a clean read; a new base of the same head waits
-    while an order is open, and after it was taken until its turn ended, it is an hour old and the task waits for no
-    person; a new head supersedes an order not handed yet."""
+def base_moves(checkpoints: Checkpoints, pulls: PullsDouble, pull: Pull, *tips: str) -> list[str]:
+    """The base moved to each of `tips`, and the unchanged head still conflicts: the events of all these decisions."""
+    found: list[str] = []
+    for tip in tips:
+        found += decide(checkpoints, pulls.put(pull, base_sha=tip * 40, base_tip=tip * 40))
+    return found
+
+
+def test_one_order_per_conflict_however_often_the_base_moves(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
+    """Point 4 and decision 4: a conflict is the pull request on one head until a clean read. A push to the base makes
+    no order and ends none, whether the order is open, was taken, or its turn ended hours ago. A conflict that came back
+    after a clean read is ordered again, once the taken order is an hour old and the task waits for no person; a new
+    head supersedes an order not handed yet."""
     pull, task, session = linked(checkpoints, pulls)
     assert decide(checkpoints, pull) == ["ordered"]
     assert decide(checkpoints, pulls.put(pull)) == []
+    assert base_moves(checkpoints, pulls, pull, *"bcde") == []
+    assert rows(checkpoints) == [("ordered", None, HEAD, BASE, task)]
     [order] = fetch(checkpoints)
     assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
-    newer = pulls.put(pull, base_sha=BASE2, base_tip=BASE2)
-    assert decide(checkpoints, newer) == []  # handed on the same head: the newer base waits
+    assert base_moves(checkpoints, pulls, pull, *"bc") == []
     assert answer(checkpoints, order["id"], "taken", session_id=session) == (200, {"state": "taken"})
-    assert decide(checkpoints, newer) == []  # its turn has not ended
+    assert base_moves(checkpoints, pulls, pull, *"de") == []  # its turn has not ended
     turn_ended(checkpoints, session)
-    assert decide(checkpoints, newer) == []  # within the hour
-    later(checkpoints, store.SAME_HEAD_S)
+    for _hour in range(3):  # a standstill is told again by the guard of open pull requests, never by a second order
+        later(checkpoints, store.SAME_HEAD_S)
+        assert base_moves(checkpoints, pulls, pull, *"bcde") == []
+    assert rows(checkpoints) == [("taken", None, HEAD, BASE, task)]
+    # a clean read ends the conflict, and the next one is ordered again, also on the same head
+    assert decide(checkpoints, pulls.put(pull, mergeable="clean")) == []
     waits_for_person(checkpoints, task, True)
-    assert decide(checkpoints, newer) == []
+    assert decide(checkpoints, pulls.put(pull, mergeable="conflict")) == []
     waits_for_person(checkpoints, task, False)
-    assert decide(checkpoints, pulls.put(newer, base_sha=BASE, base_tip=BASE)) == []  # the first key: never twice
-    assert decide(checkpoints, pulls.put(pull, base_sha=BASE2, base_tip=BASE2)) == ["ordered"]
-    # a clean read clears every order and outdates the open one; the same key may be ordered again
+    newer = pulls.put(pull, base_sha=BASE2, base_tip=BASE2)
+    assert decide(checkpoints, newer) == ["ordered"]
+    # a clean read outdates the open one; the same head may be ordered again
     assert decide(checkpoints, pulls.put(newer, mergeable="clean")) == ["outdated"]
     assert decide(checkpoints, pulls.put(newer, mergeable="conflict", base_sha=BASE, base_tip=BASE)) == ["ordered"]
     # a new head while that order was not handed: superseded by the new head's order
@@ -343,36 +357,37 @@ def test_never_twice_for_the_same_pull_request_head_and_base(checkpoints: Checkp
     assert open_orders == [(1,)]
 
 
-def test_the_hour_of_a_head_counts_from_the_newest_order_a_device_got(
+def test_an_order_a_device_got_is_the_conflicts_one_order_and_an_unsent_one_is_none(
     checkpoints: Checkpoints, pulls: PullsDouble
 ) -> None:
-    """Note (a) of Review 2 at 8d37cda, decision 4 (at most once per hour per pull request and head): the hour counts
-    from the newest order of the head that reached a device - refused by it (`lost/undelivered`) or handed and ended
-    without a turn - so a new base of that head waits; an order ended before it was handed was never sent and holds
-    nothing, so `off` and `on` again orders at once."""
-    base3, base4, base5 = "c" * 40, "d" * 40, "e" * 40
+    """Decision 4: an order that reached a device - refused by it (`lost/undelivered`) or handed and ended without a
+    turn - is the one order of its conflict, so no push to the base makes another, at any age; an order ended before it
+    was handed was never sent and holds nothing, so `off` and `on` again orders at once; a clean read or a new head
+    makes a new conflict."""
     pull, _task, session = linked(checkpoints, pulls)
     assert decide(checkpoints, pull) == ["ordered"]
+    # ended before it was handed: never sent, the same conflict is ordered at once
+    assert setting(checkpoints, pull, "off")[1]["state"] == "idle"
+    assert decide(checkpoints, pulls.put(pull)) == []
+    assert setting(checkpoints, pull, "on")[1]["effective"] is True
+    assert decide(checkpoints, pulls.put(pull)) == ["ordered"]
     [order] = fetch(checkpoints)
     refused = answer(checkpoints, order["id"], "refused", session_id=session, code="client_outdated")
     assert refused == (200, {"state": "lost"})
-    newer = pulls.put(pull, base_sha=BASE2, base_tip=BASE2)
-    assert decide(checkpoints, newer) == []  # within the hour of the refused order
+    assert base_moves(checkpoints, pulls, pull, *"bc") == []
     later(checkpoints, store.SAME_HEAD_S)
-    assert decide(checkpoints, pulls.put(newer)) == ["ordered"]
-    # ended before it was handed: never sent, the next base is ordered at once
-    assert setting(checkpoints, pull, "off")[1]["state"] == "idle"
-    assert decide(checkpoints, pulls.put(newer)) == []
-    assert setting(checkpoints, pull, "on")[1]["effective"] is True
-    assert decide(checkpoints, pulls.put(newer, base_sha=base3, base_tip=base3)) == ["ordered"]
-    # handed and ended by the pull request's close: it was sent, the next base waits for the hour
+    assert base_moves(checkpoints, pulls, pull, *"de") == []
+    # no session took it, so the conflict that comes back is ordered at once
+    assert decide(checkpoints, pulls.put(pull, mergeable="clean")) == []
+    assert decide(checkpoints, pulls.put(pull, mergeable="conflict")) == ["ordered"]
+    # handed and ended by the pull request's close: it was sent
     [order] = fetch(checkpoints)
     assert answer(checkpoints, order["id"], "handed", session_id=session) == (200, {"state": "handed"})
-    assert decide(checkpoints, pulls.put(newer, base_sha=base3, base_tip=base3, state="closed")) == ["outdated"]
-    reopened = pulls.put(newer, base_sha=base4, base_tip=base4, state="open")
-    assert decide(checkpoints, reopened) == []
+    assert decide(checkpoints, pulls.put(pull, state="closed")) == ["outdated"]
+    reopened = pulls.put(pull, state="open")
     later(checkpoints, store.SAME_HEAD_S)
-    assert decide(checkpoints, pulls.put(reopened, base_sha=base5, base_tip=base5)) == ["ordered"]
+    assert base_moves(checkpoints, pulls, reopened, *"bc") == []
+    assert decide(checkpoints, pulls.put(reopened, head_sha=HEAD2)) == ["ordered"]
 
 
 def test_two_concurrent_decisions_make_one_order(checkpoints: Checkpoints, pulls: PullsDouble) -> None:
@@ -1541,14 +1556,15 @@ def test_a_person_is_told_once_per_head_and_reason(checkpoints: Checkpoints, pul
     scene_ = checkpoints.scene
     pull, task, session = linked(checkpoints, pulls)
     assert owner(checkpoints, task) == str(scene_.writer.id)
-    for base in (BASE, BASE2):
-        assert decide(checkpoints, pulls.put(pull, base_sha=base, base_tip=base)) == ["ordered"]
+    for base in (BASE, BASE2):  # the conflict came back on the same head after a clean read
+        decide(checkpoints, pulls.put(pull, mergeable="clean"))
+        assert decide(checkpoints, pulls.put(pull, mergeable="conflict", base_sha=base, base_tip=base)) == ["ordered"]
         [order] = fetch(checkpoints)
         assert answer(checkpoints, order["id"], "refused", code="client_outdated", session_id=session) == (
             200,
             {"state": "lost"},
         )
-        later(checkpoints, store.SAME_HEAD_S)  # a refused order holds its head for the hour (decision 4)
+        later(checkpoints, 1)
     assert len(notified(checkpoints)) == 1
     # the second occasion is not told again: it counts as told, and nothing is audited as told (Review 2 note)
     assert [event for event, _reason in events(checkpoints)].count("notified") == 1
