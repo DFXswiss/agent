@@ -139,6 +139,7 @@ def _reasons(
     connection: store.Connection,
     read: Read,
     due: dict[publish.Entry, datetime],
+    *,
     repo: plan.Listed | None,
     setting: settings.Setting | None,
     now: datetime,
@@ -188,7 +189,7 @@ def _warn(connection: store.Connection, read: Read, now: datetime) -> bool:
     }
     if all(due_at > soon for due_at in due.values()):
         return False
-    waiting = _reasons(connection, read, due, repo, setting, now)
+    waiting = _reasons(connection, read, due, repo=repo, setting=setting, now=now)
     reasons = {row: why for row, why in waiting.items() if why is not None}
     if all(due[row] > soon for row in reasons):
         return False

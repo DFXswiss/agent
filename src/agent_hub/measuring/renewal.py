@@ -397,7 +397,7 @@ def _left_to_night(due_at: datetime, now: datetime) -> bool:
     return due_at >= _next_night(now) + NIGHT_NEEDS
 
 
-def night_to_start(connection: store.Connection, repo_id: UUID, now: datetime) -> bool:
+def _night_to_start(connection: store.Connection, repo_id: UUID, now: datetime) -> bool:
     """Whether the window of a night is open and the repository has not had its run: that one renews every row."""
     day = night.night(now)
     if day is None:
@@ -445,7 +445,7 @@ def _renew(connection: store.Connection, org_id: UUID, repo_id: UUID, now: datet
     store.lock(connection, repo_id)
     repo = next((repo for repo in plan.repositories(connection, org_id) if repo.id == repo_id), None)
     setting = settings.read(connection, org_id)
-    if repo is None or repo.running is not None or setting is None or night_to_start(connection, repo_id, now):
+    if repo is None or repo.running is not None or setting is None or _night_to_start(connection, repo_id, now):
         return False
     rows = _rows(connection, org_id, repo_id, setting.lead, now)
     if not rows:

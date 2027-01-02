@@ -3774,7 +3774,7 @@
         },
         {
           "type": "object",
-          "description": "branch.expiring (ADR-2852): the repository as GitHub names it, or its alias, how many rows of its develop are soon too old without a renewal under way, when the first one is, and why none is renewed",
+          "description": "branch.expiring (ADR-2852): the repository as GitHub names it, or its alias, how many rows of its develop are soon too old and not renewed in time, when the first one is, and why",
           "properties": {
             "repo": {
               "type": "string",
