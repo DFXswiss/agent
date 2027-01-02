@@ -1,7 +1,7 @@
 # Pull request #31: Unpair a device
 
 - Draft against `develop`, head `080ce3df86b182d513385faa31494a006d536666`, checks green.
-- Written by your subagent `019a0c15-1000-7000-8000-000000000015` (profile `development`), which still runs and waits for its next instruction.
+- Written by your subagent `019a0c15-1000-7000-8000-000000000015` (profile `development`), which has ended because its job was done.
 
 ## Review 1 at `080ce3df86b182d513385faa31494a006d536666`
 

@@ -74,6 +74,7 @@ def test_accepted_without_executing_expires_after_30_minutes(
                 "session_id": session,
                 "task_id": task,
                 "org_id": ops.desk.org,
+                "type": "github.comment",
                 "state": "expired",
             },
         )

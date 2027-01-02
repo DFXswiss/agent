@@ -141,7 +141,8 @@ def _mark_ping(item: ItemContext, body: AuditBody, session: UUID | None) -> None
     ).fetchone()
     if marked is not None:
         if body.detail["kind"] in RUNNER_PING_KINDS:
-            steps.told(item.connection, session, [marked], item.now)  # the second ping of the same end too
+            # the second ping of the same end too
+            steps.told(item.connection, session, [marked], item.now, item.effects)
             _follow_wake(item, session)
         return
     if body.detail["kind"] in RUNNER_PING_KINDS:
@@ -190,7 +191,7 @@ def _read_tells(item: ItemContext, body: AuditBody, session: UUID | None) -> boo
     wait_audit_lock(item.connection)
     append_held(item.connection)
     _forget(item, session)
-    steps.told(item.connection, session, found, item.now)
+    steps.told(item.connection, session, found, item.now, item.effects)
     _follow_wake(item, session)
     return True
 

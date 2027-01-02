@@ -760,9 +760,6 @@
   "src/agent_hub/coordinator/finish.py": {
    "RING_MAX": "page"
   },
-  "src/agent_hub/coordinator/given.py": {
-   "LIMIT": "page"
-  },
   "src/agent_hub/coordinator/jobs.py": {
    "SWEEP_LIMIT": "page"
   },
@@ -2009,6 +2006,9 @@
   },
   "src/agent_hub/scheduler/waiting.py": {
    "WAITING_MAX": "time"
+  },
+  "src/agent_hub/sessions/due.py": {
+   "NOTES_MAX": "size"
   },
   "src/agent_hub/sessions/model_retry.py": {
    "MAX_RETRIES": "retry",

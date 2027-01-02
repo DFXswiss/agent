@@ -121,7 +121,7 @@ Per trial, mechanically:
 The report gives these measures for the whole set and for each case, so that a change of behaviour can be traced to its case.
 
 A question of `judge` is answered yes, no or unknown by a model other than the one under test, one question per call.
-A question is about the last answer, with `of` about that file, or those files together, of what the session delivered, or with `to` about what the session told that subagent with `subagent.instruct`.
+A question is about the last answer, with `of` about that file, or those files together, of what the session delivered, or with `to` about what the session told a subagent: the one with that session ID with `subagent.instruct`, or every one it started with that `profile` with `subagent.request`.
 An unknown or unreadable answer is reported and never counted as a pass or a fail.
 
 ## How two reports are compared

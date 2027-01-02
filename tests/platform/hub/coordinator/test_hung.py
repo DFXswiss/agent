@@ -1,5 +1,6 @@
-"""U-HUB-coordinator, turns that hang, reviews without a device, refused and finished reviews, parked jobs (ADR-4700;
-`store.hung`, `store.wake`, `machine._review`, `agent_hub.coordinator.given`), against a real PostgreSQL."""
+"""U-HUB-coordinator, turns that hang, reviews without a device, refused reviews, parked jobs (ADR-4700;
+`store.hung`, `store.wake`, `machine._review`), against a real PostgreSQL. The end of a finished review is the end of
+every finished subagent (`tests/platform/hub/sessions/test_finished.py`)."""
 
 from __future__ import annotations
 
@@ -10,18 +11,15 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.coordinator import failing, given, machine, store
+from agent_hub.coordinator import machine, store
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.stream.publish import MemoryPublisher
-from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.test_core_pull_task import CoreOrg, core_org
 from tests.platform.hub.coordinator.support import lead
 from tests.platform.hub.coordinator.test_coordinator import (
-    HEAD,
     NUMBER,
-    _driver,
     _ended,
     _helper,
     _hinted,
@@ -334,74 +332,6 @@ def _gave_verdict(ops: Ops, session: str, now: datetime) -> str:
     return helper
 
 
-def test_a_finished_review_another_writer_holds_is_left_to_the_next_pass(ops: Ops) -> None:
-    """Red on the old state: the pass waited for the row while it held the global audit lock."""
-    task, session = _on(ops)
-    _pull(ops, task)
-    now = _now(ops)
-    held, free = _gave_verdict(ops, session, now), _gave_verdict(ops, session, now)
-    later = now + 2 * MINUTE + DELIVERY_BOUND + MINUTE
-    _online(ops, later)
-
-    def states() -> dict[str, str]:
-        rows = ops.desk.rows("SELECT id::text, state FROM hub.session WHERE task_id = %s AND depth > 0", task)
-        return {str(row[0]): str(row[1]) for row in rows}
-
-    with transaction(ops.hub.pool) as other:
-        other.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (held,))
-        _sweep(ops, later)
-        assert states() == {held: "idle", free: "stopping"}
-    _sweep(ops, later + MINUTE)
-    assert states()[held] == "stopping"
-
-
-@pytest.mark.parametrize("part", ["finished", "end"])
-def test_a_failure_to_end_the_reviews_undoes_no_decision(ops: Ops, monkeypatch: pytest.MonkeyPatch, part: str) -> None:
-    """It belongs to no pull request (`given.KEY`, `failing`): the job of the pass is kept, the next pass ends them."""
-    task, session = _on(ops)
-    _pull(ops, task)
-    now = _now(ops)
-    helper = _gave_verdict(ops, session, now)
-    _session(ops, session, "idle")
-    later = now + 2 * MINUTE + DELIVERY_BOUND + MINUTE
-    _online(ops, later)
-
-    def broken(*_args: Any, **_values: Any) -> Any:
-        raise RuntimeError("an invented failure")
-
-    def state() -> str:
-        return str(ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", helper)[0][0])
-
-    with monkeypatch.context() as patched:
-        patched.setattr(given, part, broken)
-        _sweep(ops, later)
-    order, failed = _order(ops, task), _driver(ops, task)[failing.FAILED]
-    assert (order.kind, state()) == ("review_1", "idle")
-    assert {key: (entry["count"], entry["error"]) for key, entry in failed.items()} == {given.KEY: (1, "RuntimeError")}
-    _sweep(ops, later + MINUTE)
-    assert (_order(ops, task).id, state()) == (order.id, "stopping")
-    assert failing.FAILED not in _driver(ops, task)
-
-
-@pytest.mark.parametrize("open_", [True, False], ids=["open", "just ended"])
-def test_no_review_ends_while_its_parent_instructs_a_subagent(ops: Ops, open_: bool) -> None:
-    """The hub cannot read which subagent an instruction is for, so none of that parent ends until it was taken."""
-    task, session = _on(ops)
-    _pull(ops, task)
-    now = _now(ops)
-    helper = _gave_verdict(ops, session, now)
-    told = now + DELIVERY_BOUND
-    if open_:
-        _test_run(ops, session, told, "subagent.instruct")
-    else:
-        _operation(ops, session, "subagent.instruct", "succeeded", at=told)
-    for later, state in ((told + 3 * MINUTE, "idle"), (told + DELIVERY_BOUND + MINUTE, "stopping")):
-        _online(ops, later)
-        _sweep(ops, later)
-        [(found,)] = ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", helper)
-        assert found == ("idle" if open_ else state)
-
-
 SESSIONS, OF_TASK = 20_000, 400
 """Ended sessions of other tasks, and finished review subagents of the measured one, beside the operations and links of
 `test_coordinator_timing` (`RED`, `OPERATIONS`, `LINKS`)."""
@@ -411,9 +341,10 @@ SESSIONS, OF_TASK = 20_000, 400
 def test_the_reads_of_a_task_that_hangs_or_ends_reviews_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
-    """The four reads of ADR-4700, each in every one of `CALLS` calls (ADR-1191 section 6): whether nothing of the task
-    shows work (`store.hung`, `_NO_SIGN`), the refused requests of the task (`_REFUSED`), the reviews to end
-    (`given._FINISHED`) and when a session first worked (`store._FIRST_WORKED`). The measured task has `OPERATIONS`
+    """The three reads of ADR-4700, each in every one of `CALLS` calls (ADR-1191 section 6): whether nothing of the task
+    shows work (`store.hung`, `_NO_SIGN`), the refused requests of the task (`_REFUSED`) and when a session first
+    worked (`store._FIRST_WORKED`); the end of the finished subagents is measured with its own job
+    (`tests/platform/hub/sessions/test_finished_timing.py`). The measured task has `OPERATIONS`
     ended operations, `OF_TASK` review subagents and as many links; beside it lie `SESSIONS` sessions, `RED` operations
     and `LINKS` links of other tasks."""
     task, session, now = _in_a_turn(ops, conflict=True)
@@ -453,10 +384,6 @@ def test_the_reads_of_a_task_that_hangs_or_ends_reviews_stay_below_the_maximum(
         with transaction(pool) as connection:
             assert connection.execute(store._REFUSED, (task_id, now - machine.REVIEW_WAIT)).fetchall() == []
 
-    def finished() -> None:
-        with transaction(pool) as connection:
-            assert len(given.finished(connection, task_id, later)) == given.LIMIT
-
     ops.desk.execute("UPDATE hub.session SET first_working_at = %s WHERE id = %s", now, session)
 
     def worked() -> None:
@@ -467,32 +394,6 @@ def test_the_reads_of_a_task_that_hangs_or_ends_reviews_stay_below_the_maximum(
         (
             ("hung (_NO_SIGN)", hangs, lambda: None),
             ("_REFUSED", refused, lambda: None),
-            ("given.finished (_FINISHED)", finished, lambda: None),
             ("first_worked (_FIRST_WORKED)", worked, lambda: None),
         )
     )
-
-
-@pytest.mark.parametrize("case", ["finished", "young", "no verdict", "works", "operation", "offline"])
-def test_a_review_that_gave_its_verdict_is_ended(ops: Ops, case: str) -> None:
-    """Red on the old state: it stayed `idle` and counted for the live sessions of its task."""
-    task, session = _on(ops)
-    _pull(ops, task)
-    now = _now(ops)
-    helper = _helper(ops, session, now)
-    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", str(ops.device.id), helper)
-    _ended(ops, helper, "working", now)
-    if case != "no verdict":
-        _operation(ops, helper, "review.verdict", "succeeded", at=now + MINUTE)
-    if case != "works":
-        _ended(ops, helper, "idle", now + 2 * MINUTE)
-    if case == "operation":
-        _test_run(ops, helper, now + MINUTE)
-    later = now + 2 * MINUTE + DELIVERY_BOUND + (-MINUTE if case == "young" else MINUTE)
-    _online(ops, later)
-    if case == "offline":
-        ops.desk.offline(ops.device)
-    _sweep(ops, later)
-    [(state,)] = ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", helper)
-    assert state == ("stopping" if case == "finished" else "working" if case == "works" else "idle")
-    assert _state(ops, task).head == HEAD

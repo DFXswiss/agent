@@ -66,7 +66,7 @@ the sessions of the tasks one report of their pull requests completes); `record`
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any, cast
@@ -87,6 +87,7 @@ from agent_hub.scheduler import delivery, load
 from agent_hub.sessions import (
     child_retry,
     child_wait,
+    due,
     failover,
     model_kinds,
     model_retry,
@@ -466,6 +467,7 @@ def record_all(
     ended = [each.session.id for each, ending in zip(steps, ends, strict=True) if ending]
     mac_store.end_holds(connection, sessions=ended, reason=mac_store.SESSION_ENDED, at=steps[-1].received_at)
     _rested(steps, effects)
+    _freed(steps, frames, effects)
     if derive:
         last = {each.task.id: each for each in steps}  # each task with its last step, in the order of their first
         closed = [found.task.id for found in last.values() if found.task.state == CLOSED]
@@ -497,6 +499,20 @@ def _rested(steps: Sequence[Step], effects: Effects) -> None:
             # (`refused_login._AT_STOP`)
             stopped_at = each.received_at.astimezone(UTC).isoformat().replace("+00:00", "Z")
             effects.signal(LOGIN_REFUSED_SIGNAL, session_id=each.session.id, stopped_at=stopped_at)
+
+
+def _freed(steps: Sequence[Step], frames: Mapping[UUID, Mapping[str, Any]], effects: Effects) -> None:
+    """Signal each subagent that may be finished by these steps (`due.FREED_SIGNAL`, `agent_hub.sessions.finished`): one
+    that came to rest, for the bound after the end of a turn, and the subagent whose own subagent ended."""
+    for each in steps:
+        row = frames[each.session.id]["session"]
+        if row is None or row["depth"] == 0:
+            continue
+        if each.state in (IDLE, SUSPENDED):
+            ended = each.session.state == WORKING and each.state == IDLE
+            effects.signal(due.FREED_SIGNAL, session_id=each.session.id, bound=int(ended))
+        elif each.state in FINAL and row["depth"] > 1:
+            effects.signal(due.FREED_SIGNAL, session_id=UUID(str(row["parent_session_id"])), bound=1)
 
 
 def _after(connection: Connection, entry: Step, *, ending: bool, effects: Effects) -> None:

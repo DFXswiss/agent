@@ -9428,6 +9428,9 @@ main session is open, or the session is `stopping` with `device_short` and no pe
 sessions fails with `503 unavailable`, `detail.reason` `device_short` and `Retry-After` - nothing is stored (no
 `rejected` operation, the params event rolls back), the runner keeps the row and sends it again, and the bound of a
 cut (§4.6.5) never counts it.
+A `subagent.instruct` whose local check passed fails the same way, with `503 unavailable` and `Retry-After` but without a `detail`, while the hub ended a subagent of the session (`stopping` with `job_done`, §11) less than 60 seconds ago that has not reported `stopped`.
+Its device may not know of the end yet and would hand the instruction to a guest that is stopped next (ADR-4700, amendment PR-5811, point 7).
+Nothing is stored, and the runner sends the registration again.
 `subagent.request` accepted with `child_elsewhere: true`: the hub placed the child on
 another device with room (§4.6.2; `05-runner.md` §13), the requesting runner keeps a record of it instead of starting
 it (implementation step 4).
@@ -9745,7 +9748,8 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
   - Formal checks (runner): prompt 1–32768 chars; runner pre-check: `session_id` is a child of the requesting session in the same task that has not ended (else `rejected` `not_found`; the hub cannot read the parameters); a suspended child is resumed, so the measured room of its VM is checked (`limit_exceeded`; no number of running children, ADR-075 addendum 2) (ADR-088 §1)
   - Dedupe fields: – (idempotency key only)
   - Window: –
-  - Result: `{session_id,instruction_id}` once the child's guest registered the prompt (`prompt_id` = operation ID, the child's sender line); instructions of one child are handed over one at a time in the order of their creation, one per turn (the next waits until the previous one was accepted and its turn ended); a suspended child is resumed first; a child that ended meanwhile ⇒ `not_found`
+  - Result: `{session_id,instruction_id}` once the child's guest registered the prompt (`prompt_id` = operation ID, the child's sender line); instructions of one child are handed over one at a time in the order of their creation, one per turn (the next waits until the previous one was accepted and its turn ended); a suspended child is resumed first; a child that ended meanwhile ⇒ `not_found`,
+    whose message says that a further job goes to a new subagent with everything it needs in its prompt (the hub ends a subagent whose job is done, 05-runner.md section 13)
 - Type: `subagent.stop`
   - Params: `{session_id}`
   - Formal checks (runner): runner pre-check as `subagent.instruct` (without the limits) (ADR-088 §1)
@@ -10428,6 +10432,8 @@ and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`
 also the operation code with which a cut turn's waiting `workvm.request` ends), `skills_unavailable` (the organization's skill source could not be resolved, read or validated, or the guest lacks the change `ADR-433-skills`; ADR-433 §5 - no automatic next attempt, the admins are notified with `skills.failed`).
 Stop reasons of an `idle` session and of its `idle` task (in `session.state_reason` and `task.state_reason`, ADR-4581): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`, `model_billing_error`.
 The model provider refused the request of the turn that ended; `task.state_at` is the time the hub received the stop, and the next turn that works clears the reason.
+End reason of a `stopping` session (in `session.state_reason`, `contracts/common.json#/$defs/session_end_reason`): `job_done`, a subagent the hub ends because its job is done (05-runner.md section 13, "End"; ADR-4700 point 5).
+The audit row `session.stopping` of that end carries the same reason; a session a person, its parent or the close of its task stops has none, and the reason goes with the `stopped` the device reports.
 A task row is `working` while a session of it works, a subagent of it starts or resumes, or an operation of a live session of it is `accepted` or `executing`; `idle` without a reason means that nothing of it works and nothing pending wakes it (02-data-model.md section 2.4.1).
 Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,

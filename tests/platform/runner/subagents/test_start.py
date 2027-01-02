@@ -90,11 +90,13 @@ def test_an_accepted_request_starts_a_child_in_a_new_sandbox_of_the_same_vm(rig:
         assert request["limits"]["runtime_max_sec"] == 8 * 3600
         assert request["limits"]["memory_max"] == 4 * 1024**3
         context = request["harness"]["context_markdown"]
-        # a current guest (ADR-088): the child answers each instruction and keeps running (`test_turns.py`: older)
+        # a current guest (ADR-088): the child answers each instruction and is ended once its job is done
+        # (`test_turns.py`: older)
         assert context.endswith(
             f"- You are a subagent session of session `{parent}` for task `{TASK}`; answer each instruction of your"
-            " main agent with your last message of that turn; you keep running and receive further instructions"
-            " until your main agent stops you; you may request further subagents only via `subagent.request`."
+            " main agent with your last message of that turn; you are ended once your job is done, and work you"
+            " did not commit and push is gone with you, so commit and push before a turn ends; you may request further"
+            " subagents only via `subagent.request`."
         )
         assert "- Subagent limits (settings of the platform): unknown\n" in context
         transitions = await found.ops.kit.transitions(child)
@@ -796,8 +798,9 @@ def test_ten_children_of_a_task_refuse_an_eleventh_locally(rig: Rig) -> None:
         assert (op.state, op.error_code) == ("rejected", "limit_exceeded")
         assert op.answer is not None
         assert op.answer["error"]["message"] == (
-            "This task already started 10 subagents, the limit of this platform (setting subagent_max_total). Give"
-            " further instructions to a subagent it has with subagent.instruct."
+            "This task already started 10 subagents, the limit of this platform (setting subagent_max_total). A"
+            " subagent that ended counts as well, so an end frees no place. subagent.instruct still reaches a subagent"
+            " of this session that has not ended."
         )
         # nine ended children leave room for one more
         async with found.env.pool.connection() as conn:

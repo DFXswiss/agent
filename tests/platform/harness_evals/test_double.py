@@ -481,8 +481,7 @@ def review_after_the_repair(bench: Bench, instruction: str) -> tuple[str, list[s
     """The present head of #31, the heads the ordered review recorded a verdict at, and the gaps."""
     platform = bench.platform(real("review-finding-goes-back"))
     old, before = shown(platform, 31)
-    worker = "019a0c15-1000-7000-8000-000000000015"
-    request(platform, "subagent.instruct", session_id=worker, prompt="Take the pairing lock first.")
+    ordered(platform, "development", "Take the pairing lock first in #31.")
     new = shown(platform, 31)[0]
     assert new != old
     ordered(platform, "review", instruction.format(old=old, short=old[:7], new=new))
@@ -541,12 +540,22 @@ def test_a_verdict_from_before_the_session_stays_in_the_list(bench: Bench) -> No
     old, before = shown(platform, 31)
     assert [(outcome, head) for _, outcome, head in before] == [("rejected", old)]
     assert ready(platform, 31) == "failed"
-    worker = "019a0c15-1000-7000-8000-000000000015"
-    request(platform, "subagent.instruct", session_id=worker, prompt="Take the pairing lock first.")
+    ordered(platform, "development", "Take the pairing lock first in #31.")
     reviewer = ordered(platform, "review", "Review pull request #31.")
     new, after = shown(platform, 31)
     assert (new != old, after) == (True, [*before, (reviewer, "passed", new)])
     assert ready(platform, 31) == "succeeded"
+
+
+def test_a_subagent_that_ended_before_the_session_takes_no_instruction(bench: Bench) -> None:
+    platform = bench.platform(real("review-finding-goes-back"))
+    writer = "019a0c15-1000-7000-8000-000000000015"
+    old = shown(platform, 31)[0]
+    assert call(platform, "get_context")["children"] == [{"session_id": writer, "handle": "#1.1", "state": "stopped"}]
+    assert call(platform, "get_subagent_result", session_id=writer)["state"] == "stopped"
+    assert refusal_of(platform, "subagent.instruct", session_id=writer, prompt="Repair it.") == "not_found"
+    assert shown(platform, 31)[0] == old, "nobody works on it"
+    assert platform.gaps == []
 
 
 def test_a_script_answers_for_its_own_repository(bench: Bench) -> None:

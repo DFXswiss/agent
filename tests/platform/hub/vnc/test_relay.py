@@ -99,6 +99,35 @@ def test_both_ends_are_paired_and_records_pass_unchanged() -> None:
     asyncio.run(main())
 
 
+def test_the_close_of_a_tunnel_is_told_once_after_its_row() -> None:
+    """With the detail of the connect row, also when the end that did not name it writes the close row; a tunnel that
+    was never paired has no close."""
+
+    async def main() -> None:
+        tunnels, audits = Tunnels(pair_seconds=0.2), Audits()
+        told: list[tuple[dict[str, object], str]] = []
+
+        def closed(detail: Mapping[str, int | str]) -> None:
+            told.append((dict(detail), audits.rows[-1][0]))
+
+        async def held(side: str, end: FakeEnd, connect: Mapping[str, str] | None = None) -> None:
+            await tunnels.run(side, end, REQUEST, seconds=60, audit=audits, connect=connect, closed=closed)
+
+        await held(CLIENT, FakeEnd(), {"session_id": "alone"})
+        assert told == []
+        client, device = FakeEnd(), FakeEnd()
+        ends = [
+            asyncio.ensure_future(held(CLIENT, client, {"session_id": "named"})),
+            asyncio.ensure_future(held(DEVICE, device)),
+        ]
+        await _until(lambda: device.sent == [PAIRED])
+        client.incoming.put_nowait({"type": "websocket.disconnect"})
+        await asyncio.gather(*ends)
+        assert told == [({"session_id": "named"}, "vnc.close")]
+
+    asyncio.run(main())
+
+
 def test_a_second_end_of_the_same_side_is_refused() -> None:
     async def main() -> None:
         tunnels, audits = Tunnels(pair_seconds=0.2), Audits()

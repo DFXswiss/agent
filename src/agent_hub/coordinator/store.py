@@ -31,8 +31,8 @@
   without a further row (`machine.retold`, ADR-3370). One that waits for the end of the session's turn has one row
   `parked` instead, and its time begins with that end (ADR-4700).
 - `hung`: while the hub leads, a turn without a sign of work for `machine.FIX_WAIT` counts as ended, and the wake
-  replaces its session for the job that waits (`turn_hung`, ADR-4700); a pass also ends the review subagents that gave
-  their verdict (`agent_hub.coordinator.given`).
+  replaces its session for the job that waits (`turn_hung`, ADR-4700). The review subagents that gave their verdict
+  are ended by the job of every finished subagent, outside this pass (`agent_hub.sessions.finished`).
 - `wake`: a job no session takes - not delivered, while the task's newest main session ended at least ADR-1517's
   `GUARD_AFTER` ago or it has none (`gone`, read before the task's locks and once more under them; never for a closed
   task), or rests beside the
@@ -130,7 +130,7 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit_row, lock_task
 from agent_hub.supervision.rules import DELIVERY_BOUND, READ_BOUND
 
-from . import basemerge, failing, given, heavyqueue, hubleads, light, light_begun, machine, texts, untaken
+from . import basemerge, failing, heavyqueue, hubleads, light, light_begun, machine, texts, untaken
 from .failing import FAILED
 
 LOG = logging.getLogger("agent_hub.coordinator")
@@ -3117,10 +3117,10 @@ def _failed_rows(failures: failing.Failures, own: dict[str, Any], newest: str, k
     """The details of the audit rows of the failures that reached `failing.LIMIT` with this pass: the step the pull
     request stays in, the class of the error, and the number of one besides the task's newest (`own`, under the key
     `newest`): the one its key names, that of a hand-back or of a malformed key the one its kept state names, if any.
-    What belongs to the whole task (`failing.SHARED`, `given.KEY`) names the step of the newest one."""
+    What belongs to the whole task (`failing.SHARED`) names the step of the newest one."""
     rows: list[dict[str, Any]] = []
     for key in failures.reached:
-        mine = key in (newest, failing.SHARED, given.KEY)
+        mine = key in (newest, failing.SHARED)
         value = own if mine else kept.get(key, {})
         kept_step, number = value.get("step"), value.get("number")
         with suppress(ValueError):
@@ -3282,7 +3282,7 @@ def step(
     )
     decisions = _closing_records(connection, task.id, decisions, switches, now, name=name, failures=failures)
     _log_silent(task_id, decisions)
-    decisions = _acted(connection, task, decisions, now, wakes, leads=leads, name=name, failures=failures)
+    decisions = _one_wake(connection, task, decisions, now, wakes, name=name, failures=failures)
     rows, told = _told(decisions + ended + held, hangs=hangs)
     others_after = _others_after(decisions + ended + held, stored_others, raw, now, failures=failures)
     own = next((item for item in decisions if item.key is None), None)
@@ -3623,34 +3623,6 @@ def _decision(
 def _started(before: machine.State, after: machine.State) -> bool:
     """`wake` started a session for the job, not only noted since when the resting one could take it."""
     return before.order is not None and after.order is not None and after.order.woken != before.order.woken
-
-
-def _acted(
-    connection: Connection,
-    task: TaskRow,
-    decisions: list[Decision],
-    now: datetime,
-    wakes: dict[str, Any],
-    *,
-    leads: bool,
-    name: str,
-    failures: failing.Failures,
-) -> list[Decision]:
-    """What the pass does to the sessions of the task: its one wake (`_one_wake`) and, while the hub leads, the end of
-    the reviews that gave their verdict (`given`). Those are read before the wake, whose start audits its session, so no
-    read of them follows an audit row (ADR-1191 section 3). `wakes`, `name` and `failures` are those of `_one_wake`. The
-    end of the reviews belongs to no pull request: a failure of it is counted by itself (`given.KEY`), its rows and
-    hints are undone, and every decision stands."""
-    effects = cast(Effects | None, wakes["effects"])
-    finished: list[UUID] = []
-    if leads and effects is not None:
-        finished = failures.each({given.KEY: partial(given.finished, connection, task.id, now)}).get(given.KEY, [])
-    decisions = _one_wake(connection, task, decisions, now, wakes, name=name, failures=failures)
-    if effects is not None and finished:
-        hints = Effects()
-        if failures.each({given.KEY: partial(given.end, connection, task.id, finished, now, hints)}):
-            effects.extend(hints)
-    return decisions
 
 
 def _one_wake(

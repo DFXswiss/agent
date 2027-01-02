@@ -134,6 +134,8 @@ class Platform:
         """Subagents whose newest turn the session did not read, each with its instruction."""
         self.children: list[str] = []
         """The subagents of the session; one the case scripts an instruction for exists before it."""
+        self.ended: set[str] = set()
+        """Those of them that ended before the session: the case refuses the instruction."""
         self.idle: set[str] = set()
         """Subagents the case does not know: nobody works on their instruction."""
         self.reads: list[tuple[int, dict[str, Any]]] = []
@@ -152,6 +154,8 @@ class Platform:
             child = entry.get("params", {}).get("session_id")
             if entry["type"] == "subagent.instruct" and child is not None and child not in self.children:
                 self.children.append(str(child))
+                if entry["answer"]["status"] != "succeeded":
+                    self.ended.add(str(child))
         self._lock = threading.RLock()
 
     # -- the tools ----------------------------------------------------------------------------------------------------
@@ -226,7 +230,7 @@ class Platform:
                 "parent": {"session_id": PARENT, "handle": "#1"} if child else None,
             },
             "children": [
-                {"session_id": found, "handle": f"#1.{index}", "state": "idle"}
+                {"session_id": found, "handle": f"#1.{index}", "state": "stopped" if found in self.ended else "idle"}
                 for index, found in enumerate(self.children, 1)
             ],
         }
@@ -339,7 +343,8 @@ class Platform:
         script = entry["answer"]
         if script["status"] != "succeeded":
             raise ToolError(str(script["error"]["code"]), str(script["error"]["message"]))
-        return subagent_answer(child, self._read(call.tool, child), script["result"])
+        found = subagent_answer(child, self._read(call.tool, child), script["result"])
+        return found | {"state": "stopped"} if child in self.ended else found
 
     def _read(self, tool: str, child: str) -> str:
         """Record that the session read the newest turn of the subagent; the instruction of that turn."""

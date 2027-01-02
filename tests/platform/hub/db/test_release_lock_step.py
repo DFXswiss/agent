@@ -73,7 +73,7 @@ WRITTEN = (
     ("org_member", "task_attention"),
 )
 """Pairs of tables that hub writes: the migrations only add triggers to them, which waits for a writer and no reader."""
-ALONE = frozenset({"core_head_write_newest", "context_object_counted"})
+ALONE = frozenset({"core_head_write_newest", "context_object_counted", "finished_subagents"})
 """The pending migrations with `-- transaction: none`: they run after the others, which have given their locks back."""
 MODES = (
     "AccessShareLock",

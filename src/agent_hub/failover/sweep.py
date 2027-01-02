@@ -10,7 +10,8 @@ once right after a retirement (signal `device.retired`, `agent_hub.scheduler.sig
 1. **Back in time.** An interrupted live session whose device is online again is no longer interrupted
    (`interruption_ended_at`, audit `session.interruption_ended`; locked `SKIP LOCKED`); its task derives as before.
    `interrupted_at` stays, so a restarted device that reports the session `failed` afterwards still starts its
-   successor (`agent_hub.sessions.failover`).
+   successor (`agent_hub.sessions.failover`). Each such session is signalled (`subagent.freed`): a finished subagent
+   was kept until now.
 2. **Each task with a live session on a failed device**, in task ID order, in a transaction of its own: the global
    audit lock first (as `operations.expire`), then the task row, the failed devices' rows and the task's live sessions,
    each `SKIP LOCKED` (the device rows `FOR UPDATE`, the task and session rows `FOR NO KEY UPDATE`,
@@ -64,6 +65,7 @@ from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Placement, choose
 from agent_hub.sessions import failover, prompts, rows
 from agent_hub.sessions.derive import DEVICE_FAILED, INTERRUPTED_SQL, RESUMING, STARTUP, STOPPED, STOPPING, WORKING
+from agent_hub.sessions.due import FREED_SIGNAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit, refresh_task
 from agent_hub.sessions.transitions import SessionRow, record
@@ -256,6 +258,7 @@ def end_operations(connection: Connection, session_ids: list[UUID], now: datetim
             session_id=ref.session_id,
             task_id=ref.task_id,
             org_id=ref.org_id,
+            type=ref.type,
             state="failed",
         )
     if any(row[9] == "accepted" for row in found):  # it may have counted as waiting until now
@@ -416,6 +419,8 @@ def resume(connection: Connection, task_id: UUID, now: datetime, online: int, ef
             target=("session", session_id),
         )
         _frame(connection, task, session_id, effects)
+        # the interruption kept a finished subagent (`agent_hub.sessions.finished`), also after its device came online
+        effects.signal(FREED_SIGNAL, session_id=session_id, bound=0)
     if back:
         refresh_task(connection, task, now, HUB, effects)
 

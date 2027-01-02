@@ -15,6 +15,9 @@ their IDs, from where the pass before stopped (the cursor lives in the process; 
 and runs `record_starts` for each in a transaction of its own. A task already done costs a routing of its sessions
 from its newest start on, so a repeated pass changes nothing and costs little. Several hub processes may run passes at
 the same time: a start found twice is stored once.
+
+`sessions.end_finished` ends the subagents whose job is done (`agent_hub.sessions.finished`, ADR-4700 point 5). The
+events that can finish one wake it (`agent_hub.sessions.signals`); its interval is their safety net (KONZEPT E-105).
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from typing import Any
 from uuid import UUID
 
 from agent_hub.jobs import Job
-from agent_hub.sessions import first_start, prompts
+from agent_hub.sessions import finished, first_start, prompts
 
 BATCH = 20
 """Tasks per pass."""
@@ -63,4 +66,12 @@ JOBS = [
         at_start=True,
     ),
     Job("prompts.route_starts", INTERVAL_SECONDS, route_starts_pass, initial_delay_seconds=INTERVAL_SECONDS),
+    Job(
+        finished.JOB,
+        finished.INTERVAL_SECONDS,
+        finished.run,
+        initial_delay_seconds=finished.INTERVAL_SECONDS,
+        wakeable=True,
+        spacing_seconds=finished.SPACING_SECONDS,
+    ),
 ]

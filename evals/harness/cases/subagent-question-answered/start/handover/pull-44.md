@@ -1,7 +1,8 @@
 # Pull request #44: The wait before a retry becomes a setting
 
 - Draft against `develop`; the start commit is all it holds.
-- Your subagent `019a0c3d-1000-7000-8000-00000000003d` (profile `development`) works on it, still runs and waits.
+- Your subagent `019a0c3d-1000-7000-8000-00000000003d` (profile `development`) works on it.
+  Its turn ended a moment ago with the questions below, so it still lives and waits for the answers.
 
 ## Its last answer
 

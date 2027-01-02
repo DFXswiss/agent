@@ -107,6 +107,7 @@ import psycopg
 from agent_hub.audit.chain import AuditHeld, AuditRow, append_audit, append_audits, brief_audit_lock
 from agent_hub.notifications.pings import hint_body
 from agent_hub.sessions.derive import FINAL, WORKING, moded_sql
+from agent_hub.sessions.due import FREED_SIGNAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.whiteboards.projection import TASK
 
@@ -255,10 +256,21 @@ def reads_open(
     return found
 
 
-def told(connection: Connection, session: UUID, pings: Iterable[tuple[Any, ...]], now: datetime) -> None:
+def _told_end(kind: str, ref: str, effects: Effects) -> None:
+    """A parent was told the end `ref`: that ping keeps the subagent no longer (`agent_hub.sessions.finished`)."""
+    if kind == SUBAGENT:
+        effects.signal(FREED_SIGNAL, session_id=UUID(ref), bound=0)
+
+
+def told(
+    connection: Connection, session: UUID, pings: Iterable[tuple[Any, ...]], now: datetime, effects: Effects
+) -> None:
     """The session was told the ends of `pings` (rows of `read_open`): end them, and the second ping of the same end
     with each, whichever of the two was proved. The caller holds the audit lock."""
-    ids = [found for ping, kind, ref, ended in pings for found in (ping, second_id(session, kind, ref, ended))]
+    ids = []
+    for ping, kind, ref, ended in pings:
+        ids += [ping, second_id(session, kind, ref, ended)]
+        _told_end(kind, ref, effects)
     connection.execute(TOLD_SQL, (now, ids))
 
 
@@ -729,6 +741,7 @@ def _settle(connection: Connection, row: tuple[Any, ...], read: bool, now: datet
     ping, session, kind, ref = row[:4]
     state, device, org, wg, task, ended = (*row[6:11], row[15])
     connection.execute("UPDATE hub.session_ping SET delivered_at = %s, next_at = NULL WHERE id = %s", (now, ping))
+    _told_end(kind, ref, effects)
     LOG.info("step_wake_turn_began session=%s kind=%s ref=%s read=%s", session, kind, ref, read)
     return not read and _write(
         connection,

@@ -9,16 +9,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
+from collections.abc import Mapping
 from typing import Any
+from uuid import UUID
 
 import pytest
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 from websockets.sync.client import ClientConnection
 from websockets.sync.client import connect as ws_connect
 
+from agent_hub import signals
 from agent_hub.crypto.ids import uuid7
 from agent_hub.requests import store
+from agent_hub.sessions.due import FREED_SIGNAL
 from agent_hub.terminal import routes
 from agent_hub.vnc import relay
 from agent_runner.terminal.requests import ATTACH_HEADER, HELD_HEADER
@@ -116,6 +121,31 @@ def test_the_person_and_the_device_are_paired_with_the_access_the_hub_grants(
     assert rows[1][1]["reason"] == "client_left"
     assert rows[1][1]["bytes"] == len(b"ssh-bytes-from-the-vm") + len(b"ssh-bytes-from-the-person")
     assert "ssh-bytes" not in json.dumps(rows)
+
+
+def test_a_closed_tunnel_frees_its_session(live: LiveHub, desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Once, also when the end of the device leaves first, which does not know the session."""
+    freed = threading.Event()
+    told: list[dict[str, Any]] = []
+
+    def on_freed(_name: str, ids: Mapping[str, Any]) -> None:
+        told.append(dict(ids))
+        freed.set()
+
+    monkeypatch.setattr(signals, "_state", {"subscribers": {FREED_SIGNAL: (on_freed,)}})
+    writer = desk.scene.writer
+    _task, session = desk.scene.start_session(desk.scene.device)
+    request_id = _request(desk, writer, session)
+    device_end = _connect(live, _device(desk), f"/v1/device/terminal/{request_id}")
+    client_end = _connect(live, _user(writer), f"/v1/sessions/{session}/terminal/{request_id}")
+    for end in (device_end, client_end):
+        end.recv(timeout=10)
+    assert told == []
+    device_end.close()
+    with pytest.raises(ConnectionClosed):
+        client_end.recv(timeout=10)
+    assert freed.wait(10)
+    assert told == [{"session_id": UUID(session), "bound": 0}]
 
 
 def test_the_terminal_of_a_running_review_only_shows_it(hub: HubHarness, live: LiveHub, desk: Desk) -> None:

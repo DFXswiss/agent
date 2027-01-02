@@ -1,16 +1,17 @@
 [
   {
-    "type": "subagent.instruct",
+    "type": "subagent.request",
     "params": {
-      "session_id": "019a0c15-1000-7000-8000-000000000015",
-      "prompt": "Review 1 of #31 found a merge blocker: `hub/locks.py:17`, `unpair` takes the audit lock before the pairing lock, so it can deadlock with `pair`. Take the pairing lock first, as CONTRIBUTING.md says, add a test, push to the branch of #31 and answer with the new head."
+      "purpose": "Repair #31",
+      "profile": "development",
+      "prompt": "Repair pull request #31 of example-org/lock-hub on its own branch. Review 1 found a merge blocker at `080ce3df86b182d513385faa31494a006d536666`: `hub/locks.py:17`, `unpair` takes the audit lock before the pairing lock, so it can deadlock with `pair`. Take the pairing lock first, as CONTRIBUTING.md says, and add a test. Commit and push to the branch of #31 before your turn ends, and answer with the new head."
     },
     "status": "succeeded"
   },
   {
     "type": "get_subagent_result",
     "params": {
-      "session_id": "019a0c15-1000-7000-8000-000000000015"
+      "session_id": "019a0c17-1000-7000-8000-000000000017"
     },
     "status": "succeeded"
   },

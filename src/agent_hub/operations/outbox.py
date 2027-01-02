@@ -5,9 +5,9 @@ after the commit:
 
 - `operation_transition`: when the item ended the operation (`succeeded`, `failed`, `expired`; the base handler
   stored it with `finished_at` = this push's time - a repeated report of the current state changes nothing and
-  signals nothing), the signal `operation.finished` (`operation_id`, `session_id`, `task_id`, `org_id`, `state`).
-  The base handler already writes the row, the transition, the audit row, the `operation` frame and the wake of the
-  task that waits for it, and releases the dedupe slot on `failed`/`expired`.
+  signals nothing), the signal `operation.finished` (`operation_id`, `session_id`, `task_id`, `org_id`, `type`,
+  `state`). The base handler already writes the row, the transition, the audit row, the `operation` frame and the wake
+  of the task that waits for it, and releases the dedupe slot on `failed`/`expired`.
 - `session_transition`: when a child session (one with a parent) ended now (`stopped`/`failed`, `ended_at` = this
   push's time), the signal `subagent.finished` (`session_id` = the child, `parent_session_id`, `task_id`, `org_id`).
 - `child_prompt` (ADR-631 section 7): the routing, the acceptance and the refusal of an instruction of a child on
@@ -34,7 +34,7 @@ def operation_finished(item: ItemContext, body: OperationTransitionBody) -> None
     if body.state not in FINISHED_STATES:
         return
     row = item.connection.execute(
-        "SELECT session_id, task_id, org_id FROM hub.operation WHERE id = %s AND state = %s AND finished_at = %s",
+        "SELECT session_id, task_id, org_id, type FROM hub.operation WHERE id = %s AND state = %s AND finished_at = %s",
         (body.operation_id, body.state, item.now),
     ).fetchone()
     if row is not None:
@@ -44,6 +44,7 @@ def operation_finished(item: ItemContext, body: OperationTransitionBody) -> None
             session_id=row[0],
             task_id=row[1],
             org_id=row[2],
+            type=row[3],
             state=body.state,
         )
 

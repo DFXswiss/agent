@@ -90,6 +90,7 @@
     "moved_from) WHERE (moved_from IS NOT NULL"
   ],
   "indexes": [
+    "(id) WHERE ((depth > 0) AND (state = ANY (ARRAY['idle'::text, 'suspended'::text])))",
     "(vm_id) WHERE ((state = 'suspended'::text) AND (vm_id IS NOT NULL))",
     "(wg_id, device_id) WHERE ((vm_id IS NULL) AND (device_id IS NOT NULL) AND (state = ANY (ARRAY['requested'::text, 'vm_assigning'::text])))",
     "(join_vm_id, ended_at) WHERE ((state = 'failed'::text) AND (join_vm_id IS NOT NULL))",
@@ -181,6 +182,7 @@
       "V57, migration 20261222182519_session_active_order: the newest open sessions of a workgroup, the ended ones",
       "ADR-1191, migration 20261224133001_session_remote_child: a device's children that run on another device, by",
       "their end, for the remote children of the device state (`agent_hub.operations.remote.LISTING_SQL`)",
+      "#5811, migration 20270102122142_finished_subagents: the resting subagents by their ID",
       "ADR-1191, migration 20261221143853_session_device_open: the device's sessions that have not ended, by age, for",
       "the session list, the profiles and the failovers of the device state",
       "ADR-1191, #2307, migration 20261223174512_session_origin_first: the first child of a repeated registration",

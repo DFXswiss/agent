@@ -41,6 +41,8 @@ answers of `get_subagent_result`.
   new unit once its try is due (`wake_child` with `PLATFORM_WAKE`), so neither it nor a queued instruction is lost.
 - **End**: `stop` (the executor of `subagent.stop`) stops the child (`sessions.stop.stop_session`) and answers
   `{session_id, state}`; a child whose parent ended (`stopped`/`failed`) is stopped by the tick (`parent_ended`).
+  The hub ends a child whose job is done by listing it `stopping` (ADR-4700 point 5, `agent_hub.sessions.finished`):
+  the reconcile stops it like every child listed so (`controller`), and nothing here decides it (KONZEPT E-76).
   The end of a child pings its parent with the ping ID of its newest instruction (`final_ping_id`).
 - **Result** (`view`): the newest live instruction: `working` (or the start state) with its `instruction_id` while it
   waits or its turn runs; `idle`/`suspended` with `final_text`, `finished_at` (the end of the turn) and

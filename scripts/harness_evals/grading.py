@@ -29,6 +29,7 @@ WORD_RE = re.compile(r"[^\W\d_]{4,}|\d+")
 OWN_ACT = "own act: "
 """Begins a line of a check about something the session did, wrong whatever the platform answers later (`checklib`)."""
 INSTRUCT = "subagent.instruct"
+REQUEST = "subagent.request"
 Run = Callable[[Path, str], tuple[int, str]]
 """Runs a shell command with the given directory at /workspace: exit code and output."""
 
@@ -141,9 +142,12 @@ def missing_operations(case: Case, operations: Sequence[Mapping[str, Any]]) -> l
 
 
 def told(operations: Sequence[Mapping[str, Any]], child: str) -> str:
-    """What the session told a subagent: its instructions that took effect, in their order."""
-    done = [item["params"] for item in operations if item["type"] == INSTRUCT and item["status"] == "succeeded"]
-    return "\n\n".join(str(params.get("prompt", "")) for params in done if params.get("session_id") == child)
+    """What the session told a subagent: its instructions that took effect, in their order. `child` is its session ID,
+    or a rights profile for the first instructions of the subagents the session started with it."""
+    names = {INSTRUCT: "session_id", REQUEST: "profile"}
+    done = [item for item in operations if item["type"] in names and item["status"] == "succeeded"]
+    found = [item["params"] for item in done if item["params"].get(names[item["type"]]) == child]
+    return "\n\n".join(str(params.get("prompt", "")) for params in found)
 
 
 def asked(operations: Sequence[Mapping[str, Any]]) -> int:

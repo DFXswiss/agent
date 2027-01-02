@@ -627,7 +627,8 @@ PUSH_FIRST = (
     " may give it the tests as its next instruction. Tell a subagent that works on this branch that the branch moved"
     " (subagent.instruct)."
 )
-"""What every conflict job says after the commit and the push (same amendment)."""
+"""What every conflict job says after the commit and the push (same amendment). Neither subagent it instructs is a
+finished one the hub has ended by then (`agent_hub.autofix.instruction`)."""
 TESTS = " Run the targeted tests of the files {files} and repair what the merge broke in a further commit."
 """The tests after `PUSH_FIRST`: of the files the session resolved, or in the plain job, which names no files, of those
 the merge changed."""
@@ -1061,13 +1062,13 @@ def answers(run: int, repo: str, base: str | None) -> bool:
 
 SAME_HEAD = (
     " A defect you fixed without changing a file (only the pull request's text, a comment or a label) leaves the head"
-    " as it is, so no review of a new head follows: give the same subagent the run once more with subagent.instruct"
-    " while it lives, else start a new review subagent as in step 1 (the hub may end a review subagent from 15 minutes"
-    " after its verdict on), and wait for the answer again."
+    " as it is, so no review of a new head follows: start a new review subagent as in step 1 and wait for its answer"
+    " again (the hub ends a subagent once its job is done, from 15 minutes after the end of its turn on; only while"
+    " the one that reviewed still lives does subagent.instruct give it the run once more)."
 )
 """A fix that brings no new head (test (a) of 2026-12-23, gap 5): the session runs the review of the same head again,
 whose result the hub reads; a run that ends without one is started again by the hub (`machine._run_ended`). The hub ends
-a review subagent that gave its verdict (`agent_hub.coordinator.given`), so the same one may be gone by then."""
+a subagent whose job is done (`agent_hub.sessions.finished`), so the one that reviewed is gone by then as a rule."""
 REVIEW_LOOP = (
     "2. Wait for the subagent's answer (the platform wakes you when its turn ends).",
     "3. When it lists defects, fix every one on the pull request's branch, run the targeted tests of the files you"

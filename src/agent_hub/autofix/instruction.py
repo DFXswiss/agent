@@ -10,6 +10,12 @@ below this docstring is byte-equal to the runner's module, and the web's lines a
 - `REASON`: the last line, which only the hub's order carries (`ordered`): the pull request no longer merges into
   `{base_ref}` at `{base_sha}` on head `{head_sha}`, and the order's ID. `{base_sha}` and `{head_sha}` are the first
   `SHA_SHOWN` characters of the commits.
+
+Steps 5 and 6 instruct a subagent again. The hub ends every finished subagent (`agent_hub.sessions.finished`), and
+neither of these is finished: the one that "works on this branch" is in its turn, which a resting state excludes, and
+the one of step 3 has just ended its turn, whose end wakes the session that started it, so the next instruction comes
+within `DELIVERY_BOUND` and keeps it from then on. One that has ended all the same answers `not_found`, which names a
+new subagent as the way on (`agent_runner.subagents.texts`).
 """
 
 from __future__ import annotations

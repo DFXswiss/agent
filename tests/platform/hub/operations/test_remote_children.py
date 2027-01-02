@@ -24,6 +24,7 @@ import pytest
 
 from agent_hub import config
 from agent_hub.audit.chain import AUDIT_LOCK
+from agent_hub.capacity import marks
 from agent_hub.capacity import room as capacity_room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
@@ -41,9 +42,10 @@ from agent_hub.scheduler import delivery, diskroom, jobs, load
 from agent_hub.scheduler import reschedule as scheduler_reschedule
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import Candidate, Capacity
-from agent_hub.sessions import child_retry
+from agent_hub.sessions import child_retry, finished
 from agent_hub.sessions.taskstate import lock_task
 from agent_hub.stream.publish import MemoryPublisher
+from agent_hub.supervision.rules import DELIVERY_BOUND
 from agent_hub.usage import binding
 from agent_runner.subagents import remote as runner_remote
 from tests.platform.hub.conftest import HubDatabase
@@ -52,6 +54,7 @@ from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.outbox.support import item
+from tests.platform.hub.sessions.test_finished import _child, _moved
 from tests.platform.hub.sessions.test_routing_indexes import _nodes, _own_indexes, _reads
 from tests.platform.hub.tasks.support import hints
 
@@ -1199,6 +1202,51 @@ def test_an_instruction_to_an_ended_child_is_recorded_without_effect(ops: Ops) -
     instruct = ops.decide(parent, "subagent.instruct")[0]
     assert _route(ops, instruct, child)[0][1] == "ok"
     assert ops.desk.rows("SELECT accepted_at FROM hub.child_prompt WHERE operation_id = %s", instruct) == [(None,)]
+
+
+def _finished_child(ops: Ops) -> tuple[str, str, str]:
+    """A main session and a subagent of it whose turn ended longer ago than the bound: `(task, parent, child)`."""
+    task, parent = ops.session()
+    child, now = _child(ops.desk, parent), ops.hub.clock()
+    _moved(ops.desk, child, "working", now - 2 * DELIVERY_BOUND)
+    _moved(ops.desk, child, "idle", now - DELIVERY_BOUND)
+    ops.desk.online(ops.device)
+    return task, parent, child
+
+
+def _end_finished(ops: Ops, task: str, child: str) -> bool:
+    return finished._end(ops.hub.app.state.hub, UUID(child), UUID(task), ops.hub.clock())
+
+
+@pytest.mark.parametrize("known", ["stopped", "window over"])
+def test_an_instruction_that_meets_the_end_of_a_subagent_waits_until_its_device_knows(ops: Ops, known: str) -> None:
+    """ADR-4700 amendment PR-5811: the hub committed `stopping` and the device has not read it, so its runner would hand
+    the instruction to the guest it is about to stop. Red before: the instruction was accepted in between."""
+    task, parent, child = _finished_child(ops)
+    body = ops.request(parent, "subagent.instruct")
+    assert _end_finished(ops, task, child)
+    refused = ops.register(body)
+    assert (refused.status_code, refused.json(), refused.headers["retry-after"]) == (503, {"error": "unavailable"}, "1")
+    assert ops.desk.rows("SELECT count(*) FROM hub.operation WHERE session_id = %s", parent) == [(0,)]
+    # what gives a subagent no work is decided as before
+    assert ops.decide(parent, "subagent.stop")[1] == {"state": "accepted"}
+    local = ops.decide(parent, "subagent.instruct", local_check="rejected", error_code="not_found")[1]
+    assert local["state"] == "rejected"
+    if known == "stopped":
+        ops.desk.transition(child, "stopped")
+    else:
+        ops.hub.clock.advance(marks.DELIVERY_WINDOW)
+        ops.desk.online(ops.device)
+    again = ops.register(body)
+    assert (again.status_code, again.json()) == (200, {"state": "accepted"})
+
+
+def test_an_instruction_registered_before_the_end_keeps_the_subagent(ops: Ops) -> None:
+    """The other order: the registration and the end hold the same lock, and the end judges once more under it."""
+    task, parent, child = _finished_child(ops)
+    ops.decide(parent, "subagent.instruct")
+    assert not _end_finished(ops, task, child)
+    assert ops.desk.rows("SELECT state FROM hub.session WHERE id = %s", child) == [("idle",)]
 
 
 @pytest.mark.parametrize("first", ["accepted", "refused"])
