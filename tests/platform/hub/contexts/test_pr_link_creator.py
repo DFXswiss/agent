@@ -267,6 +267,59 @@ def test_a_session_that_adopted_first_is_the_creator_with_its_row(ops: Ops, agai
     assert holder(ops)[1] == session
 
 
+# --- how a link's session came to the pull request (contracts/changes/PR-LINK-OPENED-AS.md) ---------------------------
+
+
+def opened_as(ops: Ops, *epochs: int) -> list[str | None]:
+    """What the device read of each epoch's link says of its session."""
+    said: list[str | None] = []
+    for epoch in epochs:
+        status, answer = error(
+            ops.fleet.client(ops.device).get(f"/v1/device/pr-links/{ops.scene.wg}/{epoch}/{tag(epoch)}")
+        )
+        assert status == 200, answer
+        said.append(answer["opened_as"])
+    return said
+
+
+def test_later_work_under_a_newer_key_keeps_the_adoption_known(ops: Ops) -> None:
+    """The session adopted the pull request, the key rotated, and bringing the base in made a link under the new key:
+    both links say adopted, by the row under the old one."""
+    _task, session = ops.session()
+    assert row(ops, session, "adopted") == NEW
+    rotate(ops, 2)
+    assert resolve(ops, session, 2, aliases=aliases(1)) == NEW
+    assert holder(ops, 2)[1] == session
+    assert opened_as(ops, 1, 2) == ["adopted", "adopted"]
+
+
+@pytest.mark.parametrize("worked", [True, False])
+def test_an_adoption_decided_to_be_the_creation_after_a_rotation_says_created(ops: Ops, *, worked: bool) -> None:
+    """The operation's row keeps the tag of the old key and its role becomes `created`: every link of the session says
+    so, also where the session worked on the pull request in between."""
+    _task, session = ops.session()
+    operation = finished(ops, session)
+    assert row(ops, session, "adopted", operation=operation) == NEW
+    rotate(ops, 2)
+    if worked:
+        assert resolve(ops, session, 2, aliases=aliases(1)) == NEW
+    assert row(ops, session, "created", 2, operation=operation) == NEW
+    assert opened_as(ops, 1, 2) == ["created", "created"]
+
+
+def test_a_session_that_only_worked_on_the_pull_request_says_so(ops: Ops) -> None:
+    """Nothing linked the pull request before. Another session's creation is not this link's, and a link without a row
+    of its session says nothing."""
+    _task, session = ops.session()
+    _other, creator = ops.session()
+    assert resolve(ops, session, 1) == NEW
+    assert opened_as(ops, 1) == ["worked"]
+    assert row(ops, creator, "created") == NEW
+    assert (holder(ops)[1], opened_as(ops, 1)) == (session, ["worked"])
+    ops.desk.execute("DELETE FROM hub.pr_involvement WHERE session_id = %s", session)
+    assert opened_as(ops, 1) == [None]
+
+
 # --- what the lists of the two tasks count ----------------------------------------------------------------------------
 
 
