@@ -341,6 +341,7 @@ def test_a_task_keeps_its_place_over_a_time_out_and_a_new_request(world: World) 
     task that came in between - and gets the slot that frees first."""
     world.settings = dataclasses.replace(world.settings, slots=1, queue_seconds=4)
     add_session(world, main_of(TASK), TASK, "working")  # the VM in the one slot is in use: it does not give way
+    add_session(world, main_of(TASK_B), TASK_B, "working")  # nor does the next one, to the request that still waits
 
     async def body(vms: WorkVms) -> list[Any]:
         await vms.request(of(TASK), {"cpus": 4})  # holds the one slot
