@@ -477,10 +477,12 @@ export async function entryFrom(
   const { use: named } = namedPart(body);
   const use = isUse(named) ? named : { pool: false, orgs: [] };
   // a record that names no address (an earlier setup token) shows the one the hub holds sealed for its owner; without
-  // one there it is in no list (`holdsNone`)
+  // one there it is in no list (`holdsNone`). The held ones are read for such a record alone: they are those of the
+  // whole list, and reading them for each of its rows grows with the square of its length
   const { owner, version } = opened.header as { owner: string; version: number };
-  const stored = addressEntries(held).get(meta.id);
-  const email = emailOf(opened.provider, body) ?? (await storedAddress(owner, keys, stored, version));
+  const email =
+    emailOf(opened.provider, body) ??
+    (await storedAddress(owner, keys, addressEntries(held).get(meta.id), version));
   if (email === null && holdsNone(held, meta.id)) return null;
   // an organization's subscription serves its own sessions, a primary one the user's own unless its record leaves them
   // out: no device then gives it to them, and its use is the one it holds
