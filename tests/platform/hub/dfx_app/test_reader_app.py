@@ -225,6 +225,40 @@ def test_a_query_reads_with_a_read_only_token_of_exactly_its_repository(app: Rea
     assert app.guard.reading("graphql", github.clock[0]).remaining == 4999
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_whether_actions_is_on_is_read_with_the_one_operation_for_it(
+    app: ReaderApp, github: GitHub, enabled: bool
+) -> None:
+    path = "/repos/DFXswiss/app/actions/permissions"
+    github.answers[("GET", path)] = (200, {"enabled": enabled, "allowed_actions": "all"}, {})
+    assert _run(app.actions_enabled("DFXswiss/app")) is enabled
+    (mint,) = github.mints()
+    assert mint.body == {
+        "repositories": ["app"],
+        "permissions": dict(load().operations["actions.settings"].permissions),
+    }
+
+
+@pytest.mark.parametrize(
+    ("answer", "code"),
+    [((200, {"enabled": "yes"}, {}), "invalid_answer"), ((200, [], {}), "invalid_answer"), ((404, {}, {}), "not_found")],
+)
+def test_an_answer_that_does_not_say_it_is_an_error(
+    app: ReaderApp, github: GitHub, answer: tuple[int, object, dict[str, str]], code: str
+) -> None:
+    github.answers[("GET", "/repos/DFXswiss/app/actions/permissions")] = answer  # type: ignore[assignment]
+    with pytest.raises(GitHubAppError) as raised:
+        _run(app.actions_enabled("DFXswiss/app"))
+    assert raised.value.code == code
+
+
+def test_the_head_reads_never_ask_for_the_setting(github: GitHub, key: rsa.RSAPrivateKey) -> None:
+    with pytest.raises(GitHubAppError) as raised:
+        _run(reader_app.HeadReaderApp(provider(github, key)).actions_enabled("DFXswiss/app"))
+    assert raised.value.message == "dfx_app path_refused"
+    assert not github.calls
+
+
 @pytest.fixture
 def threads(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """The threads of the parallel clients, of this test alone and ended with it."""

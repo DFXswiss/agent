@@ -164,6 +164,19 @@ def test_no_line_takes_the_hubs_process_long(part: str) -> None:
     measured("holds.after_pulls", float(done.stdout), f"with {part!r}")  # row `WORK holds.after_pulls`
 
 
+@pytest.mark.parametrize(
+    ("line", "named"),
+    [
+        ("none, it stands alone", {}),
+        ("after #12", {REPO: [12]}),
+        ("after Other#3, #12 and someone/else#4", {REPO: [12], "dfxswiss/other": [3], "someone/else": [4]}),
+        ("before other#3", {}),
+    ],
+)
+def test_every_earlier_pull_request_is_named_with_its_repository(line: str, named: dict[str, list[int]]) -> None:
+    assert holds.named_first(TEXT.format(line), REPO, NUMBER) == named
+
+
 def test_only_the_visible_line_of_the_section_names_an_order() -> None:
     assert holds.after_pulls(None, REPO, NUMBER) == []
     assert holds.after_pulls("Merge order: after #12", REPO, NUMBER) == []  # no section

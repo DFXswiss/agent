@@ -83,6 +83,7 @@ CATALOGUE = {
         "actions": "read",
         "issues": "read",
     },
+    "actions.settings": {"metadata": "read", "administration": "read"},
     "heads.read": {"metadata": "read", "contents": "read"},
     "measuring.source": {"metadata": "read", "contents": "read"},
     "measuring.results": {"metadata": "read", "contents": "write", "pull_requests": "write"},
@@ -130,10 +131,15 @@ def test_issues_are_read_only_by_the_reader_and_written_by_no_operation() -> Non
     assert identity.load().operations["pulls.read"].role == "reader"
 
 
-def test_no_operation_asks_for_an_organization_or_administrative_permission() -> None:
+def test_no_operation_asks_for_an_organization_permission_and_one_reads_the_administration() -> None:
+    """Whether Actions is on in a repository GitHub says only with administration at read: the one operation
+    `actions.settings` holds it, and nothing else."""
     for operation in identity.load().operations.values():
         assert set(operation.permissions) <= identity.PERMISSIONS
         assert operation.permissions["metadata"] == "read"
+    holders = {name for name, found in identity.load().operations.items() if "administration" in found.permissions}
+    assert holders == {identity.SETTINGS}
+    assert identity.load().operations[identity.SETTINGS].role == "reader"
 
 
 def _with(change: dict[str, Any]) -> dict[str, Any]:
@@ -175,6 +181,16 @@ def test_a_file_out_of_form_or_beyond_least_privilege_is_refused(change: dict[st
     [
         ("pulls.read", {"permissions": {"metadata": "read", "contents": "write"}}, "a reader never writes"),
         ("pulls.read", {"permissions": {"metadata": "read", "issues": "write"}}, "a reader never writes"),
+        ("pulls.read", {"permissions": {"metadata": "read", "administration": "read"}}, "actions.settings"),
+        ("actions.settings", {"permissions": {"metadata": "read", "administration": "write"}}, "a reader never writes"),
+        ("actions.settings", {"permissions": {"metadata": "read"}}, "at read and alone"),
+        (
+            "actions.settings",
+            {"permissions": {"metadata": "read", "administration": "read", "contents": "read"}},
+            "at read and alone",
+        ),
+        ("actions.settings", {"role": "coordinator"}, "at read and alone"),
+        ("actions.settings", {"graphql": True}, "at read and alone"),
         ("status.hub", {"permissions": {"metadata": "read", "checks": "write"}}, "approval forgery"),
         ("status.hub", {"protected": True}, "protected"),
         ("pull.comment", {"permissions": {"metadata": "read", "checks": "write"}}, "approval forgery"),

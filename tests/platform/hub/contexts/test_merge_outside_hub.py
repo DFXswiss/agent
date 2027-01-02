@@ -56,7 +56,8 @@ from agent_hub.merging import executor, requests
 from agent_hub.merging.policy import FACTS_PENDING, OUTSIDE, Pinned, Written
 from agent_hub.operations import limits
 from agent_hub.pulls import frames
-from agent_hub.records import outside_follow, outside_hold, outside_merge, outside_read, store
+from agent_hub.pulls.github_app import GitHubAppError
+from agent_hub.records import outside_ci, outside_follow, outside_hold, outside_merge, outside_read, store
 from tests.platform.feature_switches import without
 from tests.platform.hub import person_waits
 from tests.platform.hub.contexts.support import Checkpoints
@@ -230,33 +231,72 @@ def test_a_head_without_any_check_is_never_asked_and_keeps_no_checks(ops: Ops) -
     assert merged(ops) == {}
 
 
+RUNS = "on:\n  pull_request:\n    branches: [develop, main]\njobs: {}\n"
+"""A workflow that runs for a pull request into `BASE`."""
+
+
 class Answers:
-    """The reader's client (`GitHubApp.graphql`), answering `data`."""
+    """The reader's client (`GitHubApp`), answering `data`. `ci` is what GitHub says of the checks of the repository:
+    `applies` (a workflow runs for the pull request), `none` (no workflow file), `off` (one would run, and Actions is
+    off) or `unread` (the setting does not read). `earlier`: the state of each earlier pull request it is asked for."""
 
-    def __init__(self, data: dict[str, Any]) -> None:
-        self.data = data
+    def __init__(self, data: dict[str, Any], *, ci: str = "applies", earlier: str = "MERGED") -> None:
+        self.data, self.ci, self.earlier = data, ci, earlier
 
-    async def graphql(self, _query: str, _variables: dict[str, Any]) -> SimpleNamespace:
-        return SimpleNamespace(data=self.data)
+    async def graphql(self, query: str, _variables: dict[str, Any]) -> SimpleNamespace:
+        if query == outside_ci.QUERY:
+            blob = {"name": "ci.yml", "type": "blob", "object": {"text": RUNS, "isTruncated": False}}
+            tree = None if self.ci == "none" else {"entries": [blob]}
+            named = {"headCommit": {"oid": HEAD}, "baseRef": {"name": BASE}, "defaultBranchRef": {"name": BASE}}
+            return SimpleNamespace(data={"repository": {**named, "head": tree, "base": tree, "main": tree}}, issues=())
+        if "pullRequest(number: $number)" not in query:
+            found = {part.split(":")[0]: {"state": self.earlier} for part in query.split() if part.startswith("p5")}
+            return SimpleNamespace(data={"repository": found}, issues=())
+        return SimpleNamespace(data=self.data, issues=())
+
+    async def rest(self, path: str, _params: dict[str, Any]) -> SimpleNamespace:
+        assert path == f"/repos/{REPO.lower()}/actions/workflows"
+        return SimpleNamespace(data={"total_count": 0, "workflows": []})
+
+    async def actions_enabled(self, _repo: str) -> bool:
+        if self.ci == "unread":
+            raise GitHubAppError("forbidden", message="dfx_app permission_missing")
+        return self.ci != "off"
 
 
-def reads(ops: Ops, checks: str | None, *, switches: Any = ON, **pull: Any) -> None:
+@pytest.fixture(autouse=True)
+def forgotten() -> None:
+    """No verdict of another test is known (`outside_ci.MEMO`)."""
+    outside_ci.MEMO.kept.clear()
+
+
+def reads(
+    ops: Ops,
+    checks: str | None,
+    *,
+    switches: Any = ON,
+    ci: str = "applies",
+    earlier: str = "MERGED",
+    guard: Any = None,
+    **pull: Any,
+) -> None:
     """The next read of the hub as a pass of the reader makes it: GitHub names `checks` at the head (None: no check),
-    with `pull` of the pull request changed. No build."""
+    with `pull` of the pull request changed, `guard` the trusted guard file and `ci` and `earlier` of `Answers`. No
+    build."""
     ops.hub.clock.advance(2 * outside_read.QUIET_SECONDS)
     rollup = None if checks is None else {"state": checks}
     named = {"isDraft": False, "baseRefName": BASE, "headRefName": "feature/outside", "isCrossRepository": False}
     commits = {"nodes": [{"commit": {"oid": HEAD, "statusCheckRollup": rollup}}]}
     data = {
         "repository": {
-            "guard": None,
+            "guard": guard,
             "defaultBranchRef": {"name": BASE},
             "pullRequest": {**ANSWER["repository"]["pullRequest"], **named, "commits": commits, **pull},
         }
     }
     call = outside_read.read_due(
         context(ops, switches),
-        Answers(data),
+        Answers(data, ci=ci, earlier=earlier),
         Installation(ops.desk.org),
         outside_read.Budget(),
         after=outside_merge.unchecked,
