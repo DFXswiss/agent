@@ -240,6 +240,9 @@ class Answer:
     expected: frozenset[Expected] = frozenset()
     tried: datetime | None = None
     """When the newest read that got no answer since this one ended (`Reader._ask_again`)."""
+    apart: frozenset[int] = frozenset()
+    """The runs of the head an answer listed without a workflow, by ID: they belong to none, as those of another App. A
+    stored run without one may be of any, because a delivery does not name it."""
 
 
 def _row(check: Check) -> derive.CheckRow:
@@ -252,12 +255,12 @@ def _said(check: Check | derive.CheckRow) -> derive.CheckState:
     return check.kind, check.github_id, check.conclusion
 
 
-def _settles(check: Check, run: derive.CheckRow, checks: Collection[Check]) -> bool:
+def _settles(check: Check, run: derive.CheckRow, checks: Collection[Check], apart: frozenset[int]) -> bool:
     """Whether the `check` an answer lists among its `checks` answers what the stored `run` is: it is that run, as
     stored or further on, or the newer one of its workflow and name, beside which GitHub's answer holds no older one. A
     run whose workflow nobody named is of the one the answer lists it under. Where the answer does not list it, it may
     be of any: a newer one of its name settles it unless the answer lists an older one beside that, which the run may
-    have replaced."""
+    have replaced, or an answer said that it belongs to none (`apart`, `Answer.apart`)."""
     if (check.kind, check.github_id) == (run.kind, run.github_id):
         return run.conclusion in (None, check.conclusion)
     if (check.kind, check.name) != (run.kind, run.name) or check.github_id < run.github_id:
@@ -266,7 +269,7 @@ def _settles(check: Check, run: derive.CheckRow, checks: Collection[Check]) -> b
         return check.workflow == run.workflow
     beside = [one for one in checks if (one.kind, one.name) == (run.kind, run.name) and one.github_id <= run.github_id]
     itself = [one.workflow for one in beside if one.github_id == run.github_id]
-    return check.workflow in (itself or [run.workflow]) or not beside
+    return check.workflow in (itself or [run.workflow]) or not (beside or run.github_id in apart)
 
 
 def _ended_last(run: derive.CheckRow, known: derive.CheckRow) -> derive.CheckRow:
@@ -281,28 +284,32 @@ def _ended_last(run: derive.CheckRow, known: derive.CheckRow) -> derive.CheckRow
     return run._replace(conclusion=known.conclusion, completed_at=known.completed_at)
 
 
-def _awaiting(awaited: frozenset[derive.CheckRow], news: Collection[derive.CheckRow]) -> frozenset[derive.CheckRow]:
+def _awaiting(
+    awaited: frozenset[derive.CheckRow], news: Collection[derive.CheckRow], apart: frozenset[int] = frozenset()
+) -> frozenset[derive.CheckRow]:
     """The runs to wait for once the stored runs `news` came beside the `awaited` ones: of each workflow and name the
     newest, because GitHub's answer holds no older one beside it, and a run of both as `news` stores it with the result
-    of its last end (`_ended_last`). The same rows again change nothing."""
+    of its last end (`_ended_last`). The same rows again change nothing. A run that belongs to no workflow (`apart`,
+    `Answer.apart`) stays beside a newer one whose workflow nobody named."""
     before = {row.github_id: row for row in awaited}
     told = [_ended_last(row, before.get(row.github_id, row)) for row in news]
     stored = {row.github_id for row in news}
     newest: dict[tuple[Any, ...], derive.CheckRow] = {}
     for row in sorted([*(row for row in awaited if row.github_id not in stored), *told], key=lambda row: row.github_id):
-        known = newest.get(row[:3], row)
-        newest[row[:3]] = _ended_last(row, known) if known.github_id == row.github_id else row
+        place = (*row[:3], row.github_id in apart)
+        known = newest.get(place, row)
+        newest[place] = _ended_last(row, known) if known.github_id == row.github_id else row
     return frozenset(newest.values())
 
 
-def _named(run: derive.CheckRow, checks: Collection[Check]) -> derive.CheckRow:
+def _named(run: derive.CheckRow, checks: Collection[Check], apart: frozenset[int]) -> derive.CheckRow:
     """The awaited `run` as an answer that lists `checks` names it: under its workflow there, so a later run of that
     workflow settles it, and with the result of its last end, the known one or the one listed there (`_ended_last`).
     Where the answer lists a newer run of its workflow and name instead, that one is awaited as listed."""
     for check in sorted(checks, key=lambda check: check.github_id):
         if (check.kind, check.github_id) == (run.kind, run.github_id):
             run = _ended_last(_row(check), run)
-        elif _settles(check, run, checks):
+        elif _settles(check, run, checks, apart):
             run = _row(check)
     return run
 
@@ -316,18 +323,29 @@ def _known(before: Collection[derive.CheckRow], rows: Collection[derive.CheckRow
     return frozenset(run for run in known.values() if run.conclusion is not None)
 
 
-def _taken_back(known: frozenset[derive.CheckRow], rows: Collection[derive.CheckRow]) -> list[derive.CheckRow]:
+def _apart(before: frozenset[int], rows: Collection[derive.CheckRow]) -> frozenset[int]:
+    """The IDs of the runs without a workflow (`Answer.apart`) after an answer with the check runs `rows`, `before` it
+    those of the earlier ones: the newest answer that lists a run says it."""
+    listed = {row.github_id for row in rows}
+    return (before - listed) | {row.github_id for row in rows if not row.workflow}
+
+
+def _taken_back(
+    known: frozenset[derive.CheckRow], rows: Collection[derive.CheckRow], apart: frozenset[int] = frozenset()
+) -> list[derive.CheckRow]:
     """The `known` results an answer with the check runs `rows` may be too old to name, which are to be awaited again,
     also where an answer had settled them: of a run it names with another result of no later end, or as unfinished
     (`_ended_last`), and of the newest known run of a name it leaves out without naming a newer one: where it names an
-    older one with another result in its place, or none at all and the run had failed."""
+    older one with another result in its place, or none at all and the run had failed. A known run replaces one that
+    belongs to no workflow (`apart`) only where it belongs to none either."""
     listed = {row.github_id: row for row in rows}
 
     def back(run: derive.CheckRow) -> bool:
         row = listed.get(run.github_id)
         if row is not None:
             return row.conclusion != run.conclusion and _ended_last(row, run).conclusion == run.conclusion
-        if any(derive.superseded_by(run, other) for other in (*rows, *known)):
+        beside = [other for other in known if run.github_id not in apart or other.github_id in apart]
+        if any(derive.superseded_by(run, other) for other in (*rows, *beside)):
             return False
         older = [other for other in rows if derive.superseded_by(other, run)]
         return any(other.conclusion != run.conclusion for other in older) if older else run.conclusion in derive.FAILURE
@@ -355,17 +373,19 @@ def _expected(awaited: Collection[derive.CheckRow]) -> frozenset[Expected]:
     return frozenset((*_said(run), run.completed_at) for run in awaited)
 
 
-def _settled(awaited: Collection[derive.CheckRow], checks: Collection[Check]) -> bool:
-    return all(any(_settles(check, run, checks) for check in checks) for run in awaited)
+def _settled(awaited: Collection[derive.CheckRow], checks: Collection[Check], apart: frozenset[int]) -> bool:
+    return all(any(_settles(check, run, checks, apart) for check in checks) for run in awaited)
 
 
-def _left(awaited: frozenset[derive.CheckRow], checks: Collection[Check]) -> frozenset[derive.CheckRow]:
+def _left(
+    awaited: frozenset[derive.CheckRow], checks: Collection[Check], apart: frozenset[int] = frozenset()
+) -> frozenset[derive.CheckRow]:
     """The `awaited` runs to wait for after an answer that lists `checks`: none once it settles all of them, else every
     one, also those it settles. Of two outdated answers each may list another run as unfinished, and the later one
     takes back what the earlier one settled. Each is awaited as the answer names it (`_named`)."""
-    if _settled(awaited, checks):
+    if _settled(awaited, checks, apart):
         return frozenset()
-    return _awaiting(frozenset(), [_named(run, checks) for run in awaited])
+    return _awaiting(frozenset(), [_named(run, checks, apart) for run in awaited], apart)
 
 
 @dataclass(frozen=True)
@@ -940,7 +960,7 @@ class Reader:
             last = self.answers[key] = replace(last, unordered=True)
         runs = [row for row in rows if row.github_id in stored.superseded_by]
         shown = runs or (rows if stored.miscounted else [])
-        awaited = _awaiting(last.awaited, [row for row in shown if _said(row) not in last.checks])
+        awaited = _awaiting(last.awaited, [row for row in shown if _said(row) not in last.checks], last.apart)
         if awaited != last.awaited:
             expected = last.expected | _expected(awaited)
             # a run an answer had settled and a row brings back is a try: else two answers in turn end no count. Before
@@ -980,16 +1000,19 @@ class Reader:
             given, _ = derive.rollup(check.conclusion for check in pull.checks if check.kind == "check_run")
             rows = [_row(check) for check in pull.checks if check.kind == "check_run"]
             known = _known(last.ended, last.awaited)
-            awaited = _left(_awaiting(last.awaited, _taken_back(known, rows)), pull.checks)
+            apart = _apart(last.apart, rows)
+            awaited = _left(_awaiting(last.awaited, _taken_back(known, rows, apart), apart), pull.checks, apart)
             expected = last.expected | _expected(awaited)
             news = expected != last.expected
             # an answer that first names the result now awaited did not leave it out
-            left_out = bool(awaited) and not (news and _settled(awaited, pull.checks))
+            left_out = bool(awaited) and not (news and _settled(awaited, pull.checks, apart))
             missed = (0 if news else last.missed) + (left_out or given != ci)
             checks = frozenset(map(_said, pull.checks))
             ended = _known(known, rows)
             unordered = last.unordered or _unordered(last.awaited | last.ended, rows)
-            self.answers[key] = Answer(pull.head_sha, checks, given, awaited, missed, began, ended, unordered, expected)
+            self.answers[key] = Answer(
+                pull.head_sha, checks, given, awaited, missed, began, ended, unordered, expected, apart=apart
+            )
 
     def _ask_again(self, context: Any, repo: store.Repo, number: int, asked: datetime | None) -> None:
         """Note when to read a pull request next on which this reader still waits for a known result, or knows two

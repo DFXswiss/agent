@@ -1184,6 +1184,47 @@ def test_a_listed_run_whose_workflow_nobody_named_is_settled_by_no_other_workflo
     assert reader._left(awaited, [unnamed, run_of(23, "Nightly", "success")]) == awaited, "listed without a workflow"
 
 
+@pytest.mark.parametrize("named", [False, True], ids=["nobody_named_23", "an_answer_named_23"])
+@pytest.mark.parametrize("outdated", ["its_earlier_pass", "the_run_before", "none"])
+def test_a_failed_run_of_no_workflow_is_awaited_beside_a_newer_one_nobody_named(outdated: str, named: bool) -> None:
+    """Review 1 of #5614: a delivery told that 23 passed, which is of `CI`, without naming the workflow. An answer
+    listed the failed 22, which belongs to none, and an outdated one its earlier pass, both without 23: only 23 was
+    awaited as the newest of the name, and the CI stayed green."""
+    found = reader.Reader(None)
+    failed, passed = (run_of(22, "", "failure", ended=2), False), (run_of(23, "CI", "success", ended=3), False)
+    answer = {
+        "its_earlier_pass": [(run_of(22, "", "success", ended=1), False)],
+        "the_run_before": [(run_of(21, "", "success", ended=1), False)],
+        "none": [],
+    }[outdated]
+    try:
+        model = Model([(run_of(21, "", "success", ended=1), False)])
+        model.remember(found)
+        model.write([run_of(23, "", "success", ended=3)])
+        model.answer([failed])
+        model.read()
+        model.remember(found)
+        assert {run.github_id for run in found.answers[KEY].awaited} == {23}
+        if named:
+            model.answer([failed, passed])
+            model.read()
+            model.remember(found)
+            assert not found.answers[KEY].awaited
+        model.answer(answer)
+        model.read()
+        model.remember(found)
+        assert model.ci != "failure"
+        assert 22 in {run.github_id for run in found.answers[KEY].awaited}
+        model.answer([failed, passed])
+        reads, _extra = model.reads(found)
+        assert (model.ci, reads) == ("failure", 1)
+        assert not found.answers[KEY].awaited
+    finally:
+        found.loop.close()
+    awaited = frozenset({row_of(failed[0])})
+    assert reader._left(awaited, [passed[0]], frozenset({22})) == awaited, "a run of a workflow does not replace it"
+
+
 @pytest.mark.parametrize("last", ["failure", "success"])
 def test_a_result_another_reader_read_is_known_from_the_rows(last: str) -> None:
     """Review 2 of #5296: each of the hub's two readers remembers its own answers. This one never read the last result
