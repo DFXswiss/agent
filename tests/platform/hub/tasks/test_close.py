@@ -83,6 +83,26 @@ def test_close_rights(desk: Desk) -> None:
     assert response.status_code == 400
 
 
+def test_an_unprompted_task_is_closed_for_its_owner_alone(desk: Desk) -> None:
+    """ADR-5285: `browser close` ends the sandbox its owner opened, and no task that got work."""
+    close = {"unprompted": True}
+    prompted, session = desk.started()
+    answer = desk.scene.writer.browser.post(f"/v1/tasks/{prompted}/close", json=close)
+    assert (answer.status_code, answer.json()) == (409, {"error": "conflict", "detail": {"reason": "started"}})
+    assert (desk.task(prompted)["state"] != "closed", desk.session(session)["state"] != "stopping") == (True, True)
+    empty = new_id()
+    meta = desk.scene.wg_event(desk.scene.writer, "task.meta", task=empty, scope_id=desk.wg, wg=desk.wg)
+    body = {"task_id": empty, "wg_id": desk.wg, "events": [meta], "start": True}
+    created = desk.scene.writer.browser.post("/v1/tasks", json=body)
+    assert created.status_code == 200, created.text
+    other = desk.scene.admin.browser.post(f"/v1/tasks/{empty}/close", json=close)
+    assert (other.status_code, other.json()) == (409, {"error": "conflict", "detail": {"reason": "owner"}})
+    assert desk.scene.reader.browser.post(f"/v1/tasks/{empty}/close", json=close).status_code == 403
+    assert desk.task(empty)["state"] != "closed"
+    answer = desk.scene.writer.browser.post(f"/v1/tasks/{empty}/close", json=close)
+    assert (answer.status_code, answer.json()["task"]["state"]) == (200, "closed")
+
+
 @pytest.mark.parametrize("action", ["interrupt", "stop"])
 def test_control_sends_the_hint(desk: Desk, published: MemoryPublisher, action: str) -> None:
     _, session = desk.started()

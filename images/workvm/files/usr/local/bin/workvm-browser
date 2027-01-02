@@ -112,7 +112,9 @@ function sleep(ms) {
 
 // ---- snapshot (runs inside a frame) -------------------------------------------------------------------------------
 
-function buildSnapshot(prefix) {
+// `covered`: the fields a vault secret was typed into. Each stands in the answer as a field with a fixed mask, whatever
+// it holds and whatever the page made of it; no name is read from one or from what contains it.
+function buildSnapshot({ prefix, covered }) {
   const LEAF = {
     link: true, button: true, textbox: true, searchbox: true, checkbox: true, radio: true, combobox: true,
     listbox: true, slider: true, spinbutton: true, switch: true, tab: true, menuitem: true, menuitemcheckbox: true,
@@ -142,6 +144,16 @@ function buildSnapshot(prefix) {
     if (typeof el.checkVisibility === 'function') return el.checkVisibility({ visibilityProperty: true });
     const style = getComputedStyle(el);
     return style.display !== 'none' && style.visibility !== 'hidden';
+  };
+  const holds = (el) => covered.some((field) => el === field || el.contains(field));
+  const inside = (el) => covered.some((field) => field !== el && field.contains(el));
+  const filled = (el) => Boolean(typeof el.value === 'string' ? el.value : el.textContent);
+  // the text of an element without what stands in a covered field
+  const textOf = (el) => {
+    if (inside(el) || covered.includes(el)) return '';
+    if (!holds(el)) return el.innerText || el.textContent;
+    const part = (node) => (node.nodeType === 3 ? node.data : node.nodeType === 1 ? textOf(node) : '');
+    return Array.from(el.childNodes).map(part).join(' ');
   };
   const roleOf = (el) => {
     const explicit = (el.getAttribute('role') || '').trim().split(/\s+/)[0];
@@ -174,7 +186,7 @@ function buildSnapshot(prefix) {
       .split(/\s+/)
       .map((id) => document.getElementById(id))
       .filter(Boolean)
-      .map((node) => node.textContent)
+      .map((node) => (holds(node) || inside(node) ? textOf(node) : node.textContent))
       .join(' ');
   const nameOf = (el, role) => {
     const labelledby = el.getAttribute('aria-labelledby');
@@ -188,10 +200,11 @@ function buildSnapshot(prefix) {
     if (tag === 'input' || tag === 'textarea' || tag === 'select') {
       const type = (el.getAttribute('type') || '').toLowerCase();
       if (tag === 'input' && (type === 'button' || type === 'submit' || type === 'reset')) {
+        if (covered.includes(el)) return '';
         return clean(el.value || (type === 'submit' ? 'Submit' : type === 'reset' ? 'Reset' : ''), 200);
       }
       if (tag === 'input' && type === 'image') return clean(el.getAttribute('alt') || 'Submit', 200);
-      const labels = el.labels ? Array.from(el.labels).map((label) => label.innerText || label.textContent) : [];
+      const labels = el.labels ? Array.from(el.labels).map(textOf) : [];
       const label = clean(labels.join(' '), 200);
       if (label) return label;
       const placeholder = clean(el.getAttribute('placeholder'), 200);
@@ -200,7 +213,7 @@ function buildSnapshot(prefix) {
     }
     if (tag === 'img') return clean(el.getAttribute('alt'), 200);
     if (tag === 'iframe' || tag === 'frame') return clean(el.getAttribute('title') || el.getAttribute('name'), 200);
-    let own = clean(el.innerText || el.textContent, 200);
+    let own = clean(textOf(el), 200);
     if (!own) {
       const image = el.querySelector('img[alt]');
       own = image ? clean(image.getAttribute('alt'), 200) : '';
@@ -216,6 +229,13 @@ function buildSnapshot(prefix) {
       line += ' [ref=' + ref + ']';
     }
     const tag = el.localName;
+    if (covered.includes(el)) {
+      if (tag === 'input' && (el.getAttribute('type') || '').toLowerCase() === 'password') line += ' type=password';
+      if (filled(el)) line += ' value="••••"';
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') line += ' disabled';
+      lines.push(line);
+      return;
+    }
     if (role === 'heading') {
       const level = /^h[1-6]$/.test(tag) ? tag.slice(1) : el.getAttribute('aria-level') || '2';
       line += ' [level=' + level + ']';
@@ -267,8 +287,9 @@ function buildSnapshot(prefix) {
   const visit = (el) => {
     if (SKIP[el.localName]) return;
     if (el.localName !== 'slot' && !shown(el)) return;
-    const role = roleOf(el);
-    if (role && LEAF[role]) {
+    const role = covered.includes(el) ? 'textbox' : roleOf(el);
+    // an element around a covered field is no leaf: the field stands in the answer on its own
+    if (role && LEAF[role] && (covered.includes(el) || !holds(el))) {
       flush();
       emit(el, role);
       return;
@@ -298,6 +319,7 @@ function buildSnapshot(prefix) {
 const SECRET_INFO = Buffer.from('agent.dfx.swiss/v1/browser-secret\0');
 const SECRET_LIMIT = 4096;
 const MASK = '••••';
+const SHORTER = 'The field takes fewer characters than the value of the vault item has: it was left empty.';
 const SPKI_X25519 = Buffer.from('302a300506032b656e032100', 'hex');
 const KEM_SUITE = Buffer.from('4b454d0020', 'hex');
 const HPKE_SUITE = Buffer.from('48504b45002000010002', 'hex');
@@ -417,6 +439,11 @@ function maskSecrets(value, forms) {
   return result;
 }
 
+// runs inside the page: the characters of the field are drawn as dots
+function coverField(el) {
+  el.style.setProperty('-webkit-text-security', 'disc', 'important');
+}
+
 // What a browser was used for, as files beside its profile: what a site keeps in the profile outlives every page and
 // this process. `expression`: `browser_evaluate` ran. `secret`: a vault secret was typed.
 function marked(name) {
@@ -462,6 +489,9 @@ function shownText({ documents, strings }) {
 }
 
 // ---- a check for humans (runs inside the page; the rules of `agent_runner.login.pages.CLASSIFY`) ------------------
+
+const PROVIDER_RE =
+  /^https?:\/\/(([^/]*\.)?(challenges\.cloudflare\.com|hcaptcha\.com)|(www\.)?(google\.com|recaptcha\.net)\/recaptcha)\//i;
 
 function findHumanCheck() {
   const shown = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
@@ -524,6 +554,7 @@ class Browser {
     this.queue = Promise.resolve();
     this.pair = newKeyPair();
     this.secrets = []; // the forms of every vault secret typed so far, in this process only
+    this.fields = []; // every field one was typed into, with its frame, as long as its document lives
     for (const page of context.pages()) this.adopt(page, false);
     context.on('page', (page) => this.adopt(page, this.internal === 0));
   }
@@ -573,6 +604,11 @@ class Browser {
   // whether a picture of the page would show a vault secret, or cannot be checked for one
   async showsSecret(page) {
     if (!this.secrets.length) return false;
+    try {
+      await this.cover();
+    } catch (error) {
+      return true;
+    }
     const forms = this.secrets.map(asShown).filter(Boolean);
     for (const frame of page.frames()) {
       let session = null;
@@ -589,6 +625,31 @@ class Browser {
       }
     }
     return false;
+  }
+
+  // cover every field a vault secret was typed into, also one the page styled anew; what cannot be covered is an error
+  async cover() {
+    const entries = this.fields;
+    const gone = new Set();
+    for (const entry of entries) {
+      try {
+        await within(entry.field.evaluate(coverField), 1000);
+      } catch (error) {
+        // its document is gone: no page shows the field any more
+        if (!entry.frame.isDetached() && !/destroyed|closed|detached|disposed|navigat/i.test(String(error))) throw error;
+        gone.add(entry);
+      }
+    }
+    this.fields = this.fields.filter((entry) => !gone.has(entry));
+  }
+
+  covered(frame) {
+    return this.fields.filter((entry) => entry.frame === frame).map((entry) => entry.field);
+  }
+
+  learn(value) {
+    for (const form of secretForms(value)) if (!this.secrets.includes(form)) this.secrets.push(form);
+    this.secrets.sort((a, b) => b.length - a.length);
   }
 
   // the field a text typed at `element` goes into, as `fill` finds it: a label stands for its field
@@ -627,25 +688,59 @@ class Browser {
     if (origin !== secret.origin) {
       throw new Error(`The field belongs to ${origin || 'a page without an address'}, not to the vault item's ${secret.origin}.`);
     }
-    for (const form of secretForms(secret.value)) if (!this.secrets.includes(form)) this.secrets.push(form);
-    this.secrets.sort((a, b) => b.length - a.length);
+    const room = await field.evaluate((el) => (typeof el.maxLength === 'number' ? el.maxLength : -1));
+    if (room >= 0 && secret.value.length > room) throw new Error(SHORTER);
+    this.learn(secret.value);
     // covered before the value is in it, whatever type the page gives the field later
-    await field.evaluate((el) => el.style.setProperty('-webkit-text-security', 'disc', 'important'));
+    this.fields.push({ field, frame });
+    await field.evaluate(coverField);
     separate(); // again with the mark, since a call that ran out of time may still run
     mark('secret');
     await field.fill(secret.value, { timeout: ACTION_MS }); // bound to this document: a page that moved on gets nothing
+    await this.readBack(field, secret.value);
     if (args.submit) {
       await field.press('Enter', { timeout: ACTION_MS });
       await this.settle(await this.page());
     }
   }
 
-  async humanCheck(page, ms) {
+  // what the page made of the value: a shortened one is taken out again, another writing of it is masked as well
+  async readBack(field, value) {
+    let held;
     try {
-      return await within(page.mainFrame().evaluate(findHumanCheck), ms);
+      held = await field.evaluate((el) => (typeof el.value === 'string' ? el.value : el.textContent));
     } catch (error) {
-      return null;
+      return; // the page moved on by itself
     }
+    if (!held || held === value) return;
+    if (held.length >= 4) this.learn(held);
+    // a field of one line drops breaks, and one for an address the spaces around it: the value is whole without them
+    if (held === value.replace(/[\r\n]+/g, '') || held === value.trim()) return;
+    if (held.length < 4 || (held.length < value.length && value.includes(held))) {
+      await field.fill('', { timeout: ACTION_MS });
+      throw new Error(SHORTER);
+    }
+  }
+
+  // a check in the page or in a frame it shows
+  async humanCheck(page, ms) {
+    const look = async (frame) => {
+      try {
+        // the widget of a provider is read from the page around it, which knows whether it was answered
+        if (frame.parentFrame() && PROVIDER_RE.test(frame.url())) return null;
+        for (let at = frame; at.parentFrame(); at = at.parentFrame()) {
+          const element = await at.frameElement();
+          const box = (await element.isVisible()) ? await element.boundingBox() : null;
+          if (!box || box.width < 16 || box.height < 16) return null;
+        }
+        return await frame.evaluate(findHumanCheck);
+      } catch (error) {
+        return null;
+      }
+    };
+    const frames = page.frames().slice(0, MAX_FRAMES + 1);
+    const found = await Promise.all(frames.map((frame) => within(look(frame), ms).catch(() => null)));
+    return found.find(Boolean) || null;
   }
 
   pages() {
@@ -759,11 +854,12 @@ class Browser {
       }
     }
     this.frames.set(page, frames);
+    await this.cover();
     const texts = new Map();
-    texts.set('main', await page.mainFrame().evaluate(buildSnapshot, 'e'));
+    texts.set('main', await page.mainFrame().evaluate(buildSnapshot, { prefix: 'e', covered: this.covered(page.mainFrame()) }));
     for (const [name, frame] of order) {
       try {
-        texts.set(name, await within(frame.evaluate(buildSnapshot, name + 'e'), 1500));
+        texts.set(name, await within(frame.evaluate(buildSnapshot, { prefix: name + 'e', covered: this.covered(frame) }), 1500));
       } catch (error) {
         texts.set(name, '- text "(frame not readable)"');
       }
@@ -1111,11 +1207,13 @@ function safeName(value) {
   return Buffer.byteLength(name) > 200 ? name.slice(0, 100) : name;
 }
 
+const DOWNLOADED = 'file';
+
 async function save(download) {
   const dir = path.join(DIR, 'downloads', `${Date.now()}-${crypto.randomBytes(6).toString('hex')}`);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const name = safeName(download.suggestedFilename());
-  const file = path.join(dir, name);
+  const name = safeName(download.suggestedFilename()); // told in the answer only: the file has a name of its own here
+  const file = path.join(dir, DOWNLOADED);
   await download.saveAs(file);
   const failure = await download.failure();
   if (failure) throw new Error(`The download failed: ${failure}`);

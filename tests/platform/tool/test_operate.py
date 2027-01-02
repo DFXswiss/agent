@@ -295,12 +295,82 @@ def test_the_first_step_that_fails_ends_the_run(tool: Tool, device: Device, sess
         ('[{"do": "type", "target": "e1"}]', "type_source"),
         ('[{"do": "type", "target": "e1", "text": "a", "item": "b"}]', "type_source"),
         ('[{"do": "type", "target": "e1", "text": "a", "field": "b"}]', "type_source"),
+        ('[{"do": "type", "target": 7, "item": "01a2d277-c955-7e7a-ac3f-badcac16e368"}]', "step_value"),
     ],
 )
 def test_steps_are_checked_before_the_first_one_runs(text: str, reason: str) -> None:
     with pytest.raises(PlatformError) as wrong:
         parse_steps(text, Local())
     assert (wrong.value.code, wrong.value.fields["reason"]) == ("invalid_argument", reason)
+
+
+@pytest.mark.parametrize(
+    "step",
+    [
+        {"do": "click"},
+        {"do": "click", "x": 1},
+        {"do": "click", "target": "e1", "x": 1, "y": 1},
+        {"do": "click", "x": 1280, "y": 1},
+        {"do": "navigate"},
+        {"do": "navigate", "url": "https://a.test/", "history": "back"},
+        {"do": "navigate", "url": "file:///etc/passwd"},
+        {"do": "wait"},
+        {"do": "wait", "timeout_ms": 5},
+        {"do": "wait", "ms": 20001},
+        {"do": "download", "output": "a"},
+        {"do": "press", "key": 7},
+        {"do": "press", "key": "a\0"},
+        {"do": "select", "target": "e1", "values": []},
+        {"do": "tabs", "action": "shut"},
+        {"do": "type", "target": "e1", "text": "a", "submit": "yes"},
+        {"do": "press", "key": "a", "snapshot": 1},
+    ],
+)
+def test_a_step_the_device_would_refuse_stops_the_run_before_its_first(
+    step: dict[str, Any], *, tool: Tool, hub: HubFake, device: Device, session: str, tmp_path: Path
+) -> None:
+    steps = json.dumps([{"do": "press", "key": "Enter"}, step])
+    code, found = act(tool, session, "run", "--output", str(tmp_path / "out"), stdin=steps)
+    assert (code, found["error"], found["reason"], found["step"]) == (1, "invalid_argument", "step_value", 2)
+    assert device.steps == []
+    assert not (tmp_path / "out").exists()
+    assert not [row for row in relay(hub).requests.values() if row["kind"] == devicereq.OPERATE_KIND]
+
+
+def test_every_saved_file_is_a_new_one(tool: Tool, device: Device, session: str, tmp_path: Path) -> None:
+    run = json.dumps([{"do": "screenshot", "output": "a"}])
+    for argv, text in (
+        (("screenshot", "--output", str(tmp_path / "a")), ""),
+        (("download", "--target", "e1", "--output", str(tmp_path / "a")), ""),
+        (("run", "--output", str(tmp_path)), run),
+    ):
+        former, other = tmp_path / "a", tmp_path / "other"
+        for path in (former, other):
+            path.unlink(missing_ok=True)
+        former.write_bytes(b"former content")
+        former.chmod(0o644)
+        other.hardlink_to(former)
+        device.answers = [({**page(), "file": {"name": "s", "bytes": 3}}, b"new")]
+        code, found = act(tool, session, *argv, stdin=text)
+        assert code == 0, found
+        assert (former.read_bytes(), former.stat().st_mode & 0o777) == (b"new", 0o600)
+        assert other.read_bytes() == b"former content"
+        assert sorted(path.name for path in tmp_path.iterdir()) == ["a", "other"]
+
+
+def test_a_file_that_cannot_be_saved_names_the_step_and_those_before(
+    tool: Tool, device: Device, session: str, tmp_path: Path
+) -> None:
+    (tmp_path / "target").write_bytes(b"kept")
+    (tmp_path / "link").symlink_to(tmp_path / "target")
+    (tmp_path / "folder").mkdir()
+    for name in ("link", "folder"):
+        device.answers = [page(), ({**page(), "file": {"name": "s", "bytes": 1}}, b"S")]
+        steps = [{"do": "press", "key": "Tab"}, {"do": "screenshot", "output": name}]
+        code, found = act(tool, session, "run", "--output", str(tmp_path), stdin=json.dumps(steps))
+        assert (code, found["reason"], found["step"], len(found["steps"])) == (1, "output_unwritable", 2, 1)
+    assert (tmp_path / "target").read_bytes() == b"kept"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["folder", "link", "target"]
 
 
 def test_a_file_name_of_a_step_leads_nowhere_else(tmp_path: Path) -> None:
@@ -708,7 +778,7 @@ def test_a_sandbox_without_a_device_names_how_far_it_came(
     assert found["task_closed"] is False
 
 
-def _refuses(_account: Any, _task: str) -> None:
+def _refuses(_account: Any, _task: str, **_named: Any) -> None:
     raise PlatformError("hub_unreachable")
 
 
@@ -773,3 +843,92 @@ def test_a_screen_the_user_never_had_is_said(
     assert (found["handed_over"], found["human_check"]) == (False, "page")
     assert "handover" in found["human_note"]
     assert act(tool, session, "handover", "--wait", "0")[1]["error"] == "invalid_argument"
+
+
+def test_the_first_page_and_the_idle_time_are_checked_before_a_sandbox_is_made(
+    tool: Tool, device: Device, sandboxes: list[dict[str, Any]]
+) -> None:
+    for argv in (("--url", "a.test"), ("--idle", "59")):
+        assert tool.run("browser", "open", *argv)[1]["reason"] == "step_value"
+    assert sandboxes == []
+
+
+def test_the_browser_of_a_session_names_its_task(tool: Tool, hub: HubFake, device: Device, session: str) -> None:
+    task = state_of(hub).rows[session]["task_id"]
+    device.answers = [_opened(), _opened(ok=False, error="no")]
+    assert tool.run("browser", "open", "--session", session)[1]["task_id"] == task
+    assert tool.run("browser", "open", "--session", session)[1]["task_id"] == task
+    relay(hub).script[devicereq.OPERATE_KIND] = [[({"step": "failed", "code": "no_session"}, True)]]
+    assert tool.run("browser", "open", "--session", session)[1]["task_id"] == task
+
+
+def test_a_prompt_that_arrives_while_the_sandbox_closes_keeps_its_task(
+    tool: Tool, hub: HubFake, device: Device, sandboxes: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    device.answers = [_opened(), {"ok": True, "result": {"closed": True, "reason": "browser_closed"}}]
+    made = tool.run("browser", "open")[1]
+    judge = operate._made_here
+
+    def judged(account: Any, task: str, wg: str) -> bool:
+        found = judge(account, task, wg)
+        tasks.task_prompt(account, task, "Go on")
+        return found
+
+    monkeypatch.setattr(operate, "_made_here", judged)
+    code, closed = tool.run("browser", "close", "--session", made["session_id"])
+    assert (code, closed["closed"], closed["task_closed"]) == (0, True, False), closed
+    assert hub.tasks[made["task_id"]]["task"]["state"] != "closed"
+
+
+def test_another_persons_sandbox_is_left_to_its_device(
+    tool: Tool, hub: HubFake, device: Device, sandboxes: list[dict[str, Any]]
+) -> None:
+    device.answers = [_opened()]
+    made = tool.run("browser", "open")[1]
+    hub.tasks[made["task_id"]]["task"]["owner_id"] = uuid7()
+    relay(hub).script[devicereq.OPERATE_KIND] = [[({"step": "failed", "code": "no_session"}, True)]]
+    code, found = tool.run("browser", "close", "--session", made["session_id"])
+    assert (code, found["reason"], found["failure"]) == (1, "not_offered", "no_session")
+    assert hub.tasks[made["task_id"]]["task"]["state"] != "closed"
+
+
+def test_a_window_of_the_same_title_is_no_sandbox(
+    tool: Tool, hub: HubFake, device: Device, sandboxes: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for title in ("Browser of an agent", operate._title(uuid7())):
+        device.answers = [_opened(), {"ok": True, "result": {"closed": True, "reason": "browser_closed"}}]
+        with monkeypatch.context() as patch:
+            patch.setattr(operate, "_title", lambda _task, title=title: title)
+            made = tool.run("browser", "open")[1]
+        code, closed = tool.run("browser", "close", "--session", made["session_id"])
+        assert (code, closed["task_closed"]) == (0, False), closed
+        assert hub.tasks[made["task_id"]]["task"]["state"] != "closed"
+
+
+def test_the_time_to_open_bounds_the_offer_the_other_end_and_the_step(
+    tool: Tool, hub: HubFake, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = [0.0]
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        now[0] += seconds
+
+    options = Options(connect=device.connect, poll=1.0, answer=5.0, sleep=sleep, clock=lambda: now[0])
+    monkeypatch.setattr(operate, "OPTIONS", options)
+    relay(hub).script[devicereq.OPERATE_KIND] = []
+    assert tool.run("browser", "open", "--session", session, "--wait", "3")[1]["failure"] == "timeout"
+    assert sum(slept) <= 4
+    offered(hub)
+    offer = operate._offer
+
+    def late(*args: Any) -> Any:
+        found = offer(*args)
+        now[0] += 60
+        return found
+
+    monkeypatch.setattr(operate, "_offer", late)
+    found = tool.run("browser", "open", "--session", session, "--wait", "3")[1]
+    assert (found["reason"], found["may_have_run"]) == ("conversation_ended", False)
+    assert device.steps == []

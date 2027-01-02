@@ -928,13 +928,15 @@ commands and options as `agent-platform <group> --help` lists them):
 - Command: `browser open [--url U] [--session S | --wg W] [--idle N] [--wait N]`, `browser close --session S`
   - Effect: ADR-5285: a sandbox browser without a prompt and without a model, or the browser of a session; answers `session_id`, `task_id`, `browser_id`, `page_url`, the snapshot, `session_vm` and `closes_at`; waits up to 600 s (`--wait` 1 to 900) and takes a second sandbox when the first one is gone or its VM stands still.
     A page that did not load is `browser_failed` `action_failed` with the `session_id` and `task_id` of the browser, which stays open.
-    `close` ends the browser, and the task when `browser open` made it and nobody prompted it (`task_closed`).
+    `close` ends the browser, and the task when `browser open` made it for the caller and nobody prompted it (`task_closed`; 03-api.md §4.6, `unprompted`).
 - Command: `browser navigate|snapshot|click|hover|type|select|press|scroll|wait|screenshot|tabs|upload|download|evaluate|dialog --session S …`
   - Effect: one action of 13-work-vm.md §13.4 through the tunnel of §13.4a; answers the page after it, `human_check` with `human_note`, and `closes_at`.
     `type` takes `--text` or `--item [--field]`, a vault value typed only on the `https` origin of the item's `url`.
     A failed action is `browser_failed` `action_failed` with `message` and the page (`failed`).
+    A value the device would refuse is `invalid_argument` `step_value` before anything runs.
+    `--output` is always a new file with mode 0600 in the place of a former one; a link is `output_unwritable`.
 - Command: `browser run --session S [--file F]... [--output DIR] < steps.json`
-  - Effect: 1 to 100 steps `{"do": <command>, …}` in one conversation; stops at the first that fails and names `step` and `steps`; a step names its files by their plain names, which `--file` and `--output` place.
+  - Effect: 1 to 100 steps `{"do": <command>, …}` in one conversation; all are checked before the first one runs; stops at the first that fails and names `step` and `steps`; a step names its files by their plain names, which `--file` and `--output` place.
 - Command: `browser handover --session S [--wait N]`
   - Effect: opens the same browser on the user's screen like `vnc --session` and returns when the user closed the viewer: `handed_over`, `screen` with the reason, and the page as it is then.
 - Command: `vnc (--login R | --session S | --task T | --mac S) [--wait S] [--trace FILE]`
