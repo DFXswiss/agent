@@ -34,18 +34,19 @@ parent's and the child's device locally before:
 - **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
   is not `idle`, `suspended` or ended, or one that has not ended with an instruction routed to it that its device has
   neither accepted nor refused while its operation is `accepted` or `executing` (a refused instruction, or one whose
-  operation ended, keeps nothing) or with a job running in one of its work VMs, which its device reports with `jobs`
+  operation ended, keeps nothing) or with a job running in one of its work VMs or of a session below it on its device
+  (since the addendum PR-5503 of ADR-093), which its device reports with `jobs`
   of the child's `session_transition` (`jobs`, `hub.child_jobs`: one row per run, kept with its `ended_at` after the
   run ended, E-66; section 5: such a job runs on after the child's turn and a move would end it). It answers
   `remote_child_reported_busy` of `agent_hub.capacity.marks` (ADR-631 step 3, #672), which returns
   `remote.busy(connection, task_id) is not None` for `marks.busy` and `marks.cut_prompt`, the release decision and the
-  cut pre-filter of the job of ADR-631 and of the queue rule of ADR-953 (`agent_hub.capacity.stuck`). One case stays
-  open: `busy`
+  cut pre-filter of the job of ADR-631 and of the queue rule of ADR-953 (`agent_hub.capacity.stuck`). `busy`
   counts a child on another device than its parent (`ELSEWHERE`), while #672 compares with the device of the task's
   main session. A grandchild
-  on device B whose parent is itself a child placed on B counts there by its state (#672's `remote_child_busy`), but
-  its jobs do not: its device reports `jobs` only for a child placed for a parent on another device
-  (`parent_elsewhere`, the contract's `jobs`), and `jobs` keeps only such a child. A child there that worked and has
+  on device B whose parent is itself a child placed on B counts there by its state (#672's `remote_child_busy`), and
+  its jobs count with that parent: its device reports `jobs` only for a child placed for a parent on another device
+  (`parent_elsewhere`, the contract's `jobs`), for the sessions below it as well, and `jobs` keeps only such a child. A
+  child there that worked and has
   not ended keeps the task as well while it rests: `remote_child_busy` counts it, not `busy` (05-runner.md section 6.7).
 - **The end** (`agent_hub.sessions.transitions.record`): a session that ends lists every child of it on another device
   `stopping` (`stopping_children`); the parent's device ends only its local children.
@@ -368,7 +369,7 @@ def with_jobs_read(session_ids: list[str]) -> Read:
 
 def jobs(connection: Connection, session_id: UUID | str, running: bool, now: datetime) -> None:
     """The device of a child on another device than its parent reports whether a job runs in one of the child's work
-    VMs (`jobs` of its `session_transition`; the handler checked that the child runs on the pushing device). The
+    VMs or of a session below it there (`jobs` of its `session_transition`; the handler checked that the child runs on the pushing device). The
     report of any other session is left out: only a child elsewhere keeps its parent's task by it (`busy`).
     The hub deletes and overwrites nothing (E-66): a run is one row from its first running report (`reported_at`, kept
     by every repeated one) to the report that none runs (`ended_at`); a running report after an end opens a new row."""

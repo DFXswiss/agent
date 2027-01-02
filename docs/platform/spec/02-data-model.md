@@ -1945,7 +1945,7 @@ The backup exports none of them: a restored hub projects its audit again.
     an instruction the child's device refused for good (step `refused`) stays stored with its code, and a refused `subagent.instruct` is listed in `remote_children[].refused` until the parent's device completed the operation
 - Table: `child_jobs` (migration `0104_child_prompts`)
   - Columns: `id` uuid PK, `session_id` uuid → `session` on delete cascade (unique where `ended_at` IS NULL; index with `reported_at`), `reported_at` timestamptz (the first running report of the run, kept), `ended_at` timestamptz NULL
-  - Notes: one run of jobs in the work VMs of a child on another device than its parent, as its device reports it (`jobs` of its `session_transition`, ADR-631 section 5): opened by the first report that a job runs, ended (`ended_at`) by the report that none runs; the hub deletes no row (E-66): an ended run stays stored and a new running report opens a new row;
+  - Notes: one run of jobs in the work VMs of a child on another device than its parent or of the sessions below it there, as its device reports it (`jobs` of its `session_transition`, ADR-631 section 5): opened by the first report that a job runs, ended (`ended_at`) by the report that none runs; the hub deletes no row (E-66): an ended run stays stored and a new running report opens a new row;
     a child that has not ended keeps its task on its device with an open run also while idle (`agent_hub.operations.remote.busy`)
 - Table: `dedupe_slot`
   - Columns: (`wg_id`,`epoch`,`tag`) PK, `operation_id`, `expires_at`
