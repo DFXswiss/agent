@@ -38,9 +38,6 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Amended on 2026-12-31 (#4848, [E-105](../KONZEPT.md#e-105)): so does every other event that changes what the view would say: a build of the facts that was kept or failed, a change of the pull request or its checks, its end and its reopening.
    A pass that runs already takes such an event before its next pull request.
    When the stored view or decision then shows something else, the hub sends the live frame `pulls` of the organization after the commit, also for a decision the merge executor stored and for the views the ageing step marked; the same again sends nothing.
-   While a pass decides many, one frame names the changes of many pull requests, and one bound holds in every order, also after an error (#5758).
-   A stored change is told at the latest when the one step ends, with the look beside it, that runs 0.25 s after the last frame, or after the begin of the pass without one; one stored later than that is told at the end of its own step.
-   That is at most 0.7 s after it was stored while a step and a look take at most 0.45 s each, and never the sum of two steps: no look, step or pause begins while a frame is due (`decide._Pass._tell_due`), which `test_no_order_keeps_a_change_from_its_pages` holds over their orders.
    The cycle of 60 s stays as the safety net alone: what it finds changed in a view that called its facts current is logged as a defect of the event path.
    `rules` names the base it judged, so the card counts neither the rules nor the stage of a decision for another base; the merge itself reads none of this.
    Facts built for another base count as none for the view, also fresh ones a new decision was made on: it stores a view without a time of facts then (#4848), and the decision itself stays as it was.
@@ -62,7 +59,7 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    After each look, decision or statement the job compares the times with the clock, and a view that aged meanwhile is looked at before anything else begins; a job that waits begins its pass at the next time.
    The hand-over of a pass to a worker of the job runner is a wait of its own, and a view waits for it only when it ages while nothing of the job runs (#5517): a pass does not give its worker back while a view is due, it goes on with that look, also after a statement that failed.
    Excepted is a look that failed: its repeat waits for its time without the worker, so the hand-over comes on top then.
-   What the looks found or an event named and an error left undecided counts as named from then on, so the same pass or the next one, which begins at once, decides it after one look at most (`decide._take`).
+   What the looks found and a failed statement left undecided counts as named from then on, so the same pass or the next one, which begins at once, decides it after one look at most (`decide._take`).
    When an event outdated facts meanwhile, it waits like a name after such an event: for the look at every view, the step back and a second look, at most 1.35 s while each takes at most 0.45 s.
    So from the time a view ages, or from its later commit, to its mark it takes at most the greater of 0.05 s plus the longest single step and 0.25 s plus the hand-over, plus the look that marks it.
    That is 0.95 s while a step and a look take at most 0.45 s each and the hand-over at most 0.25 s, and never the sum of a look, a read, a decision and a wait; `test_no_order_of_events_marks_a_view_a_second_late` holds it over their orders.
@@ -72,9 +69,6 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    The finds have no end either, so the end of a sweep leaves them after the one during which the batch became due or more were named than are kept (`decide._At.TAIL`).
    The next sweep follows on the same worker and walks over the batch or over every pull request after the names and what its own look found; one find at most goes before each turn of that walk, and the rest after it.
    A find that an event named and the pass decided since is not decided a second time.
-   The walk over every pull request leaves out no turn of one decided since it began, and the batch only what its own sweep took before its page, by name or as a find, as before (#5758).
-   Such a turn is also what reads the facts again after they aged, when the ageing step only marked the view: a second decision costs one transaction, a missing one leaves a wrong stored verdict.
-   When a statement of the walk fails, the walk ends there, and the next one begins with the first page of the open pull requests again.
    So a name waits for the step or look that runs and one look more, and behind other names for these and the one step they went ahead of.
    After an event that outdated facts it waits, besides what runs, for the look at every view, the step back and a second look, which runs when a view aged meanwhile or the last look began 0.5 s ago: at most 1.35 s while each takes at most 0.45 s.
    The same holds for a name that comes during the look of the batch, since the step back after that look takes no names.
@@ -89,9 +83,9 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    - Assumed: that no step and no look takes longer than 0.45 s and no hand-over longer than 0.25 s; nothing ends one that does, and then the mark is later and logged.
      A view nobody told the process of is not measured.
    After a failure the bound does not hold: a failed look keeps the known ages, and the next one begins 0.25 s after it began, then after twice as long each time, at most 5 s.
-   What such a look marked before one of its statements failed is kept, so the pull requests with newer facts among them are decided at once (`decide.Unfinished`).
-   The first read of the ages and a walk over every pull request that failed are repeated in the same way, and a pass that ends with an error still asks for its next one and tells the pages what it stored.
-   No event brings one of them forward, so a database that fails is not asked with every wake; what outdated facts meanwhile is kept until the job looks at every view and steps back (`decide._Snapshot.held`).
+   The first read of the ages is repeated in the same way, and a pass that ends with an error still asks for its next one.
+   Before it raises that error it tells the pages what it stored and did not tell yet, since no later pass does (#5758).
+   No event brings either forward, so a database that fails is not asked with every wake; what outdated facts meanwhile is kept until the job looks at every view and steps back (`decide._Snapshot.held`).
    A pass that ends before that begins the next one for it, also when the repeated look ran before a decision of its own (`decide._Snapshot.rests_until`).
    Only the batch looks all the same, once in 60 s, and uses up what was kept.
    A pass that only a named pull request begins leaves the step out within 0.25 s of the last one, so a stream of such events costs no walk over the live decisions each.
