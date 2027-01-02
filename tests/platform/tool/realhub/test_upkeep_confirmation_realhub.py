@@ -48,8 +48,7 @@ def _owing(real: RealHub) -> tuple[Person, Passkeys, str]:
     pair(real, carol)
     first = carol.agent_id
     named = ("--name", "Acme", "--display-name", "Carol")
-    org = str(run_ok(carol.tool, "org", "create", "--session-vm-cpus", "4", *named)["org_id"])
-    wg = str(run_ok(carol.tool, "wg", "list", "--org", org)["workgroups"][0]["wg_id"])
+    wg = str(run_ok(carol.tool, "org", "create", "--session-vm-cpus", "4", *named)["default_wg"])
     task = str(run_ok(carol.tool, "task", "capture", "--wg", wg, "--title", "Build")["task_id"])
     pair(real, carol, "--replace", "--reason", "a new computer")
     revoked = carol.actor.browser.delete(f"/v1/me/agents/{first}")

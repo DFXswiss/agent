@@ -76,7 +76,7 @@ def test_a_refused_upkeep_step_does_not_hold_the_command(
     assert "credentials rotate" in found["next"]
     assert not [request for request in hub.requests if "step-confirmations" in request.path]
     printed = capsys.readouterr().err
-    assert printed.count("waits for your user") == 1
+    assert printed.count("waits for your user until") == 1
     assert "credentials rotate" in printed
 
 
