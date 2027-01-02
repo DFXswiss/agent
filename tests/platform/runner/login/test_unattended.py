@@ -496,6 +496,22 @@ def test_every_other_failure_is_login_failed(
 
 
 @both
+def test_the_host_of_the_central_executor_starts_no_own_login(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    """It has no work VM, where every login runs (owner decision of 2027-01-02): no program, no sandbox, no write."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        env.context.config.container_host = True
+        item = record(hub, kind, mailbox=MAILBOX)
+        assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
+        assert f"runner.unattended failed id={item.id} reason=no_work_vms" in env.log()
+        assert (world.started, hub.puts) == ([], [])
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@both
 def test_the_primary_record_is_logged_in_again_like_a_further_one(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:

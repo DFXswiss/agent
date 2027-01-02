@@ -36,9 +36,13 @@ authorization code typed during `claude.login`). Rules:
   minutes (`TTL_BY_KIND`) and lets the device write the user's `telegram_bot` record (`CREDENTIAL_KINDS`);
 - a `program.login` (the second agent program's subscription login) goes only to a device that announced
   `login.program` - its runner handles the kind and the program's login command is there (`409 peer_outdated` with
-  that device otherwise, a central executor included); with a `slot` it logs in the subscription of that ID, one of the
+  that device otherwise); with a `slot` it logs in the subscription of that ID, one of the
   owner's of the second program - the organization's or the sender's own - or a new further one (`_program_slot`,
   ADR-1882 amendments of 2026-12-24 and 2026-12-27), without one the owner's primary one;
+- a new login of a subscription (`SUBSCRIPTION_LOGINS`) never goes to the host of the central executor
+  (`host.central_executor`, `403 device_not_assigned`, `_login_host`): it runs in an ordinary work VM of a runner device
+  (owner decision of 2027-01-02, ADR-538 section 2); a step that follows a login already running there is running work
+  and still reaches it;
 - a `github.release_review` (the GitHub approval of a release, ADR-1821 section 7) comes only with the release
   approval that orders the merge (`APPROVAL_ONLY`, `agent_hub.release.review`), never through
   `POST /v1/device-requests`, and goes only to a valid central executor (`CENTRAL_ONLY`: `403 device_not_assigned` for
@@ -120,10 +124,12 @@ from agent_hub.device import runner_version
 from agent_hub.device.features import PERSON_ACT as PERSON_ACT_FEATURE
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import (
+    CENTRAL_HOST,
     PROGRAM_PERSONAL,
     PROGRAM_RECORDS,
     SUBSCRIPTION_ADDRESSES,
     TELEGRAM,
+    announced,
     outdated_devices,
 )
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
@@ -141,12 +147,12 @@ PROGRAM_LOGIN = "program.login"
 """The subscription login of the second agent program (`openai_subscription`; the owner decision of 2026-12-14, which
 handles the second program's credentials exactly like the first program's): a request kind of its own, so the hub sees
 in the signed header which login it routes - the plaintext of a request is sealed to the device. It is routed like
-`claude.login`: to the device the client chose for it (`agent_hub.requests.purposes.PROGRAM_LOGIN`: a central executor
-that serves it where one exists, else a runner device that serves it), stored only for a device that announced
-`login.program` (`_program_login_device`, `409 peer_outdated` otherwise), and the device stores its result as the
-owner's `openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the
-request, `CREDENTIAL_KINDS`) - or, for an admin's request naming the organization (`ORG_SUBSCRIPTION_KINDS`, ADR-1882
-as amended on 2026-12-21), as the organization's record under its credential key."""
+`claude.login`: to the device the client chose for it (`agent_hub.requests.purposes.PROGRAM_LOGIN`: a runner device that
+serves it, never the host of the central executor), stored only for a device that announced `login.program`
+(`_program_login_device`, `409 peer_outdated` otherwise), and the device stores its result as the owner's
+`openai_subscription` record under `CK` (`PUT /v1/device/credentials/{owner}/openai_subscription` with the request,
+`CREDENTIAL_KINDS`) - or, for an admin's request naming the organization (`ORG_SUBSCRIPTION_KINDS`, ADR-1882 as
+amended on 2026-12-21), as the organization's record under its credential key."""
 SUBSCRIPTION_LOGINS = frozenset({"claude.login", PROGRAM_LOGIN})
 """The logins whose device stores a subscription record (`_device_rule`), of either program: each writes one record,
 which the hub names (`bound_record`)."""
@@ -667,10 +673,18 @@ def _program_login_device(connection: Connection, device_id: UUID) -> None:
     """A `program.login` goes only to a device that runs the second program's login (`login.program`,
     `agent_hub.device.features.PROGRAM_LOGIN`; the purpose `program_login` offers no other): `409 peer_outdated` with
     that device otherwise - a runner without the handler or without the program's login command would end the login at
-    once. The same for a central executor: it serves the login only with the announcement."""
+    once."""
     outdated = outdated_devices(connection, [str(device_id)], PROGRAM_LOGIN_FEATURE)
     if outdated:
         raise HubError("peer_outdated", detail={"devices": outdated})
+
+
+def _login_host(connection: Connection, device_id: UUID) -> None:
+    """A new login of a subscription goes to no host of a central executor (`host.central_executor`): `403
+    device_not_assigned`. The login runs in an ordinary work VM, which only a runner device has (owner decision of
+    2027-01-02, ADR-538 section 2). By the announcement alone, so it holds for the executor of every release."""
+    if announced(connection, device_id, CENTRAL_HOST):
+        raise HubError("device_not_assigned")
 
 
 def _program_slot(connection: Connection, device_id: UUID, owner: Owner, slot: UUID, *, create: bool) -> None:
@@ -813,6 +827,8 @@ def create_request(
         root_key=root_key,
         kind=str(header["kind"]),
     )
+    if header["kind"] in SUBSCRIPTION_LOGINS and not header["follows"]:
+        _login_host(connection, device_id)
     slot = _device_rule(connection, str(header["kind"]), user_id, device_id, slot)
     if header["kind"] == PROGRAM_LOGIN and slot is not None and not header["follows"]:
         _program_slot(

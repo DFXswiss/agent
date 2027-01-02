@@ -29,7 +29,10 @@ it confirmed (`automation.confirm`), as an `automatic` `program.login` would:
 - a check for humans is never answered here: the login gives up at once (`human_check`) and the owner is asked
   (`quota.need`); the owner's own next login (`claude.login`, `extended`) starts a new check and shows it;
 - any other failure (`LOGIN_AUTOMATION` off, no sandbox, a page that is not as expected, no mail in time, the program
-  failed, the write refused) is `login_failed`; a missing mailbox is `mailbox_missing` before anything starts.
+  failed, the write refused) is `login_failed`; a missing mailbox is `mailbox_missing` before anything starts;
+- a login runs in an ordinary work VM of the device (ADR-100 section 3, owner decision of 2027-01-02). The central
+  executor's host has none (`starts_none`): it starts no login of its own, and a person logs the record in
+  (`quota.own_logins`, blocker `manual`).
 
 `login` answers `renewed` or the blocker. It logs `runner.unattended started|renewed|failed id=… reason=…`, never a
 token, code, URL, address or password. The temporary directory and the sandbox are removed on every path.
@@ -109,8 +112,17 @@ async def _quiet(_stage: str) -> None:
     return None
 
 
+def starts_none(context: Any) -> bool:
+    """The platform starts no login of its own on this device: the central executor's host has no work VMs, and no
+    login runs on the hub host (module docstring)."""
+    return bool(getattr(context.config, "container_host", False))
+
+
 async def login(context: Any, item: Subscription) -> str:
     """Log the record in again (module docstring); `renewed` or the blocker."""
+    if starts_none(context):
+        _line(context, f"failed id={item.id} reason=no_work_vms")
+        return LOGIN_FAILED
     try:
         plan = await mailbox_of(context, item)
     except CredentialUnavailable as exc:

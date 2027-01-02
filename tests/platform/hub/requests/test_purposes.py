@@ -60,6 +60,21 @@ ADDRESSES = "subscriptions.addresses"
             ["github.ways", "login.program", "login.program_options", "vnc", ADDRESSES],
             ["program_login", "program_parallel", "program_screen"],
         ),
+        # the host of the central executor serves no login of either program: it has no work VM to run one in
+        (
+            [
+                "github.ways",
+                "github.device_flow",
+                "subscriptions",
+                "subscriptions.parallel",
+                "login.program",
+                "login.program_options",
+                "vnc",
+                ADDRESSES,
+                "host.central_executor",
+            ],
+            ["github_sign_in"],
+        ),
         # the GitHub approval of a release (ADR-1821 section 7): only by its own announcement
         (["github.ways", "github.release_review"], ["release_review"]),
         (["github.ways", "github.person_act"], ["person_act"]),
@@ -71,8 +86,8 @@ def test_what_a_device_can_serve(features: list[str], expected: list[str]) -> No
 
 def test_the_second_programs_login_goes_only_to_a_device_that_runs_it() -> None:
     """`program_login`: a device that runs the first program's login but not the second program's (no `login.program`)
-    is never preferred; a central executor takes it in place of a platform device only when it announced it
-    (`_central`), else the runner device that runs it stays preferred, and with none the purpose has no device."""
+    is never preferred, a central executor never takes it in a runner device's place, and with no device that runs it
+    the purpose has none."""
     first = ["github.ways", "subscriptions", ADDRESSES]
     both = [*first, "login.program"]
     rows = [
@@ -82,14 +97,29 @@ def test_the_second_programs_login_goes_only_to_a_device_that_runs_it() -> None:
     ]
     assert _order(rows, purposes.PROGRAM_LOGIN) == (["b", "a", "c"], "b")
     assert _order(rows, purposes.SUBSCRIPTION_LOGIN) == (["a", "b", "c"], "a")
-    # a central executor without the announcement does not take it; with it, it does
+    # a central executor takes it in no device's place, also when it announced the login
     assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"})) == (["b", "a", "c"], "b")
-    rows[2] = {**rows[2], "can": purposes.can(both)}
-    assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"})) == (["c", "b", "a"], "c")
-    # an offline central executor does not take it either
-    rows[2] = {**rows[2], "online": False}
-    assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"}))[1] == "b"
+    rows[2] = {**rows[2], "can": purposes.can([*both, "host.central_executor"])}
+    assert _order(rows, purposes.PROGRAM_LOGIN, central=frozenset({"c"})) == (["b", "a", "c"], "b")
     assert _order(rows[:1], purposes.PROGRAM_LOGIN) == (["a"], None)
+    assert _order(rows[2:], purposes.PROGRAM_LOGIN, central=frozenset({"c"})) == (["c"], None)
+
+
+def test_a_login_goes_to_a_runner_device_while_devices_of_both_releases_are_connected() -> None:
+    """The runners of the release before this one and of this one announce the same: whichever runs on a device, the
+    login goes to the runner device and the host of the central executor gets none, for every purpose of a login."""
+    runner = ["github.ways", "subscriptions", "subscriptions.parallel", "login.program", "login.program_options"]
+    runner += ["vnc", ADDRESSES]
+    rows = [
+        {**_row("a", online=True, can=purposes.can([*runner, "host.central_executor"])), "kind": "platform"},
+        {**_row("b", online=True, can=purposes.can(runner)), "kind": "platform"},
+    ]
+    for purpose in sorted(purposes.ORG_KEY_PURPOSES):
+        assert _order(rows, purpose, central=frozenset({"a"})) == (["b", "a"], "b"), purpose
+        # without a runner device that is online nobody is preferred: the login waits for none on the hub host
+        assert _order(rows[:1], purpose, central=frozenset({"a"})) == (["a"], None), purpose
+    # what needs no work VM stays with the executor
+    assert _order(rows, purposes.CREDENTIAL_CHECK, central=frozenset({"a"}))[1] == "a"
 
 
 @pytest.mark.parametrize(
@@ -116,8 +146,8 @@ def test_a_login_with_options_goes_only_to_a_device_that_takes_them(
     assert _order(rows, purpose) == (["b", "c", "a"], "b")
     assert _order(rows, screen) == (["c", "a", "b"], "c")
     assert _order(rows[:1], purpose) == (["a"], None)
-    assert _order(rows, purpose, central=frozenset({"c"}))[1] == "c"
-    assert {purpose, screen} <= purposes.ORG_KEY_PURPOSES & purposes.CENTRAL_PURPOSES
+    assert _order(rows, purpose, central=frozenset({"c"}))[1] == "b"  # an executor takes no login
+    assert {purpose, screen} <= purposes.ORG_KEY_PURPOSES - purposes.CENTRAL_PURPOSES
 
 
 @pytest.mark.parametrize("review", [purposes.RELEASE_REVIEW, purposes.PERSON_ACT])

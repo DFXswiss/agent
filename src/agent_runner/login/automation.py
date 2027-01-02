@@ -1,7 +1,7 @@
 """Mailbox automation of the subscription logins of both agent programs (05-runner.md section 11.3, ADR-011, ADR-100).
 
 Instead of relaying the authorize URL to the user, the runner drives the provider's pages itself in the login's own
-browser sandbox (`agent_runner.login.sandbox`: a login VM, or a browser process) and reads the sign-in mail from the
+browser sandbox (`agent_runner.login.sandbox`: a work VM, or a browser process) and reads the sign-in mail from the
 subscription's mailbox. Every page is recognised by its structure (`agent_runner.login.pages`, never by the
 double's markers) and handled once, then the automation waits for a different page (`page_timeout` per step):
 

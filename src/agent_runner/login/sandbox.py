@@ -2,20 +2,23 @@
 
 Every automatic login drives its own browser, nothing is shared between logins:
 
-- `HelperSandbox` (`LOGIN_SANDBOX=vm`, the default): a login VM of the work VMs (`WorkVms.obtain_login`, scope
-  `login`) driven through the platform browser helper of ADR-085 (`sudo -n workvm-browser call`, one JSON request on
-  stdin, one untrusted answer checked by `browser_helper.parse_answer`). `close` deletes the VM (`login_ended`,
-  shielded from cancellation by `WorkVms.delete`).
+- `HelperSandbox` (`LOGIN_SANDBOX=vm`, the default): an ordinary work VM of this device (`WorkVms.obtain_login`, scope
+  `login`), the same one a session gets, out of the same queue, driven through the platform browser helper of ADR-085
+  (`sudo -n workvm-browser call`, one JSON request on stdin, one untrusted answer checked by
+  `browser_helper.parse_answer`). `close` deletes the VM (`login_ended`, shielded from cancellation by
+  `WorkVms.delete`).
 - `ProcessSandbox` (`LOGIN_SANDBOX=process`): a headless Chromium of the device (Playwright for Python, extra `login`)
   with its own profile directory below the login's working directory, removed with it. When `SSL_CERT_FILE` names a
   private CA (the hermetic doubles), Chromium accepts exactly the key of the authorize origin verified against it.
 - `ContainerSandbox` (`LOGIN_SANDBOX=container`, `login.container`): the browser of one login in a container of its own
-  on the central executor's Linux host, removed with the login; the page calls are those of `ProcessSandbox`.
+  on the central executor's Linux host, removed with the login; the page calls are those of `ProcessSandbox`. No login
+  reaches it any more (owner decision of 2027-01-02, ADR-538 section 2): the hub sends that host none and the executor
+  starts none itself. It stays until a following change removes it.
 
 Both answer the same calls: `goto`, `evaluate` (the JSON text of a script's value), `type` and `click` at a CSS
 selector, `click_at` a viewport point, `picture` (the visual viewport without scrollbars, the `view` of
 `pages.CLASSIFY`, as JPEG, at most `IMAGE_BYTES`, or None) and `observe`
-(a script's value and the picture of the same moment, one helper call in the login VM). Every
+(a script's value and the picture of the same moment, one helper call in the work VM). Every
 failure is `SandboxError` with a short reason (never a page text or secret); the automation treats it as
 `browser_failed`.
 """
@@ -95,7 +98,7 @@ class Sandbox(Protocol):
     async def close(self) -> None: ...
 
 
-# --- the login VM -------------------------------------------------------------------------------------------------
+# --- the work VM --------------------------------------------------------------------------------------------------
 
 Run = Callable[[bytes], Awaitable[ShellResult]]
 
@@ -161,12 +164,16 @@ class HelperSandbox:
         await self.release()
 
 
-async def vm_sandbox(workvms: Any, request_id: str, log: Callable[[str], None]) -> HelperSandbox:
-    """A login VM for the request (`SandboxError("no_sandbox")` when the device offers none now)."""
-    from agent_runner.operations.extensions import OperationFailed  # noqa: PLC0415 - the operations import the login
+async def vm_sandbox(
+    workvms: Any, request_id: str, log: Callable[[str], None], *, patience: float
+) -> HelperSandbox:
+    """A work VM for the request, which waits in the device's queue like a session's (`SandboxError("no_sandbox")` when
+    the device gives none within `patience` seconds)."""
+    # imported here: the operations import the login
+    from agent_runner.operations.extensions import OperationFailed  # noqa: PLC0415
 
     try:
-        vm = await workvms.obtain_login(request_id)
+        vm = await workvms.obtain_login(request_id, patience=patience)
     except OperationFailed as failed:
         log(f"sandbox_unavailable error={failed.code}")
         raise SandboxError("no_sandbox") from None

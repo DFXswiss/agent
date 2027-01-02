@@ -1154,6 +1154,26 @@ def test_a_record_with_a_mailbox_is_logged_in_again_by_the_platform(store_dsn: s
     run_org(store_dsn, body)
 
 
+@OWNERS
+@pytest.mark.parametrize("primary", [True, False], ids=["primary", "further"])
+def test_the_host_of_the_central_executor_logs_no_record_in(store_dsn: str, owner: str, primary: bool) -> None:
+    """It has no work VM for a login (owner decision of 2027-01-02): the owner is asked at once."""
+
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        env.context.config.container_host = True
+        state = await attended(env, owner)
+        refused = {"account_id": "acct-1", "kind": "oauth_login", "relogin": renewal.RELOGIN, "mailbox": MAILBOX}
+        record = hub.add(refused, owner=owner, kind=KIND, primary=primary)
+        found = renewer(env, endpoint)
+        logins = Logins(unattended.RENEWED)
+        found.login = logins
+        await found.tick(state, NOW)
+        assert await needs(env, owner) == [(record, {"cause": "renewal_failed", "blocker": "manual"})]
+        assert (logins.asked, found.logins) == ([], {})
+
+    run_org(store_dsn, body)
+
+
 @pytest.mark.parametrize("end", ["daemon", "owner"])
 def test_the_running_logins_end_with_the_daemon_and_with_their_owner(store_dsn: str, end: str) -> None:
     async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:

@@ -85,7 +85,7 @@ def test_a_page_answer_is_read_with_its_boxes_marks_and_code() -> None:
     assert pages.parse(page("code", code="a b")).code is None
 
 
-# --- the helper sandbox (login VM) ---------------------------------------------------------------------------------
+# --- the helper sandbox (work VM) ----------------------------------------------------------------------------------
 
 
 def answer(**changes: Any) -> bytes:
@@ -175,9 +175,10 @@ class FakeWorkVms:
         self.calls: list[tuple[list[str], bytes]] = []
         self.deps = SimpleNamespace(shell_for=self.shell_for)
 
-    async def obtain_login(self, request_id: str) -> Any:
+    async def obtain_login(self, request_id: str, *, patience: float) -> Any:
         from agent_runner.operations.extensions import OperationFailed  # noqa: PLC0415
 
+        assert patience == 7.0
         if self.failure is not None:
             raise OperationFailed(self.failure, message="none")
         return SimpleNamespace(id="wvm-0000000a", request=request_id)
@@ -193,16 +194,16 @@ class FakeWorkVms:
         self.deleted.append((vm.id, reason))
 
 
-def test_a_login_vm_is_obtained_driven_and_deleted_with_the_login() -> None:
+def test_a_work_vm_is_obtained_driven_and_deleted_with_the_login() -> None:
     workvms = FakeWorkVms()
     lines: list[str] = []
 
     async def main() -> None:
-        box = await sandbox.vm_sandbox(workvms, "req-1", lines.append)
+        box = await sandbox.vm_sandbox(workvms, "req-1", lines.append, patience=7.0)
         await box.goto("https://x.example/")
         await box.close()
         with pytest.raises(SandboxError, match="no_sandbox"):
-            await sandbox.vm_sandbox(FakeWorkVms("workvm_unavailable"), "req-2", lines.append)
+            await sandbox.vm_sandbox(FakeWorkVms("workvm_unavailable"), "req-2", lines.append, patience=7.0)
 
     asyncio.run(main())
     assert workvms.calls[0][0] == ["sudo", "-n", "/usr/local/bin/workvm-browser", "call"]

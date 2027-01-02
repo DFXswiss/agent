@@ -43,7 +43,8 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
   - `login_failed`: the platform's own login failed otherwise (no sandbox, an unknown page, no mail in time, the
     automation switched off);
   - `manual`: only its owner can log the record in (the first program's primary record towards a hub that takes no
-    login of the platform for it, `subscription.accepts_renewal`; `address_unknown` and `login_incomplete`).
+    login of the platform for it, `subscription.accepts_renewal`; `address_unknown` and `login_incomplete`; every
+    record the central executor measures, which has no work VM to log it in with, `own_logins`).
 
 A record without token and without `relogin` was logged out by its owner, or its login never completed. A logged-out
 one needs nothing, the owner decides: it still holds what its login left (`LEFT`, or the kind of a pasted token), which

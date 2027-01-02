@@ -134,7 +134,7 @@ off.
 login starts it: the absolute path of the pinned build the installation puts on the host, fixed in the runner's code
 (no device setting), and only where the first program's login is offered too (`PROGRAM_LOGIN`). The hub offers the
 purpose `program_login` only to such a device and stores a `program.login` only for it (`409 peer_outdated` with that
-device otherwise), a central executor included.
+device otherwise), never the host of the central executor (`CENTRAL_HOST`).
 
 `login.program_options` (the owner's order of 2026-12-27): that login takes every option of the first program's - the
 automatic login with a mailbox, the registration, the check for humans and its screen (`PROGRAM_OPTIONS`). The hub
@@ -392,7 +392,9 @@ least `agent_hub.device.runner_version.KEPT_DISK_VERSION`."""
 CENTRAL_HOST = "host.central_executor"
 """The device is the central executor's Linux host (`agent_runner.sync.ws.CENTRAL_HOST`, ADR-538 sections 1 and 2): a
 VM on the hub host, never a runner device, so the platform's device list (`agent_hub.platform.fleet`) and the free
-capacity chart of an organization (`agent_hub.monitoring.capacity`) leave it out by the rule `central_host_sql`."""
+capacity chart of an organization (`agent_hub.monitoring.capacity`) leave it out by the rule `central_host_sql`. It has no
+work VMs, so no subscription login is offered or stored for it (`agent_hub.requests.purposes.can`,
+`agent_hub.requests.store`, owner decision of 2027-01-02)."""
 
 
 def central_host_sql(device: str, feature: str = "%s") -> str:

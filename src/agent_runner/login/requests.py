@@ -449,8 +449,11 @@ def _fraction(value: object) -> bool:
     return isinstance(value, (int, float)) and not isinstance(value, bool) and 0 <= value <= 1
 
 
-async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) -> Sandbox:
-    """The login's own sandbox (`LOGIN_SANDBOX`, ADR-100 section 3)."""
+async def _sandbox(
+    flow: LoginJob, url: str, workdir: Path, opts: LoginOptions, *, patience: float | None = None
+) -> Sandbox:
+    """The login's own sandbox (`LOGIN_SANDBOX`, ADR-100 section 3). A work VM is waited for up to `patience` seconds;
+    without one (a login of the platform itself, which has no request) as long as for a sign-in mail."""
     if opts.sandbox is not None:
         made: Sandbox = await opts.sandbox(flow, url, workdir)
         return made
@@ -474,7 +477,8 @@ async def _sandbox(flow: LoginJob, url: str, workdir: Path, opts: LoginOptions) 
     workvms = workvms_for(flow.context)
     if workvms is None:
         raise SandboxError("no_sandbox")
-    return await vm_sandbox(workvms, flow.id, lambda text: _line(flow, text))
+    wait = opts.mail_wait if patience is None else patience
+    return await vm_sandbox(workvms, flow.id, lambda text: _line(flow, text), patience=wait)
 
 
 async def _automate(
@@ -496,7 +500,8 @@ async def _automate(
             await flow.respond({"step": "progress", "stage": stage})
 
     try:
-        sandbox = await _sandbox(flow, url, workdir, opts)
+        # the wait for a work VM leaves the time of a sign-in mail, for the pages or for the relay to the owner
+        sandbox = await _sandbox(flow, url, workdir, opts, patience=flow.remaining() - opts.mail_wait)
     except SandboxError as error:
         raise AutomationFailed(error.reason) from None
     try:

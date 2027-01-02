@@ -722,6 +722,32 @@ def test_the_platform_logs_the_primary_record_in_as_a_further_one(
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("mailbox", [False, True], ids=["no_mailbox", "mailbox"])
+@pytest.mark.parametrize("primary", [False, True], ids=["further", "primary"])
+def test_the_host_of_the_central_executor_asks_the_owner_and_logs_nothing_in(
+    store_dsn: str, primary: bool, mailbox: bool
+) -> None:
+    """It has no work VM for a login (owner decision of 2027-01-02): a refused record needs its owner at once, and a
+    mailbox would not change that."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        env.context.config.container_host = True
+        logins = Logins()
+        fields = login_token(NOW - 60, **({"mailbox": MAILBOX} if mailbox else {}))
+        double.queue(USAGE_PATH, 401, {})
+        if primary:
+            first = await own_primary(env, double, logins, fields)
+            await first.tick(TAKES, NOW)
+        else:
+            hub.add(fields, owner=ALICE)
+            await poller(env, double, logins).tick(DESIRED, NOW)
+        assert needs(await quota_items(env)) == [("unavailable", {"cause": "token_expired", "blocker": "manual"})]
+        assert logins.asked == []
+        assert "own_login" not in env.log()
+
+    run(store_dsn, body)
+
+
 def test_an_own_login_of_the_primary_record_that_works_is_read_at_once_and_a_refused_one_waits(store_dsn: str) -> None:
     async def body(env: Env, _hub: SubscriptionHub, double: UsageDouble) -> None:
         fields = login_token(NOW - 60, mailbox=MAILBOX)
