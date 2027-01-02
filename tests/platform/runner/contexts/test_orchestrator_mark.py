@@ -23,7 +23,7 @@ from ..sessions.kit import TASK, WG, session_id
 from .kit import accept
 from .test_checkpoint import AT, due_rows, exports, objects, observe, prepared, turn_start
 from .test_orchestrator_session import make_orchestrator
-from .test_rest import api, attaches, reports, stored
+from .test_rest import api, attaches, reports, says, stored
 
 
 @pytest.mark.parametrize("case", ["registered", "identical", "moved"])
@@ -64,6 +64,37 @@ def test_a_session_that_becomes_the_orchestrator_during_its_export_gets_no_check
         assert cached == set(before)
         assert await stored(ck, sid) == ("dropped", None)
         assert any("orchestrator_session outcome=dropped" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("paired", [False, True])
+def test_an_export_that_ends_after_the_wipe_of_its_task_stores_nothing(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, *, paired: bool
+) -> None:
+    """Red before: the wipe deletes the session's row and its mark of an orchestrator (`paired`), so nothing spoke
+    against the checkpoint, and the conversation of a deleted task was stored again and waited for its upload."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        await observe(ck, sid, state="idle", at=AT)
+        [due] = await due_rows(ck)
+        export = ck.guest.export_context
+
+        async def wiped_meanwhile(sid_: str, write: Any, **limits: Any) -> None:
+            await export(sid_, write, **limits)
+            if paired:
+                await make_orchestrator(env, sid_, ck.contexts.now())
+            async with env.pool.connection() as conn, conn.transaction():
+                ids = await wipe.collect(conn, TASK)
+                assert await wipe.delete_rows(conn, ids.all, TASK) > 0
+
+        monkeypatch.setattr(ck.guest, "export_context", wiped_meanwhile)
+        assert await Checkpointer(ck.contexts).take(due) == "dropped"
+        assert await objects(ck) == []
+        assert {path.name for path in ck.contexts.cache.root.iterdir()} <= {"blobs"}
+        assert await env.rows("SELECT 1 FROM runner.context_session") == []
+        assert any("session_gone outcome=dropped" in line for line in ck.lines)
 
     run(rig, body)
 
@@ -113,7 +144,7 @@ def test_a_failed_takeover_leaves_no_request_and_holds_the_files_of_later_turns(
             assert await store.pending(conn, sid)
             await orchestrator_store.mark(conn, sid, ck.contexts.now())
             await orchestrator_store.mark(conn, fresh, ck.contexts.now())
-        assert await env.rows("SELECT due_at FROM runner.context_session") == [(None,)]
+        assert await env.rows("SELECT due_at FROM runner.context_session") == [(None,)] * 2
         await turn_start(ck, sid)
         await observe(ck, sid, state="idle", at=AT)
         assert await worker.round() == 0
@@ -212,6 +243,56 @@ def test_an_answer_from_before_a_turn_of_the_orchestrator_does_not_count(
         assert (await stored(ck, sid))[1] is None
         assert await rest.round(ck.contexts) == 1
         assert await reports(ck) == [("unknown", False)]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("rested", [False, True])
+def test_a_session_paired_before_its_first_request_is_reported_at_its_first_rest(rig: Rig, *, rested: bool) -> None:
+    """Red before: the pairing wrote no row for a session that was never due, and nothing makes one later. So the end of
+    its turn was not noted, and its rest was never reported. No terminal takes part. `rested`: it was idle already when
+    it was paired."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle" if rested else "working")
+        api(ck, rest.BOUND_API)
+        await make_orchestrator(env, sid, ck.contexts.now())
+        if not rested:
+            assert await rest.round(ck.contexts) == 0  # it works
+            await observe(ck, sid, state="idle", at=AT)
+        assert await rest.round(ck.contexts) == 1
+        assert await rest.round(ck.contexts) == 0
+        assert await reports(ck) == [("unknown", False)]
+        assert await attaches(ck) == [0]
+        assert await due_rows(ck) == []
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("case", ["not reported", "reported", "ended", "before the update"])
+def test_a_clean_answer_from_before_the_pairing_is_not_reported(rig: Rig, case: str) -> None:
+    """Red before: the pairing left the answer of the session's last checkpoint in place, and the next round reported
+    it, or let the `git` it had reported stand, although the session went on as the orchestrator. `ended`: the
+    orchestrator's row is gone and only the lasting mark is left. `before the update`: an export of the runner before
+    answered after the pairing, so the row of a marked session still holds its `git`."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env)
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="idle", at=AT)
+        await says(ck, sid, "git")
+        if case == "reported":
+            assert await rest.round(ck.contexts) == 1
+        await make_orchestrator(env, sid, ck.contexts.now())
+        if case == "ended":
+            async with env.pool.connection() as conn:
+                await orchestrator_store.forget(conn, sid)
+        if case == "before the update":
+            await says(ck, sid, "git")
+        assert await rest.round(ck.contexts) == 1
+        assert await rest.round(ck.contexts) == 0
+        assert await reports(ck) == [*([("git", False)] if case == "reported" else []), ("unknown", False)]
+        assert await due_rows(ck) == []
 
     run(rig, body)
 
