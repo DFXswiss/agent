@@ -8,7 +8,8 @@ installations reach (`hub.installation_reach`):
    belongs to the organization of the hub's own scope (`agent_hub.github_access.scope_of`).
 2. **Names of deliveries** (`note`): the repositories the stored deliveries of these webhooks name, read by a cursor
    (`hub.covered_cursor`) in batches of `BATCH`. One no installation reaches gets a row `not_installed`; one GitHub says
-   was deleted is retired. The delivery also names GitHub's ID of the repository: a name whose ID is reached, listed or
+   was deleted is retired, and one the hub had no row of gets a retired row that keeps the deletion (`SEEN_NEW`).
+   The delivery also names GitHub's ID of the repository: a name whose ID is reached, listed or
    delivered later under another name is an old name of that repository, and is retired (`_take_names`).
 3. **The set** (`settle`): every reached repository of these owners that is no listed core repository is `covered`, or
    `archived` by GitHub's word. A core repository keeps its own reader and is `retired` here in the same pass.
@@ -218,13 +219,19 @@ CURSOR: LiteralString = (
     " ON CONFLICT (org_id) DO UPDATE SET seq = GREATEST(k.seq, EXCLUDED.seq)"
 )
 SEEN_NEW: LiteralString = (
-    "INSERT INTO hub.covered_repo AS c (id, org_id, full_name, github_id, state, due_at, first_seen_at)"
-    " SELECT v.id, %(org)s, v.name, v.github_id, v.state, %(now)s, %(now)s"
-    " FROM jsonb_to_recordset(%(rows)s) AS v(id uuid, name text, github_id bigint, state text)"
+    "INSERT INTO hub.covered_repo AS c (id, org_id, full_name, github_id, state, due_at, first_seen_at, read_at)"
+    " SELECT v.id, %(org)s, v.name, v.github_id, v.state, %(now)s, %(now)s, v.at"
+    " FROM jsonb_to_recordset(%(rows)s) AS v(id uuid, name text, github_id bigint, state text, at timestamptz)"
     ' ORDER BY v.name COLLATE "C" ON CONFLICT ON CONSTRAINT covered_repo_name DO NOTHING'
 )
 """Add the rows of the names of a batch the hub has no row of, in the order of the names. It takes no lock of a row
-that exists, and its transaction does nothing else (`add_seen`, as `ADDED` for the set)."""
+that exists, and its transaction does nothing else (`add_seen`, as `ADDED` for the set).
+
+A name GitHub deleted gets its row here too, `retired` and with the time of the deletion as the time GitHub was last
+heard of it (`at`, `_deleted`): the row is what keeps the deletion. Another hub that read an older batch, in which the
+name was new and not deleted yet, may add its row of that name late, after this batch moved the cursor past the
+deletion. It then finds this row and adds nothing, where it would otherwise leave a row `not_installed` that no later
+batch retires."""
 SEEN: LiteralString = (
     "UPDATE hub.covered_repo c SET state = v.state, github_id = coalesce(v.github_id, c.github_id)"
     " FROM jsonb_to_recordset(%(rows)s) AS v(id uuid, github_id bigint, state text)"
@@ -240,17 +247,35 @@ DELETED: LiteralString = (
 """The repositories GitHub deleted are retired, in the rows the batch holds already, by their IDs (`note`, `_hold`).
 
 By the ID and never by the name: a row of a deleted name that another writer adds after the batch took its rows
-(`created.KEEP_NEW_REPO`) is none the batch holds. A statement that went by the names would find it and take it while
-the batch holds rows of later names, out of the order of the names, and wait for a writer that holds it and waits for
-one of those. Such a row is left as it was added: it is newer than the batch's read, and the set decides of it with
-GitHub's next complete answer (`settle`)."""
+(`created.KEEP_NEW_REPO`, or another hub's `add_seen` of an older batch) is none the batch holds. A statement that went
+by the names would find it and take it while the batch holds rows of later names, out of the order of the names, and
+wait for a writer that holds it and waits for one of those. The batch writes nothing then and leaves its cursor where
+it is (`note`): the next pass reads the same deliveries, holds that row with the others and retires it."""
+KNOWN_NAMES: LiteralString = "SELECT c.full_name FROM hub.covered_repo c WHERE c.org_id = %s AND c.full_name = ANY(%s)"
+"""Those of some names the hub has a row of (`_deleted`)."""
+ADDED_AT: dict[tuple[UUID, str], int] = {}
+"""The `seq` of the delivery from which this process decided the row of a new name it added (`add_seen`), by
+organization and name, until the cursor passed that delivery (`_delivered`).
+
+The row of a new name is added with GitHub's ID of that delivery, in a transaction of its own, before the batch is
+read again and taken over (`note`). A delivery that comes between the two can name another repository under the same
+name, by another ID. The batch that is read again then names the row's name with a newer `seq`, and a row that says
+an ID already would have its body passed over (`_take_names`): the cursor would move past the delivery with the ID of
+the repository before, and a later delivery of that repository under another name would retire this name as its old
+one. So a name whose `seq` is no longer the one its row was decided from has its body read again.
+
+In the process alone: the hub that added the row is the one that takes the batch over, in its next statement or,
+where the cursor stayed, in its next pass."""
 
 
 def _delivered(connection: Any, cover: Cover) -> tuple[Any, int, list[tuple[str, int, Any, bool]]]:
     """The batch of stored deliveries after the cursor: its last `seq`, its size, and what it names of the covered
-    owners (`NAMED`)."""
-    row = connection.execute("SELECT seq FROM hub.covered_cursor WHERE org_id = %s", (cover.reach.org_id,)).fetchone()
+    owners (`NAMED`). What `ADDED_AT` keeps of deliveries the committed cursor passed is forgotten."""
+    org_id = cover.reach.org_id
+    row = connection.execute("SELECT seq FROM hub.covered_cursor WHERE org_id = %s", (org_id,)).fetchone()
     after = 0 if row is None else int(row[0])
+    for key in [key for key, seq in ADDED_AT.items() if key[0] == org_id and seq <= after]:
+        del ADDED_AT[key]
     last, size, names = connection.execute(NAMED, {"after": after, "limit": BATCH}).fetchone()
     found = [(name, int(seq), at, bool(gone)) for name, seq, at, gone in names if owner_of(name) in cover.owners]
     return last, int(size), found
@@ -264,21 +289,45 @@ def _unreached(cover: Cover, found: Iterable[tuple[str, int, Any, bool]]) -> dic
     }
 
 
+def _gone(found: Iterable[tuple[str, int, Any, bool]]) -> dict[str, Any]:
+    """The names of a batch GitHub deleted, each with the time the hub received its newest delivery."""
+    return {name: at for name, _seq, at, gone in found if gone}
+
+
+def _deleted(connection: Any, org_id: UUID, gone: Mapping[str, Any], now: datetime) -> list[dict[str, Any]]:
+    """The rows to add of the deleted names `gone` the hub has no row of (`SEEN_NEW`): `retired`, each with the time
+    of its deletion. No statement where the batch names no deletion."""
+    if not gone:
+        return []
+    known = {str(row[0]) for row in connection.execute(KNOWN_NAMES, (org_id, sorted(gone))).fetchall()}
+    return [
+        {"id": new_id(now), "name": name, "github_id": None, "state": RETIRED, "at": at}
+        for name, at in gone.items()
+        if name not in known
+    ]
+
+
 def unseen(connection: Any, cover: Cover, now: datetime) -> list[dict[str, Any]]:
     """The rows of the names of the next batch of stored deliveries the hub has no row of yet, as `note` decides them
-    (`add_seen`). It writes nothing and does not move the cursor."""
+    (`add_seen`): the names no installation reaches, and the names GitHub deleted, whose rows keep the deletion
+    (`SEEN_NEW`). It writes nothing and does not move the cursor. The row of a name no installation reaches says the
+    `seq` of the delivery it was decided from (`ADDED_AT`)."""
     _last, _size, found = _delivered(connection, cover)
     unreached = _unreached(cover, found)
-    return _take_names(connection, cover, unreached, now)[1] if unreached else []
+    new = _take_names(connection, cover, unreached, now)[1] if unreached else []
+    new = [{**row, "seq": unreached[row["name"]]} for row in new]
+    return [*new, *_deleted(connection, cover.reach.org_id, _gone(found), now)]
 
 
 def add_seen(pool: Any, org_id: UUID, rows: Sequence[Mapping[str, Any]], now: datetime) -> None:
     """Add the rows of new names of a batch (`unseen`) in a transaction that does nothing else (`SEEN_NEW`), as `add`
     does for the set: a row that is added and not committed is so for the time of one statement, which takes no lock
-    of a row that exists. A batch is at most `BATCH` names, one statement."""
+    of a row that exists. A batch is at most `BATCH` names, one statement. It keeps the `seq` each row was decided
+    from (`ADDED_AT`), also of a row another writer added first: that one says no newer delivery either."""
     if rows:
         with transaction(pool) as connection:
             connection.execute(SEEN_NEW, {"org": org_id, "now": now, "rows": Jsonb(list(rows))})
+        ADDED_AT.update({(org_id, row["name"]): int(row["seq"]) for row in rows if row.get("seq") is not None})
 
 
 def note(connection: Any, cover: Cover, now: datetime) -> bool:
@@ -291,21 +340,31 @@ def note(connection: Any, cover: Cover, now: datetime) -> bool:
     Before its first write it takes every row it goes on to write, in the order of the names (`_hold`): those GitHub
     deleted (`DELETED`) and those the batch says something new of (`SEEN`). Its statements would each take their own
     rows in that order, and the two together would not. Both write the rows that hold returned alone, by their IDs:
-    a row of one of these names that is added afterwards is not written."""
+    a row of one of these names that is added afterwards is not written.
+
+    The cursor never moves past a deletion the rows do not keep. A deleted name has a row by now, as every new name
+    has (`unseen`, `SEEN_NEW`). Where the hold returned none of it, another hub moved the cursor between the two steps,
+    and a row of that name could still be added late, by a hub that read the name in an older batch, and stay
+    `not_installed` for ever. The batch then writes nothing and keeps its place, like one with a new name: the next
+    pass adds the row, or finds the late one, and retires it."""
     reach = cover.reach
     last, size, found = _delivered(connection, cover)
     if not size:
         return False
-    gone_at = {name: at for name, _seq, at, gone in found if gone}
+    gone_at = _gone(found)
     unreached = _unreached(cover, found)
     changed: list[dict[str, Any]] = []
     new: list[dict[str, Any]] = []
     if unreached:
-        changed, new = _take_names(connection, cover, unreached, now)
+        # a name whose newest delivery is no longer the one its row was added from: its body is read again
+        again = {name for name, seq in unreached.items() if ADDED_AT.get((reach.org_id, name), seq) != seq}
+        changed, new = _take_names(connection, cover, unreached, now, again)
     if new:
         return False
     held = _hold(connection, reach.org_id, [*gone_at, *(row["name"] for row in changed)])
-    gone_rows = [{"id": str(held[name]), "at": at} for name, at in gone_at.items() if name in held]
+    if not held.keys() >= gone_at.keys():
+        return False
+    gone_rows = [{"id": str(held[name]), "at": at} for name, at in gone_at.items()]
     if gone_rows:
         connection.execute(DELETED, {"rows": Jsonb(gone_rows)})
     seen_rows = [{**row, "id": str(held[row["name"]])} for row in changed if row["name"] in held]
@@ -340,16 +399,19 @@ def _ids(connection: Any, seqs: Collection[int]) -> dict[int, int]:
 
 
 def _take_names(
-    connection: Any, cover: Cover, unreached: Mapping[str, int], now: datetime
+    connection: Any, cover: Cover, unreached: Mapping[str, int], now: datetime, again: Collection[str] = ()
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     """What to keep of the names no installation reaches, each with the `seq` of its newest delivery: `not_installed`,
     and an old name of a repository (module docstring) `retired`. The rows to change of names the hub has a row of
     (`SEEN`), and the rows to add of names it has none of (`SEEN_NEW`); it writes neither. A body is read only where
-    the row does not say the ID of a repository that is shown already. A row of another state is left to `settle`."""
+    the row does not say the ID of a repository that is shown already, and for the names `again`, whose row was added
+    from an older delivery than the one the batch names now (`ADDED_AT`). A row of another state is left to
+    `settle`."""
     stored = _rows(connection, cover.reach.org_id)
     shown = {name: row for name, row in stored.items() if row.state == NOT_INSTALLED}
     taken = {name: seq for name, seq in unreached.items() if name not in stored or stored[name].state in UNREACHED}
-    read = _ids(connection, {seq for name, seq in taken.items() if name not in shown or shown[name].github_id is None})
+    known = {name for name in taken if name in shown and shown[name].github_id is not None and name not in again}
+    read = _ids(connection, {seq for name, seq in taken.items() if name not in known})
     ids: dict[str, int | None] = {name: row.github_id for name, row in shown.items() if name not in taken}
     for name in sorted(taken, key=taken.__getitem__):
         ids[name] = read.get(taken[name]) or (stored[name].github_id if name in stored else None)

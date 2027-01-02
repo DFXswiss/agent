@@ -2,11 +2,13 @@
 `GET /v1/orgs/{org}/attention/summary` and `GET /v1/me/attention/summary` (the counters of every org of the caller and
 their sums, right `user`; rule E-58; with `subscription_requests`, the caller's subscriptions that ask their owner to
 act, `agent_hub.subscriptions.summary.owner_requests`, and those of the organizations they are an admin of, which
-`org_subscription_requests` names alone as well, `org_requests`), and `GET /v1/me/open-steps` (the steps that wait
+`org_subscription_requests` names alone as well, `org_requests`), `GET /v1/me/attention/organizations` (the caller's
+other organizations with tasks of one situation, a page at a time with their stored number, right `user`, KONZEPT E-101,
+`agent_hub.attention.organizations`), and `GET /v1/me/open-steps` (the steps that wait
 for the caller across all their organizations, right `user`, ADR-2911, `agent_hub.attention.steps`).
 
 The two routes of an org need `org:member` (`404 not_found` for an unknown org, a malformed ID and a non-member
-alike); all four answer only records of the workgroups the caller reads (`agent_hub.attention.read`). Query values
+alike); all five answer only records of the workgroups the caller reads (`agent_hub.attention.read`). Query values
 outside their form are
 `400 request_invalid` with the pointer of the parameter. The list takes either `category` or `overview` (the open
 tasks of one overview of the start page, `working`, `waiting` or `no_agent`) or `situation` (HOT-53: the open tasks of
@@ -22,7 +24,7 @@ from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
 
-from agent_hub.attention import read, steps
+from agent_hub.attention import organizations, read, steps
 from agent_hub.attention.derive import CATEGORIES, OVERVIEW
 from agent_hub.crypto.encoding import parse_time
 from agent_hub.crypto.errors import CryptoError
@@ -154,6 +156,29 @@ async def attention_summary_across(
     """The counters of every org of the caller and their sums (`agent_hub.attention.read.summary_across`, E-58)."""
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(_summary_across, context, user, parse_since(since))
+
+
+def _organizations(context: HubContext, user: UUID, wanted: organizations.Asked) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return organizations.page(connection, user, wanted)
+
+
+@router.get("/v1/me/attention/organizations", auth="browser", right="user", read_resource="me.attention.organizations")
+async def attention_organizations(
+    context: Context,
+    principal: CurrentPrincipal,
+    *,
+    of: str | None = None,
+    without: str | None = None,
+    since: str | None = None,
+    before: str | None = None,
+    limit: str | None = None,
+) -> dict[str, Any]:
+    """The caller's other organizations with tasks of a situation, a page at a time
+    (`agent_hub.attention.organizations`, E-101)."""
+    user = cast(UUID, principal.principal_id)
+    wanted = organizations.asked(of, without, since=parse_since(since), before=before, limit=limit, now=context.clock())
+    return await asyncio.to_thread(_organizations, context, user, wanted)
 
 
 def _steps(context: HubContext, user: UUID, before: str | None, limit: int) -> dict[str, Any]:

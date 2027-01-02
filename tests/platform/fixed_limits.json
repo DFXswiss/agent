@@ -320,6 +320,13 @@
   "src/agent_hub/attachments/store.py": {
    "MAX_OBJECT_CT_BYTES": "size"
   },
+  "src/agent_hub/attention/organizations.py": {
+   "DONE_MAX": "time",
+   "MARKS_MAX": "page",
+   "ORGS_MAX": "page",
+   "PAGE_MAX": "page",
+   "limit": "page"
+  },
   "src/agent_hub/attention/read.py": {
    "LIST_MAX": "page",
    "TOTAL_MAX": "page"
@@ -1919,6 +1926,9 @@
   },
   "src/agent_hub/redrepair/__init__.py": {
    "NOTES_MAX": "size"
+  },
+  "src/agent_hub/redrepair/jobs.py": {
+   "BATCHES_MAX": "rate"
   },
   "src/agent_hub/redrepair/orders.py": {
    "BEHIND_MAX": "answer"
@@ -4789,6 +4799,9 @@
    "/properties/agents/items/properties/gen/anyOf/0/maximum": "integer",
    "/properties/agents/maxItems": "answer",
    "/properties/total/maximum": "integer"
+  },
+  "contracts/api/me-attention-organizations.response.json": {
+   "/properties/rows/maxItems": "page"
   },
   "contracts/api/me-audit.response.json": {
    "/properties/rows/maxItems": "answer",

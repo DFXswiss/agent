@@ -430,10 +430,20 @@ async function readLinks(
   return { items, nextCursor: body.next_cursor as string | null, figures };
 }
 
+/** The reads of the lists of a store: the number of the read that began last (`last`), and the number of the newest
+ *  read of each list (`lists`) of the store's generation `generation`. */
+interface Reads {
+  generation: number;
+  last: number;
+  readonly lists: Map<string, number>;
+}
+
 /** The number of the newest read of each list of a store (module comment: only the newest read writes its list). The
- *  reads are numbered over all lists of the store in the order they began, so the highest number held is the number of
- *  the read that began last: it holds numbers only, never an answer of the hub. */
-const newestReads = new WeakMap<Store, Map<string, number>>();
+ *  reads are numbered over all lists of the store in the order they began, by a counter of the store that a sign-out
+ *  does not set back, so a read never takes a number an earlier one had. The lists are those of the store's generation:
+ *  the first read after a sign-out drops the ones of before, whose reads write nothing any more. It holds numbers only,
+ *  never an answer of the hub. */
+const newestReads = new WeakMap<Store, Reads>();
 
 /** A read of a list: its number among all reads of the store's lists, in the order they began (`listPage` leaves a row
  *  that a read with a higher number wrote), and whether it is still the newest read of its own list. */
@@ -442,18 +452,24 @@ interface Reading {
   readonly newest: () => boolean;
 }
 
-/** Begins a read of the list `key`. */
-function beginRead(store: Store, key: string): Reading {
+/** Begins a read of the list `key`: one step of the store's counter and one entry of its list, however many lists the
+ *  store read before. */
+export function beginRead(store: Store, key: string): Reading {
   let reads = newestReads.get(store);
   if (reads === undefined) {
-    reads = new Map();
+    reads = { generation: store.generation, last: 0, lists: new Map() };
     newestReads.set(store, reads);
   }
-  const newest = reads;
+  if (reads.generation !== store.generation) {
+    // a sign-out: the lists of before are gone from the store, and so are the numbers of their reads
+    reads.lists.clear();
+    reads.generation = store.generation;
+  }
   // every read takes the next number after the one that began last, whichever list that one reads
-  const number = Math.max(0, ...newest.values()) + 1;
-  newest.set(key, number);
-  return { number, newest: () => newest.get(key) === number };
+  reads.last += 1;
+  const { last: number, lists } = reads;
+  lists.set(key, number);
+  return { number, newest: () => lists.get(key) === number };
 }
 
 /**
