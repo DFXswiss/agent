@@ -88,7 +88,7 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
      An operation that ended more than an hour after its last event was stored keeps its contents for good: one without a result that ran longer than an hour its parameters, one whose end was stored more than an hour after its result both.
      The rule in the database says so, so it holds for the backlog as well as for every later day.
      It reads the index `event_received`, which exists since the first migration: no index is built for the rule.
-8. **A read row leaves the waiting table a day after it has its place in the audit chain** (amendment of 2027-01-01).
+8. **A read row that has its place in the audit chain leaves the waiting table once it is a day older than the row chained last** (amendment of 2027-01-01).
    `hub.audit_read_wait` held a second copy of each such row for ever; `hub.audit` is the record.
    The day runs to the time of the row chained last, because a waiting repeat row names its first row by its ID there.
    A row that still waits is never removed (migration `20270101210100_audit_read_wait_retention`, job `storage.audit_wait_retention`).

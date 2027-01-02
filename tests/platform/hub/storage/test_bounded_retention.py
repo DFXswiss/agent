@@ -530,8 +530,9 @@ def test_a_page_that_cannot_be_told_never_fails_the_removal(store: Store, caplog
 
 def test_the_retention_of_operations_waits_for_the_audit_job(store: Store) -> None:
     """It stops in front of the first event not counted yet and goes on from there once it is."""
-    first = contents(store, operation(store), timedelta(days=17))
-    waiting = contents(store, operation(store), timedelta(days=16), covered=False)
+    oldest, older = timedelta(days=17), timedelta(days=16)
+    first = contents(store, operation(store, age=oldest), oldest)
+    waiting = contents(store, operation(store, age=older), older, covered=False)
     other = store.event(
         None, "operation.params", 20, scope=OTHER, ref=str(operation(store)), received_at=ago(timedelta(days=15))
     )

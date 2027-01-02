@@ -34,9 +34,9 @@
   strip
   (`agent_hub.consumption.totals.usage_totals`, over every session of the task), and `contents_expired_before`, the
   time up to which the tool, hook and read records of its sessions are no longer stored
-  (`agent_hub.storage.expired.expired_before`, null while no tool record of it was removed). `urgency_hold(task)` is the open hold
-  of the task's main session by the urgency rule (ADR-1148 section 7 point 2), which the route adds while the switch
-  `urgency_quota_pause` is on.
+  (`agent_hub.storage.expired.expired_before`, null while no tool record of it was removed). `urgency_hold(task)` is
+  the open hold of the task's main session by the urgency rule (ADR-1148 section 7 point 2), which the route adds
+  while the switch `urgency_quota_pause` is on.
 - `get_session(session)`: the session row, its newest 1000 transitions, usage, VM, the IDs of its first 1000
   children (oldest first), `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
   time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), `device_online`, whether the

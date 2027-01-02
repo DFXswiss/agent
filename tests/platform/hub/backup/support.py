@@ -2932,6 +2932,11 @@ class Estate:
             " received_at) VALUES ('device', %s, %s, %s, true, 'active', %s)",
             (device.id, now - timedelta(days=1), device.id, now),
         )
+        # the retention of the events alone writes what it removed (migration 20270101210000_event_retention_rules)
+        self._archived(
+            "INSERT INTO hub.contents_removed (id, org_id, wg_id, parts, at) VALUES (%s, %s, %s, ARRAY['tool'], %s)",
+            (self.task, org, self.scene.wg, now - timedelta(days=14)),
+        )
         self._nonces()
 
     def _archived(self, statement: str, params: tuple[Any, ...]) -> None:

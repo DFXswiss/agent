@@ -1425,10 +1425,10 @@ def task_wait(account: Account, task: str, timeout: int) -> dict[str, Any]:
     length of a task does not matter, HOT-29): `pull_requests` are the GitHub pull request addresses the task's
     sessions and operations created or mentioned (in order, each once; the prompts do not count), `next_after` the
     position for a later `task follow`. `contents_expired_before` as in `task show`: an address only a tool record from
-    before it named is missing in the list, since that record is no longer stored (ADR-3022). The answer is the text of the newest `session.output` of a main session (at
-    most `ANSWER_MAX` characters), read from the end of the main sessions' own outputs (`main_answer`) with the task
-    row the wait read last: a subagent's output is never the answer. `timed_out` is true when the time ran out while
-    the task still worked.
+    before it named is missing in the list, since that record is no longer stored (ADR-3022). The answer is the text of
+    the newest `session.output` of a main session (at most `ANSWER_MAX` characters), read from the end of the main
+    sessions' own outputs (`main_answer`) with the task row the wait read last: a subagent's output is never the
+    answer. `timed_out` is true when the time ran out while the task still worked.
 
     A task that waits after a turn (`idle`, `waiting`) whose main session's final message of that turn has not reached
     the hub has not settled either (`turn_ended`): the guest writes one output per assistant message, the last one

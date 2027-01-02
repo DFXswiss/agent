@@ -5,9 +5,9 @@ for the end of a step, whichever session and device asked for it, and it ends a 
   `operation.result` event of the device that ran it (`results.registered_outcome`), in the form the hub stores
   (`contentfree.answer`: content left out is marked). An end the hub set itself has no such event: it is answered with
   the hub's error code. A failure whose event is named but cannot be read, or is no longer stored (ADR-3022), is
-  answered with that code as well and says that its details are missing (`NO_DETAILS`). `expired` is answered `failed`, as this device answers its own (`pipeline`). A duplicate did
-  nothing and has no result of its own, now or later: it is refused with that reason (`DUPLICATE`), since the hub's
-  answer does not name its original.
+  answered with that code as well and says that its details are missing (`NO_DETAILS`). `expired` is answered `failed`,
+  as this device answers its own (`pipeline`). A duplicate did nothing and has no result of its own, now or later: it
+  is refused with that reason (`DUPLICATE`), since the hub's answer does not name its original.
 - `ended(...)`: the same for an operation this device still holds as running, None while the hub does not know its end
   either or cannot be asked. The hub alone knows when it ends an operation, so it is asked every time and this device
   keeps no bound of its own (ADR-820). What the hub decided at the registration (a duplicate, a refusal) reaches this
