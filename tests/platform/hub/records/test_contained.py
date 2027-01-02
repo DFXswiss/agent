@@ -600,7 +600,7 @@ class _ReaderApp:
 @pytest.mark.parametrize("on", [False, True])
 def test_the_reader_passes_the_switch_of_its_job_to_its_write(monkeypatch: pytest.MonkeyPatch, on: bool) -> None:
     """`pulls.reader.Reader.read_pull` reads the switch `task_todos` of its job's features into the context of its write
-    (`store.Context.count_contained`); GitHub's answer and the write are doubles here."""
+    (`store.Context.count_contained`); GitHub's answer, the reads of the database and the write are doubles here."""
     passed: list[bool] = []
 
     def write_pull(

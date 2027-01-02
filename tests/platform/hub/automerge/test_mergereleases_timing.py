@@ -98,7 +98,7 @@ def _read(browser: Any, path: str) -> Callable[[int], None]:
 
 
 @pytest.mark.timing
-def test_the_routes_of_the_releases_stay_below_100_ms(
+def test_the_routes_of_the_releases_stay_below_the_maximum(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the routes, not the rate limits of one client

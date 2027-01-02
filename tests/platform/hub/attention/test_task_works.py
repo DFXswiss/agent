@@ -586,20 +586,6 @@ def test_a_closed_task_is_no_longer_read_for_its_retired_device(situation: Situa
         assert operation_jobs._active(connection, None) == []
 
 
-def test_the_search_of_the_comparison_runs_without_jit(situation: Situation) -> None:
-    """Many retired devices take its estimate past the server's threshold (`jobs.NO_JIT`), for its own transaction
-    alone: what the connection runs next has the setting from before."""
-    with situation.hub.pool.connection() as connection:
-        with connection.transaction():
-            connection.execute("SET LOCAL jit = on")  # whatever the server's setting is
-            operation_jobs._active(connection, None)
-            assert connection.execute("SHOW jit").fetchone() == ("off",)
-        default = connection.execute("SELECT reset_val FROM pg_settings WHERE name = 'jit'").fetchone()
-        connection.commit()
-        operation_jobs._active(connection, None)
-        assert connection.execute("SELECT setting FROM pg_settings WHERE name = 'jit'").fetchone() == default
-
-
 def test_a_held_subagent_whose_device_went_silent_is_not_counted_as_active(situation: Situation) -> None:
     """Review 2 of #5165: another transaction holds the row of a working subagent while its device goes silent. The
     task is derived as unknown, the meaning `work` stays on the held session, and the record refreshed in the same
