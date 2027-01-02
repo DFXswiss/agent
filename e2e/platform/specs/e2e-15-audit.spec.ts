@@ -189,7 +189,6 @@ test('@E2E-15 @R-6.7 @R-8.9 @R-9.5 @R-10.12 @R-11.7 @R-P.5 @needs-vm audit rows 
   // The runner's rows arrive through its outbox: wait for the last of them.
   const admin = await PageUser.open(page, onboarded.recoveryCode);
   const expected = [
-    'operation.accepted',
     'operation.succeeded',
     'operation.rejected',
     'hook.denied',

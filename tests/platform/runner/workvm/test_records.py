@@ -273,6 +273,38 @@ def test_the_session_that_stays_is_locked_and_the_wait_for_one_holds_no_other(ds
         assert await records.stays(db, TASK, without=[second], ending=True) is True
         assert await records.stays(db, TASK, session_id=first) is False
         assert await records.stays(db, TASK_B) is False
+        assert await records.stays(db, TASK, working=True) is True
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            conn.execute("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (second,))
+        assert await records.stays(db, TASK, working=True) is False  # a suspended one stays, but does not work
+        assert await records.stays(db, TASK) is True
+
+    run(dsn, body)
+
+
+@pytest.mark.parametrize(("state", "reason"), [("idle", None), ("stopping", "session_ended")])
+def test_a_mark_taken_back_restores_the_reason_only_while_no_session_stays(
+    dsn: str, state: str, reason: str | None
+) -> None:
+    """`unmark` took the reason off right before the mark, because a session that stays may use the VM: the way back
+    does not bring it again. A VM that is not `deleting` any more is left alone."""
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, 0, %s)",
+            (SESSION, TASK, ORG, WG, state, START),
+        )
+
+    async def body(db: Any) -> None:
+        await records.insert(db, ROW)
+        await records.update(db, ROW.id, state="deleting", delete_reason="idle")
+        await records.restore(db, ROW, "session_ended")
+        assert await records.get(db, ROW.id) == ROW
+        assert await records.delete_reason(db, ROW.id) == reason
+        await records.update(db, ROW.id, state="deleted", delete_reason="idle")
+        await records.restore(db, ROW, "session_ended")
+        assert await records.delete_reason(db, ROW.id) == "idle"
+        assert await records.live(db) == []
 
     run(dsn, body)
 

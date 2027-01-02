@@ -421,6 +421,12 @@ def _audit(
 
 
 _DISPUTE = "UPDATE hub.wg_merge_constraints SET disputed_at = %s WHERE wg_id = %s"
+KEPT_FIRST = "LOCK TABLE hub.wg_merge_constraints IN ROW EXCLUSIVE MODE"
+"""The lock a publication's write of the kept row takes, taken before the publication reads the stored state
+(`NEWEST`): a publication takes the kept rows and then the stored state, as a run of the migrations does (migration
+`20270101115900_merge_constraints_kept_rows_first`). So a publication that begins beside such a run waits here, holds
+nothing of the stored state while it waits, and goes on when the run ends. The mode is the one of the write itself, so
+publications of other workgroups, reads and the taking of a settings event go on beside it."""
 
 
 def publish(
@@ -441,6 +447,7 @@ def publish(
     org = cast(UUID, rights.wg_org(connection, wg))  # the workgroup exists: the caller's right passed, none is deleted
     # one publication of a workgroup at a time, so the newest event and the kept row are read together
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s::text, 1316))", (str(wg),))
+    connection.execute(KEPT_FIRST)
     found = newest(connection, wg)
     if (found.scope_seq, found.event_id) != (scope_seq, event_id):
         raise HubError("conflict", detail={"reason": STALE})

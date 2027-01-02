@@ -31,7 +31,7 @@ def _read(outbox: Outbox, seq: int, session: str, action: str = GET_OPERATION) -
 
 def test_identical_reads_in_one_window_leave_one_row_and_a_count(outbox: Outbox) -> None:
     _task, session = outbox.session()
-    for seq in range(1, 11):  # a session that polls one operation: ten pushes within 300 s
+    for seq in range(1, 11):  # a session that polls one operation: ten pushes within the hour
         assert outbox.statuses(_read(outbox, seq, session)) == [(seq, "ok", None)]
     assert [row[1] for row in _rows(outbox)] == [GET_OPERATION]
     # a different read is its own key: its own row at once
@@ -41,7 +41,7 @@ def test_identical_reads_in_one_window_leave_one_row_and_a_count(outbox: Outbox)
     assert [row[1] for row in rows] == [GET_OPERATION, "read.session.get_task", "audit.repeat"]
     first, _other, repeat = rows
     assert repeat[2] == session
-    assert repeat[3] == {"action": GET_OPERATION, "repeats": 9, "first_seq": first[0], "window_s": 300}
+    assert repeat[3] == {"action": GET_OPERATION, "repeats": 9, "first_seq": first[0], "window_s": 3600}
 
 
 def test_identical_reads_in_one_push_are_counted_too(outbox: Outbox) -> None:

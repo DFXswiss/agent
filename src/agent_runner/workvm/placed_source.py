@@ -873,4 +873,4 @@ class PlacedSource:
             await vms._settle_runs(vm, ended=None)
         if vms.deps.now() - vms._last_use(vm) < timedelta(seconds=vms.deps.settings.idle_seconds):
             return False
-        return await vms.stop(vm, reason="idle", unless_busy=True)
+        return await vms.retire(vm, reason="idle", unless_busy=True)

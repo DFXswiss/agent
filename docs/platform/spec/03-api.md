@@ -100,10 +100,10 @@ Rule [E-105](../KONZEPT.md#e-105): where this document describes an interval or 
   - Rule: Every endpoint lists its right (§3).
     Missing right → `403 forbidden` (never reveals existence of foreign objects: unknown and forbidden IDs both return `404 not_found` for reads, `403 forbidden` for writes on known scopes).
 - Topic: Read log
-  - Rule: Every authenticated `GET` appends an `audit` row `read.<resource>` before its answer leaves the hub (a read that cannot be recorded is `503 unavailable`); repeats of the same read key (actor, target, scope IDs, result, query) within 300 s are counted in one `audit.repeat` row at the end of the window;
+  - Rule: Every authenticated `GET` appends an `audit` row `read.<resource>` before its answer leaves the hub (a read that cannot be recorded is `503 unavailable`); repeats of the same read key (actor, target, scope IDs, result, query) within one hour, of a refused read within 300 s, are counted in one `audit.repeat` row at the end of the window (ADR-063 §3, amendment of 2027-01-01);
     the position parameters a feed route declares (`read_cursor`: `cursor`, `kinds`, `limit`, `ref` and `heads` of `GET /v1/device/pull`, `after` of `GET /v1/device/github-events`, `after` of `GET /v1/scopes/{scope_id}/events`) are no part of the query in the key, so the polls of one feed by one reader repeat one key (ADR-063 §3, addendum of 2026-12-14, and ADR-3022);
     so is the `order` of `GET /v1/me/subscriptions/summary`, `GET /v1/me/subscriptions/usage/hours` and `GET /v1/orgs/{org}/usage/hours`: a fetch repeats the read that left the order (ADR-063 §3, addendum of 2026-12-27);
-    an answer of these three routes, and of `GET /v1/me/subscriptions/usage` for an ordered span, with status 200 (and the `429` of a page of the hours or an agent tool of the use that names no order, and the failure of an order's work with its status) holds no figure whose read is not on the disk, so its row commits without waiting for the disk, in windows of their own;
+    an answer of these three routes, and of `GET /v1/me/subscriptions/usage` for an ordered span, with status 200 (and the `429` of a page of the hours or an agent tool of the use that names no order, and the failure of an order's work with its status) holds no figure whose read is not on the disk, so its row commits without waiting for the disk, in windows of their own of 300 s;
     the figures of a running window that `GET /v1/me/subscriptions/usage` reads in the request commit as before;
     the order hands out its figures only once the hub found the rows of the reads that ordered them in a transaction whose commit waited for the disk, and a row a crash of the database lost drops its order (ADR-063 §3, amendment of 2026-12-28);
     the hub so confirms every such row, also of a read that orders nothing, and the read log forgets a lost one, so the next read of its key stores a row of its own;
@@ -5555,9 +5555,10 @@ Assignments are snapshots: a later change of a definition never changes them.
 The **effective profile** of a session
 is the intersection of the task's snapshot and every snapshot along its chain of parents (a child started with a
 `profile` of its own keeps it in `session.agent_profile`): the types all allow, the narrowest reach.
-The one exception
-(ADR-1012 §2): the main session of a task whose `handling` is `orchestrator` also has the built-in `task_orchestrator`
+Two exceptions.
+ADR-1012 §2: the main session of a task whose `handling` is `orchestrator` also has the built-in `task_orchestrator`
 as its innermost snapshot, computed from the task's handling and never stored, so its children do not inherit it.
+ADR-094 §1: a child with the built-in `review` also has `review.verdict` when the effective profile of its parent may open or change a pull request (`subagent.request` and one of `github.create_pull_request`, `github.push`, `github.rebase`).
 Task and session rows carry `agent_profile` (null without).
 The device state carries the section `agent_profiles` (§6.1): the effective profile of every session of the device and
 what every name resolves to in each assigned workgroup.
@@ -5566,7 +5567,9 @@ To a device that announced `profile.tools` a profile there and in the registrati
 `withheld_tools` (the agent's own tools the guest withholds), `brief` (the brief of the rules the guest gives a main
 session) and `children_at_hub` (the runner leaves the check of a child profile to the hub) - for the computed
 `task_orchestrator` `["Edit","NotebookEdit","Write"]`, `"orchestrator_session"` and `true`, so only the main session of
-a task handled by an orchestrator session gets them; an older device gets the profile without them.
+a task handled by an orchestrator session gets all three.
+A profile that may order a reviewer (above) carries `children_at_hub` alone.
+An older device gets the profile without them.
 
 ### 4.14 Support **(new, ADR-096)**
 
@@ -8892,7 +8895,7 @@ Authentication: `Authorization: Bearer ${PLATFORM_SESSION_TOKEN}`
 (constant-time comparison against the stored hash; 401 otherwise).
 Every call is journaled, except refusals beyond
 the per-session limits below; every journaled read is also an audit row (`read.session.<tool>`), also a read refused
-before it was forwarded or answered (`rejected`); identical reads within 300 s are counted in one `audit.repeat` row
+before it was forwarded or answered (`rejected`); identical answered reads within one hour, refused ones within 300 s, are counted in one `audit.repeat` row
 like reads over HTTP (ADR-063 section 3).
 `get_reference` is the one exception ([ADR-2944](../adr/2944-session-rules-are-a-core-with-a-reference-on-demand.md)): it returns text of the image and no platform data, so neither a call nor its refusal is journaled or audited, and it has a bucket of its own under the limit below.
 A read whose arguments the tool refused (`params_invalid`) or that
@@ -9319,6 +9322,7 @@ Rights profiles (KOR-51, ADR-094 §3): check **H2b**, right after H2a, denies (`
 effective profile (§4.13) does not allow, and for `subagent.request` a `child_profile` (the profile name of the
 request, plaintext) that does not resolve in the task's workgroup, allows more than the requesting session or names the
 built-in `orchestrator` (only the creation of a hosted orchestrator gives it, §4.13).
+The built-in `review` is accepted from every session that may open or change a pull request, although it holds `review.verdict` (ADR-094 §1).
 An
 accepted request that named a `child_profile` stores its snapshot on the child and answers the child's effective
 profile as `child_profile` (`null` = every right); without one the answer has no such field and the child has its
