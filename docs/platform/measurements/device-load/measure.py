@@ -566,14 +566,15 @@ def main() -> int:
                     asked += ["--rate", "200", "--duration", str(int(options.seconds)), "--output", str(folded)]
                     spy = subprocess.Popen([shutil.which("py-spy") or "py-spy", *asked], stdout=subprocess.DEVNULL)
                 waited: dict[str, list[float]] = defaultdict(list)
-                full = threading.Thread(target=full_pieces, args=(scene.full, options.seconds, waited))
+                full = None
                 if options.full_pieces:
+                    full = threading.Thread(target=full_pieces, args=(scene.full, options.seconds, waited))
                     full.start()
                 if phase == PULLS:
                     answers = pulls(mixes, options.seconds)
                 else:
                     answers = drive(mixes, float(factor), options.seconds)
-                if options.full_pieces:
+                if full is not None:
                     full.join()
                 hub.stdin.write(b"end\n")
                 hub.stdin.flush()
