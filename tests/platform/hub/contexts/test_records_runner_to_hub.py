@@ -122,6 +122,8 @@ class Runner:
             hub=DeviceHub(self.ops),
             now=self.ops.hub.clock,
             line=self.lines.append,
+            wake=asyncio.Event(),
+            involved=asyncio.Event(),
         )
         asyncio.run(involvement.round(env))
 
