@@ -19,6 +19,7 @@ from agent_hub.attention import signals as attention_signals
 from agent_hub.attention.derive import CATEGORIES, HUB_NEXT, NEXT_STEPS, UNNAMED_REASONS
 from agent_hub.audit import chain
 from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.crypto.encoding import format_time
 from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.registry import JOBS, concat_sequences
@@ -30,6 +31,7 @@ from tests.platform.hub.attention.test_pulls import Pulls
 from tests.platform.hub.held_lock import brief, held
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
+from tests.platform.hub.tasks.test_queue import announce, withdraw
 
 
 def _run(situation: Situation) -> int:
@@ -611,7 +613,114 @@ def test_a_prompt_nobody_took_is_open_work(situation: Situation) -> None:
     assert _run(situation) == 0  # the task rests long enough, the prompt does not wait long enough
     situation.hub.clock.advance(61)
     assert _run(situation) == 1
-    assert _details(situation)[0]["open"] == "prompt"
+    [detail] = _details(situation)
+    assert (detail["reason"], detail["named"], detail["open"]) == ("device", True, "prompt")
+
+
+def _prompted(situation: Situation, task: str) -> tuple[str, datetime]:
+    """A further prompt of the task's owner: its ID and when the hub received it."""
+    situation.prompt(task)
+    [(event, at)] = situation.desk.rows(
+        "SELECT id::text, received_at FROM hub.event WHERE task_id = %s AND kind = 'prompt'"
+        " ORDER BY received_at DESC LIMIT 1",
+        task,
+    )
+    return event, at
+
+
+def _gone(situation: Situation, task: str, session: str, event: str, by: str) -> None:
+    """The device reports in its outbox that the prompt is gone: the withdrawal its author asked for, or the refusal of
+    the guest. No job runs."""
+    outbox = situation.ops.outbox
+    action = "session.prompt_refused"
+    detail: dict[str, Any] = {"reason": "unregistered"}
+    target: dict[str, Any] = {}
+    if by == "withdrawal":
+        answer = withdraw(situation.scene.writer.browser, task, event)
+        assert (answer.status_code, answer.json()) == (200, {"state": "withdrawing"})
+        assert _stored(situation, task) == "continues"  # the device may still hand it on
+        action, detail = "session.prompt_withdrawn", {}
+        target = {"task_id": task, "target_kind": "event", "target_id": event}
+    situation.hub.clock.advance(1)
+    seq = outbox.position() + 1
+    assert outbox.statuses(outbox.audit(seq, action, detail, session_id=session, **target)) == [(seq, "ok", None)]
+
+
+def _served(situation: Situation, task: str) -> dict[str, Any]:
+    response = situation.scene.writer.browser.get(f"/v1/tasks/{task}")
+    assert response.status_code == 200, response.text
+    return dict(response.json()["attention"])
+
+
+@pytest.mark.parametrize("by", ["withdrawal", "refusal"])
+def test_a_waiting_prompt_is_a_wait_until_the_device_reports_it_gone(
+    situation: Situation, published: MemoryPublisher, by: str
+) -> None:
+    """KONZEPT E-105 and E-106. Red before: while the prompt waited the task read "Result ready", and after its
+    withdrawal or refusal the record said `continues` until the minute job looked."""
+    announce(situation.desk, situation.scene.device)
+    task, session = situation.working()
+    situation.step(session, "idle")
+    assert (situation.kind(task), _stored(situation, task)) == (("done", "idle"), "nothing")
+    situation.hub.clock.advance(60)
+    event, came = _prompted(situation, task)
+    waits = _served(situation, task)
+    assert (waits["category"], waits["reason"], waits["hub_next"]) == ("pending", "device", "continues")
+    assert (waits["agent_state"], waits["situation"], waits["since"]) == ("waits", "pending", format_time(came))
+    published.clear()
+    _gone(situation, task, session, event, by)
+    assert (situation.kind(task), _stored(situation, task)) == (("done", "idle"), "nothing")
+    rests = _served(situation, task)
+    assert (rests["hub_next"], rests["agent_state"]) == ("nothing", "result")
+    assert [data for _wg, data in attention_frames(published)] == [rests]
+
+
+@pytest.mark.parametrize("by", ["withdrawal", "refusal"])
+def test_of_two_waiting_prompts_the_other_one_still_waits(
+    situation: Situation, published: MemoryPublisher, by: str
+) -> None:
+    announce(situation.desk, situation.scene.device)
+    task, session = situation.working()
+    situation.step(session, "idle")
+    first, came = _prompted(situation, task)
+    situation.hub.clock.advance(30)
+    second, _at = _prompted(situation, task)
+    before = situation.record(task)
+    assert before is not None
+    assert (before.kind, before.since) == (("pending", "device"), came)  # another prompt begins no other wait
+    published.clear()
+    _gone(situation, task, session, first, by)
+    assert (situation.record(task), _stored(situation, task)) == (before, "continues")
+    assert attention_frames(published) == []
+    _gone(situation, task, session, second, by)
+    assert (situation.kind(task), _stored(situation, task)) == (("done", "idle"), "nothing")
+    assert [data["hub_next"] for _wg, data in attention_frames(published)] == ["nothing"]
+
+
+def test_a_refusal_that_names_no_session_takes_no_prompt(situation: Situation) -> None:
+    task, session = situation.working()
+    situation.step(session, "idle")
+    _prompted(situation, task)
+    outbox = situation.ops.outbox
+    seq = outbox.position() + 1
+    refusal = outbox.audit(seq, "session.prompt_refused", {"reason": "unregistered"}, task_id=task)
+    assert outbox.statuses(refusal) == [(seq, "ok", None)]
+    assert (situation.kind(task), _stored(situation, task)) == (("pending", "device"), "continues")
+
+
+def test_a_prompt_sent_during_a_turn_waits_since_the_end_of_that_turn(situation: Situation) -> None:
+    task, session = situation.working()
+    _event, came = _prompted(situation, task)
+    situation.hub.clock.advance(40)
+    situation.step(session, "idle")
+    found = situation.record(task)
+    assert found is not None
+    assert (found.kind, found.since) == (("pending", "device"), situation.hub.clock())
+    assert found.since > came
+    situation.hub.clock.advance(5)
+    situation.step(session, "working")
+    situation.step(session, "idle")  # that turn took it
+    assert (situation.kind(task), _stored(situation, task)) == (("done", "idle"), "nothing")
 
 
 def test_a_prompt_sent_during_a_turn_and_never_taken_is_open_work_and_a_withdrawn_one_is_not(

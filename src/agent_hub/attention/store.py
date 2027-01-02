@@ -32,7 +32,9 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    `blocked/ended_early` and every reason of `derive.UNPROVEN` the end of the turn (ADR-4681), of
    `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
    (ADR-4685; `blocked/wake_undelivered` keeps it), and of `pending` and `unknown` the beginning of the wait or of the
-   device's silence (ADR-4759). A new row starts with `seq` 1 and `since` = the task's last state change. The `since`
+   device's silence (ADR-4759), of a resting task whose prompt no turn took yet (`derive.PROMPT_WAITS`) the time that
+   prompt came, or the end of the turn it came in (ADR-4783); another prompt beside it changes nothing. A new
+   row starts with `seq` 1 and `since` = the task's last state change. The `since`
    of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a step
    that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule 1a),
    which is never served, or of a failed task that the hub's wakes for its pull request are used up (rule 2), which the
@@ -47,8 +49,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    subscribes) - not for a row created late for an older task (`since` before `now`), which describes a known state, and
    not for a wait that ends by itself within minutes (`derive.QUIET_WAITS`): nobody has to act on it.
    A record that begins to wait until a time sends the signal `attention.timed` (`TIMED`), and one of an idle task that
-   leaves such a quiet wait, or an unread result after it, for a rest, also one with an open pull request, sends
-   `attention.rested` (`RESTED`).
+   leaves such a quiet wait, or an unread result or a waiting prompt after it, for a rest, also one with an open pull
+   request, sends `attention.rested` (`RESTED`).
    A `need` that starts sends that signal with the need as its `reason`, and the person of the step, who was told when
    the step was recorded, gets no second one. A reason of `derive.UNPROVEN` sends none: the turn that ended was told
    already, and time alone or a device that reports nothing makes it (ADR-4681 section 8);
@@ -88,6 +90,7 @@ from agent_hub.attention.derive import (
     NO_AGENT_STEP,
     OCCASIONS,
     PENDING,
+    PROMPT_WAITS,
     PULL_LACKS,
     PULLS_UNFINISHED,
     PULLS_UNHEARD,
@@ -155,8 +158,9 @@ RESTED = "attention.rested"
 """The signal (`task_id`) of an idle task whose wait ended without a turn: `task.idle` was held back while it waited
 (`derive.QUIET_WAITS`), its state does not change, and so no `task.state` says that it rests now
 (`agent_hub.notifications.rules.task_rule`)."""
-_HELD_BACK = QUIET_WAITS | {RESULT_UNREAD}
-"""The records `RESTED` starts from: an unread result may follow the wait for its wake."""
+_HELD_BACK = QUIET_WAITS | {RESULT_UNREAD, PROMPT_WAITS}
+"""The records `RESTED` starts from: an unread result may follow the wait for its wake, and a prompt that came in the
+turn may still wait after either and go without a turn."""
 _RESTS_NOW = (RESTING - {ENDED_EARLY, RESULT_UNREAD}) | {(DONE, reason) for reason in PULL_LACKS}
 """The records `RESTED` names: the task rests, also with an open pull request (`done/pull_*`), as after a turn that ends
 without a wait. An occasion (`blocked/ended_early`, `needs_decision/merge`) tells itself."""
@@ -229,6 +233,8 @@ class Read:
     """Since when the task waits or is unknown (`_named_wait`), None while it has no such wait."""
     confirm_since: datetime | None = None
     """Since when the send of rule 2b waits for its confirmation."""
+    prompt_at: datetime | None = None
+    """When the task's newest prompt came, None without one."""
 
 
 # The lookups of one task's or session's rows below are correlated subqueries: the planner estimates their rows from the
@@ -687,7 +693,7 @@ def _read(
 ) -> Read:
     """The `Read` of one task from its `_INPUTS` row and what `read_inputs_all` found for it."""
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
-    _turn, _prompt, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
+    _turn, prompt_at, main_working, subagent_working, total, active, running, device, assigned_to = row[10:19]
     pulls_unfinished, order_waits, step_of, created_at, ended_early, end_unchecked, result_unread, unsaved = row[24:32]
     wake_undelivered, wake_since, main_silent, missing_since, instruction_until, unheard_since, confirm_by = row[32:39]
     session_silent, prompt_waits, closes = row[41:44]
@@ -750,7 +756,7 @@ def _read(
         inputs = replace(inputs, pulls_unfinished=pulls_unfinished not in (None, LIMIT), pulls_unheard=None)
     captured = None if step_of is None else created_at
     asked_at = None if held_send is None else datetime.fromisoformat(held_send["since"])
-    return Read(inputs, int(total), int(active), state_at, captured, since, asked_at)
+    return Read(inputs, int(total), int(active), state_at, captured, since, asked_at, prompt_at)
 
 
 def _named_wait(
@@ -860,6 +866,14 @@ def _stands(
     return current.stands_since, current.cause_since if same else now
 
 
+def _prompted(current: Stored, read: Read, *, same: bool) -> datetime:
+    """Since when a resting task waits for its computer to take a prompt (`derive.PROMPT_WAITS`): since the prompt came,
+    or the end of the turn it came in; the record that said so in this rest already (`same`) keeps its beginning."""
+    if same and current.since >= read.state_at:
+        return current.since
+    return max(read.state_at, read.prompt_at or read.state_at)
+
+
 def _began(current: Stored, new: bool, derived: Attention, read: Read, now: datetime) -> tuple[int, datetime]:
     """`seq` and `since` of the record to store (module docstring, step 3)."""
     record, before = (derived.category, derived.reason), (current.category, current.reason)
@@ -872,7 +886,8 @@ def _began(current: Stored, new: bool, derived: Attention, read: Read, now: date
     if derived.category in (PENDING, UNKNOWN):
         # since the wait began or the device went away, also when the task comes back to it (ADR-4759)
         seq = 1 if new else current.seq + (derived.category != current.category)
-        since = read.waits_since or read.state_at
+        rests = record == PROMPT_WAITS and read.inputs.task_state == "idle"
+        since = _prompted(current, read, same=record == before) if rests else read.waits_since or read.state_at
     elif record == CONFIRMATION_ASKED and not step:
         # since the hub began to hold the send (ADR-4759); another send is another occasion
         since = read.confirm_since or now
