@@ -115,6 +115,9 @@ class Place:
     """The last report went out as a commit status and not as a check run yet, or a newer run that ended with something
     else stands over it (`AppGitHub._overtaken`), and nobody makes it again: a poll writes it once the hub lets it
     (`AppGitHub.tidy_runs`)."""
+    fresh: bool = field(default=False, compare=False)
+    """This process made the last report itself. One read from the file may be older than what another controller
+    reported meanwhile, so it never goes over a newer run that ended (`AppGitHub._overtaken`); not kept in the file."""
 
     @property
     def open(self) -> bool:

@@ -394,6 +394,8 @@ GitHub shows the newest check run of a name, so that one has to say the last rep
    An unfinished one under a newer run that ended never takes it, since nobody would see it there; it is ended.
    Where the record names a newer run that ended with something else than the last report, that report gets a new check run over it.
    This is the first creation for that state and rests on what the hub named; without an answer the hub decides on it as on every other one (E-76).
+   That holds for a report made since the controller started.
+   One it only read from its file may be older than what another controller reported meanwhile, so it goes over no newer run that ended, also with the hub's grant: that run stands until the next report.
 3. **The hub names no check run of a device's creation under a newer one that ended and is not the one looked for**, by its result or its time (`ghmirror/cireports.py`, `decide`).
    It is the rule of point 3 of amendment 5 for the device's controller: a lost failure was found again under a newer success, and the check stayed green.
    The creation counts as missing then and is sent again after the usual wait.

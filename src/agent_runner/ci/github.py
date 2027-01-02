@@ -918,8 +918,9 @@ class AppGitHub:
         text = description if len(description) <= DESCRIPTION_MAX else description[: DESCRIPTION_MAX - 3] + "..."
         word, key = Word(state, text, target_url), (repository.key, sha, context)
         if repository.as_statuses:
+            # an older report, whose check run nobody needs any more, also when GitHub took this one without an answer
+            self.roomless.pop(key, None)
             await self._post_status(repository, key, word)
-            self.roomless.pop(key, None)  # an older report, whose check run nobody needs any more
         if not repository.as_check_runs and key not in self.runs.places:
             return  # a name that has a check run on this commit goes on with it, or that one would contradict it
         try:
@@ -1036,6 +1037,7 @@ class AppGitHub:
         if place is None:
             raise GitHubUnavailable(AWAITED)  # the book has no room to note it: made again later
         place.word, place.owed = Word(state, description, target_url), repository.as_statuses
+        place.fresh = True
         answered = await self._after_refusal(repository, key, place)
         if answered == self._report(key, place.word) and not repository.as_statuses:
             raise GitHubUnavailable(AS_STATUS)  # the hub's answer to the report GitHub refused before
@@ -1300,21 +1302,37 @@ class AppGitHub:
         """The newest ended run of the name in the hub's record (`runs`, newest first)."""
         return next((run for run in runs if run.name == key[2] and run.phase == "completed"), None)
 
-    def _overtaken(self, runs: Sequence[OwnRun], key: Key, place: Place, word: Word) -> None:
+    def _overtaken(self, runs: Sequence[OwnRun], key: Key, place: Place, word: Word) -> bool:
         """Where the hub's record (`runs`) names an ended run of the name that is newer than the place's, that one is
         what GitHub shows, so it is the place's from now on, and the run before it is ended if it is unfinished. With
         the conclusion of the last report (`word`) it stands for it; else the report is owed as a new run
         (`Place.owed`). That run is the first one for this state and rests on what the hub named; once it gets no answer
-        the hub decides on it (`_find_asked`)."""
+        the hub decides on it (`_find_asked`).
+
+        A report nobody made since this process began (`Place.fresh`) may be older than that run, as after another
+        controller took over for a while: then the run stays as it is until the next report; whether it does."""
         ended = self._last_ended(runs, key)
         if place.run is None or ended is None or ended.number <= place.run:
-            return
+            return False
+        return self._give_way(ended, key, place, word)
+
+    def _give_way(self, ended: OwnRun, key: Key, place: Place, word: Word) -> bool:
+        """`_overtaken` with the newer run (`ended`)."""
         conclusion = self._phase(key, place, word)[1]
-        if place.phase != "completed":
+        if place.run is not None and place.phase != "completed":
             place.older.append(place.run)
         same = conclusion is not None and ended.conclusion == conclusion
         place.run, place.phase, place.shown = ended.number, "completed", word if same else None
-        place.owed = place.owed or not same
+        place.owed = place.owed or (not same and place.fresh)
+        return not same and not place.fresh
+
+    def _outlived(self, runs: Sequence[OwnRun], key: Key, place: Place, asked: Creation) -> OwnRun | None:
+        """The ended run that is newer than an unanswered creation (`asked`) whose report nobody made since this process
+        began (`Place.fresh`): what is known of the name says that one, so the creation is not sent again for it."""
+        ended = None if place.fresh else self._last_ended(runs, key)
+        if ended is None or ended.number <= (place.run or 0):
+            return None
+        return ended if ended.as_of is None or ended.as_of >= asked.at else None
 
     def _leave_behind(self, runs: Sequence[OwnRun], key: Key, place: Place) -> None:
         """Where the hub's record (`runs`) names an ended run of the name that is newer than the place's, the report
@@ -1339,7 +1357,8 @@ class AppGitHub:
           creation: the report gets a new run over it (`_overtaken`);
         - `create`: the creation may be sent once more, with `word` where the grant is for that report; it is returned
           for `_create_run`, which makes a run even where an earlier one is unfinished, if an ended one is newer than
-          that (`_leave_behind`);
+          that (`_leave_behind`). A report nobody made since this process began is not sent over a run that ended
+          after it (`_outlived`): that run stands, and the creation is given up;
         - `wait`, `stop`, `done`, and while the hub does not say: nothing is created (`AWAITED`, the report is made
           again later). After `done` the creation may be forgotten with its commit (`Creation.over`);
         - `status`: nothing is created, the unfinished run of the name says `word` as far as GitHub takes it (`_bring`),
@@ -1365,12 +1384,21 @@ class AppGitHub:
             )
             place.shown = sent if says else None
             self._take_up(runs, key, place)
-            self._overtaken(runs, key, place, word)
+            stays = self._overtaken(runs, key, place, word)
             self._answered(place, asked)
+            if stays:
+                raise GitHubUnavailable(AWAITED)
             return None
         if decision.what in ("create", "done", "status"):
             self._take_up(runs, key, place)
         if decision.what == "create" and decision.report == self._report(key, word):
+            newer = self._outlived(runs, key, place, asked)
+            if newer is not None:
+                stays = self._give_way(newer, key, place, word)
+                self._answered(place, replace(asked, unproven=asked.unproven or decision.reason != "absent"))
+                if stays:
+                    raise GitHubUnavailable(AWAITED)
+                return None
             self._leave_behind(runs, key, place)
             return replace(asked, unproven=decision.reason != "absent", over=False)
         as_status = decision.what == "status"
@@ -1471,6 +1499,7 @@ class AppGitHub:
             return
         version = None if place.word is None else version_in(place.word.description)
         place.word = Word(NEUTRAL, REMOVED if version is None else stamped(version, REMOVED))
+        place.fresh = True
         await self._show(repository, key, place, place.word)
 
     def open_runs(self, repository: Repository) -> list[tuple[str, str, str]]:

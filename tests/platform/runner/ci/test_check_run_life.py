@@ -76,7 +76,7 @@ class Scene:
         self.link: FakeLink = ScheduleLink(SCHEDULE)
         self.open = [Pull(7, SHA, "develop")]
         self.lost: list[str] = []
-        """Methods whose next answer never arrives although GitHub did what was asked."""
+        """Methods of check runs, or `status`, whose next answer never arrives although GitHub did what was asked."""
         self.time = 100.0
         self.record = Record(self.double, lambda: NOW + self.time)
         self.start(reports)
@@ -92,6 +92,9 @@ class Scene:
         self.record.saw(request.method, request.url.path, request.content, status)
         if "/check-runs" in request.url.path and request.method in self.lost:
             self.lost.remove(request.method)
+            raise httpx.ReadError("the connection broke")
+        if "/statuses/" in request.url.path and "status" in self.lost:
+            self.lost.remove("status")
             raise httpx.ReadError("the connection broke")
         return httpx.Response(status, headers=headers, content=body)
 
@@ -1346,6 +1349,92 @@ def test_a_waiting_run_under_a_newer_ended_one_gets_no_report_beside_a_status(tm
     _tidied(scene)
     assert scene.runs(UNIT) == [("cancelled", REPLACED), ("success", "of another start")]
     assert (scene.statuses(UNIT), scene.created()) == (["failure"], 1)
+
+
+RESULTS = {"success": "passed", "failure": "failed"}
+
+
+@pytest.mark.parametrize(("saved", "newer"), [("success", "failure"), ("failure", "success")])
+@pytest.mark.parametrize("made", ["made", "missing", "older hub"])
+def test_a_resumed_book_repeats_no_result_over_the_one_of_another_controller(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: str, newer: str, made: str
+) -> None:
+    """The answer to a result is lost, the controller stops, another one reports a different result, and the first one
+    comes back with its old book. Without a report of its own it changes nothing; its next report counts. Red on the
+    old state: the polls sent the saved result again, so it stood over the newer one."""
+    scene = Scene(tmp_path)
+    if made == "missing":
+        scene.double.faults["check_runs"] = [(502, {})]
+    else:
+        scene.lost = ["POST"]
+    _reports(scene, saved, RESULTS[saved], "server_error" if made == "missing" else "unreachable")
+    scene.time += 30
+    _stands(scene, newer)
+    if made == "older hub":
+        monkeypatch.setattr(cireports, "decide", lambda *_asked: ("adopt", 1, None))
+    scene.start()
+    for _ in range(4):
+        scene.time += SETTLED_S
+        _tidied(scene)
+    other, own = (newer, "of another start"), (saved, RESULTS[saved])
+    first = [] if made == "missing" else [own]
+    assert (scene.runs(UNIT), scene.created()) == ([*first, other], 1)
+    assert [place.asked for place in scene.app.runs.places.values()] == [None]
+    _reports(scene, saved, RESULTS[saved])
+    _tidied(scene)
+    assert (scene.runs(UNIT), scene.created()) == ([*first, other, own], 2)
+
+
+def test_a_resumed_book_leaves_the_newer_result_the_record_names(tmp_path: Path) -> None:
+    """As before, and the book knows the run of its own result: reading the commit's record writes nothing over the
+    newer one either."""
+    scene = Scene(tmp_path)
+    _reports(scene, "success", "passed")
+    scene.time += 30
+    _stands(scene, "failure")
+    scene.start()
+    for _ in range(3):
+        scene.time += SETTLED_S
+        _tidied(scene)
+    assert scene.runs(UNIT) == [("success", "passed"), ("failure", "of another start")]
+    _reports(scene, "success", "passed")
+    assert scene.runs(UNIT)[-1] == ("success", "passed")
+
+
+def test_a_resumed_book_still_sends_a_result_nobody_reported_after(tmp_path: Path) -> None:
+    """The creation was lost and made nothing, and what the record names is from before it: a restart sends it again
+    once it is proven missing, also without a new report."""
+    scene = Scene(tmp_path)
+    _stands(scene, "success")
+    scene.time += 30
+    scene.double.faults["check_runs"] = [(502, {})]
+    _reports(scene, "failure", "failed", "server_error")
+    scene.start()
+    for _ in range(2):
+        scene.time += SETTLED_S
+        _tidied(scene)
+    assert scene.runs(UNIT) == [("success", "of another start"), ("failure", "failed")]
+
+
+@pytest.mark.parametrize(("first", "second"), [("success", "failure"), ("failure", "success")])
+def test_a_status_without_an_answer_drops_the_older_report_without_room(
+    tmp_path: Path, first: str, second: str
+) -> None:
+    """The book is full and a result waits for room. GitHub takes the status of a newer one, whose answer is lost, and
+    then there is room. Red on the old state: the older result became the newest check run."""
+    scene = Scene(tmp_path, "both")
+    scene.app.runs.kept = 0
+    _reports(scene, first, RESULTS[first])
+    scene.lost = ["status"]
+    _reports(scene, second, RESULTS[second], "unreachable")
+    assert scene.statuses(UNIT) == [first, second]
+    scene.app.runs.kept = 10
+    _tidied(scene)
+    assert (scene.runs(UNIT), scene.app.roomless) == ([], {})
+    _reports(scene, second, RESULTS[second])  # not posted as far as the controller knows, so it makes it again
+    _tidied(scene)
+    assert scene.runs(UNIT) == [(second, RESULTS[second])]
+    assert scene.statuses(UNIT) == [first, second, second]
 
 
 @pytest.mark.parametrize("state", ["failure", "pending"])
