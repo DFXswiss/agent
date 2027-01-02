@@ -562,7 +562,7 @@ describe('the line of a conversation older than its reads (ADR-3022)', () => {
   const answer = (before: string | null) => ({ operations: [], next_before: null, contents_expired_before: before });
 
   it('stands below the chat with the time the hub names, and not without one', async () => {
-    const { t } = await page('', (w) =>
+    const { t } = await page('?tab=chat', (w) =>
       w.client.on(`GET /v1/tasks/${TASK}/operations`, () => answer('2026-11-07T12:00:00.000Z')),
     );
     const line = await screen.findByTestId('chat.expired');
