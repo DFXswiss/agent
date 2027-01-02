@@ -316,7 +316,7 @@ class Standing(NamedTuple):
             return None if away and not leads else False
         ended = self.job == machine.RERUN and kind in RERUN_ENDS  # led or not
         if ended or not leads:
-            return self._rerun_ended(kind, fact) if ended else self._unled(kind, head, fact)
+            return self._rerun_ended(kind, fact, leads) if ended else self._unled(kind, head, fact)
         if self.reason == machine.CHECKS_PENDING and self.step != machine.CONFLICT and kind == "review_2":
             green = fact(LIGHT_GREEN)
             if green is not False:
@@ -346,15 +346,18 @@ class Standing(NamedTuple):
         mine = (self.step, self.own, self.head) == (kind, kind, head) and self.given is not None
         return runs and mine and any(begin <= at and (end is None or at < end) for begin, end in self.led)
 
-    def _rerun_ended(self, kind: str, fact: Callable[[str], bool | None]) -> bool | None:
+    def _rerun_ended(self, kind: str, fact: Callable[[str], bool | None], leads: bool) -> bool | None:
         """`held` of an order of `RERUN_ENDS` while a job `rerun` no session got yet stands: the job ends once its
         retry has shown, and the head's steps go on. The Review 2 is held while the light checks were not green
         (`LIGHT_GREEN`) and comes once they were; None where no row says it. Of the fix no kept row says which attempt
-        of a run was red, so that case is not judged."""
+        of a run was red, so that case is not judged. While the hub does not lead nothing is free, as in `_unled`:
+        the coordinator still waits for the turn of the session (`machine._decide`, `_urgent`) and writes no row."""
         if kind != "review_2":
             return None
         green = fact(LIGHT_GREEN)
-        return None if green is None else not green
+        if green is None or (green and not leads):
+            return None
+        return not green
 
     def _unled(self, kind: str, head: str, fact: Callable[[str], bool | None]) -> bool | None:
         """`held` while the hub does not lead (module docstring): a job no session got yet holds every order of its

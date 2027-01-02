@@ -409,7 +409,8 @@ def test_a_rerun_no_session_got_ends_once_its_retry_has_shown(leads: bool) -> No
         assert after is not None
         assert (after.kind, after.id == state.order.id) == (other, False)
         assert one.held(other, HEAD, leads=leads) is None
-    assert one.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is False
+    green = one.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads)
+    assert green is (False if leads else None)  # unled nothing is free: the turn of the session may still hold it
     assert one.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: False}.get, leads=leads) is True
     assert one.held("fix_checks", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is None
     assert one.held("review_1", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is True
