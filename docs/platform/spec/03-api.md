@@ -733,8 +733,10 @@ The platform never writes an allowed-signers list: the line of a retired approva
     It is computed again at the earliest time it names, an `until` or the day a model is retired, for which the job's loop waits.
     ADR-5092 (decision 13) holds the table of every input with its event.
     Every 60 s the rows older than that are computed as a safety net, which logs a change no event named.
-    A row older than five minutes is not answered: the answer then holds the caller's stored `default`, no model, no withheld model and `computed_at` null, as for a caller the job has not computed yet.
-    A row that is the caller's first, says something else than the one before or follows one too old to be answered goes out as the frame `org_models` to the caller's open pages (§5, [KONZEPT E-105](../KONZEPT.md#e-105)), which read the list again.
+    A row older than five minutes is answered only while the jobs lived all the time since it was computed (`hub.org_model_list_alive`, ADR-5092 decision 14): the mark of the job `models.lists` is younger than five minutes and the row is not from before the time since which it never was older.
+    A row is answered only while it is valid for the pair and the caller's current membership (ADR-5092 decision 16): it was computed for the membership the caller has now, and once a computation of the pair failed after it, it is answered only while it is younger than five minutes.
+    A row that is not answered leaves the answer with the caller's stored `default`, no model, no withheld model and `computed_at` null, as for a caller the job has not computed yet.
+    A row that is the caller's first, says something else than the one before or follows one that was not answered when it was stored goes out as the frame `org_models` to the caller's open pages (§5, [KONZEPT E-105](../KONZEPT.md#e-105)), which read the list again.
     `PUT /v1/tasks/{task}/model` and `POST /v1/tasks` decide from the data itself, never from the stored list.
 - Endpoint: `GET /v1/platform/log`
   - Right: user
@@ -5428,11 +5430,13 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
   - An optional field is left out or has a value; a null is `400 request_invalid`.
   - `name` has lower-case letters, digits and hyphens, at most 63; a name a live source has is `409 conflict`, a 21st live source `413 quota_exceeded`.
   - `token` is the report token, answered only here.
-- `GET /v1/platform/ops-sources` (browser, `platform:admin`, read resource `platform.ops_sources`): `{sources:[{id, kind, name, origin, log_store, interval_seconds, created_at, retired_at, items}], truncated}`, live sources first, at most 100.
+- `GET /v1/platform/ops-sources` (browser, `platform:admin`, read resource `platform.ops_sources`): `{as_of, sources:[{id, kind, name, origin, log_store, interval_seconds, created_at, retired_at, items}], truncated}`, live sources first, at most 100.
+  - `as_of` is the hub's clock at the answer: a reader counts to a `stale_at` from it, never by its own clock alone.
   - `log_store` and `interval_seconds` are null where the kind has none and for a source registered before they were asked.
   - The `value` of `live_tests` has `failed_tests` and `passed_tests`, each a list of `{name, group, duration_ms}`, where the report named single tests; a retired source comes without `passed_tests`.
   - An item is `{kind, state, colour, value, measured_at, stale_at, changed_at}`; every result a source should have is there from the start, grey and `not_reported`.
   - An item whose `stale_at` has passed is answered `outdated` and grey, whatever is stored and whether or not the job has turned its row yet; a reader that keeps an answer shows it so from `stale_at` on.
+  - `changed_at` is when the state or the colour last changed; the first result after one that had ended is a change, also with the same state.
   - After every stored result, also an unchanged one, and after a register, a retire and an expiry the hub sends the frame `platform_ops_sources` (§5).
 - `POST /v1/platform/ops-sources/{id}/retire` (browser, `platform:operator`): `{}` → `{id, retired:true}`; an unknown or ended source is `404 not_found`; audit `ops_source.retire {kind}`.
 - `POST /v1/ops/reports` (`anon`, with the report token as `Authorization: Bearer <token>`, body at most 64 KiB): one of three closed bodies → `{status}`, `stored`, or `superseded` when the hub has a newer measurement.
@@ -5447,11 +5451,13 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
 States and colours:
 
 - `hub` and `tunnel`: `ok` green, `unreachable` red (not reachable through its public address; from outside a dead tunnel and a dead hub look the same).
+  Green needs the whole body of `GET /v1/health`, or its refusal `503 unavailable` or `429 rate_limited` in the error form of §1; every other answer comes from something in front of the hub, and then the backup is not asked for and `unknown`.
 - `postgres`: `ok` green, `failing` red, `unknown` grey while the hub cannot be asked.
 - `backup`: `ok` green, `degraded` yellow, `stale` and `failed` red, `unknown` and `not_measured` grey; `value.last_success_at` names the last good one.
+  An answer that contradicts itself is `unknown`: `ok` or `degraded` in a refusal, without a field of its contract, beside a reason of a worse state, or with a last good backup older than 27 hours or more than an hour ahead.
 - `host`: `ok` green, `high` yellow from 80 %, `full` red from 90 %; `value` holds `cpu_percent`, `mem_percent` and `disk_percent`.
 - `log_access`: `ok` green, `failed` red.
-- `live_tests`: `passed` green, `failed` red, `not_checked` grey (exit code 3 or no test at all).
+- `live_tests`: `passed` green, `failed` red, `not_checked` grey (exit code 3, or no test at all with any exit code).
 - Every kind: `not_reported` and `outdated` grey.
 
 ### 4.12 Community
@@ -6200,7 +6206,8 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Answer: `{as_of, summary, items:[{key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at}], truncated}`: the items of the operations page as their writers stored them ([08-monitoring.md](08-monitoring.md) §8, read resource `platform.operations`).
     `order` `state` (default) lists the worst first (red, yellow, grey, green), `kind` by kind and within it the worst first; default limit 500, `truncated` when more items exist.
     `summary` is `{total, green, yellow, red, grey, measured_at, stale_at}` as the writers keep it, null while there is no item or the kept numbers are older than their `stale_at`.
-    An item whose `stale_at` has passed is served and ordered as grey, and a client turns an item it shows grey at that moment on the hub's clock (`as_of`).
+    An item whose `stale_at` has passed is served and ordered as grey with `changed_at` its end, and a client turns an item it shows grey at that moment on the hub's clock (`as_of`).
+    An item or a summary dated more than a second in the future, as after the clock was set back, counts as ended now: the item is grey with `as_of` as its `stale_at`, the summary null.
     `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
     The frame `platform_operations` (§5) says when to read again; no client asks at an interval.
     An unknown `order` and a `limit` outside its bounds are `400 request_invalid`.
@@ -7360,7 +7367,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
   - Request → Response: → `{task_id,session_id,linked_by,sealed,created_at,outcome,outcome_at}` as `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, for a workgroup the device is assigned to; any other workgroup, and an unknown or malformed epoch or tag, `404 not_found`.
     The CI area of a runner opens `sealed` with the workgroup key and takes only a link a session registered: the attribution of a pull request another device's session created (16-ci-runners.md §18.6); read audit `read.device.pr_link`.
     **PR-LINK-OPENED-AS:** the answer also carries `opened_as`, how the link's session came to the pull request by its involvement rows: `created`, else `adopted`, else `worked` (`github.merge_base`), null without such a row and for a person's link.
-    A creation counts no more where the session later adopted a pull request of the same tag with another ID of GitHub (a repository made anew), as far as the hub keeps both IDs
+    A creation counts no more where the session later adopted a pull request of the same tag with another ID of GitHub (a repository made anew), as far as the hub keeps both IDs.
+    `opened_as_by_id`, always `true`, says that these IDs were regarded; an older hub does not answer it
 - Endpoint: `GET /v1/device/github-events?after=` **(ADR-798 addendum 1)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: `{events:[{seq, event, action?, epoch?, sealed?, received_at}], next, more, epoch?, hooks:[{owner, delivered_at?}]}`: GitHub's webhook deliveries after `after`, their routed fields `{head_sha, number, repo, state}` only sealed for the platform key of `epoch` (`04-crypto.md` §4.15;
@@ -7891,7 +7899,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     By it the controller tells whether the pull request left the head after the start was given, and it ends a start without an age (ADR-4463 point 13).
     `poll_only` are the other starts the hub refused before ADR-4463, with `rerun`, `outside` and `by_admin` and in no other list: those of pull requests outside the core repositories (`outside`), among them the one an admin gives in the workgroup they name while the hub knows no creation, and those of a listed repository that an admin gives in a workgroup they hold no write grant in (`by_admin`).
     A start `outside` is never `by_admin`, whoever gave it, because a controller from before `outside` compares no workgroup of one that is.
-    The controller compares the `wg_id` of every start of the list with the bearer, except one the hub says is not `outside` and `by_admin`; it reads no fact at GitHub for any of them, and one from before the list takes none.
+    The controller compares the `wg_id` of every start of the list with the bearer, except one the hub says is not `outside`, is `by_admin` and is no `rerun`, since a rerun counts only from the workgroup that bears the head's run, whoever gave it; it reads no fact at GitHub for any of them, and one from before the list takes none.
     The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, then in the places that are left the hub's own and the starts of `past_review` and `poll_only`, of which the hub's own keep a half where both want more.
     The statement reads at most 100 rows of each of these three kinds, so many of one kind keep no other one from what it reads.
     The page itself does not promise a place to each kind: 20 open starts of members fill it, and the others wait until some of them ended.

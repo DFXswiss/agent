@@ -634,10 +634,13 @@ def test_the_named_start_runs_a_check_again_and_its_refusal_carries_the_mark(che
 def test_past_the_review_rule_a_start_of_any_workgroup_repeats_the_named_one(checkpoints: Checkpoints) -> None:
     """Review 1 of #5342 at `92353989`, ADR-4463 point 2: past the review rule every open start past the rule of the
     head is a duplicate, also one the role alone gave in another workgroup, for the admin who names the workgroup they
-    write in as for everybody."""
+    write in as for everybody. The row is of the other workgroup (Review 1 of #5834), so the first start is given where
+    the hub takes the bearer to be and the second is the named one; the ordinary start in the same place is none
+    (`test_an_admin_names_the_workgroup_while_the_hub_knows_no_creation`)."""
     desk, scene = checkpoints.outbox.desk, checkpoints.scene
     elsewhere = _elsewhere(checkpoints)
-    outside(checkpoints, 558)
+    row = outside(checkpoints, 558)
+    desk.execute("UPDATE hub.pull_record_pull SET wg_id = %s WHERE id = %s", elsewhere, row)
     body = {"repo": OUTSIDE, "number": 558, "head_sha": HEAD, "checks": ["ci"], "past_review": True}
     checkpoints.outbox.hub.clock.advance(1)
     status, first = error(scene.admin.browser.post(f"/v1/workgroups/{elsewhere}/ci-starts", json=body))
