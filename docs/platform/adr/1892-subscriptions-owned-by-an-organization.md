@@ -163,6 +163,8 @@ This replaces the election above and the sentence of section 2 that the organiza
 - Persons' subscriptions: once a central executor takes the measurement, no other device measures or renews them either (ADR-538, amendment of 2026-12-21); their `CK` sealed for the platform key leaves the runner devices only with ADR-538 P5 and P6, which are not built (central-executor.md section 13.11).
 - The deviation above (a device the log no longer names a reader stays a candidate) is narrowed to central executors.
 - The activation in production is central-executor.md section 13; its gate 3 names the code (election, key rule, release rule).
+- Amended 2027-01-02 (owner decision, [ADR-538](538-a-runner-is-only-hardware.md) section 2a, rule [E-109](../KONZEPT.md#e-109)): a login of an organization's subscription runs on a runner device that holds `OCK`, because that device stores the login.
+  So the key rule above and the rotation that carries it out wait until a login can be stored without that key; the election stays with the central executor alone.
 
 ### 6a. Amended 2026-12-22: the whole path of an admin's login
 

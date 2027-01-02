@@ -120,7 +120,8 @@ It is not enough that the hub refuses a larger request: no surface offers a work
    - `.agent/ci.json` and the CI definitions: unchanged, a CI check is no work VM; its legacy names stay as history of the transition.
 5. **Where the line runs.**
    A work VM is a VM of the scopes `task`, `session`, `browser` and `run` of `agent_runner.workvm.manager.WorkVms` that a session asks for (`request`, `call`, `agent_runner.workvm.testrun.TestRuns`, `agent_runner.workvm.browser`), and every ticket of the kind `work` of `POST /v1/device/work-start`.
-   The session VM of a workgroup (`agent_hub.workgroups.session_vm`, `vm_cpus` of the device state, `agent_runner.vm.pool`) and a CI check (scope `ci`, `agent_runner.ci.area`, `.agent/ci.json`, the kind `ci` of the admission) are no work VMs, and this rule does not change their size; a CI VM keeps its cores, and a login VM (scope `login`) keeps `LOGIN_CPUS`.
+   The session VM of a workgroup (`agent_hub.workgroups.session_vm`, `vm_cpus` of the device state, `agent_runner.vm.pool`) and a CI check (scope `ci`, `agent_runner.ci.area`, `.agent/ci.json`, the kind `ci` of the admission) are no work VMs, and this rule does not change their size; a CI VM keeps its cores.
+   Since 2027-01-02 the VM of a login (scope `login`) is an ordinary work VM and has the hub's size (rule [E-109](../KONZEPT.md#e-109)).
 6. **The switch.**
    The offer is gone without a switch: for the ordinary work VMs the cap of `work_vm_one_core` already holds wherever it is on, so nothing runs differently there.
    One part changes running behaviour without a switch: a session of a new guest that names `cpus` above 1 for `test.run` is refused by the guest's schema and size check, while an older guest and a repository declaration are refused only while `work_vm_one_core_all` is on.

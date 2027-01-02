@@ -4549,6 +4549,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Es gibt keine Übergangslösung: keine Rückübertragung an eine Person und kein Runner-Gerät mit dem Schlüssel einer Organisation, auch solange die Abos der Organisation nicht gemessen werden.
 - **Wortlaut:** „ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess“ (Entscheid des Auftraggebers vom 2026-12-21, etwa 20:45 UTC).
   Dieselben Worte sind die Freigabe des Container-Modus der Logins auf dem Hub-Host (central-executor.md §2).
+  Changed on 2027-01-02 by [E-109](#e-109): no login runs on the hub host any more.
 - **Bezug:** Schränkt die Ausnahme der Geräte einer Organisation bis D-538-1 ([E-62](#e-62), [A25](#a-25) Punkt 3, Zeile „E-62 Geräte einer Organisation“ in Teil D) für Abos ein.
   Ändert [ADR-1892](adr/1892-subscriptions-owned-by-an-organization.md) §6 und [ADR-538](adr/538-a-runner-is-only-hardware.md) (Nachtrag vom 2026-12-21) und KM-35 des Schlüsselmodells.
   Die `CK` der Personen, für den Plattformschlüssel versiegelt, verlassen die Runner-Geräte erst mit P5 und P6 von ADR-538.
@@ -4625,6 +4626,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Der Hub entscheidet ([E-76](#e-76)): Er nennt die Grenze im Gerätezustand, und seine Zulassung der Arbeits-VM-Starts lehnt einen grösseren Start der Art `work` ab, was immer das Gerät verlangt.
   Ausgenommen ist ein Start, während die Session auf diesem Gerät einen laufenden `test.run` hat: Er kann dessen Test-VM sein, und die übrigen VMs der Session hält dann der Runner auf 1 Kern.
   Die VM eines CI-Laufs und die Login-VM eines Anbieters sind keine Arbeits-VMs: Diese Regel berührt sie nicht, die VM eines CI-Laufs behält ihre Kerne.
+  Changed on 2027-01-02 by [E-109](#e-109): a login runs in an ordinary work VM and has its size.
   Eine grössere Arbeits-VM wird nirgends angeboten, unabhängig von den Schaltern: keine Beschreibung eines Werkzeugs, kein Schema, keine Regel der Session, kein Text des Agent-Werkzeugs, keine Fehlermeldung und kein Beispiel nennt eine Arbeits-VM über 1 Kern als erhältlich.
   Der Katalog `contracts/vm/packages.json` trennt dafür das Angebot der Arbeits-VMs (`work_vm`: nur 1 Kern) von der Grössentabelle der Klassen; die Session-VM einer Workgroup, die CI-Läufe und die Geschichte berührt diese Regel nicht.
   Die Eingabe `cpus` einer Arbeits-VM bleibt nur für die Verträglichkeit laufender Sessions bestehen und nimmt allein den Wert 1; gespeicherte Datensätze behalten die Grösse, die ihre VM wirklich hatte ([E-66](#e-66)).
@@ -5019,6 +5021,29 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-102](#e-102): a person's own act on GitHub or on the platform stays as GitHub allows it.
   Keeps [E-91](#e-91): a locally connected agent and the hosted orchestrator pass a release on alike.
 - **Umsetzung:** built – the hub enforces both parts for every repository it handles (pull request #4767, reasons `rules_mixed` and `rules_release`); the rule text is [docs/a38.md, "Rules documents"](../a38.md#rules-documents).
+
+<a id="e-109"></a>
+
+### E-109 – A subscription login runs in an ordinary work VM of a runner device, never on the hub host
+
+- **Datum:** 2027-01-02
+- **Rule:**
+  1. **One kind of VM.**
+     A login that renews a subscription runs in an ordinary work VM, the one every task session gets: the same image, browser, network access and native screen.
+  2. **Never on the hub host.**
+     No login runs at the central executor, neither in a container nor in a VM of its host; the login takes its work VM from the existing pool of devices and waits in their queue.
+  3. **Nothing of its own.**
+     A login has no proxy, no list of destinations and no bound of its own.
+  4. **A check for humans** opens the native screen of that work VM to the person; the platform never answers it, hides no automation and fakes no browser.
+  5. **Secrets.**
+     Tokens, mailbox passwords and codes stay out of every log and every rest of the VM, and the VM is deleted after the login.
+- **Bezug:** Changes [E-62](#e-62) for the login alone: a runner device carries it out.
+  Changes [E-95](#e-95): the release of the container mode of the logins on the hub host given there ends; measuring and renewing stay with the central executor alone.
+  Changes the sentence of [E-97](#e-97) that the VM of a login keeps its own cores: it has the size of every work VM.
+  Keeps [E-39](#e-39).
+- **Umsetzung:** teils – [ADR-538](adr/538-a-runner-is-only-hardware.md) section 2a (pull request #5756): every login a person starts runs this way.
+  A following pull request removes the container parts.
+  The gap: a login the platform starts by itself after a refused renewal does not run while a central executor measures; the person is asked instead.
 
 <a id="regel-pull-request-records"></a>
 

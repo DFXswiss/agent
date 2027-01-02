@@ -27,6 +27,12 @@ requests, and it measures and renews the subscriptions.
 The commands of the agent tool stay the same; only the place
 that answers them moves.
 
+**Changed on 2027-01-02 ([ADR-538](../adr/538-a-runner-is-only-hardware.md) §2a, rule [E-109](../KONZEPT.md#e-109)).**
+The login runs on a runner device, its browser in an ordinary work VM there, and never at the central executor; only the checks, the measurement and the renewal belong to the executor.
+The "device" of a login in this runbook is that runner device.
+When all its work VMs are in use, the login waits in the device's queue for up to five minutes and then goes on with the link of section 2.
+The platform starts no login by itself while a central executor measures, so a subscription it cannot renew waits for this runbook.
+
 ## 0. In the web: an organization's subscription, by an admin (the way for everyone)
 
 An active admin of the organization does this on "Organization subscriptions that need action" (`/subscriptions/orgs`; the red link "Subscriptions of your organizations need action" of "My subscriptions" leads there), one row at a time; each row names its organization.

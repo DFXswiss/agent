@@ -1677,7 +1677,7 @@ test run, never in the work VM ([E-90](../KONZEPT.md#e-90), ADR-1594, §12.1a).
   Absent (an older hub) or null: the class table applies; a value in another form, or no device state yet: every
   start and job but a login VM's is refused visibly (`decision_missing work_max_cpus`).
 - The hub caps the scopes `task`, `session` and `browser`; the VM of one CI check (scope `ci`) keeps its cores,
-  and this rule does not touch it or a login VM.
+  and this rule does not touch it; the work VM of a login (scope `login`) takes the hub's default size (ADR-538 §2a).
 - The test VM of one `test.run` (scope `run`) is not capped (§12.0b).
 - A VM the hub placed on a device (scope `placed`, §12.2d) keeps what its source said it is for: the source names the
   scope of its work start (`scope`, while the device state carries `work_start_scope`; a request the hub refuses for

@@ -7,6 +7,8 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
 Amended by [ADR-1882](1882-review-2-prefers-the-accepted-second-program-model.md) (2026-12-27, section "Amendment of 2026-12-27: one login for both programs"): the screen of a login is the same for `program.login`.
 Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): sections 3a and 3b are superseded where they keep the pass to a screen, joining a screen or opening one for the person against their own agent with full access, the hosted orchestrator included.
 Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, D1 to D3).
+Amended on 2027-01-02 by [ADR-538](538-a-runner-is-only-hardware.md) section 2a (owner decision, rule [E-109](../KONZEPT.md#e-109), pull request #5756): the screen of a login is that of its ordinary work VM on a runner device, served by `workvm-vnc` like the screen of a session's browser, and `vnc.open {kind: "login"}` goes to that device.
+This goes before the note above on ADR-538; the sentences below on the container of a login describe parts no login reaches any more, which a following pull request removes.
 
 - [KONZEPT](../KONZEPT.md): [E-39](../KONZEPT.md#e-39), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
@@ -131,7 +133,7 @@ Until the pull request that opens it lands, the code still behaves as described 
   A tool older than this amendment refuses the link; the connection then ends `unpaired`, and the page says to update the tool.
 - **The end** is shown with its reason and a button that starts again.
 - **The command** `agent-platform vnc` opened this page for a tool with an identity of its own until section 3b; it opens the native viewer now.
-  A login on the central executor offers its screen since 2026-12-27, once the host's image has the label of section 2; the picture with clicks stays beside it.
+  Since 2027-01-02 every login runs in a work VM and offers its screen; the picture with clicks stays beside it.
 - **Not built**: the same take-over inside the web page, for computers without the helper.
   It needs an RFB client in the page (framebuffer decoding, pointer, keyboard layouts and clipboard) or a reviewed dependency such as noVNC, and a browser end of the hub's WebSocket, which today only a signed client or the helper with its pass opens; the encrypted tunnel would stay as it is.
 

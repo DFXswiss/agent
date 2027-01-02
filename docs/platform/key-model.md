@@ -1520,6 +1520,13 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-109](KONZEPT.md#e-109)
+  - Bearing on the key model: A subscription login runs in an ordinary work VM of a runner device ([ADR-538](adr/538-a-runner-is-only-hardware.md) section 2a).
+    The runner of that device opens the record and seals the new login with the key it holds today; no key enters the VM.
+    The steps that take those keys from the runner devices wait for the devices that serve logins.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
 - Concept: [A1](KONZEPT.md#a-1)
   - Bearing on the key model: Subagents have the parent's rights and no keys.
   - Status: carried

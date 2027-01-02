@@ -1869,7 +1869,7 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-97
   - Ref: [E-97](../KONZEPT.md#e-97)
   - Rule (short): While the switch `work_vm_one_core_all` is on, every work VM has exactly one core; a larger request or declaration is refused, never rounded, and the hub's admission of work starts refuses a larger start of the kind `work` whatever the device asks, unless the session has a running `test.run` of that device.
-    This rule does not touch the test VM of `test.run` (counted in by a wrong reading of the owner's words, corrected on 2026-12-24), the VM of a CI check or a login VM, which keep their cores.
+    This rule does not touch the test VM of `test.run` (counted in by a wrong reading of the owner's words, corrected on 2026-12-24), or the VM of a CI check, which keep their cores; the VM of a login is an ordinary work VM (E-109).
   - Status: gebaut
   - Where: [ADR-2054](../adr/2054-every-work-vm-has-one-core-test-run-included.md): `agent_hub.sessions.work_cap`, `agent_hub.capacity.starts`, `agent_runner.workvm.work_cap`, `agent_runner.workvm.session_request`; switch `work_vm_one_core_all` (`src/agent_hub/features.json`)
 - ID: E-98
@@ -1932,6 +1932,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes no file that is no rules document, and each such pull request needs an admin's release of exactly its head; there is no general release.
   - Status: built
   - Where: `docs/a38.md` ("Rules documents"); the hub's reasons `rules_mixed` and `rules_release` (pull request #4767)
+- ID: E-109
+  - Ref: [E-109](../KONZEPT.md#e-109)
+  - Rule (short): A subscription login runs in an ordinary work VM of a runner device, never on the hub host, with no kind of VM, proxy or bound of its own; a check for humans opens its native screen to the person, and the VM is deleted after the login.
+  - Status: teils
+  - Where: [ADR-538](../adr/538-a-runner-is-only-hardware.md) section 2a: `agent_hub.requests.purposes`, `agent_hub.requests.store`, `agent_runner.login.sandbox`, `agent_runner.workvm.manager` (`obtain_login`), `agent_runner.quota.own_logins`
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

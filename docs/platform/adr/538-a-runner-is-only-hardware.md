@@ -73,6 +73,7 @@ Amended 2026-12-28 (pull request #4027): the hub's feature switch `central_build
 Amended 2026-12-29 (pull request #4141): with that switch off the hub orders no new build and finishes every build that runs (section 4c point 12).
 Amended 2026-12-29 (pull request #4253): the renewals of further ChatGPT logins are handed over exactly like those of Claude ones, to an executor that announced `central.program_renewal` (section 7 step P2).
 Amended 2026-12-29 (pull request #4294): a handed renewal names its generation, the login it belongs to, and the row at the hub keeps its subscription kind (section 7 step P2).
+Amended 2027-01-02 (owner decision, rule [E-109](../KONZEPT.md#e-109), pull request #5756): a subscription login runs in an ordinary work VM of a runner device, never on the hub host; section 2a holds the decision and goes before every sentence below that places a login or its browser at the central executor, in a login VM of its host or in a container on the hub host.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [E-50](../KONZEPT.md#e-50), [E-31](../KONZEPT.md#e-31), [§5](../KONZEPT.md#k-5), [§3 Punkt 8](../KONZEPT.md#k-3-b8)
 - Deviates from DESIGN.md: no
@@ -148,8 +149,7 @@ request, `adr/README.md`.)
 In this decision and in every note that points to it, "runner device" means a runner device
 of the platform: a platform device that provides VMs for the sessions and the work of the platform (session, work,
 browser, test and CI VMs, dedicated Macs).
-The login VMs a central executor starts on its own host for its own logins
-(section 2) do not make that host a runner device.
+The central executor's host starts no VM and is no runner device (section 2a).
 A device of an organization - a customer's own hardware, also the
 own Mac of ADR-074 - falls under rule E-62 as well, but every step below applies to it only with open decision
 D-538-1 (section 9); until then it is the recorded exception of section 6 and keeps what it runs today.
@@ -169,9 +169,8 @@ sentence names devices of an organization itself, that sentence holds.
   §6).
 - **Central executor.**
   A principal of the platform that runs on a host the platform operates – never on a runner
-  device; its host must run the logins of section 2 in a sandbox of their own each: the login VMs (virtualization, the work image, room for parallel logins) on a host that is not itself a VM, a container per login on the hub host;
-  by decision D-538-2 of the owner, changed on 2026-12-16 (section 9), it runs on the hub host, never on a runner device.
-  There no login runs in a nested VM; the owner's words of 2026-12-16 doubt that a login needs a VM of its own, and a container per login is the proposal of pull request #1448, confirmed by the orchestrator on 2026-12-19 under the owner's standing rule (section 2, the row of the full login's browser).
+  device; by decision D-538-2 of the owner, changed on 2026-12-16 (section 9), it runs on the hub host, never on a runner device.
+  It runs no subscription login (section 2a, since 2027-01-02).
   It is the only holder of the
   central platform key (section 5), the only holder of any platform key after the strip (P6), and runs every
   function of section 2.
@@ -185,7 +184,7 @@ sentence names devices of an organization itself, that sentence holds.
   Only new code reads it: the hub routes
   credential work only to devices named there (P1), and the central platform key is wrapped only for them (P5, section 5).
   A runner
-  device is never named in a central certificate, and a central executor runs no session VM (only the login VMs of section 2) and reports no VM capacity, so no
+  device is never named in a central certificate, and a central executor runs no VM and reports no VM capacity, so no
   session is placed on it.
   More than one central executor may run; the existing election of the measuring device picks one per owner for the
   periodic work, and any of them answers a request.
@@ -209,6 +208,7 @@ sentence names devices of an organization itself, that sentence holds.
 ### 2. What moves where
 
 - Function today on the runner: Setup-token relay, full login, mailbox automation (`claude.login`), `credential.check`, `mailbox.check`
+  - Amended 2027-01-02: the logins (`claude.login`, `program.login`) go to a runner device and never to the central executor, which keeps `credential.check` and `mailbox.check` (section 2a); what follows is the state before.
   - Central executor: The same handlers in the central executor; Claude Code is installed on its host only (the setup-token relay and the full login's `claude auth login`, as a host process until open decision D-538-4 decides otherwise, section 8); the login's Chromium runs only in the login VMs (row below).
     The hub offers these device requests only to a central executor.
 - Function today on the runner: Renewal of further subscriptions, quota of every subscription, the operator pool's quota, the platform key's spend
@@ -264,6 +264,7 @@ sentence names devices of an organization itself, that sentence holds.
     Moving the live bot token is left out of P4 (a live credential).
     ADR-1316 P12 counts the bridge (WP-34) among the coordination to move; whether a part that holds the token goes to the hub is its D-3, and until it is decided the token stays with the central executor (rule E-62).
 - Function today on the runner: The full login's browser in a login VM on the runner device (`LOGIN_SANDBOX=vm`, ADR-100 §3)
+  - Superseded 2027-01-02 by section 2a: the browser stays on a runner device, in an ordinary work VM; what follows is the state before, and its container mode goes with the pull request section 2a names.
   - Central executor: The login VMs move with the login: the central executor keeps `LOGIN_SANDBOX=vm` and starts each login's VM on its own host - one VM per login, holding no key of the central executor, isolated from its home, store and keys as today from the runner's - so the browser a person drives through the screen of ADR-106 never runs as a process on the host that holds the keys;
     `vnc.open {kind: "login"}` is routed to the central executor, which serves the VM's `x11vnc` through the tunnel as the runner does today.
     The scope `login` of the work VMs is removed from runner devices with P6.
@@ -285,6 +286,50 @@ sentence names devices of an organization itself, that sentence holds.
     They are destinations of the proxy only, never of a login's authorize URL.
     The containers run in the service account's own rootless Docker engine; the executor never uses the host's system engine (central-executor.md §2).
     Building it confirms nothing: the confirmation is the orchestrator's of 2026-12-19 above (pull request #1846), and the hub host's hold of section 7 stayed in force until a person approved the activation of the container mode on the hub host; the owner's approval of 2026-12-21 ended it (pull request #1962, central-executor.md section 2).
+
+### 2a. A subscription login runs in an ordinary work VM (amendment of 2027-01-02)
+
+The owner decided on 2027-01-02 (rule [E-109](../KONZEPT.md#e-109)) that a login which renews a subscription runs where a session's work runs.
+
+- **Why.**
+  On the hub host every login started a browser in a container beside the hub, and many logins at once used up the memory of that host.
+  The container had a proxy and a list of destinations of its own, which had to follow every change of a provider's sign-in pages.
+- **Where.**
+  A login gets an ordinary work VM of a runner device: the image, the browser, the network boundary, the size and the native screen of every task session's work VM.
+  It has no kind of VM, no proxy and no list of destinations of its own.
+- **Never on the hub host.**
+  The hub offers no login to the host of the central executor and refuses one sent there (`403 device_not_assigned`), and the executor starts none itself.
+  It knows that host by the feature `host.central_executor` (`agent_hub.requests.purposes`, `agent_hub.requests.store`).
+- **Queue.**
+  The login waits in the queue of its device beside every other start, under the same admission, and takes no place before one that waits longer.
+  It waits at most until the rest of its request is as long as the wait for a sign-in mail; then the link goes to the person instead.
+  No second bound exists.
+- **What differs from a session's work VM.**
+  Only the owner of the row: a login has no session, task or organization, so no credit is checked and nothing is billed, and the hub's tickets, which belong to a task, do not cover it.
+  It never comes from the warm pool.
+- **Secrets.**
+  The login program and the token stay in the runner's process, never in the VM.
+  The VM sees the sign-in page, the address, the code or link of the mail and the session of the provider; the mailbox's password never enters it.
+  It is deleted when the login ends, fails or is cancelled, never returns to the warm pool and never serves a session.
+  No job runs in it, so the platform keeps no output of it, and the runner's log names neither address, link, code nor token.
+- **A check for humans** opens the native screen of that VM to the login's owner ([ADR-106](106-vnc-when-a-human-is-needed.md)).
+  The platform never answers it, hides no automation and fakes no browser.
+- **The platform's own logins.**
+  The central executor measures and renews, so it finds the refused renewals, and it has no work VM.
+  It starts no login for them and reports the need with the blocker `manual` at once, so the owner is asked.
+  The gap: while a central executor measures, no subscription logs itself in again, also not with a mailbox.
+  Closing it needs an order of the hub to a runner device that holds the record's key, which does not exist.
+- **Keys.**
+  The runner device that serves a login opens the record and seals the new login, so it needs the `CK` of the person or the credential key of the organization.
+  The strip of P6 and the rule that only a central executor reads an organization's key ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6) must therefore not be carried out for the devices that serve logins before a login can be stored without that key.
+  Measuring and renewing stay with the central executor alone (rule [E-95](../KONZEPT.md#e-95)).
+- **Rollout.**
+  The hub goes first: from then on each new login goes to a runner device, and an older runner serves it in its own work VM already.
+  A login that runs at the executor when the hub is replaced goes on there to its end.
+  An executor of a release before this one still starts its own logins in containers until it is updated.
+  Then the runner devices and the executor follow.
+- **What a following pull request removes**, once this one is released: `agent_runner.login.container`, `src/agent_runner/login/image`, the settings `LOGIN_SANDBOX=container` and `LOGIN_CONTAINER_IMAGE` and the checks of the login image in `scripts/release/runner_update.py`.
+  Until then they exist and no login reaches them.
 
 ### 3. Model access through the central model relay
 
@@ -1459,10 +1504,9 @@ path is removed only after every running session moved over by itself.
    device, while a valid central certificate names it (`agent_runner.central.role`): the hub sends the certificate,
    the device checks it against its own verified platform log and its own keys; there is no setting of the role
    (ADR-820 §3).
-   While it acts it reports no VM capacity and keeps no warm session VM, keeps the login VMs of its own
-   logins (`LOGIN_SANDBOX=vm`, the work VMs of scope `login`); `doctor` `hardware_only` answers `central_executor`
+   While it acts it reports no VM capacity and keeps no warm session VM; `doctor` `hardware_only` answers `central_executor`
    there by the same check.
-   On the hub host each login runs in a container of its own (`LOGIN_SANDBOX=container`, built by pull request #1860, proposed by pull request #1448 and confirmed by the orchestrator on 2026-12-19 under the owner's standing rule, section 2), never in a nested VM.
+   Since 2027-01-02 it runs no login, neither one the hub sends nor one of its own (section 2a); the sentences of this step about `claude.login`, `vnc.open` of kind `login` and the container mode describe the state before.
    Every runner of this step announces `central.requests` and `central.measurement` (from P3 an
    installation with `RELAY_URL` and `RELAY_LISTEN` also `central.relay` and `central.secrets`) as a
    capability of the release, which the hub uses only for a device a valid certificate names.

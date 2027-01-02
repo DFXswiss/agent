@@ -340,13 +340,13 @@
 - where: `src/agent_runner/login/requests.py` `_sandbox` (334); `src/agent_runner/login/sandbox.py` `vm_sandbox` (137), `ProcessSandbox.start` (212)
 - names: `agent_runner.login.requests:_sandbox`, `agent_runner.login.sandbox:vm_sandbox`, `agent_runner.login.sandbox:ProcessSandbox`, `agent_runner.login.sandbox:use_browsers`
 - kind: choose, local-state
-- decides: a login VM or a browser process on the host (`AGENT_RUNNER_LOGIN_SANDBOX`), and `no_sandbox` when the device has no work VMs; the picture quality ladder `QUALITIES` and `CALL_TIMEOUT` of the sandbox are mechanics.
+- decides: an ordinary work VM or a browser process on the host (`AGENT_RUNNER_LOGIN_SANDBOX`), and `no_sandbox` when the device has no work VMs or gives none while the request leaves time; the picture quality ladder `QUALITIES` and `CALL_TIMEOUT` of the sandbox are mechanics.
 - inputs: `config.login_sandbox`, whether work VMs are enabled.
 - hub knows today: nothing.
 - two devices differ: on one device the person's sign-in browser runs as a host process next to the keys, on another in a VM - a security difference.
 - verdict: moves
-- why: the central executor keeps `LOGIN_SANDBOX=vm` only; the setting is refused on runner devices.
-- adr538: P2, P6
+- why: every login runs in an ordinary work VM of a runner device, which the hub chooses (ADR-538 section 2a, since 2027-01-02); the setting goes with the container parts.
+- adr538: section 2a
 - risk: medium
 
 ### CR-18  `credential.check`: probe model and verdict mapping

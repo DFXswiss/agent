@@ -1121,6 +1121,7 @@ covers that.
   - Kind: schedule, retry-policy, choose
   - Where: `src/agent_runner/quota/own_logins.py` `OwnLogins` (`can_sign_in`, `start`, `ended`, `login_refused`, `blocker`, both programs); `src/agent_runner/quota/further.py` `FurtherPoller.attend`, `FurtherPoller.harvest`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.attend`; `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`
   - Decides: logs a subscription in again without a person when it has a need and a mailbox, one login per record, again after 1 h or 6 h by blocker; a login whose token the usage endpoint refuses counts as failed.
+    The host of the central executor starts none and reports the blocker `manual` (ADR-538 section 2a).
   - Package: WP-24
 - ID: MQ-51
   - Risk: high
@@ -1628,7 +1629,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, local-state
   - Where: `src/agent_runner/login/requests.py` `_sandbox` (334); `src/agent_runner/login/sandbox.py` `vm_sandbox` (137), `ProcessSandbox.start` (212)
-  - Decides: a login VM or a browser process on the host (`AGENT_RUNNER_LOGIN_SANDBOX`), and `no_sandbox` when the device has no work VMs; the picture quality ladder `QUALITIES` and `CALL_TIMEOUT` of the sandbox are mechanics.
+  - Decides: an ordinary work VM or a browser process on the host (`AGENT_RUNNER_LOGIN_SANDBOX`), and `no_sandbox` when the device has no work VMs or gives none while the request leaves time; the picture quality ladder `QUALITIES` and `CALL_TIMEOUT` of the sandbox are mechanics.
   - Package: WP-25
 - ID: CR-20
   - Risk: medium
@@ -2944,6 +2945,7 @@ covers that.
   - Decides: what `standard`, `large` and `xlarge` mean in CPU, RAM and disk, and that a request without `size`, every browser VM, every login VM and every implicit VM is `standard`.
     Since [ADR-1085](adr/1085-vm-sizes-are-cpu-packages.md) there is no catalogue of names and no default: a size is N cores from the table of the device's class (M6: 1, 2, 4, 8, 12 with 2 GiB and 15 GiB disk per core, 12 cores with all the device's VM memory; M5: 1, 2, 4, 8, 16),
     every request names N, the browser VM and the login VM name 4 at their request site, and the old names are only read from history and old device files (4, 8, 12 cores).
+    Since 2027-01-02 (ADR-538 section 2a) the login's VM names no size of its own: it takes the default the hub names for work VMs.
   - Package: WP-03
 - ID: WV-03
   - Risk: medium

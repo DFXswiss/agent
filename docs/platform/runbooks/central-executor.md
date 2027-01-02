@@ -5,9 +5,11 @@ A central executor is the principal of the platform that runs every credential f
 It runs on a host
 the platform operates and is **never a runner device**: it provides no VM for sessions.
 This runbook covers step P2 of
-ADR-538 §7: with it the central executor takes the subscription logins and the checks (`claude.login`,
-`credential.check`, `mailbox.check`), the measurement of every subscription's quota and the renewal of further
+ADR-538 §7: with it the central executor takes the checks (`credential.check`, `mailbox.check`), the measurement of every subscription's quota and the renewal of further
 subscriptions.
+**No subscription login runs on the hub host since 2027-01-02** (owner decision, [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2a, rule [E-109](../KONZEPT.md#e-109)): a login runs in an ordinary work VM of a runner device.
+Every sentence below about a login in a container on the hub host, its image or its Docker engine describes parts that no login reaches any more; a following pull request removes them.
+Until then the host keeps `LOGIN_SANDBOX=container` and `LOGIN_CONTAINER_IMAGE`, because the runner starts on Linux only with them and the release script checks the image.
 The later steps (P3 model relay, P4 operations, P5 central platform key) add to it and get their own
 sections here when they are built.
 
@@ -63,6 +65,8 @@ announced a central function.
   ([platform-root-key.md](platform-root-key.md)).
 
 ## 2. Install
+
+**Since 2027-01-02** no login runs on this host (introduction): what this section says of logins on the host of a central executor, in a login VM or in a container, is the state before, and its Docker engine and image stay only until the following pull request removes them.
 
 Install the runner program as on a platform device ([runner-installation.md §2 and §3](runner-installation.md#2-configuration)).
 There is no setting of the role: the root names the central executor with the central certificate (step 4), the hub
@@ -162,8 +166,8 @@ From this moment, once the executor's runner is connected:
   verified platform log with its own keys): from then on it reports no VM capacity and keeps no warm session VM, so the
   hub places no new session on it; `agent-runner doctor` on the host answers `hardware_only` ok `central_executor`
   (the credential functions belong here), and `login_cli` must be ok;
-- the hub prefers it for the device requests that need a credential (`GET /v1/me/devices?purpose=`): new subscription
-  logins, credential checks and mailbox checks of users of platform organizations go to it;
+- the hub prefers it for the checks (`GET /v1/me/devices?purpose=credential_check`): credential checks and mailbox checks of users of platform organizations go to it;
+  a new subscription login never does, it goes to a runner device (ADR-538 §2a);
 - it alone gives the GitHub approval that goes with a release approval of DFXswiss/agent (`github.release_review`, ADR-1821 section 7), written by the GitHub App `dfx-agent`, whose company record it must be able to open (section 13); while none is online, a release merges only when GitHub has a review already, else the person approves again;
 - it alone carries out a person's own act on GitHub with the person's connected account (`github.person_act`, [ADR-3726](../adr/3726-what-a-person-may-do-on-github-works-on-the-platform.md)), a release past open conditions included; while none is online, the page says so when the person confirms an act, and a signed release approval waits to be sent again;
 - the election of the device that measures and renews an owner's subscriptions runs among the central executors
@@ -206,7 +210,7 @@ From this moment, once the executor's runner is connected:
   - Expected: no `store:github_minted`
 - What: Logins
   - Where: start a login of a further subscription in the web
-  - Expected: the request goes to the executor (its log shows the login); on the hub host the login runs in its own container (`LOGIN_SANDBOX=container`, §2; its log shows `container_started`), never in a login VM; on another host of a central executor that is not itself a VM, the login VM starts on that host
+  - Expected: the request goes to a runner device (its log shows the login, `runner.workvm created … scope=login` and the deletion with `login_ended`); the executor's log shows no new `container_started` and no `runner.unattended started`
 
 **A hand-over that waits.**
 `runner.central handover_waiting … reason=no_executor` on a runner device: the device
@@ -334,9 +338,11 @@ Plan a second executor before the first one is the only way.
   The operator's subscriptions are further subscriptions like every other one: a token file on a device is none since 2026-12-27 ([operator-subscriptions.md](operator-subscriptions.md)).
 - Model access of sessions (P3), the operations with credentials (P4), the central platform key (P5) and the strip of
   the runner devices (P6, [runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device)).
-- A client may still address a login or a check to a runner device it names itself; the hub only prefers the central
+- A client may still address a check to a runner device it names itself; the hub only prefers the central
   executor.
   The old path ends with the strip.
+- The subscription logins: they run on the runner devices and stay there (ADR-538 §2a).
+- A subscription the platform cannot renew any more: the executor starts no login, reports the need with the blocker `manual`, and its owner logs it in ([subscription-relogin.md](subscription-relogin.md)).
 
 ## 9. Image builds (P4, Q3)
 
@@ -579,6 +585,16 @@ Nothing in this section is switched on by a setting; there is nothing to do afte
 
 ## 12. Update with every release
 
+**The release that moves the logins (2027-01-02, ADR-538 §2a).**
+
+1. Before the hub: at least one runner device that takes logins is online with a work image (`agent-runner doctor` shows its work VMs) and with `LOGIN_AUTOMATION=on`.
+   With `off` a login with a mailbox falls back to the link at once; a device installed under the exception of 2026-12-16 has `off`.
+2. The hub: from its start each new login goes to a runner device, and a login that runs here goes on to its end.
+3. The runner devices and this host, by the steps below.
+   Until this host is updated its old runner still starts its own logins in containers.
+4. Check: §5, "Logins".
+   The host keeps its login settings and image until the following pull request is released.
+
 The central executor's runner follows the release like every runner device ([platform-release.md](platform-release.md)): a hub release that expects a higher runner version gives a device below it no work (KONZEPT E-89), and on 2026-12-21 the installation on the hub host stayed on runner version 6 while production expected 7, because nothing updated it.
 Its device side is the same script as on the runner devices, `scripts/release/runner_update.py` of the release commit.
 On Linux it reads the systemd unit `/etc/systemd/system/agent-runner.service` of §2 instead of a LaunchDaemon (`--unit`) and runs the same phases with these differences:
@@ -643,6 +659,9 @@ Until that entry exists, an operator runs the steps below by hand with every rel
 
 ## 13. Activation in production: every subscription on the hub host (2026-12-21)
 
+**Changed on 2027-01-02** (ADR-538 §2a): the measurement and the renewal stay on the hub host, and the logins do not run there.
+A runner device that serves an organization's login holds that organization's key, so the key rule of gate 3 and the rotation of step 13.7 that takes the key from every runner device wait until a login can be stored without it.
+
 **The order.**
 The owner decided on 2026-12-21 that every subscription, of persons and of organizations, is measured and renewed by the central executor on the hub host only, and that no runner device holds an organization's key, measures or renews (ADR-538, rule E-78, ADR-1892 §6 as amended).
 The owner's words (about 20:45 UTC, verbatim): "ich will jetzt die richtige lösung wo die abos auf dem hub gemanaged werden, nichts anderess".
@@ -657,7 +676,7 @@ They are the approval of the container mode of the logins on the hub host (§2),
 **Why the 77 come back without a new login.**
 Since the transfer (19:54-20:02 UTC) no device holds DFX's current key and is elected, so nobody measures or renews them; the access tokens run out one by one, the refresh tokens stay valid.
 Once the executor holds DFX's key and is elected, its first round renews every such subscription from its refresh token and measures it again.
-Only a subscription whose refresh token the provider refuses then needs a new login ([subscription-relogin.md](subscription-relogin.md)); after this activation that login runs in a container on the hub host.
+Only a subscription whose refresh token the provider refuses then needs a new login ([subscription-relogin.md](subscription-relogin.md)); since 2027-01-02 that login runs in a work VM of a runner device.
 
 ### 13.1 Gates
 
