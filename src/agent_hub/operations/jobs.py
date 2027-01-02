@@ -120,7 +120,8 @@ BATCH = 10
 """Operations (bookings) per transaction: every audited writer waits while the job expires them under the audit lock.
 Also the most tasks of a part of the comparison, whose size aims at a hold of `HOLD_SECONDS`, a target and no limit."""
 HELD = 0
-"""The passes of this process that ended because the audit lock stayed held (module docstring)."""
+"""The passes of this process whose expiries ended because a try still found the audit lock held after `RETRY_SECONDS`
+(module docstring)."""
 _lock = threading.Lock()
 EXECUTING_LIMIT = timedelta(hours=4)
 TEST_LIMIT = timedelta(hours=10)
@@ -229,13 +230,20 @@ def _expire(context: Any, now: datetime, due: list[UUID]) -> set[UUID]:
     with context.pool.connection() as connection, connection.transaction():
         try_audit_lock(connection)
         found = connection.execute(
-            "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, github_identity, triggered_by"
+            "SELECT id, org_id, wg_id, task_id, session_id, device_id, type, state, github_identity, triggered_by,"
+            " decided_at, started_at"
             f" FROM hub.operation WHERE id = ANY(%(due)s) AND ({OVERDUE_SQL} OR {LOST_SQL})"
             " ORDER BY created_at, id FOR UPDATE SKIP LOCKED",
             {**_limits(now), "due": due},
         ).fetchall()
         for row in found:
-            ref = replace(OperationRef(*row[:7]), github_identity=row[8], triggered_by=row[9])
+            ref = replace(
+                OperationRef(*row[:7]),
+                github_identity=row[8],
+                triggered_by=row[9],
+                accepted_at=row[10],
+                started_at=row[11],
+            )
             code = CODES[row[7]]
             connection.execute(
                 "UPDATE hub.operation SET state = 'expired', error_code = %s, finished_at = %s WHERE id = %s",

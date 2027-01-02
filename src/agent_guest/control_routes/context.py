@@ -27,8 +27,9 @@
 * ``POST /v1/contexts/{id}/stage`` - body ``application/x-tar`` (a context archive, ``Content-Length`` at most
   ``contexts.MAX_STAGE_BYTES``, ``413 size_exceeded`` before anything is read) -> ``{files, bytes}``: staged for the
   session ``{id}`` that a following ``POST /v1/sessions`` with ``restore`` creates (or resumes, when a ``suspended``
-  session of this ID exists here). The stage also rewrites the transcript for the session's directory and records
-  its baseline, so the create only moves files (KOR-33 review no. 9). A guest session with this ID that is not
+  session of this ID exists here). The stage also records the directory the session is shown under, replaces
+  paths of the transcript where that is needed (``contexts`` module docstring) and records its baseline, so the
+  create only moves files (KOR-33 review no. 9). A guest session with this ID that is not
   ``suspended`` is ``409 state_conflict``; a staging root that is no directory ``503 unavailable`` with
   ``detail.cause`` ``stage_root_invalid``; a refused archive ``400 request_invalid`` (anything but regular files,
   directories and links inside ``work/``; transcript files of another conversation; a bad ``context.json``) or
