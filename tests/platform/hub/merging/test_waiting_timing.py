@@ -75,7 +75,7 @@ SELECT {V7}, %(org)s, {V7}, 'dfxswiss/backlog', 500000 + n, 'develop', repeat('a
 MANY = f"""
 INSERT INTO hub.merge_request ({_COLUMNS}, reason, unconfirmed_at, created_at, updated_at)
 SELECT {V7}, %(org)s, {V7}, 'dfxswiss/many', n, 'develop', repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
-  'many-' || n, 'queued', 'merge_unconfirmed', %(now)s, %(now)s - make_interval(secs => n), %(now)s
+  'many-waiting-' || n, 'queued', 'merge_unconfirmed', %(now)s, %(now)s - make_interval(secs => n), %(now)s
   FROM generate_series(1, {executor.WAITING_PER_BASE}) n
 """
 """As many waiting requests of one base as one claim looks at, none of which the hub's facts settle."""
