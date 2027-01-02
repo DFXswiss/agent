@@ -235,12 +235,11 @@ def test_each_outcome_wakes_the_holds_before_the_next_start_is_sent(ops: Ops) ->
 
 
 def written(ops: Ops, began: Any) -> Any:
-    """A read of GitHub that `began` then and finds no check, written now as the reader does; what the hub then says of
-    the head (`outside_merge.UNCHECKED`)."""
+    """A read of GitHub that `began` then and finds a head that lacks only a check, written now as the reader does; what
+    the hub then says of the head (`outside_merge.UNCHECKED`)."""
     [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
-    values = outside_read.write_params(
-        (row, None, None, None, None), "open", {**STARTABLE, "checks": "none"}, ops.hub.clock(), began=began
-    )
+    facts = {**STARTABLE, "checks": "none", "draft": False, "base_ref": "develop"}
+    values = outside_read.write_params((row, None, None, None, None), "open", facts, ops.hub.clock(), began=began)
     with ops.hub.pool.connection() as connection, connection.transaction():
         assert connection.execute(outside_read.WRITE, values).rowcount == 1
         found = connection.execute(outside_merge.UNCHECKED, (row,)).fetchone()
