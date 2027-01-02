@@ -547,20 +547,24 @@ def test_the_values_of_a_matrix_stand_in_a_name_as_github_writes_them() -> None:
 
 def test_a_check_of_any_name_is_told_apart_from_a_deployment_elsewhere() -> None:
     checks = {"jobs": {"any": {"name": "${{ inputs.name }}"}}}
-    files = {
+    files: dict[str, Any] = {
         **CALLED,
         "qa.yml": checks,
         "x.yml": {
             "jobs": {
                 "qa": {"name": "QA", "uses": "./.github/workflows/qa.yml"},
                 "ship": {"name": "Ship", "uses": "./.github/workflows/release.yml"},
-                "top": {"name": "${{ inputs.name }}"},
+                "top": {"name": "Top ${{ inputs.name }}"},
             }
         },
     }
-    patterns = m.job_patterns({"files": ["x.yml"], "deploy_jobs": ["ship/push"]}, files)
-    jobs = [job("QA / Push", T0, T90), job("Ship / test", T0, T90), job("Push", T0, T90), job("Ship / Push", T90, T300)]
-    assert m.spans(run(0, "push", "main"), jobs, patterns) == ([0, "push", T0, T90], [0, "push", T90, T300])
+    row = {"files": ["x.yml"], "deploy_jobs": ["ship/push"]}
+    jobs = [job("QA / Push", T0, T90), job("Ship / test", T0, T90), job("Top", T0, T90), job("Ship / Push", T90, T300)]
+    found = m.spans(run(0, "push", "main"), jobs, m.job_patterns(row, files))
+    assert found == ([0, "push", T0, T90], [0, "push", T90, T300])
+    # one beside the callers may be called `Ship / Push` itself
+    files["x.yml"]["jobs"]["top"]["name"] = "${{ inputs.name }}"
+    assert not any(re.fullmatch(pattern, "Ship / Push") for pattern in m.job_patterns(row, files))
 
 
 def test_a_build_is_exempt_when_the_job_that_waits_for_it_calls_a_named_deployment() -> None:
@@ -836,6 +840,25 @@ def test_the_check_reads_the_base_from_git(repo: Path, capsys: pytest.CaptureFix
     (repo / m.TABLE).unlink()
     assert m.main(["--root", str(repo), "check", "--base", "gone"]) == 1
     assert "is not the table" in capsys.readouterr().out
+
+
+def test_a_reading_the_base_holds_as_a_number_does_not_hide_a_slower_workflow(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def write(check_mean: str, ship_mean: str | float) -> None:
+        found = record(PR={"mean": check_mean})
+        found["rows"][1]["cells"]["develop"]["mean"] = ship_mean
+        (repo / m.RECORD).write_text(json.dumps(found))
+
+    write("2.0", 1.5)
+    commit(repo, "A record with a number.")
+    subprocess.run(["git", "-C", str(repo), "branch", "base"], check=True)
+    write("4.0", "1.5")
+    assert m.main(["--root", str(repo), "render"]) == 0
+    path = repo / ".github" / "workflows" / "check.yml"
+    path.write_text(path.read_text() + "# slower\n")
+    assert m.main(["--root", str(repo), "check", "--base", "base"]) == 1
+    assert "::error title=CI workflow table::check, PR: 4.0 min, at most 3 min" in capsys.readouterr().out
 
 
 def test_the_action_runs_the_script_of_its_own_commit_and_no_code_of_the_checkout(repo: Path, tmp_path: Path) -> None:

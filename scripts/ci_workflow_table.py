@@ -779,12 +779,18 @@ def errors_of(root: Path, record: Json) -> list[str]:
     return errors
 
 
+def read_record(root: Path) -> Json:
+    """The record of a checkout. A reading an older record holds as a number keeps its digits, as text."""
+    record: Json = json.loads((root / RECORD).read_text(encoding="utf-8"), parse_float=str)
+    return record
+
+
 def problems(root: Path) -> tuple[list[str], Json | None]:
     """Everything wrong with the table of a checkout, and its record; None when nothing can be computed from it."""
     if not (root / RECORD).is_file():
         return [f"{RECORD} is missing (rule 8 of docs/a38.md)"], None
     try:
-        record = json.loads((root / RECORD).read_text(encoding="utf-8"))
+        record = read_record(root)
         wrong = record_errors(record)
         return (wrong, None) if wrong else (errors_of(root, record), record)
     except BROKEN as error:
@@ -1121,7 +1127,8 @@ def listed(steps: list[tuple[str, Json]], *, check: bool = False) -> str | None:
             if not check and not title.replace(ANY_TEXT, "").strip("\\ "):
                 return None
             suffix = suffix_pattern(keys, row, named="${{" in name) if check else rf"(?: \({ANY_TEXT}\))?"
-            names.append(title + suffix)
+            # the unknown name of a check may even hold the ` / ` of a job below another one
+            names.append((title + suffix).replace(ANY_TEXT, ".*") if check else title + suffix)
         patterns.append(f"(?:{'|'.join(dict.fromkeys(names))})")
     # a job that calls a workflow, or one of another repository of which only the name is known, may have jobs below it
     below = bool(steps) and ("uses" in steps[-1][1] or not steps[-1][1])
@@ -1192,7 +1199,7 @@ def measured(
 def measure(root: Path, get: Get, repo: str, since: str | None) -> None:
     """Replace every cell by its newest runs, then write the record and the table. The row of a platform check keeps its
     times: no run of GitHub Actions holds them."""
-    record = json.loads((root / RECORD).read_text(encoding="utf-8"))
+    record = read_record(root)
     files = workflow_files(root)
     for row in record["rows"]:
         if any(file not in files for file in row["files"]):
@@ -1231,7 +1238,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "check":
         return check(args.root, args.base)
     if args.command == "render":
-        write(args.root, json.loads((args.root / RECORD).read_text(encoding="utf-8")))
+        write(args.root, read_record(args.root))
         return 0
     measure(args.root, github(os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")), args.repo, args.since)
     return 0
