@@ -6170,7 +6170,7 @@ The hub makes and keeps each hook's secret; it never reaches a device.
     An item fits when its name, or the device or a label of an alert, holds `q` whatever its case, or when its kind, its state or its alert rule is among `kinds`, `states` and `rules`.
     The labels `device`, `scope` and `statement`, which the page does not show, do not count.
     Items of one name carry a number (`value.number`): `q` that is this number, or the name followed by it, finds the item by its number.
-    An item whose whole name, number, or name and number is `q` or `numbered` is listed before `limit` cuts any other hit; the order of the answer stays the asked one.
+    What `limit` leaves are first the items whose whole name is `q` or whose name and number is `q` or `numbered`, then those whose number alone is either, then the other hits; the answer lists them in the asked order.
     A `q` that reads like the client's label of such an item comes in this form as `numbered` too, at most 128 characters that end with a digit; a hit of either counts, for an item may be named just like the label.
     The state `quiet` stands for the line `alerts` in its state `ok`, which the page says in words of its own; `ok` does not find that line.
     These are the codes whose words in the reader's language hold the text, which only the client knows; at most 200 each.
