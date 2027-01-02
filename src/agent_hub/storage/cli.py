@@ -6,8 +6,8 @@
   classes named with `--class`, as the owner (`AGENT_HUB_OWNER_DATABASE`); `--measure` prints the read-only figures.
 - `agent-hub storage-reclaim [--table T ...] [--plain] [--lock-timeout-ms N]`: give the freed space back to the file
   system (`agent_hub.storage.reclaim`), as the owner (`AGENT_HUB_OWNER_DATABASE` only, like `agent-hub migrate`).
-- `agent-hub storage-swap [--abort | --check-old | --drop-old] [--pause-ms N] [--lock-timeout-ms N] [--attempts N]
-  [--vacuum-wait-minutes N]`: rewrite `hub.event` beside the running hub and exchange the two with a short lock
+- `agent-hub storage-swap [--abort | --check-old | --drop-old] [--pause-ms N] [--megabytes-per-second N]
+  [--lock-timeout-ms N] [--attempts N] [--vacuum-wait-minutes N]`: rewrite `hub.event` beside the running hub and exchange the two with a short lock
   (`agent_hub.storage.swap`), as the owner; `AGENT_HUB_DATA_VOLUME_DIR` names the volume whose free space it measures.
 
 Exit codes: 0 done, 1 `storage-swap` gave up and `hub.event` is as it was (the line on stderr says why, and names what
@@ -47,6 +47,7 @@ HIGHEST_LOCK_TIMEOUT_MS = 600_000
 HIGHEST_SWAP_LOCK_TIMEOUT_MS = swap.DEFAULT_LOCK_TIMEOUT_MS
 """Only a shorter one can be chosen: an attempt takes twice as long, and a request may wait for it (ADR-1191)."""
 HIGHEST_ATTEMPTS = 1_000
+HIGHEST_MEGABYTES_PER_SECOND = 1_000
 HIGHEST_VACUUM_WAIT_MINUTES = 24 * 60
 VOLUME_VARIABLE = "AGENT_HUB_DATA_VOLUME_DIR"
 
@@ -147,6 +148,7 @@ def swap_command(args: argparse.Namespace) -> int:
                 lock_timeout_ms=args.lock_timeout_ms,
                 attempts=args.attempts,
                 vacuum_wait_seconds=args.vacuum_wait_minutes * 60,
+                megabytes_per_second=args.megabytes_per_second,
             )
             run = swap.Swap(holder, worker, sys.stdout, settings)
             try:
@@ -238,6 +240,12 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     )
     exchange.add_argument(
         "--pause-ms", type=_count(HIGHEST_PAUSE_MS, 0), default=swap.DEFAULT_PAUSE_MS, help="pause between page ranges"
+    )
+    exchange.add_argument(
+        "--megabytes-per-second",
+        type=_count(HIGHEST_MEGABYTES_PER_SECOND),
+        default=swap.DEFAULT_MEGABYTES_PER_SECOND,
+        help="what the server may write into its log per second while the copy is made; less is gentler to the hub",
     )
     exchange.add_argument(
         "--lock-timeout-ms",
