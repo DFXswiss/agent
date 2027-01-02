@@ -18,7 +18,7 @@ from agent_hub.orgs import rights
 from agent_hub.support import jobs, notify, people, projections, store
 from agent_hub.support import routes as support_routes
 from tests.platform.hub.milestones.support import Board
-from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.orgs.support import Actor, OrgDraft, World, new_id
 from tests.platform.hub.support.conftest import Roots
 from tests.platform.hub.tasks.support import Desk
 from tests.platform.hub.walking import refused, walk
@@ -243,25 +243,144 @@ def test_several_people_joining_and_leaving_in_one_batch(
     assert tell_people(desk) == 1
     joined = [f"joined:{user}" for user in sorted([back.id, new.id])]
     assert sorted(ref for ref, _wg in kinds(desk, scene.admin, "support.people")) == [*joined, f"left:{leaving.id}"]
-    org, first, second = uuid.UUID(new_id()), *sorted([new_id(), new_id()])
+    org, other, first, second = uuid.UUID(new_id()), uuid.UUID(new_id()), *sorted([new_id(), new_id()])
     at, changes = desk.hub.clock(), [("joined", new.id), ("left", leaving.id)]
     monkeypatch.setattr(notify, "INSERT_ROWS", 3)
     with desk.hub.pool.connection() as connection, connection.transaction():
-        assert notify.people_notices(connection, org, changes, at) == []  # no admin
-        for admin in (second, first):
+        assert notify.people_notices(connection, [org, other], changes, at) == []  # no admin
+        for place, admin in ((org, second), (org, first), (other, second)):
             connection.execute(
                 "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq)"
                 " VALUES (%s, %s, 'user', 'admin', 1)",
-                (org, admin),
+                (place, admin),
             )
-        assert notify.people_notices(connection, org, [], at) == []
-        told = notify.people_notices(connection, org, changes, at)
-    assert [(str(item.recipient_id), item.ref) for item in told] == [
-        (first, f"joined:{new.id}"),
-        (second, f"joined:{new.id}"),
-        (first, f"left:{leaving.id}"),
-        (second, f"left:{leaving.id}"),
+        assert notify.people_notices(connection, [org, other], [], at) == []
+        told = notify.people_notices(connection, [org, other], changes, at)
+    assert [(item.org_id, str(item.recipient_id), item.ref) for item in told] == [
+        (org, first, f"joined:{new.id}"),
+        (org, second, f"joined:{new.id}"),
+        (org, first, f"left:{leaving.id}"),
+        (org, second, f"left:{leaving.id}"),
+        (other, second, f"joined:{new.id}"),
+        (other, second, f"left:{leaving.id}"),
     ]
+
+
+def released_orgs(world: Any, count: int, readers: list[Actor]) -> list[OrgDraft]:
+    """`count` organizations of their own admins, each with its default workgroup released to support."""
+    drafts = [world.public_org() for _ in range(count)]
+    for draft in drafts:
+        admin, wg = draft.founder, draft.default_wg
+        draft.add("support_grant", admin, wg=wg, access="read")
+        info = draft.event(admin, "support.info", scope="wg", scope_id=wg, wg=wg)
+        draft.append(admin, draft.wraps(admin, "wg", wg, 1, readers), [info])
+    return sorted(drafts, key=lambda draft: draft.id)
+
+
+def told_orgs(world: Any) -> list[str]:
+    """The organizations whose admin was told, sorted, each as often as it was."""
+    found = world.rows("SELECT org_id::text FROM hub.notification WHERE kind = 'support.people' ORDER BY org_id")
+    return [org for (org,) in found]
+
+
+def test_the_organizations_of_a_step_are_told_together(roots: Roots, world: World) -> None:
+    """A step has the same number of statements however many organizations it tells, and each of them owes its own
+    rotation, once."""
+    leaving, staying = world.user(), world.user()
+    for person in (leaving, staying):
+        roots.support(person)
+    drafts = released_orgs(world, 5, [leaving, staying])
+    roots.leave(leaving)
+    root, orgs = world.hub.config.platform_root_key, [uuid.UUID(draft.id) for draft in drafts]
+    took = []
+    for step in (orgs[:2], orgs[2:]):
+        with world.hub.pool.connection() as connection, connection.transaction():
+            ((_at, due, left, changes),) = people.waiting(connection, None)
+            assert (left, changes) == (orgs if step[0] == orgs[0] else step, 1)
+            counted: Any = Counted(connection)
+            told = people.tell(counted, root, due, step)
+        assert told is not None
+        assert told.orgs == step
+        took.append(counted.statements)
+    assert took[0] == took[1]
+    assert world.rows("SELECT count(*) FROM hub.support_people_due") == [(0,)]
+    assert told_orgs(world) == [draft.id for draft in drafts]
+    owed = {draft.id: [{"scope": "wg", "scope_id": draft.default_wg}] for draft in drafts}
+    assert dict(world.rows("SELECT id::text, rotation_pending FROM hub.org")) == owed
+    # owed already: the next change adds nothing
+    assert roots.post({"type": "role_grant", "subject": leaving.id, "role": "support"}).status_code == 200
+    roots.leave(leaving)
+    assert jobs.tell_people(world.hub.app.state.hub) == 10
+    assert dict(world.rows("SELECT id::text, rotation_pending FROM hub.org")) == owed
+
+
+def test_an_organization_that_is_held_is_told_alone_after_the_others(
+    roots: Roots, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A step waits for no organization another transaction holds, so it and an append that takes several never wait for
+    each other in a circle."""
+    person = world.user()
+    roots.support(person)
+    drafts = released_orgs(world, 3, [person])
+    roots.leave(person)
+    first, held, last = (uuid.UUID(draft.id) for draft in drafts)
+    tell, asked = people.tell, []
+    other = world.hub.pool.getconn()
+    other.execute("SELECT 1 FROM hub.org WHERE id = %s FOR UPDATE", (held,))
+
+    def watched(connection: Any, root: bytes, due: uuid.UUID, step: list[uuid.UUID]) -> Any:
+        if len(step) == 1:
+            other.rollback()
+        answer = tell(connection, root, due, step)
+        asked.append((step, None if answer is None else answer.orgs))
+        return answer
+
+    monkeypatch.setattr(people, "tell", watched)
+    try:
+        assert jobs.tell_people(world.hub.app.state.hub) == 3
+    finally:
+        other.rollback()
+        world.hub.pool.putconn(other)
+    assert asked == [([first, held, last], [first, last]), ([held], [held])]
+    assert told_orgs(world) == [draft.id for draft in drafts]
+
+
+def test_a_step_that_fails_is_halved_down_to_the_organization_that_fails(
+    roots: Roots, world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    person = world.user()
+    roots.support(person)
+    drafts = released_orgs(world, 5, [person])
+    roots.leave(person)
+    bad = uuid.UUID(drafts[3].id)
+
+    def broken(connection: Any, rows: list[Any]) -> None:
+        if any(row.org_id == bad for row in rows):
+            raise RuntimeError("the organization cannot be told")
+        append_audits(connection, rows)
+
+    with monkeypatch.context() as failing:
+        failing.setattr(people, "append_audits", broken)
+        assert jobs.tell_people(world.hub.app.state.hub) == 4
+    failed = [line for line in caplog.messages if line.endswith("failed")]
+    assert len(failed) == 1
+    assert str(bad) in failed[0]
+    assert world.rows("SELECT org_ids FROM hub.support_people_due") == [([bad],)]
+    assert told_orgs(world) == [draft.id for draft in drafts if draft.id != str(bad)]
+    assert jobs.tell_people(world.hub.app.state.hub) == 1
+    assert told_orgs(world) == [draft.id for draft in drafts]
+
+
+def test_a_step_is_bounded_by_its_organizations_and_its_rows(desk: Desk) -> None:
+    def sizes(orgs: int, changes: int) -> list[int]:
+        row = people.Waiting(desk.hub.clock(), uuid.uuid4(), [uuid.uuid4() for _ in range(orgs)], changes)
+        steps = people.steps(row)
+        assert [org for step in steps for org in step] == row.orgs
+        return [len(step) for step in steps]
+
+    assert sizes(120, 1) == sizes(120, 2) == [50, 50, 20]
+    assert sizes(5, 40) == [2, 2, 1]
+    assert sizes(2, 1000) == [1, 1]
 
 
 def test_a_release_row_without_its_org_is_skipped(desk: Desk, roots: Roots, world: Any) -> None:
@@ -331,8 +450,8 @@ def test_an_organization_that_fails_or_is_held_waits_and_the_others_are_told(
     roots.leave(person)
     root = desk.hub.app.state.hub.config.platform_root_key
     with desk.hub.pool.connection() as other, other.transaction():
-        ((_at, due, _orgs),) = people.waiting(other, None)
-        assert people.tell(other, root, due, gone) == []
+        (row,) = people.waiting(other, None)
+        assert people.tell(other, root, row.due, [gone]) == ([gone], [])
         assert tell_people(desk) == 0
     # a later change, behind the page of the row that fails
     monkeypatch.setattr(people, "PAGE_ROWS", 1)
@@ -473,6 +592,9 @@ class Counted:
 
     def __init__(self, connection: Any) -> None:
         self.connection, self.statements = connection, 0
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self.connection, name)
 
     def execute(self, *args: Any, **options: Any) -> Any:
         self.statements += 1
@@ -727,7 +849,7 @@ def test_a_row_another_process_tells_is_left_to_it(desk: Desk, roots: Roots, wor
     assert told(desk, desk.scene.admin) == [(person.id, uuid.UUID(desk.wg))]
 
 
-def test_first_access_without_a_member_releaser_and_pending_of_an_unknown_org(desk: Desk) -> None:
+def test_first_access_without_a_member_releaser(desk: Desk) -> None:
     with desk.hub.pool.connection() as connection, connection.transaction():
         person, at = uuid.UUID(new_id()), desk.hub.clock()
         connection.execute("INSERT INTO hub.support_access VALUES (%s, %s, 1000000, %s)", (desk.wg, person, at))
@@ -743,7 +865,6 @@ def test_first_access_without_a_member_releaser_and_pending_of_an_unknown_org(de
         # the ID is a UUIDv7 of that time, as `notifications.rules.new_id` makes it
         assert is_uuid7(str(written[0][0]))
         assert written[0][0].int >> 80 == int(at.timestamp() * 1000)
-        store.merge_pending(connection, uuid.UUID(new_id()), [("wg", desk.wg)])
 
 
 def test_the_rebuild_derives_the_same_roster(desk: Desk, roots: Roots, world: Any) -> None:

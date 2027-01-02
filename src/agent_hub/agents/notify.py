@@ -19,6 +19,7 @@ The rows are published after the commit by `agent_hub.notifications.rules.publis
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -26,6 +27,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.audit.chain import ACTING_AGENT
+from agent_hub.db.arrays import uuid_array
 from agent_hub.notifications.rules import COLUMNS, Notification, new_id, row
 from agent_hub.notifications.view import ACCOUNT_ACTIONS, ACCOUNT_TARGET_RE
 
@@ -38,12 +40,35 @@ _TARGET_RE = ACCOUNT_TARGET_RE
 def _insert(
     connection: psycopg.Connection[Any], user: UUID, action: str, now: datetime, *, agent: UUID | None, target: str
 ) -> list[Notification]:
-    if action not in ACTIONS or _TARGET_RE.fullmatch(target) is None:
+    return _insert_many(connection, user, action, now, agent=agent, targets=[target])
+
+
+def _insert_many(
+    connection: psycopg.Connection[Any],
+    user: UUID,
+    action: str,
+    now: datetime,
+    *,
+    agent: UUID | None,
+    targets: Sequence[str],
+) -> list[Notification]:
+    """One row per target, in their order, in one statement however many they are (ADR-1191); none without a target."""
+    if action not in ACTIONS or any(_TARGET_RE.fullmatch(target) is None for target in targets):
         raise ValueError("unknown account change")
+    if not targets:
+        return []
+    acting = "" if agent is None else agent
     found = connection.execute(
         "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, task_id, ref, created_at)"
-        f" VALUES (%s, %s, %s, NULL, NULL, NULL, %s, %s) RETURNING {COLUMNS}",
-        (new_id(now), user, KIND, f"{action}:{'' if agent is None else agent}:{target}", now),
+        " SELECT k.id, %s, %s, NULL, NULL, NULL, k.ref, %s FROM unnest(%s::uuid[], %b::text[]) WITH ORDINALITY"
+        f" AS k(id, ref, n) ORDER BY k.n RETURNING {COLUMNS}",
+        (
+            user,
+            KIND,
+            now,
+            uuid_array(new_id(now) for _ in targets),
+            [f"{action}:{acting}:{target}" for target in targets],
+        ),
     ).fetchall()
     return [row(item) for item in found]
 
@@ -63,6 +88,16 @@ def account_change(
     if agent is None:
         return []
     return _insert(connection, user, action, now, agent=agent, target=str(target))
+
+
+def account_changes(
+    connection: psycopg.Connection[Any], user: UUID, action: str, now: datetime, *, targets: Iterable[object]
+) -> list[Notification]:
+    """`account_change` of `action` on each of the targets by the agent of the current request."""
+    agent = ACTING_AGENT.get()
+    if agent is None:
+        return []
+    return _insert_many(connection, user, action, now, agent=agent, targets=[str(target) for target in targets])
 
 
 def recovery_notice(connection: psycopg.Connection[Any], user: UUID, now: datetime, passkey: str) -> list[Notification]:

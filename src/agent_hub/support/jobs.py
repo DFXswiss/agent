@@ -6,10 +6,10 @@
   every statement stays short however many releases one request opened (ADR-1191), and an access is told once, also when
   the process ends in the middle;
 - `support.tell_people` tells the organizations with an active release that a person joined or left support
-  (`agent_hub.support.people`, table `support_people_due`), one organization per transaction, and publishes its
-  notifications after each commit. The append that changed the roster wakes it for its row after its commit
-  (`people.wake_for`), so its interval is only the safety net: a row without a wake of its own is logged as a defect of
-  the event path (`LOST`), also in the first pass of a process.
+  (`agent_hub.support.people`, table `support_people_due`), up to `people.STEP_ORGS` organizations per transaction, and
+  publishes their notifications after each commit. The append that changed the roster wakes it for its row after its
+  commit (`people.wake_for`), so its interval is only the safety net: a row without a wake of its own is logged as a
+  defect of the event path (`LOST`), also in the first pass of a process.
 
 What fails is logged and left for the next pass; the others are told all the same. A pass of `support.tell_people` reads
 every waiting row, so rows that keep failing hold up no later one."""
@@ -72,25 +72,28 @@ def _report_lost(due: UUID, orgs: int) -> None:
         REPORTED.add(due)
 
 
-def _tell_orgs(context: Any, due: UUID, orgs: list[UUID]) -> int:
-    """Tell the organizations of one row; the number told. One that fails stays on the row for the next pass. A lost
-    event is logged before the commit that takes an organization off the row, so no end of the process loses the line.
-    What another process told or holds is left to that one."""
-    root, told = context.config.platform_root_key, 0
-    for org in orgs:
-        try:
-            with transaction(context.pool) as connection:
-                notices = people.tell(connection, root, due, org)
-                if notices is not None:
-                    _report_lost(due, len(orgs))
-        except Exception:
-            LOG.exception("support.tell_people row %s organization %s failed", due, org)
-            _report_lost(due, len(orgs))
-            continue
-        if notices is not None:
-            publish_rows(notices, context.pool)
-            told += 1
-    return told
+def _tell_step(context: Any, due: UUID, step: list[UUID], orgs: int) -> int:
+    """Tell some of the `orgs` organizations of one row in one transaction; the number told. When it fails, each half is
+    told by itself, down to the single organization that fails, which stays on the row for the next pass. Those of
+    several whose row was held are told one by one. A lost event is logged before the commit that takes an organization
+    off the row, so no end of the process loses the line. What another process told or holds is left to that one."""
+    try:
+        with transaction(context.pool) as connection:
+            told = people.tell(connection, context.config.platform_root_key, due, step)
+            if told is not None:
+                _report_lost(due, orgs)
+    except Exception:
+        if len(step) > 1:
+            half = len(step) // 2
+            return _tell_step(context, due, step[:half], orgs) + _tell_step(context, due, step[half:], orgs)
+        LOG.exception("support.tell_people row %s organization %s failed", due, step[0])
+        _report_lost(due, orgs)
+        return 0
+    if told is None:
+        return 0
+    publish_rows(told.notices, context.pool)
+    left = [org for org in step if org not in told.orgs]
+    return len(told.orgs) + sum(_tell_step(context, due, [org], orgs) for org in left)
 
 
 def tell_people(context: Any) -> int:
@@ -105,10 +108,10 @@ def tell_people(context: Any) -> int:
             page = people.waiting(connection, after)
         if not page:
             break
-        for _at, due, orgs in page:
-            waiting.add(due)
-            told += _tell_orgs(context, due, orgs)
-        after = page[-1][:2]
+        for row in page:
+            waiting.add(row.due)
+            told += sum(_tell_step(context, row.due, step, len(row.orgs)) for step in people.steps(row))
+        after = page[-1].at, page[-1].due
     # the rows an earlier pass brought to their end; one woken while this pass ran stays
     people.WOKEN.difference_update(woken - waiting)
     REPORTED.intersection_update(waiting)

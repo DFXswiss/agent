@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -19,6 +20,7 @@ from uuid import UUID
 
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.arrays import uuid_array
 from agent_hub.push import webpush
 
 PER_USER = 20
@@ -159,6 +161,20 @@ def counted(connection: Any, user: UUID) -> tuple[int, int]:
         (user,),
     ).fetchone()
     return int(found[0]), int(found[1])
+
+
+def counted_of(connection: Any, users: Iterable[UUID]) -> dict[UUID, tuple[int, int]]:
+    """`counted` of many users, in one statement however many they are; none without a user."""
+    wanted = set(users)
+    if not wanted:
+        return {}
+    rows = connection.execute(
+        "SELECT u.id, c.unread, (extract(epoch FROM transaction_timestamp()) * 1000000)::bigint"
+        " FROM unnest(%s::uuid[]) AS u(id) CROSS JOIN LATERAL (SELECT count(*) AS unread FROM hub.notification"
+        " WHERE recipient_id = u.id AND read_at IS NULL AND org_id IS NOT NULL) c",
+        (uuid_array(wanted),),
+    ).fetchall()
+    return {user: (int(unread), int(at)) for user, unread, at in rows}
 
 
 def used(connection: Any, subscription_id: UUID, now: datetime) -> None:

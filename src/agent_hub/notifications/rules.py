@@ -958,7 +958,7 @@ def closed_rule(connection: Connection, task_id: UUID) -> list[Notification]:
 def publish_rows(rows: Iterable[Notification], pool: Any) -> bool:
     """The stream frame `notification` of every row to its recipient's browsers, after the commit of the rows.
 
-    The recipient's unread count is read here, after the commit, once per recipient (`agent_hub.push.store.counted`),
+    The recipients' unread counts are read here, after the commit, in one statement (`agent_hub.push.store.counted_of`),
     so the newest frame never carries a count from before a marking or another row that committed in the meantime; the
     frame (`Notification.frame`, the number the bell shows as it is) and the push payload carry that same number. An
     account notification (no org, KOR-24) reaches only the streams opened with `account=1` (`agent_hub.stream.sse`). The
@@ -998,8 +998,8 @@ def publish_rows_on(rows: Iterable[Notification], connection: Connection) -> boo
 
 
 def _counted(connection: Connection, rows: list[Notification]) -> list[Notification]:
-    """The rows with the unread count of their recipient and when it was counted, read once per recipient."""
-    counts = {recipient: store.counted(connection, recipient) for recipient in {n.recipient_id for n in rows}}
+    """The rows with the unread count of their recipient and when it was counted, read once for all of them."""
+    counts = store.counted_of(connection, (n.recipient_id for n in rows))
     counted = []
     for notification in rows:
         unread, at = counts[notification.recipient_id]

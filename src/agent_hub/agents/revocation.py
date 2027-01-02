@@ -13,7 +13,7 @@ from uuid import UUID
 
 from agent_hub.agents import orchestrator, store
 from agent_hub.agents.keys import key_id_of
-from agent_hub.agents.notify import account_change
+from agent_hub.agents.notify import account_changes
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.db.pool import transaction
 from agent_hub.http.context import HubContext
@@ -32,11 +32,7 @@ def revoke_agents(context: HubContext, user: UUID, agent_id: UUID | None) -> lis
             revoked = store.revoke_all(connection, user, now)
         else:
             revoked = [agent_id] if store.revoke(connection, user, agent_id, now) else []
-        notices = [
-            notice
-            for agent in revoked
-            for notice in account_change(connection, user, "agent_revoked", now, target=agent)
-        ]
+        notices = account_changes(connection, user, "agent_revoked", now, targets=revoked)
         hints = orchestrator.session_hints(connection, revoked)
     publish_rows(notices, context.pool)
     close_keys(user, [key_id_of(agent) for agent in revoked])

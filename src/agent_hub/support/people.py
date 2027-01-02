@@ -2,25 +2,31 @@
 
 An append to the platform log that changes the roster stores what is to be told in one row of `support_people_due`
 (`note`), however many organizations have a release; the person's own access changes in the append itself
-(`agent_hub.support.store.sync_people`). The job `support.tell_people` (`agent_hub.support.jobs`) tells one
-organization per transaction (`tell`): the rotations its releases owe now are added to `org.rotation_pending`, and
-each change gets an audit row of the organization and a notification to its admins.
+(`agent_hub.support.store.sync_people`). The job `support.tell_people` (`agent_hub.support.jobs`) tells up to
+`STEP_ORGS` organizations per transaction (`tell`), in a number of statements that does not grow with them: the
+rotations their releases owe now are added to `org.rotation_pending`, and each change gets an audit row of the
+organization and a notification to its admins.
 
-Lock order of that transaction: the row of `support_people_due`, the organization, the audit lock. An append waits for
-no stored row of that table, so the two never wait for each other in a circle."""
+Lock order of that transaction: the row of `support_people_due`, the organizations, the audit lock. An append waits for
+no stored row of that table. It may hold several organizations, taken in any order, so a transaction that tells several
+waits for none of them: one that is held stays on the row and is told alone. So the two never wait for each other in a
+circle."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, NamedTuple
 from uuid import UUID
 
 import psycopg
+from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audits
 from agent_hub.db.arrays import uuid_array
 from agent_hub.jobs import wake
+from agent_hub.log.rotation import as_json
+from agent_hub.log.state import Scope
 from agent_hub.notifications.rules import Notification
 from agent_hub.orgs import logs as org_logs
 from agent_hub.support import notify, store
@@ -30,11 +36,33 @@ JOB = "support.tell_people"
 """The job that tells the organizations (`agent_hub.support.jobs`), woken by the append after its commit."""
 PAGE_ROWS = 100
 """How many waiting rows one statement of the job reads, the oldest first; a pass reads page by page to the last one."""
+STEP_ORGS = 50
+"""How many organizations one transaction tells at most: it holds their rows and the audit lock, so an append to one of
+them waits for it only a short time."""
+STEP_ROWS = 100
+"""How many audit rows one transaction writes at most (one per organization and change), unless the changes of a single
+organization are more."""
 
 
 WOKEN: set[UUID] = set()
 """The rows of `support_people_due` whose append woke the job in this process (`wake_for`), until the job forgets them.
 A row it finds that is not in here has lost its event."""
+
+
+class Waiting(NamedTuple):
+    """One row of `support_people_due`: its time and ID, the organizations it still names and the number of changes."""
+
+    at: datetime
+    due: UUID
+    orgs: list[UUID]
+    changes: int
+
+
+class Told(NamedTuple):
+    """The organizations one transaction told and the notifications to publish after its commit."""
+
+    orgs: list[UUID]
+    notices: list[Notification]
 
 
 def note(connection: Connection, joined: Sequence[str], left: Sequence[str], at: datetime) -> UUID | None:
@@ -57,44 +85,79 @@ def wake_for(due: UUID) -> None:
     wake(JOB)
 
 
-def waiting(connection: Connection, after: tuple[datetime, UUID] | None) -> list[tuple[datetime, UUID, list[UUID]]]:
-    """The next `PAGE_ROWS` waiting rows behind the row `after` (its time and ID; None: from the oldest on), each with
-    the organizations it still names."""
+def waiting(connection: Connection, after: tuple[datetime, UUID] | None) -> list[Waiting]:
+    """The next `PAGE_ROWS` waiting rows behind the row `after` (its time and ID; None: from the oldest on)."""
     at, due = after or (None, None)
-    return connection.execute(
-        "SELECT at, id, org_ids FROM hub.support_people_due"
+    rows = connection.execute(
+        "SELECT at, id, org_ids, cardinality(joined_ids) + cardinality(left_ids) FROM hub.support_people_due"
         " WHERE %s::timestamptz IS NULL OR (at, id) > (%s::timestamptz, %s::uuid) ORDER BY at, id LIMIT %s",
         (at, at, due, PAGE_ROWS),
     ).fetchall()
+    return [Waiting(*row) for row in rows]
 
 
-def tell(connection: Connection, root: bytes, due: UUID, org_id: UUID) -> list[Notification] | None:
-    """Tell the organization what the row names and take it off the row, the last one with the row; the notifications
-    to publish after the commit. None when it is told already or another process holds the row."""
+def steps(found: Waiting) -> list[list[UUID]]:
+    """The organizations of the row, split into what one transaction tells each (`STEP_ORGS`, `STEP_ROWS`)."""
+    size = max(1, min(STEP_ORGS, STEP_ROWS // max(1, found.changes)))
+    return [found.orgs[start : start + size] for start in range(0, len(found.orgs), size)]
+
+
+def tell(connection: Connection, root: bytes, due: UUID, org_ids: Sequence[UUID]) -> Told | None:
+    """Tell the organizations what the row names and take them off it, the last ones with the row. None when all of them
+    are told already or another process holds the row. Of several, those whose row is held or missing are left (module
+    docstring); one alone is waited for."""
     found = connection.execute(
-        "SELECT joined_ids, left_ids, at, cardinality(org_ids) FROM hub.support_people_due"
-        " WHERE id = %s AND %s = ANY(org_ids) FOR UPDATE SKIP LOCKED",
-        (due, org_id),
+        "SELECT joined_ids, left_ids, at, cardinality(org_ids),"
+        " ARRAY(SELECT o FROM unnest(org_ids) AS o WHERE o = ANY(%s::uuid[]) ORDER BY o)"
+        " FROM hub.support_people_due WHERE id = %s FOR UPDATE SKIP LOCKED",
+        (uuid_array(org_ids), due),
     ).fetchone()
-    if found is None:
+    if found is None or not found[4]:
         return None
-    joined, left, at, count = found
-    if count == 1:
-        connection.execute("DELETE FROM hub.support_people_due WHERE id = %s", (due,))
+    joined, left, at, count, named = found
+    if len(named) == 1:
+        alone = org_logs.org_row(connection, named[0], lock=True)
+        orgs, told = [] if alone is None else [alone], named
     else:
-        connection.execute(
-            "UPDATE hub.support_people_due SET org_ids = array_remove(org_ids, %s) WHERE id = %s", (org_id, due)
-        )
-    org = org_logs.org_row(connection, org_id, lock=True)
-    if org is None:  # a release row without its org (a damaged table): nothing to rotate and nobody to tell
-        return []
+        orgs = org_logs.org_rows(connection, named, lock_free=True)
+        told = [org.id for org in orgs]
+    _take_off(connection, due, told, last=len(told) == count)
+    if not orgs:  # all held, or a release row without its org (a damaged table): nothing to rotate, nobody to tell
+        return Told(told, [])
     platform = org_logs.platform_state(connection, root)
-    log = org_logs.verified_log(connection, org, platform)
-    store.merge_pending(connection, org.id, store.owed(connection, log.state, store.roster(platform)))
+    logs = org_logs.verified_logs(connection, orgs, platform)
+    _owe(connection, orgs, store.owed_of(connection, [logs[org.id].state for org in orgs], store.roster(platform)))
     changes = [("joined", str(user)) for user in joined] + [("left", str(user)) for user in left]
-    notices = notify.people_notices(connection, org.id, changes, at)
-    append_audits(connection, [_audit(org.id, change, user, at) for change, user in changes])
-    return notices
+    notices = notify.people_notices(connection, told, changes, at)
+    append_audits(connection, [_audit(org, change, user, at) for org in told for change, user in changes])
+    return Told(told, notices)
+
+
+def _take_off(connection: Connection, due: UUID, told: Sequence[UUID], *, last: bool) -> None:
+    """Take the organizations off the row, which goes with the `last` ones."""
+    if last:
+        connection.execute("DELETE FROM hub.support_people_due WHERE id = %s", (due,))
+    elif told:
+        connection.execute(
+            "UPDATE hub.support_people_due SET org_ids = ARRAY(SELECT k.id FROM unnest(org_ids) WITH ORDINALITY"
+            " AS k(id, n) WHERE NOT k.id = ANY(%s::uuid[]) ORDER BY k.n) WHERE id = %s",
+            (uuid_array(told), due),
+        )
+
+
+def _owe(connection: Connection, orgs: Sequence[org_logs.OrgRow], owed: Sequence[Sequence[Scope]]) -> None:
+    """Add to `rotation_pending` of each organization, whose row the caller holds locked, the scopes at its place."""
+    changed: list[tuple[UUID, Jsonb]] = []
+    for org, scopes in zip(orgs, owed, strict=True):
+        stored = frozenset(org.rotation_pending)
+        if not stored.issuperset(scopes):
+            changed.append((org.id, Jsonb(as_json(stored | frozenset(scopes)))))
+    if changed:
+        connection.execute(
+            "UPDATE hub.org o SET rotation_pending = k.pending FROM unnest(%s::uuid[], %b::jsonb[]) AS k(id, pending)"
+            " WHERE o.id = k.id",
+            (uuid_array(org for org, _pending in changed), [pending for _org, pending in changed]),
+        )
 
 
 def _audit(org: UUID, change: str, user: str, at: datetime) -> AuditRow:
