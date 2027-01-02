@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import secrets
 import uuid
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import timedelta
 from typing import Any
@@ -241,3 +241,48 @@ def new_org(hub: HubHarness, *, private: bool = False) -> str:
 
 def new_user(hub: HubHarness) -> uuid.UUID:
     return uuid7(hub.clock())
+
+
+def released(hub: HubHarness, orgs: Sequence[str]) -> None:
+    """Each organization has released a workgroup to support (`hub.support_release`, as its log projects it)."""
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+            " SELECT wg, org, 'read', 1, %s FROM unnest(%s::uuid[], %s::uuid[]) AS k(wg, org)",
+            (hub.clock(), [str(uuid7()) for _ in orgs], list(orgs)),
+        )
+
+
+def orchestrators(hub: HubHarness, orgs: Sequence[str], devices: Sequence[str]) -> None:
+    """A main session of the organization at each place works on the device there, and an agent of its owner, another one
+    in each, runs in it as an orchestrator (ADR-082 section 9.6)."""
+    now = hub.clock()
+    names = [(str(uuid7()), str(uuid7()), str(uuid7()), str(uuid7()), str(uuid7())) for _ in orgs]
+    users, wgs, tasks, sessions, agents = ([row[place] for row in names] for place in range(5))
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.principal (id, kind, created_at) SELECT id, 'user', %s FROM unnest(%s::uuid[]) AS k(id)",
+            (now, users),
+        )
+        connection.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " SELECT task, org, wg, owner, 'working', %s, %s, %s"
+            " FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[]) AS k(task, org, wg, owner)",
+            (now, now, now, tasks, list(orgs), wgs, users),
+        )
+        connection.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " SELECT session, task, org, wg, owner, device, 0, 'working', %s FROM unnest(%s::uuid[], %s::uuid[],"
+            " %s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[]) AS k(session, task, org, wg, owner, device)",
+            (now, sessions, tasks, list(orgs), wgs, users, list(devices)),
+        )
+        connection.execute(
+            "INSERT INTO hub.agent (id, user_id, kem_pub, sig_pub, state, bundle_ct, label_ct, claim_hash, created_at,"
+            " expires_at, confirmed_at, claimed_at, session_id, device_id, device_sig)"
+            " SELECT agent, owner, sha256(agent::text::bytea), sha256(session::text::bytea), 'active',"
+            " decode(repeat('00', 140), 'hex'), decode(repeat('00', 80), 'hex'), sha256(owner::text::bytea),"
+            " %s::timestamptz, %s::timestamptz + interval '1 hour', %s, %s, session, device,"
+            " decode(repeat('00', 64), 'hex')"
+            " FROM unnest(%s::uuid[], %s::uuid[], %s::uuid[], %s::uuid[]) AS k(agent, owner, session, device)",
+            (now, now, now, now, agents, users, sessions, list(devices)),
+        )

@@ -17,9 +17,9 @@ A batch is stored as a whole (ADR-1191): its rules are read, and its rows, proje
 number of statements that does not grow with its entries. Before, each invitation took six statements, and a batch of
 500 of them 3,007 and about nine tenths of the request's time. The first entry that fails still decides the refusal,
 whether the log's verification or a rule of the hub refuses it. Neither do the statements grow with the support
-releases or with the session orchestrators on the decertified devices. Every signature of every entry is verified here: that
-of the root and, for a certification, the two of the device's enrollment. With three of them a certification takes the
-longest to verify, so a batch holds at most `rules.MAX_CERTIFICATIONS` of them.
+releases or with the session orchestrators on the decertified devices. Every signature of every entry is verified here:
+that of the root and, for a certification, the two of the device's enrollment. With three of them a certification takes
+the longest to verify, so a batch holds at most `rules.MAX_CERTIFICATIONS` of them.
 
 Lock order of the transaction: `PLATFORM_LOG_LOCK`, the rows of the organizations, those of the agents, and last the
 audit lock, which every writer of the chain waits for; so an append waits for no row while it holds that one.
