@@ -15,7 +15,7 @@ import pytest
 from agent_hub import signals as hub_signals
 from agent_hub.attention import signals as attention_signals
 from agent_hub.attention import store
-from agent_hub.attention.derive import QUIET_WAITS, RESULT_UNREAD, UNPROVEN
+from agent_hub.attention.derive import PROMPT_WAITS, QUIET_WAITS, RESULT_UNREAD, UNPROVEN
 from agent_hub.notifications import rules, signals
 from agent_hub.sessions.work import RETRY_STARTS
 from agent_hub.stream.publish import MemoryPublisher
@@ -179,6 +179,20 @@ def test_a_wait_that_ends_beside_an_open_pull_request_tells_the_end_as_well(situ
     situation.hub.clock.advance(20 * 60 + RETRY_STARTS.total_seconds())
     assert attention_signals.follow_times(situation.hub.app.state.hub) == 1
     assert situation.kind(task) == ("done", "pull_draft")
+    assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
+
+
+def test_a_prompt_that_goes_without_a_turn_tells_the_end_a_wait_held_back(situation: Situation) -> None:
+    """ADR-4783: a prompt that came in the turn may still wait when the wait ends, which is no rest yet. Once it was
+    withdrawn or refused the task rests, and the end of its turn is told."""
+    task, session = _ends_in_a_retry(situation)
+    assert checked(situation.ops, session) == "ok"
+    situation.hub.clock.advance(20 * 60 + RETRY_STARTS.total_seconds())
+    situation.desk.execute(
+        "UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s", *PROMPT_WAITS, task
+    )
+    assert situation.refresh(task)
+    assert situation.kind(task) == ("done", "idle")
     assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
 
 
