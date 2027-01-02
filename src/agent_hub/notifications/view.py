@@ -316,13 +316,7 @@ def _text(value: UUID | None) -> str | None:
 def target(kind: str, org_id: UUID | None, wg_id: UUID | None, task_id: UUID | None, ref: str | None) -> Detail:
     """Where opening the row leads (module docstring)."""
     if kind == "subscription.attention":
-        found = _subscription(ref)
-        if found is None:
-            return {"kind": "subscriptions"}
-        if "several" in found:
-            return {"kind": "subscriptions", "org": found["several"]}
-        # one click opens the subscription's login (and with it a new check for humans) on `/subscriptions/all`
-        return {"kind": "subscriptions", "subscription": found["subscription"]}
+        return _subscription_target(ref)
     if org_id is None:
         return {"kind": "settings"}
     direct = _direct(ref) if kind == "message.direct" else None
@@ -334,6 +328,17 @@ def target(kind: str, org_id: UUID | None, wg_id: UUID | None, task_id: UUID | N
     if deploy is not None:  # the approval page of the request (ADR-849 section 7); another form opens the org's home
         return {"kind": "deploy", "org": str(org_id), "deploy_target": deploy["target"], "request": deploy["request"]}
     return _org_target(kind, str(org_id), _text(wg_id), _text(task_id), ref)
+
+
+def _subscription_target(ref: str | None) -> Detail:
+    """The list of an organization's subscriptions that wait for a person, or one click to the login of a single one
+    (and with it a new check for humans) on `/subscriptions/all`."""
+    found = _subscription(ref)
+    if found is None:
+        return {"kind": "subscriptions"}
+    if SEVERAL in found:
+        return {"kind": "subscriptions", "org": found[SEVERAL]}
+    return {"kind": "subscriptions", "subscription": found["subscription"]}
 
 
 def _board(org: str, wg: str | None, task: str | None) -> Detail:

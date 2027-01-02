@@ -272,7 +272,7 @@ def _tell(connection: Connection, owner: UUID, record: UUID, ref: str, now: date
     admins = _admins(connection, owner)
     if not admins:
         return notify(connection, owner, ref, now)
-    return [row for person in admins for row in _tell_admin(connection, person, owner, record, ref, now)]
+    return [row for person in admins for row in _tell_admin(connection, person, ref, now, org=owner, record=record)]
 
 
 APART = (ADDRESS_UNKNOWN, "provider_refused")
@@ -288,7 +288,7 @@ _REPLACED = f"UPDATE hub.notification SET read_at = %s WHERE id = ANY(%s::uuid[]
 
 
 def _tell_admin(
-    connection: Connection, person: UUID, org: UUID, record: UUID, ref: str, now: datetime
+    connection: Connection, person: UUID, ref: str, now: datetime, *, org: UUID, record: UUID
 ) -> list[Notification]:
     """The notification of one admin about a subscription of the organization, or the one about several (module
     docstring), after the ones it took the place of, which are read now."""
