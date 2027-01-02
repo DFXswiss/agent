@@ -5110,7 +5110,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   5. **For want of room a device refuses only a VM.**
      The one refusal for want of capacity left to a device is the order to create or start a VM that its hardware cannot hold at that moment, because memory or disk is short.
      It refuses loudly, with the measured figures and the figure the VM needs, and the hub decides what follows.
-     This refusal is about the VM alone; nothing in it names, weighs or ranks a session.
+     A Mac also refuses a macOS VM beyond the number its licence allows, which is a limit of the VM as well.
+     These refusals are about the VM alone; nothing in them names, weighs or ranks a session.
      Two refusals stay beside it, and neither weighs anything: an order that is incomplete or malformed is refused as such, and an order that fails the checks which protect the device against a dishonest hub is refused as such.
   6. **No exception.**
      Only the owner can change this rule.
@@ -5571,8 +5572,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     It judges from the guest's figures whether one more session fits into a VM and passes VMs over (`src/agent_runner/vm/room.py`), and it holds a resume back with `vm_full`.
     The hub sends only a preference for a VM (`vm_id_pref`); the device may take another VM, and the hub learns the VM only afterwards, with the report that it is ready.
     The hub asks for less memory for a new session VM than the device's last lock does, so a device refuses starts the hub had just placed on it.
-    The device refuses a placed start for three more reasons of its own: it ranks the requests that compete on it and turns one away for its turn (`turn`, item SE-02), it gives up after waiting 30 seconds behind another start of the workgroup (`workgroup_busy`, item VM-60, which the inventory still lists as staying), and it has no ready image (`golden`)
-  - Schließt: the steps 3 to 6 of [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (package WP-01 of [runner-logic-inventory.md](runner-logic-inventory.md) and the items of this rule in its packages WP-06 and WP-07), none behind a feature switch
+    The device refuses a placed start for three more reasons of its own: it ranks the requests that compete on it and turns one away for its turn (`turn`, item SE-02), it gives up after waiting 30 seconds behind another start of the workgroup (`workgroup_busy`, item VM-60, which the inventory still lists as staying), and it has no ready image (`golden`).
+    Two further refusals carry a reason they did not measure: a start that waited 30 seconds for its turn to give room back is refused as `memory` without a new measurement (item VM-60), and a session whose preferred VM the device passed over is refused as `room` when the hub named no size.
+    This list names the paths found on 2027-01-02 and is not closed: every refusal of a placed start by the device that is no measured shortage of memory or disk, no licence limit and no invalid order falls under the rule
+  - Schließt: the steps 3 to 6 of [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (package WP-01 of [runner-logic-inventory.md](runner-logic-inventory.md) and the items of this rule in its packages WP-06, WP-07 and WP-LOAD, among them VM-04, VM-05 and SE-02), none behind a feature switch
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
