@@ -118,9 +118,11 @@
 # the post end within POST_SECONDS, which is shorter than the wait.
 # A re-run keeps the ID of its run, so a re-run of an older run ends as superseded: the newest run is the one to re-run.
 # A run that breaks anywhere, such as on an API error, sets the overall status of its commit to pending before it ends
-# red (fail closed), so an older run it superseded never leaves an older `success` standing; when a newer run judges,
-# it posts nothing and ends green as superseded. A run whose time runs out sets the same `pending`, whose text names the time limit, and
-# ends green; its log names the call or check that was ended.
+# red (fail closed), so an older run it superseded never leaves an older `success` standing. It looks for a newer run
+# before: when one judges, it posts nothing and ends green as superseded; when that look gets no answer within
+# LOOK_SECONDS, it posts its `pending`. A run whose time runs out sets the same `pending`, whose text names the time
+# limit, and ends green; its log names the call or check that was ended. A post that reaches POST_SECONDS ends green as
+# well, with the text of a run that broke, since the time limit of the run did not run out.
 # JUDGE_SECONDS bounds the checks of the two lists and every call of GitHub together: what hangs then is ended, and
 # nothing more is judged. The last fifth of it (PUBLISH_SECONDS) is kept for what follows the verdict: the statuses of
 # the head, the look for a newer run and the post. The verdict has to stand before, so a slow judgement never leaves

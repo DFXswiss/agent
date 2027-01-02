@@ -2780,6 +2780,8 @@ MUTATIONS = (
         'error}")\n        yield_to_newer(repo)',
         'error}")',
     ),
+    ("post-without-its-limit", "with within(POST_SECONDS):", "with within(600):"),
+    ("look-without-its-limit", "with within(LOOK_SECONDS):", "with within(600):"),
     (
         "failed-look-breaks-the-judgement",
         '    except Exception as error:\n        print(f"release gate: the look',
@@ -3076,6 +3078,23 @@ def broken_run_leaves_the_status_to_a_newer_one(tmp_path: Path, script: str) -> 
     jobs = _with_gate_jobs(gate_jobs(5000, "in_progress"))
     newer = [gate_run(5000, after=2)]
     return _gate(tmp_path, script, fail=["/pulls/7"], gate_runs=newer, jobs=jobs).statuses == []
+
+
+@scenario
+def hanging_post_ends_before_a_newer_run_judges(tmp_path: Path, script: str) -> bool:
+    # the verdict of this run would land after 9 s, when a newer run that waited may have judged already
+    short = script.replace("\nPOST_SECONDS = 30\n", "\nPOST_SECONDS = 3\n")
+    assert short != script
+    run = _gate(tmp_path, short, hang=[(f"/statuses/{HEAD}", 1, 9)])
+    posted = [(status["state"], status["description"]) for status in run.statuses]
+    return posted == [("pending", "could not judge this head; re-run this check")]
+
+
+@scenario
+def hanging_look_leaves_time_for_the_pending(tmp_path: Path, script: str) -> bool:
+    # the second look for newer runs is the one before the `pending` of this run that broke
+    run = _gate(tmp_path, script, fail=["/pulls/7"], hang=[(NEWER, 2, 60, 1)], judge_seconds="5", expect="red")
+    return run.final() == "pending"
 
 
 @scenario
@@ -3459,6 +3478,8 @@ MUTATION_SCENARIO = {
     "no-superseded-check-before-post": "superseded_before_post",
     "no-look-while-the-checks-run": "superseded_while_the_checks_run",
     "no-look-before-the-pending-of-a-broken-run": "broken_run_leaves_the_status_to_a_newer_one",
+    "post-without-its-limit": "hanging_post_ends_before_a_newer_run_judges",
+    "look-without-its-limit": "hanging_look_leaves_time_for_the_pending",
     "failed-look-breaks-the-judgement": "failed_look_between_breaks_nothing",
     "queued-older-runs-waited-for": "older_judging_run_is_waited_for",
     "wait-past-its-limit-breaks": "wait_past_its_limit_judges",
