@@ -22,7 +22,9 @@ from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task, settle
 from agent_hub.sessions.work import RETRY_STARTS
 from tests.platform.hub.attention.support import Situation
-from tests.platform.hub.lock_waits import LIMIT, STEP, waiting
+from tests.platform.hub.lock_waits import LIMIT, STEP, until_waiting
+from tests.platform.hub.operations.support import open_step
+from tests.platform.hub.operations.test_person_request import _worker
 from tests.platform.hub.operations.test_task_delivered import checked
 
 pytestmark = pytest.mark.usefixtures("bound")
@@ -80,9 +82,44 @@ def _held_back(situation: Situation) -> tuple[str, str]:
 
 def _at_rest(situation: Situation) -> str:
     """The same task once its wait is over: its end is still to be told."""
-    task, _session = _held_back(situation)
+    task, session = _held_back(situation)
     situation.desk.execute("UPDATE hub.task_attention SET category = 'done', reason = 'idle' WHERE task_id = %s", task)
+    situation.desk.execute("UPDATE hub.session SET retry_wait_until = NULL WHERE id = %s", session)
     return task
+
+
+def test_a_wait_an_open_step_hides_is_not_told_as_rest(situation: Situation) -> None:
+    """Red before: the record of an open step names its person and nothing of the continuation to come, so a late signal
+    of an earlier rest told the owner that the task rests. Its end is told once nothing continues it."""
+    _asking, session = situation.ops.session()
+    task = open_step(situation.ops, session, situation.scene.writer.id)
+    worker = _worker(situation.ops, task)
+    situation.step(worker, "working")
+    until = situation.hub.clock() + timedelta(minutes=20)
+    situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", until, worker)
+    situation.hub.clock.advance(30)
+    situation.step(worker, "idle")
+    shown = (
+        "SELECT t.state, t.state_reason, a.reason, a.need FROM hub.task t"
+        " JOIN hub.task_attention a ON a.task_id = t.id WHERE t.id = %s"
+    )
+    assert situation.desk.rows(shown, task) == [("pending", "model_retry", "assigned", None)]
+    hub_signals.emit("task.state", task_id=UUID(task), state="idle")
+    hub_signals.emit(store.RESTED, task_id=UUID(task))
+    assert _told(situation, rules.TASK_IDLE) == []
+    situation.hub.clock.advance(20 * 60 + RETRY_STARTS.total_seconds())
+    _settle(situation, task)
+    assert _state(situation, task) == "idle"
+    assert _told(situation, rules.TASK_IDLE) == [task]
+
+
+def _settle(situation: Situation, task: str) -> None:
+    """The row of the task follows what is, as the jobs of the hub settle it."""
+    effects = Effects()
+    with situation.hub.pool.connection() as connection, connection.transaction():
+        wait_audit_lock(connection)
+        settle(connection, task, situation.hub.clock(), HUB, effects)
+    effects.flush()
 
 
 @pytest.mark.parametrize("seconds", [0, 30])
@@ -122,11 +159,7 @@ def test_a_wait_that_ended_without_a_turn_is_told_before_the_row_of_its_task_fol
     row = situation.desk.rows("SELECT state, state_reason FROM hub.task WHERE id = %s", task)[0]
     assert row == ("pending", "model_retry")
     assert _told(situation, rules.TASK_IDLE) == [task]
-    effects = Effects()
-    with situation.hub.pool.connection() as connection, connection.transaction():
-        wait_audit_lock(connection)
-        settle(connection, task, situation.hub.clock(), HUB, effects)
-    effects.flush()
+    _settle(situation, task)
     assert _state(situation, task) == "idle"
     assert _told(situation, rules.TASK_IDLE) == [task]
 
@@ -156,10 +189,13 @@ def _at_once(
     situation: Situation, monkeypatch: pytest.MonkeyPatch, rule: str, emits: list[Callable[[], None]], piece: int = 0
 ) -> None:
     """Run the work two signals queue in two transactions at once, as two hub processes do: the first one decided and
-    wrote and has not committed when the second one begins, and it commits once the second one waits for it or ended.
-    `piece`: which piece of work of the signal runs `rule`."""
+    wrote and has not committed when the second one begins, and it commits once the second one waits for it. Both must
+    decide to the end: the first one writes one row, the second one sees it and writes none. `piece`: which piece of
+    work of the signal runs `rule`."""
     context = situation.hub.app.state.hub
     queued: list[signals.Work] = []
+    decided: list[int] = []  # the rows of each decision that was not refused, in the order of their ends
+    failures: list[BaseException] = []
     wrote, commit = threading.Event(), threading.Event()
     real = getattr(rules, rule)
 
@@ -173,11 +209,15 @@ def _at_once(
             assert len(rows) == 1
             wrote.set()
             assert commit.wait(3 * LIMIT)
+        decided.append(len(rows))
         return rows
 
-    def drain() -> None:  # a refused wait queues the work again
-        while queued:
-            queued.pop(0)(context)
+    def drain(works: list[signals.Work]) -> None:  # a refused wait queues the work again
+        try:
+            while works:
+                works.pop(0)(context)
+        except BaseException as error:  # a thread ends without a word, and the test would pass without its decision
+            failures.append(error)
 
     signals.wait()
     with monkeypatch.context() as patch:
@@ -189,22 +229,21 @@ def _at_once(
             works.append(queued[piece])
             queued.clear()
         queued.append(works[1])
-        first = threading.Thread(target=works[0], args=(context,))
-        second = threading.Thread(target=drain)
+        first = threading.Thread(target=drain, args=([works[0]],))
+        second = threading.Thread(target=drain, args=(queued,))
         first.start()
         try:
-            assert wrote.wait(LIMIT)
+            assert wrote.wait(LIMIT), failures
             second.start()
-            deadline = time.monotonic() + LIMIT
-            while second.is_alive() and not waiting(situation.hub.pool):
-                assert time.monotonic() < deadline
-                time.sleep(STEP)
+            until_waiting(situation.hub.pool, what="the second decision")
         finally:
             commit.set()
             first.join(LIMIT)
         second.join(LIMIT)
         assert not first.is_alive()
         assert not second.is_alive()
+    assert failures == []
+    assert decided == [1, 0]
 
 
 @pytest.mark.parametrize("order", ["state first", "rested first"])
@@ -240,6 +279,34 @@ def test_a_missing_computer_two_tasks_name_at_once_is_told_once(
 
     _at_once(situation, monkeypatch, rule, [occasion(), occasion()], piece)
     assert len(_told(situation, kind)) == 1
+
+
+def test_a_task_that_goes_on_while_its_notice_waits_is_not_told(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red without the second look under the locks: the look before them found the end of a turn still to be told, and
+    the writer the rule then waited for let the task go on."""
+    task = _at_rest(situation)
+    signals.wait()
+    decided: list[int] = []
+    real = rules.task_rule
+
+    def counted(*args: Any) -> list[rules.Notification]:
+        rows = real(*args)
+        decided.append(len(rows))
+        return rows
+
+    monkeypatch.setattr(rules, "task_rule", counted)
+    # one long wait: a refused one would begin again with the look before the locks
+    monkeypatch.setattr(signals, "WAITS_MS", (int(LIMIT * 1000),))
+    monkeypatch.setattr(signals, "HOLDING_MS", int(LIMIT * 1000))
+    with situation.hub.pool.connection() as holder, holder.transaction():
+        assert lock_task(holder, task) is not None
+        hub_signals.emit(store.RESTED, task_id=UUID(task))
+        until_waiting(situation.hub.pool, what="the notice")
+        holder.execute("UPDATE hub.task SET state = 'working', state_reason = NULL WHERE id = %s", (task,))
+    assert _told(situation, rules.TASK_IDLE) == []
+    assert decided == [0]
 
 
 def test_a_refused_wait_for_the_task_is_repeated_and_loses_no_notice(situation: Situation) -> None:

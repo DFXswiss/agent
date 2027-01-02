@@ -1917,6 +1917,10 @@ WORK models.unserved_child,0,0,,500,
 
 WORK notices.held_page,0,0,,500,
 
+WORK notices.pushes_beside_requests,0,0,,500,
+
+WORK notices.requests,0,0,,500,
+
 WORK operations.child_waits,0,0,,500,
 
 WORK ops.alerts,0,0,,500,

@@ -215,7 +215,8 @@ def _rows(produce: Callable[[Any, Any], list[rules.Notification]]) -> Work:
 
 
 def _decided(rule: Callable[[Any, Any, int], list[rules.Notification]], refused: int = 0) -> Work:
-    """`_rows` of a rule that waits for locks, each for at most the milliseconds of its last argument. After a refused
+    """`_rows` of a rule that waits for locks, each for at most the milliseconds of its last argument. It gets the clock
+    and no time, for what it writes is as new as the end of its wait, not as its beginning. After a refused
     wait the rule runs again, behind the work that waits now and with a longer wait, until it gets its turn. No wait is
     longer than `HOLDING_MS`, so a held lock keeps the lane from its other work for a moment only."""
 
@@ -223,7 +224,7 @@ def _decided(rule: Callable[[Any, Any, int], list[rules.Notification]], refused:
         wait_ms = min(WAITS_MS[min(refused, len(WAITS_MS) - 1)], HOLDING_MS)
         try:
             with transaction(context.pool) as connection:
-                rows = rule(connection, context.clock(), wait_ms)
+                rows = rule(connection, context.clock, wait_ms)
         except REFUSED:
             _queue(_decided(rule, refused + 1))
             return
@@ -269,13 +270,13 @@ def on_task_state(_name: str, ids: Mapping[str, Any]) -> None:
     if state == "closed":
         _queue(_reply(str(task), lambda connection: rules.closed_rule(connection, task)))
         return
-    _queue(_decided(lambda connection, _now, wait_ms: rules.task_rule(connection, task, state, wait_ms)))
+    _queue(_decided(lambda connection, clock, wait_ms: rules.task_rule(connection, task, state, clock, wait_ms)))
 
 
 def on_rested(_name: str, ids: Mapping[str, Any]) -> None:
     """`attention.rested` (`task_id`): what the end of its last turn did not tell while the task waited."""
     task = ids["task_id"]
-    _queue(_decided(lambda connection, _now, wait_ms: rules.task_rule(connection, task, "idle", wait_ms)))
+    _queue(_decided(lambda connection, clock, wait_ms: rules.task_rule(connection, task, "idle", clock, wait_ms)))
 
 
 def on_task_attention(_name: str, ids: Mapping[str, Any]) -> None:
@@ -287,8 +288,8 @@ def on_task_attention(_name: str, ids: Mapping[str, Any]) -> None:
         seq=int(ids["seq"]),
         task_state=str(ids["task_state"]),
     )
-    _queue(_decided(lambda connection, now, wait_ms: rules.attention_rule(connection, occasion, now, wait_ms)))
-    _queue(_decided(lambda connection, now, wait_ms: rules.request_rule(connection, occasion, now, wait_ms)))
+    _queue(_decided(lambda connection, clock, wait_ms: rules.attention_rule(connection, occasion, clock, wait_ms)))
+    _queue(_decided(lambda connection, clock, wait_ms: rules.request_rule(connection, occasion, clock, wait_ms)))
 
 
 def on_invite_accepted(_name: str, ids: Mapping[str, Any]) -> None:

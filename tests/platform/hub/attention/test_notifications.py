@@ -1,8 +1,8 @@
 """U-HUB-attention (notifications): `task.attention` once per occasion to the task owner, workgroup-wide causes once
 per owner, workgroup and reason while unread, a further occasion of a task only once the previous notification of
 that task was read, nothing for a stuck failed task (`task.failed` covers it), no `task.failed` for a failed task that
-needs a decision other than an open question, and no `task.idle` for a task that needs a decision
-(03-api.md section 4.9, ADR-076 section 5 and addendum 2026-12-14; KOR-39)."""
+needs a decision other than an open question, and no `task.idle` for a task that needs a decision or whose next
+instruction still waits for the device (03-api.md section 4.9, ADR-076 section 5 and addendum 2026-12-14; KOR-39)."""
 
 from __future__ import annotations
 
@@ -21,8 +21,10 @@ from agent_hub.sessions.work import RETRY_STARTS
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.attention.test_pulls import Pulls
+from tests.platform.hub.attention.test_standstill import _gone, _prompted
 from tests.platform.hub.operations.test_task_delivered import checked
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.test_queue import announce
 
 pytestmark = pytest.mark.usefixtures("bound")
 
@@ -126,7 +128,7 @@ def test_an_idle_task_that_waits_is_not_told_as_done(situation: Situation, wait:
             "UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s", category, reason, task
         )
         with situation.hub.pool.connection() as connection, connection.transaction():
-            return [found.kind for found in rules.task_rule(connection, UUID(task), "idle")]
+            return [found.kind for found in rules.task_rule(connection, UUID(task), "idle", situation.hub.clock)]
 
     assert told(*wait) == []
     assert told("done", "idle") == [rules.TASK_IDLE]
@@ -182,16 +184,57 @@ def test_a_wait_that_ends_beside_an_open_pull_request_tells_the_end_as_well(situ
     assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
 
 
+def _prompted_in_a_long_turn(situation: Situation) -> tuple[str, str, str]:
+    """A turn of more than 30 s in which its owner sent a further prompt: the task, its session and that prompt."""
+    announce(situation.desk, situation.scene.device)
+    task, session = situation.working()
+    situation.hub.clock.advance(30)
+    event, _at = _prompted(situation, task)
+    return task, session, event
+
+
+@pytest.mark.parametrize("by", ["withdrawal", "refusal"])
+def test_a_long_turn_is_told_only_once_the_prompt_behind_it_is_gone(situation: Situation, by: str) -> None:
+    """ADR-4783: an instruction that waits for the device goes on by itself, so the task is not done. Red before: the
+    owner was told of the rest while the prompt still waited."""
+    task, session, event = _prompted_in_a_long_turn(situation)
+    situation.step(session, "idle")
+    assert situation.kind(task) == PROMPT_WAITS
+    assert _notifications(situation, rules.TASK_IDLE) == []
+    hub_signals.emit("task.state", task_id=UUID(task), state="idle")  # a late signal of the same rest
+    assert _notifications(situation, rules.TASK_IDLE) == []
+    _gone(situation, task, session, event, by)
+    assert situation.kind(task) == ("done", "idle")
+    assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
+    hub_signals.emit(store.RESTED, task_id=UUID(task))
+    assert len(_notifications(situation, rules.TASK_IDLE)) == 1  # once
+
+
+def test_the_turn_of_a_prompt_that_waited_tells_the_long_one_before_it(situation: Situation) -> None:
+    """What the waiting prompt held back is not lost when its own turn is a short one."""
+    task, session, _event = _prompted_in_a_long_turn(situation)
+    situation.step(session, "idle")
+    situation.step(session, "working")  # takes the prompt
+    assert _notifications(situation, rules.TASK_IDLE) == []
+    situation.step(session, "idle")  # after one second
+    assert situation.kind(task) == ("done", "idle")
+    assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
+
+
 def test_a_prompt_that_goes_without_a_turn_tells_the_end_a_wait_held_back(situation: Situation) -> None:
     """ADR-4783: a prompt that came in the turn may still wait when the wait ends, which is no rest yet. Once it was
-    withdrawn or refused the task rests, and the end of its turn is told."""
-    task, session = _ends_in_a_retry(situation)
+    withdrawn the task rests, and the end of its turn is told."""
+    task, session, event = _prompted_in_a_long_turn(situation)
+    until = situation.hub.clock() + timedelta(minutes=20)
+    situation.desk.execute("UPDATE hub.session SET retry_wait_until = %s WHERE id = %s", until, session)
+    situation.step(session, "idle")
+    assert situation.kind(task) == ("blocked", "model_retry")
     assert checked(situation.ops, session) == "ok"
     situation.hub.clock.advance(20 * 60 + RETRY_STARTS.total_seconds())
-    situation.desk.execute(
-        "UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s", *PROMPT_WAITS, task
-    )
-    assert situation.refresh(task)
+    assert attention_signals.follow_times(situation.hub.app.state.hub) == 1
+    assert situation.kind(task) == PROMPT_WAITS
+    assert _notifications(situation, rules.TASK_IDLE) == []
+    _gone(situation, task, session, event, "withdrawal")
     assert situation.kind(task) == ("done", "idle")
     assert [row[2] for row in _notifications(situation, rules.TASK_IDLE)] == [task]
 
@@ -199,8 +242,10 @@ def test_a_prompt_that_goes_without_a_turn_tells_the_end_a_wait_held_back(situat
 def _told_at_rest(situation: Situation, task: str, record: tuple[str, str] = ("done", "idle")) -> list[str]:
     """Whom the rule tells of the idle task once its wait is over and its record is `record`."""
     situation.desk.execute("UPDATE hub.task_attention SET category = %s, reason = %s WHERE task_id = %s", *record, task)
+    situation.desk.execute("UPDATE hub.session SET retry_wait_until = NULL WHERE task_id = %s", task)
     with situation.hub.pool.connection() as connection, connection.transaction():
-        return [str(found.recipient_id) for found in rules.task_rule(connection, UUID(task), "idle")]
+        told = rules.task_rule(connection, UUID(task), "idle", situation.hub.clock)
+    return [str(found.recipient_id) for found in told]
 
 
 @pytest.mark.parametrize("reason", sorted(set(UNPROVEN) - {RESULT_UNREAD[1]}))
@@ -347,7 +392,7 @@ def test_no_notification_when_the_owner_lost_the_workgroup_or_the_occasion_passe
     situation.desk.execute("DELETE FROM hub.notification")
     occasion = rules.Occasion(UUID(task), "needs_decision", "question", record.seq + 5, "idle")
     with situation.hub.pool.connection() as connection:
-        assert rules.attention_rule(connection, occasion, situation.hub.clock()) == []  # not the current occasion
+        assert rules.attention_rule(connection, occasion, situation.hub.clock) == []  # not the current occasion
     situation.desk.execute(
         "UPDATE hub.wg_access SET revoked_seq = granted_seq + 1 WHERE wg_id = %s AND user_id = %s",
         situation.desk.wg,
@@ -355,4 +400,4 @@ def test_no_notification_when_the_owner_lost_the_workgroup_or_the_occasion_passe
     )
     current = rules.Occasion(UUID(task), "needs_decision", "question", record.seq, "idle")
     with situation.hub.pool.connection() as connection:
-        assert rules.attention_rule(connection, current, situation.hub.clock()) == []
+        assert rules.attention_rule(connection, current, situation.hub.clock) == []

@@ -19,8 +19,9 @@ branch. Rules:
   another owner later (`_UNTOLD`).
 - `task.failed` (`task_rule`): to the task owner when the task became `failed`; `created_at` = the task transition.
   Both task rules notify an owner only while the owner still reads the task's workgroup. No `task.idle` is written
-  while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5),
-  and no `task.failed` while it is `needs_decision` for another reason than an open question or approval
+  while the task's attention record is `needs_decision` or `blocked` (`task.attention` covers it, ADR-076 section 5)
+  or says that an instruction still waits for the device (`pending/device`, `PROMPT_WAITS`, ADR-4783), and no
+  `task.failed` while it is `needs_decision` for another reason than an open question or approval
   (`ASKED_REASONS`): the question was notified when it opened, and the owner must still learn of the failure (ADR-076
   addendum 2026-12-14). A record that waits for a person by name (`assigned`) holds back neither: it was notified
   when the step was recorded and stays while an agent works on the step (ADR-2911 decision 5) - except while that agent
@@ -124,7 +125,11 @@ recipient, kind, org, task, reference and time match an existing row is not writ
 so a repeated signal never notifies twice. `task_rule`, `attention_rule` and `request_rule` read what they tell again
 under the global audit lock and the lock of the task's row (`_lock`), in the transaction that writes the row: a signal
 that arrives late tells nothing of a task that went on, and of two hub processes the later one sees the row of the
-former. They wait for these locks for a moment only, and the subscriber repeats a refused one.
+former. They wait for these locks and for that of a refused login for a moment only, and the subscriber repeats a
+refused one. They take the time from a clock, and that of the row only once they hold the locks: a row never claims to
+be older than an answer that was stored while its rule waited. The row of a refused login alone takes its time before
+that wait, since a login renewed meanwhile still closes its notice. The requests to many people are one statement
+(`_write_unasked`), for every other writer of the hub waits for the audit lock meanwhile.
 
 Every created row goes to the recipient's browsers as the stream frame `notification` (`publish_rows`, after the
 commit, or `tell_rows`, with a commit), with the hub's `detail` and `target` (`agent_hub.notifications.view`) and the
@@ -135,7 +140,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -153,6 +158,7 @@ from agent_hub.attention.derive import (
     NAMED_PERSON,
     NEEDS_DECISION,
     OCCASIONS,
+    PROMPT_WAITS,
     QUESTION_TYPES,
     RESULT_UNREAD,
     UNPROVEN,
@@ -172,6 +178,7 @@ from agent_hub.whiteboards.projection import NOTIFY_ACTION, ORG, BoardEvent
 from agent_hub.whiteboards.projection import TASK as TASK_LEVEL
 
 Connection = psycopg.Connection[Any]
+Clock = Callable[[], datetime]
 LOG = logging.getLogger("agent_hub.notifications")
 FRAME = "notification"
 """The stream frame of a row (`agent_hub.stream.publish`)."""
@@ -266,6 +273,28 @@ def _write(
     values.update({"ref": ref, "at": at})
     rows = connection.execute(_INSERT + (_ONCE if once else "") + f" RETURNING {COLUMNS}", values).fetchall()
     return [row(found) for found in rows]
+
+
+_WRITE_UNASKED = (
+    "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, ref, created_at)"
+    " SELECT a.id, a.person, %(kind)s::text, %(org)s::uuid, %(wg)s::uuid, %(ref)s::text, %(at)s::timestamptz"
+    " FROM unnest(%(ids)s::uuid[], %(people)s::uuid[]) AS a(id, person)"
+    " WHERE NOT EXISTS (SELECT 1 FROM hub.notification n WHERE n.recipient_id = a.person AND n.kind = %(kind)s::text"
+    f" AND ({{asked}})) ORDER BY a.person RETURNING {COLUMNS}"
+)
+"""`_write_unasked`; `{asked}`: the condition over an earlier row `n` of the same kind that still asks its recipient."""
+
+
+def _write_unasked(
+    connection: Connection, people: Sequence[UUID], kind: str, at: datetime, *, asked: str, **values: Any
+) -> list[Notification]:
+    """One row to each of `people` whom no earlier row of the kind still asks (`asked`), in one statement whatever their
+    number. `values`: `ref`, `org` and `wg` of the rows (None where not given) and what `asked` names."""
+    if not people:
+        return []
+    params: dict[str, Any] = {"org": None, "wg": None, **values, "kind": kind, "at": at}
+    params |= {"ids": [new_id(at) for _person in people], "people": list(people)}
+    return [row(found) for found in connection.execute(_WRITE_UNASKED.format(asked=asked), params).fetchall()]
 
 
 def write_account(connection: Connection, recipient: UUID, kind: str, at: datetime, *, ref: str) -> list[Notification]:
@@ -476,15 +505,17 @@ def _lock(connection: Connection, task_id: UUID, wait_ms: int) -> None:
     lock_task(connection, task_id)
 
 
-def task_rule(connection: Connection, task_id: UUID, state: str, wait_ms: int = WAITS_MS[0]) -> list[Notification]:
+def task_rule(
+    connection: Connection, task_id: UUID, state: str, clock: Clock, wait_ms: int = WAITS_MS[0]
+) -> list[Notification]:
     """`task.idle` / `task.failed` for a task that entered `state` and is still in it (module docstring)."""
     # a look without locks first: most signals have nothing to tell and hold up nobody
-    if state not in ("idle", "failed") or _end_to_tell(connection, task_id, state) is None:
+    if state not in ("idle", "failed") or _end_to_tell(connection, task_id, state, clock()) is None:
         return []
     _lock(connection, task_id, wait_ms)
     # every writer of a session derives the state of its task under this lock, so the task rests until the commit; each
     # statement reads what was committed before it, so a notice written while this one waited is seen
-    found = _end_to_tell(connection, task_id, state)
+    found = _end_to_tell(connection, task_id, state, clock())
     if found is None:
         return []
     org, wg, owner, at = found
@@ -492,13 +523,15 @@ def task_rule(connection: Connection, task_id: UUID, state: str, wait_ms: int = 
     return _write(connection, owner, kind, at, org_id=org, wg_id=wg, task_id=task_id, once=True)
 
 
-def _end_to_tell(connection: Connection, task_id: UUID, state: str) -> tuple[UUID, UUID, UUID, datetime] | None:
+def _end_to_tell(
+    connection: Connection, task_id: UUID, state: str, now: datetime
+) -> tuple[UUID, UUID, UUID, datetime] | None:
     """The organization, the workgroup and the owner of a task whose end is to be told, with the time of that end. None
     once the task left `state`: what it does next tells its own end. A close takes nothing back: the agent's own report
     closes the task in the transaction that ends its turn, and the owner hears of that end. A task that stands still
     (`stands_still`) rests like an idle one: when its wait `model_retry` ends without a turn, a refresh of its record
-    alone, before the job of the times settles both, says so before its row does, and while that wait lasts the record
-    holds the notice back."""
+    alone, before the job of the times settles both, says so before its row does. While that wait lasts the record holds
+    the notice back, and where an open step hides the wait from the record, its time does (`_continues`)."""
     task = connection.execute(
         "SELECT org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s", (task_id,)
     ).fetchone()
@@ -510,16 +543,29 @@ def _end_to_tell(connection: Connection, task_id: UUID, state: str) -> tuple[UUI
     # and so was an open step, whose record says of the agent that worked on it only what it waits for (`need`). A wait
     # that ends by itself (`attention.derive.QUIET_WAITS`) holds `task.idle` back: the task is not done. An end the hub
     # cannot prove (`UNPROVEN`) starts no notice of its own, so it holds back none of a turn nobody was told of; the
-    # wake for an unread result may still come
+    # wake for an unread result may still come. An instruction no turn took yet (`PROMPT_WAITS`) goes on by itself as
+    # well: only its record is asked, since the end of that record alone says that the task rests (`attention.rested`)
     unproven = set(UNPROVEN) - {RESULT_UNREAD[1]}
     passed = {ASSIGNED[1], *(unproven if state == "idle" else ASKED_REASONS)}
-    if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed):
+    waits = PROMPT_WAITS if state == "idle" else None
+    if _needs_attention(connection, task_id, OCCASIONS if state == "idle" else (NEEDS_DECISION,), passed, waits):
         return None
     if state == "idle":
         at = _idle_end(connection, task_id)
     else:
         at = connection.execute(_FAILED_AT, {"task": task_id}).fetchone()
-    return None if at is None else (task[0], task[1], task[2], at[0])
+    # last, for only an end that would be told needs this read
+    if at is None or (state == "idle" and stands_still(task[3], task[4]) and _continues(connection, task_id, now)):
+        return None
+    return task[0], task[1], task[2], at[0]
+
+
+def _continues(connection: Connection, task_id: UUID, now: datetime) -> bool:
+    """Whether the platform is still to continue a refused turn of a task that stands still: the time its record is
+    derived from (`attention.derive.Inputs.retry_until`), which the record of an open step does not name."""
+    from agent_hub.attention.store import read_inputs_all  # noqa: PLC0415 - its areas notify through this module
+
+    return read_inputs_all(connection, [task_id], now)[task_id].inputs.retry_until is not None
 
 
 def _idle_end(connection: Connection, task_id: UUID) -> tuple[Any, ...] | None:
@@ -536,13 +582,19 @@ def _idle_end(connection: Connection, task_id: UUID) -> tuple[Any, ...] | None:
 
 
 def _needs_attention(
-    connection: Connection, task_id: UUID, categories: Iterable[str], passed: Iterable[str] = ()
+    connection: Connection,
+    task_id: UUID,
+    categories: Iterable[str],
+    passed: Iterable[str] = (),
+    waits: tuple[str, str] | None = None,
 ) -> bool:
-    """Whether the task's record is in one of `categories` with a reason not in `passed` or with a `need`."""
+    """Whether the task's record is in one of `categories` with a reason not in `passed` or with a `need`, or is the
+    wait `waits` (category and reason)."""
+    category, reason = waits or (None, None)  # no record equals NULL
     found = connection.execute(
-        "SELECT 1 FROM hub.task_attention WHERE task_id = %s AND category = ANY(%s)"
-        " AND (NOT reason = ANY(%s::text[]) OR need IS NOT NULL)",
-        (task_id, sorted(categories), sorted(passed)),
+        "SELECT 1 FROM hub.task_attention WHERE task_id = %s AND (category = ANY(%s)"
+        " AND (NOT reason = ANY(%s::text[]) OR need IS NOT NULL) OR category = %s::text AND reason = %s::text)",
+        (task_id, sorted(categories), sorted(passed), category, reason),
     ).fetchone()
     return found is not None
 
@@ -602,7 +654,7 @@ def _asked(connection: Connection, occasion: Occasion) -> tuple[UUID, UUID, UUID
 
 
 def attention_rule(
-    connection: Connection, occasion: Occasion, now: datetime, wait_ms: int = WAITS_MS[0]
+    connection: Connection, occasion: Occasion, clock: Clock, wait_ms: int = WAITS_MS[0]
 ) -> list[Notification]:
     """`task.attention` for a task whose record entered an occasion (module docstring)."""
     covered = occasion.category == BLOCKED and occasion.task_state == "failed"
@@ -610,14 +662,15 @@ def attention_rule(
         return []
     if occasion.reason == ACCESS_MISSING[1]:
         _lock(connection, occasion.task_id, wait_ms)  # as the decision that tells the same wait
-        return access_rule(connection, occasion.task_id, now)
+        return access_rule(connection, occasion.task_id, clock())
     login = False
     if occasion.reason == MODEL_REFUSED[1]:
         from agent_hub.models import refused_login  # noqa: PLC0415 - it writes its notification through this module
 
+        bound(connection, wait_ms)  # `tell` waits for the lock of the login's notices
         stop = refused_login.stop_of(connection, occasion.task_id)
         login = stop is not None
-        told = None if stop is None else refused_login.tell(connection, stop, now, waited=False)
+        told = None if stop is None else refused_login.tell(connection, stop, clock(), waited=False)
         if told is not None:
             return told
     # after the login, whose notice has a lock of its own; what was read before the wait is read again
@@ -644,7 +697,7 @@ def attention_rule(
     if duplicate is not None:
         return []
     return _write(
-        connection, owner_id, TASK_ATTENTION, now, org_id=org_id, wg_id=wg_id, task_id=occasion.task_id, ref=ref
+        connection, owner_id, TASK_ATTENTION, clock(), org_id=org_id, wg_id=wg_id, task_id=occasion.task_id, ref=ref
     )
 
 
@@ -668,14 +721,25 @@ _LEFT = (
 """The record of the task no longer names the reason of the occasion: nobody has to be asked for it any more."""
 
 
+_NEEDED = "n.ref = %(ref)s AND n.wg_id = %(wg)s AND n.read_at IS NULL"
+"""A `device.needed` still asks an admin: unread and of the same workgroup, which its `ref` names as well, for the index
+`notification_kind_ref`."""
+_REQUESTED = (
+    "n.ref = %(ref)s AND (%(since)s::timestamptz IS NULL OR n.created_at > %(since)s)"
+    " OR n.read_at IS NULL AND n.ref LIKE %(like)s"
+)
+"""An `operator.request` still asks an operator: newer than the last answer, or unread and of the same reason."""
+
+
 def request_rule(
-    connection: Connection, occasion: Occasion, now: datetime, wait_ms: int = WAITS_MS[0]
+    connection: Connection, occasion: Occasion, clock: Clock, wait_ms: int = WAITS_MS[0]
 ) -> list[Notification]:
     """`operator.request` / `device.needed` for a task whose record entered an occasion (module docstring)."""
     if occasion.reason not in (CREDIT_EMPTY, DEVICE_MISSING):
         return []
     # the requests count per workgroup, organization or reason, not per task: the global audit lock covers them all
     _lock(connection, occasion.task_id, wait_ms)
+    now = clock()  # after the wait: the last answer may have been stored during it, and this request is newer
     task = connection.execute(
         "SELECT org_id, wg_id, owner_id, state_reason FROM hub.task WHERE id = %s", (occasion.task_id,)
     ).fetchone()
@@ -694,15 +758,8 @@ def request_rule(
         " AND removed_seq IS NULL AND principal_id <> %s ORDER BY principal_id",
         (org_id, owner_id),
     ).fetchall()
-    written: list[Notification] = []
-    for (admin,) in admins:
-        unread = connection.execute(
-            "SELECT 1 FROM hub.notification WHERE recipient_id = %s AND kind = %s AND wg_id = %s AND read_at IS NULL",
-            (admin, DEVICE_NEEDED, wg_id),
-        ).fetchone()
-        if unread is None:
-            written += _write(connection, admin, DEVICE_NEEDED, now, org_id=org_id, wg_id=wg_id, ref=str(wg_id))
-    return written
+    people = [found[0] for found in admins]
+    return _write_unasked(connection, people, DEVICE_NEEDED, now, asked=_NEEDED, org=org_id, wg=wg_id, ref=str(wg_id))
 
 
 def _operator_request(connection: Connection, org_id: UUID, reason: str, now: datetime) -> list[Notification]:
@@ -714,17 +771,9 @@ def _operator_request(connection: Connection, org_id: UUID, reason: str, now: da
         return []
     answered = connection.execute(_ANSWERED[reason], {"org": org_id}).fetchone()
     since = None if answered is None else answered[0]
-    ref = f"{reason}:{org_id}"
-    written: list[Notification] = []
-    for (operator,) in operators:
-        asked = connection.execute(
-            "SELECT 1 FROM hub.notification WHERE recipient_id = %(op)s AND kind = %(kind)s AND (ref = %(ref)s"
-            " AND (%(since)s::timestamptz IS NULL OR created_at > %(since)s) OR read_at IS NULL AND ref LIKE %(like)s)",
-            {"op": operator, "kind": OPERATOR_REQUEST, "ref": ref, "since": since, "like": f"{reason}:%"},
-        ).fetchone()
-        if asked is None:
-            written += _write(connection, operator, OPERATOR_REQUEST, now, org_id=None, ref=ref)
-    return written
+    people = [found[0] for found in operators]
+    about: dict[str, Any] = {"ref": f"{reason}:{org_id}", "since": since, "like": f"{reason}:%"}
+    return _write_unasked(connection, people, OPERATOR_REQUEST, now, asked=_REQUESTED, **about)
 
 
 def invite_rule(
