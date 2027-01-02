@@ -20,9 +20,10 @@ pass at a time. A pass:
    listed branches, the default branch's tip compared with the tip the hub kept and the heads the merge owner's proofs
    rest on (ADR-695, addendum of 2026-12-30: `heads.wanted` before it asks, `heads.answered` with the answer; what the
    page leaves unanswered, the kept tip first, GitHub's REST compare in the same read, at most `heads.REST_MAX`, and
-   while a window of `core` is low only in one read per `SLOW_RECONCILE_SECONDS` (`Reader._rest_most`); every
-   pass first sets the sign of `heads.expire` on a repository whose newest kept read is too old) and (every 10
-   minutes) `.github/pr-guard.json` of its default branch, whose `one_review_authors` it writes to
+   while a window of `core` is low only in one read per `SLOW_RECONCILE_SECONDS`, a read between compares a moved
+   kept tip alone (`Reader._spared`); every pass first sets the sign of `heads.expire` on a repository whose newest
+   kept read is too old) and (every 10 minutes) `.github/pr-guard.json` of its default branch, whose
+   `one_review_authors` it writes to
    `hub.core_repo.one_review_authors` (an empty list for a missing file or key; kept as a fact of the repository, no
    derived field reads it, ADR-1153); it puts every pull request
    whose state fields differ from the stored ones (a stored row still waiting for the merge state counts as
@@ -530,7 +531,8 @@ class Reader:
     """Whether GitHub showed that it does not take a commit as `headRef` of `Ref.compare` (`_ancestry`): from then on,
     for the life of the process, the first page asks no comparison and the REST compare answers them alone."""
     compared_at: dict[UUID, float] = field(default_factory=dict)
-    """When a read of each repository last made REST compares (`_rest_most`)."""
+    """When the last read of each repository began its REST compares that spared no base and got an answer of GitHub
+    (`_ancestry`, `_spared`)."""
     reconciles: bool = True
     """Whether the pass reconciles the due repositories; false while the job `pulls.reconcile` does (`set_apart`)."""
     beside: bool = False
@@ -1288,24 +1290,23 @@ class Reader:
             raise failed
         return answers
 
-    def _rest_most(self, repo: store.Repo, at: float) -> int:
-        """How many REST compares a read of `repo` makes at `at` (`_ancestry`): `heads.REST_MAX`; none while a live
-        window of `core` of the installation that reads the repository has fewer than `SLOW_BELOW` points left
-        (`RateGuard.slow_on`) and this reader made such compares less than `SLOW_RECONCILE_SECONDS` ago. The period of
-        the reconciliation does not follow `core` (`RateGuard.reconcile_seconds`), so this keeps what it spends of a
-        low window at what the stretched period spent: `heads.REST_MAX` requests per repository in 300 seconds. A read
-        without them is one whose comparisons GitHub left unanswered: it confirms the chain while the tip stands and
-        tells nothing of a moved one (`heads.answered`), the commits stay asked, and a read that confirms comes once
-        per slow period, which is what the age `heads.MAX_AGE_S` counts on. What the mark of a completed
-        reconciliation proves is the pages of the pull requests, which no compare is part of. A reader that starts
-        knows of no compare before and makes them in its first read."""
-        from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
-
+    def _spared(self, repo: store.Repo, at: float) -> bool:
+        """Whether a read of `repo` at `at` spares the REST compares of the bases (`_ancestry`): while a live window of
+        `core` of the installation that reads the repository has fewer than `SLOW_BELOW` points left
+        (`RateGuard.slow_on`) and GitHub answered a compare of this reader's last full round less than
+        `SLOW_RECONCILE_SECONDS` ago (`compared_at`). The period of the reconciliation does not follow `core`
+        (`RateGuard.reconcile_seconds`), so this bounds what each reader spends of a low window on a repository: one
+        answered round of at most `heads.REST_MAX` compares per slow period, 300 to 360 seconds after the one before at
+        a read every 60 seconds, and in a read between at most the one compare of a moved kept tip. A round GitHub
+        answered nothing of counts as none: the next read makes it again. A 404 is an answer: GitHub does not know the
+        commit, and a round of such bases would otherwise be made again every 60 seconds. The spared bases stay asked,
+        and a spared read confirms the chain like any other (`heads.answered`). What the mark of a completed
+        reconciliation proves is the pages of the pull requests, which no compare is part of. A reader that starts knows
+        of no round before and makes one in its first read."""
         last = self.compared_at.get(repo.id)
-        if last is not None and at - last < SLOW_RECONCILE_SECONDS and self._guard_on(repo).slow_on(hub_meter.CORE, at):
-            return 0
-        self.compared_at[repo.id] = at
-        return heads.REST_MAX
+        if last is None or at - last >= SLOW_RECONCILE_SECONDS:
+            return False
+        return self._guard_on(repo).slow_on(hub_meter.CORE, at)
 
     async def _ancestry(
         self, repo: store.Repo, ask: Any, page: Page, *, compared: bool, at: float
@@ -1313,8 +1314,9 @@ class Reader:
         """GitHub's answers of the default branch's ancestry for `ask` (`heads.Ask`, ADR-695 addendum of 2026-12-30):
         the comparisons of the first page (`compared`: it asked them), and in the same read GitHub's REST compare
         `/repos/{repo}/compare/{tip}...{commit}` for what they left unanswered, the kept tip first when the tip moved,
-        then the bases, at most `heads.REST_MAX` requests and none in a read `_rest_most` spares at `at`; a failed one
-        leaves its commit unanswered and the next is asked all the same. A hold of GitHub or the guard, or any other
+        then the bases, at most `heads.REST_MAX` requests, and the moved kept tip alone in a read that spares the bases
+        at `at` (`_spared`); the first answer of a read that spares none is its round's mark (`compared_at`). A failed
+        one leaves its commit unanswered and the next is asked all the same. A hold of GitHub or the guard, or any other
         error, ends the requests and comes back beside the answers so far: the caller keeps what the page proved (the
         kept tip outside, another GitHub ID or default branch) before it raises it. When the page shows that GitHub
         takes no commit as `headRef` (the kept tip's comparison is null while it is the tip, or while the REST compare
@@ -1329,9 +1331,10 @@ class Reader:
             return found, None
         moved = ask.tip is not None and ask.tip != tip
         wanted = [ask.tip] if moved and found.get(ask.tip) is None else []
-        wanted += [base for base in ask.bases if base != tip and found.get(base) is None]
-        most = self._rest_most(repo, at) if wanted else 0
-        for commit in wanted[:most]:
+        spared = self._spared(repo, at)
+        if not spared:
+            wanted += [base for base in ask.bases if base != tip and found.get(base) is None]
+        for commit in wanted[: heads.REST_MAX]:
             try:
                 answer = await self.app.rest(
                     f"/repos/{repo.full_name}/compare/{tip}...{commit}", {"per_page": 1}, keep=False
@@ -1340,9 +1343,13 @@ class Reader:
                 if error.code in HOLDING:
                     return found, error
                 found[commit] = None  # no answer; it is asked again later (`heads.answered`), the others now
+                if error.code == github_access.NOT_FOUND and not spared:  # GitHub answered: it does not know the commit
+                    self.compared_at[repo.id] = at
                 continue
             except Exception as error:  # raised by the caller once the page is kept
                 return found, error
+            if not spared:
+                self.compared_at[repo.id] = at
             found[commit] = compared_rest(answer.data, tip, commit)
         unanswered = compared and ask.tip is not None and page.compared.get(ask.tip) is None
         if unanswered and not self.compare_rest and (not moved or found.get(ask.tip) is not None):

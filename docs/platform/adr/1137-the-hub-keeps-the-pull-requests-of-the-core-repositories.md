@@ -188,8 +188,12 @@ Where one figure is shown (the record of a failed read), it is the live window w
   The reason is the proof of [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md): the mirror answers a build only beside a reconciliation at most 120 seconds old, so a period of 300 seconds left it unproven for most of the time.
   A build without that proof asks `core` for everything, so the stretch spent more of the low window than it saved.
   Measured in production on 2027-01-02 over 24 hours: 5,108 builds found the repository not reconciled and sent 10.4 counted REST requests each, against 4.8 to 8.2 of a build beside a proven mirror, and `core` (7,950 points an hour) fell below 1,000 in nearly every hour.
-  The REST requests of the reconciliation itself, at most four comparisons of the default branch per read, are made in one read per 300 seconds and repository of each reader (`pulls.reconcile` and `pulls.read`) while a window of `core` is below 1,000 points; for the reconciliation that is what the stretched period sent.
-  A read without them leaves those comparisons unanswered and asks them again; the pages of the pull requests, which the mark of a completed reconciliation stands for, are read whole.
+  The REST requests of a reconciliation itself are at most four comparisons with the default branch: its kept tip when it moved, then the bases of the proofs.
+  While a window of `core` is below 1,000 points, a reader compares the bases of a repository only in one round per slow period, which comes 300 to 360 seconds after the last round GitHub answered.
+  A read between two rounds compares a moved kept tip alone, one request, so the proofs follow a push to the default branch as before.
+  A round GitHub answered nothing of is made again by the next read; a `404` of a commit GitHub does not know is an answer.
+  The job `pulls.reconcile` and the hub's reader `pulls.read`, which reads a repository after an event, count apart, so there are at most two rounds per slow period.
+  A read between two rounds leaves the comparisons of the bases unanswered, and they are asked again; the pages of the pull requests, which the mark of a completed reconciliation stands for, are read whole.
   The state `slow` and everything else that follows it are unchanged: the builds read one at a time and build only changes, and the jobs that run only while the guard is `ok` send nothing, whichever quota is low.
   The bound of 120 seconds is not raised, and the period of 60 seconds is not shortened: by the figures above a third of the bound (40 seconds) costs 2,700 GraphQL points an hour instead of 1,800, which the budget of a busy hour does not hold.
   So one reconciliation that fails or completes late still lets the mirror go unproven until the next one completes.

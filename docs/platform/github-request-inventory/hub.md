@@ -315,7 +315,7 @@ One row per distinct call site: one endpoint in one function.
 | H-116 | src/agent_hub/personacts/rights.py | `read` | REST | `GET /repos/{o}/{r}/collaborators?per_page=100&page=` | `personacts.rights` 120 s, named accounts only (ADR-3726) | Once per repository × pages ≤ `PAGES` 10, ≤ `REPOS_PER_PASS` 50 repositories per pass | Reader, core bucket, 304 free (note 1) | The role of each named account (`hub.github_right`) | ≤ `MAX_AGE` 15 min |
 | H-117 | src/agent_hub/personacts/outside.py | `read` | REST, GraphQL | `GET …/pulls/{n}`, the list of H-116, the merge methods (`hubfacts.merge_methods`) | `personacts.pulls` 3 s, only named pull requests (ADR-3819, note 25) | Per named read or write (note 25), ≤ `PER_PASS` 10 per pass | Reader, core bucket | The facts, the methods and the role (`hub.person_pull`) | ≤ `MAX_AGE` 15 min |
 | H-118 | src/agent_hub/prflow/checkrun.py | `CheckWriter.send` | REST | `POST …/check-runs`, `PATCH …/check-runs/{id}` | `prflow.run_checks` 15 s, a dispatched run that started or ended (ADR-3794) | Two per run, one for a run first seen after its end; within the shared budget (note 11) | WRITE; DFX Agent App `run.display` | The check run that shows the run | Not replaceable |
-| H-119 | src/agent_hub/pulls/reader.py | `Reader._ancestry` | REST | `GET …/compare/{tip}...{commit}?per_page=1` | H-10, in the same read for the kept tip and the bases its first page left unanswered (ADR-695) | ≤ `heads.REST_MAX` 4 per read | Reader, core bucket (note 1) | Bases in the default branch (`hub.core_default_answer`) | Until a read breaks the chain |
+| H-119 | src/agent_hub/pulls/reader.py | `Reader._ancestry` | REST | `GET …/compare/{tip}...{commit}?per_page=1` | H-10, in the same read for the kept tip and the bases its first page left unanswered (ADR-695) | ≤ 4 per read (`core` low: note 28) | Reader, core bucket (note 1) | Bases in the default branch (`hub.core_default_answer`) | Until a read breaks the chain |
 | H-120 | src/agent_hub/cicontrol/definition.py | `Reader.at` | REST | `GET …/contents/.agent/ci.json?ref={sha}` | `cicontrol.plan` 5 s, a base commit it has not read (#4534) | Once per base commit and hub process | DFX Agent App `measuring.source` | The checks of a base | Never changes for a commit |
 | H-121 | src/agent_hub/cicontrol/statuses.py | `ReportWriter.post` | REST | `POST …/statuses/{sha}` | `cicontrol.statuses`, by event or 5 s: a changed check or head whose name has a commit status (#4534, ADR-4550) | Per change of `agent/<check>` and `agent/ci`, never twice the same; none on another head | WRITE; DFX Agent App `status.hub` | The statuses the merge asks for | Not replaceable |
 | H-122 | src/agent_hub/cicontrol/migrations.py | `Writer.post` | REST | `POST …/statuses/{sha}` | `cicontrol.migrations` 15 s, a head whose migrations fit and that has no such status (#4534) | Once per head | WRITE; DFX Agent App `status.hub` | The status `agent/migrations` | Not replaceable |
@@ -686,7 +686,7 @@ Nor does it hold for the comparisons of H-54: every build of a conflicting coord
 | H-116 | 30 per hour × repositories × pages, at most 1,500 repository reads per hour; unchanged pages answer `304` |
 | H-117 | One per named read, ≤ 1 per person and pull request in 10 s, ≤ 10 per pass (note 25) |
 | H-118 | 2 × dispatched runs on such heads, 1 × check runs no row names, within the 380 per hour of the shared budget (note 11) |
-| H-119 | ≤ 4 per reconciliation, for what its first page left unanswered; while `core` is low in one read per 300 s and reader |
+| H-119 | ≤ 4 per reconciliation, only for what its first page left unanswered; fewer while `core` is low (note 28) |
 | H-124 | 2 × builds of B of `light.PLATFORM`; one counted per base move and client, else `304` |
 | H-125 | 4 × (checks + 1) per head, one per further change of words, within the 380 per hour of the shared budget (note 11) |
 | H-126 | 2 per commit of a base or default branch, 1 per head and commit, 1 per run left out, ≤ 4 ref reads per build (note 27) |
@@ -726,6 +726,11 @@ Notes to the formulas:
     Where all of that lets the run go, the build reads the jobs of each workflow run of the suite (`GET …/actions/runs/{run_id}/attempts/{n}/jobs?per_page=100`), usually one.
     The answer that proves the check runs to be jobs is kept, so it is one read per run and attempt; one that does not, also one that is not whole by its `total_count`, is asked again by each further build of the head, like the comparison.
     A finished build that read the listing of another default branch is renewed without a request while the proven tips of both branches stand; before, it was built in full each time.
+28. H-119 sends at most `heads.REST_MAX` 4 compares per read: the kept tip when it moved, then the bases.
+    While a `core` window is below `SLOW_BELOW`, a reader compares the bases of a repository only in one round per `SLOW_RECONCILE_SECONDS`, 300 to 360 s after the last round GitHub answered.
+    A read between two rounds compares a moved kept tip alone, one request, and a round GitHub answered nothing of is made again by the next read.
+    A `404` of a commit GitHub does not know is an answer.
+    The job `pulls.reconcile` and the hub's reader `pulls.read` count apart, so there are at most two rounds per slow period (ADR-1137 section 3).
 
 ### Figures in the repository
 

@@ -19,7 +19,8 @@
   its pages spend, and only then (`RateGuard.reconcile_seconds`: a low window of `core` alone leaves its period, since
   the mirror proves a pull request only beside a reconciliation at most 120 seconds old and a build without that
   proof asks `core` for everything, ADR-2939); while it is a window of `core` the reconciliation makes its few REST
-  requests once per 300 seconds (`RateGuard.slow_on`, `agent_hub.pulls.reader`). Below `PAUSE_BELOW` (200) no query
+  requests once per 300 seconds, but for one of a moved default branch (`RateGuard.slow_on`,
+  `agent_hub.pulls.reader.Reader._spared`). Below `PAUSE_BELOW` (200) no query
   is sent until `resetAt`; a primary limit spent or a secondary rate limit (`retry-after`, `x-ratelimit-remaining: 0`,
   429, a GraphQL `RATE_LIMITED` error) holds every query until the time GitHub names (60 seconds when it names none, one
   day when it names a later time). While paused or held every query and every token exchange is refused `throttled`
@@ -95,8 +96,9 @@ RECONCILE_SECONDS = 60
 (`agent_hub.automerge.heldchecks.RECONCILED_S`, 120 seconds)."""
 SLOW_RECONCILE_SECONDS = 300
 """The period while a live window of the GraphQL quota is below `SLOW_BELOW`. It is longer than the mirror's proof
-lasts, so the builds of that time ask GitHub themselves; it is also how often the reconciliation makes its REST
-requests while a window of `core` is that low (`agent_hub.pulls.reader.Reader._rest_most`)."""
+lasts, so the builds of that time ask GitHub themselves; it is also how long the reconciliation spares the REST
+compares of the bases after a round of them while a window of `core` is that low
+(`agent_hub.pulls.reader.Reader._spared`)."""
 HOLD_SECONDS = 60
 """How long every query waits after a rate limit answer that names no time (GitHub: at least one minute)."""
 ETAGS_MAX = 4096
@@ -456,9 +458,9 @@ class RateGuard:
         the mirror's rows for (`agent_hub.automerge.heldchecks.RECONCILED_S`), and every build of the facts of a merge
         would then ask `core` for what the mirror holds, which lowers that window further (measured on 2027-01-02:
         5,108 such builds in 24 hours at 10.4 counted REST requests each, against 4.8 to 8.2 beside a proven mirror).
-        The REST requests of the reconciliation itself are held to the slow period instead
-        (`agent_hub.pulls.reader.Reader._rest_most`), and below `PAUSE_BELOW` of any window nothing is sent (`admits`).
-        The guard's state stays `slow` for either quota (`state`)."""
+        The REST requests of the reconciliation itself are held to the slow period instead, but for one of a moved
+        default branch (`agent_hub.pulls.reader.Reader._spared`), and below `PAUSE_BELOW` of any window nothing is sent
+        (`admits`). The guard's state stays `slow` for either quota (`state`)."""
         if self.paused_until(now) is not None:
             return None
         return SLOW_RECONCILE_SECONDS if self.slow_on(hub_meter.GRAPHQL, now) else RECONCILE_SECONDS
