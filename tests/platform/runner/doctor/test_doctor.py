@@ -1374,7 +1374,7 @@ def test_the_checked_settings_are_runner_settings() -> None:
 
 
 def test_status_without_the_hubs_decisions_names_what_is_missing(case: Case) -> None:
-    """ADR-820 (WP-00): before the first device state the status works, names the missing decision and keeps no pool;
+    """ADR-820 (WP-00): before the first device state the status works, names the missing decision;
     the capacity line names no number of VM places."""
     decided.install(None, base=None)
     exists = cluster_tools(case.dsn, case.stops)
@@ -1384,9 +1384,9 @@ def test_status_without_the_hubs_decisions_names_what_is_missing(case: Case) -> 
     assert run_cli(["status"], captured.host) == 0
     out = captured.stdout.getvalue()
     assert lines(out, "runner.status.decisions") == [{"missing": "decisions"}]
-    assert lines(out, "runner.status.pool")[0]["size"] == "0"
+    assert lines(out, "runner.status.pool") == []
     (capacity,) = lines(out, "runner.capacity")
-    assert set(capacity) == {"budget_mib", "used_mib", "pool_ready", "capacity_low"}
+    assert set(capacity) == {"budget_mib", "used_mib", "capacity_low"}
     decided.install()
     captured = case.make_host(case.env, cluster=missing)
     assert run_cli(["status"], captured.host) == 0
@@ -1456,7 +1456,6 @@ def test_status_of_a_working_device(case: Case) -> None:
     for key, value in (
         ("pushed_origin_seq", "1"),
         ("hub_ws_last_connect", "2026-11-21T12:00:00Z"),
-        ("warm_pool", "on"),
     ):
         case.sql("INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)", key, value)
     code, out, _ = case.cli("--json", "status")
@@ -1483,13 +1482,8 @@ def test_status_of_a_working_device(case: Case) -> None:
     assert by_name["runner.status.session"] == [
         {"session_id": pid("s1"), "state": "working", "wg_id": pid("wg"), "vm_id": "vm-00000001", "depth": 0}
     ]
-    # the hub's switch `warm_vm_pool` as the daemon applied it last (ADR-1824): on, the fixed pool of 1
-    assert by_name["runner.status.pool"] == [{"size": 1, "ready": 1, "warm": "on"}]
+    assert "runner.status.pool" not in by_name  # no device keeps a pool of VMs
     assert "SECRET" not in out
-    case.sql("UPDATE runner.sync_state SET value = 'off' WHERE key = 'warm_pool'")
-    code, out, _ = case.cli("--json", "status")
-    pool = [fact for fact in json.loads(out)["facts"] if fact["fact"] == "runner.status.pool"]
-    assert (code, pool) == (0, [{"fact": "runner.status.pool", "size": 0, "ready": 1, "warm": "off"}])
 
 
 def _outbox(dsn: str, step: Callable[[Any, bytes], Awaitable[int | bool]]) -> int | bool:
@@ -1725,10 +1719,10 @@ def test_the_storage_checks_say_what_they_cannot_read(tmp_path: Path) -> None:
 
 
 def test_status_shows_the_work_vm_slots(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-059 addendum 4: held (a VM that is not stopped, a pool entry), free, stopped and waiting, and what the
-    device's admission sees free; the slots follow what the admission admits - the RAM above the reserve with the
-    overcommit (no fixed number: a former `AGENT_RUNNER_WORKVM_SLOTS` is ignored); the host's base need is 4 GiB and
-    every VM adds its host share (ADR-075 addendum 4)."""
+    """ADR-059 addendum 4: held (a VM that is not stopped, a reserve VM an earlier daemon left), free, stopped and
+    waiting, and what the device's admission sees free; the slots follow what the admission admits - the RAM above the
+    reserve with the overcommit (no fixed number: a former `AGENT_RUNNER_WORKVM_SLOTS` is ignored); the host's base need
+    is 4 GiB and every VM adds its host share (ADR-075 addendum 4)."""
     monkeypatch.setattr(capacity_module, "physical_memory_mib", lambda: 65536)  # 60 GiB, twice: 54 VMs of 2 GiB + 208
     case.env["AGENT_RUNNER_WORKVM_SLOTS"] = "0"
     [unbounded] = lines(case.cli("status")[1], "runner.status.workvm")

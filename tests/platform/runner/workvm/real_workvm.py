@@ -7,9 +7,6 @@ self mode (`TEST_MODE`: the runner's own account, no host filter, internet throu
     AGENT_RUNNER_TEST_PG=postgresql://... LIMA_HOME=... python tests/platform/runner/workvm/real_workvm.py IMAGE PREFIX
     LIMA_HOME=... python tests/platform/runner/workvm/real_workvm.py --build NAME PREFIX   # builds the image first
 
-After the scenario it measures the warm pool: one pool entry is started (`pool_pass`, the device's cold start time)
-and a second task's request is answered from it (`pooled_request_s`, the assignment time).
-
 Before the scenario it checks the disks of 15 GiB per vCPU (owner decision of 2026-12-19, `disks`): for each size of
 `WORKVM_DISK_CORES` (default `1,2,4`; every size of the class's table can be named) a cold work VM of that size is
 requested from the image, and the guest's own boot disk (`lsblk` bytes of the root's device), the row's disk and the
@@ -26,7 +23,6 @@ back, releases the VM and prints the measured times and the recorded events as J
 from __future__ import annotations
 
 import asyncio
-import dataclasses
 import importlib
 import json
 import os
@@ -176,22 +172,6 @@ async def main(image: str, prefix: str) -> dict[str, Any]:  # noqa: PLR0915 - on
         begin = time.monotonic()
         measured["release"] = await vms.release(local, {})
         measured["release_s"] = round(time.monotonic() - begin, 2)
-
-        # the warm pool of this measurement: the hub's switch `warm_vm_pool` on (ADR-1824)
-        pooled = WorkVms(
-            dataclasses.replace(deps, settings=dataclasses.replace(deps.settings, pool_size=1), warm_pool=lambda: True)
-        )
-        begin = time.monotonic()
-        measured["pool_started"] = await pooled.pool_pass()
-        measured["pool_fill_s"] = round(time.monotonic() - begin, 2)
-        other = session(_kit.CHILD, task_id=_kit.TASK_B)
-        begin = time.monotonic()
-        warm = await pooled.request(other, {"cpus": 4})
-        measured["pooled_request_s"] = round(time.monotonic() - begin, 3)
-        measured["pooled_request"] = warm
-        ran = await pooled.call(None, other, "workvm_exec", {"cpus": 4, "command": "uname -sr; id -u", "sync": "none"})
-        measured["pooled_exec"] = ran["output"]
-        await pooled.release(other, {})
     finally:
         for vm in await __import__("agent_runner.workvm.records", fromlist=["live"]).live(db):
             await vms.delete(vm, reason="failed")

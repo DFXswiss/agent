@@ -1283,7 +1283,7 @@ def test_a_cancelled_pass_without_the_links_ends_with_its_probes(world: World) -
 
 
 def test_a_guest_links_that_is_no_boolean_calls_no_route_and_is_reported_once_per_change(world: World) -> None:
-    """Review 2 of #2235 at fb6ceffa (ADR-820 §4 and §5, as `warm_pool`): a `guest_links` of the device state that is
+    """Review 2 of #2235 at fb6ceffa (ADR-820 §4 and §5): a `guest_links` of the device state that is
     no boolean calls no route, as when it is off, and the device says so once (`decision_missing`); each later change
     of the switch is logged once as well."""
     called: list[str] = []

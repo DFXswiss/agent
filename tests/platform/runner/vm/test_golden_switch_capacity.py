@@ -15,7 +15,7 @@ from agent_runner.vm.records import VmRow
 
 from .guests import ORG, WG_A, WG_B, Harness
 from .test_golden_switch import Checkpoints, outdated_running, upgrades
-from .test_lifecycle import settings, stop_vm_of
+from .test_lifecycle import stop_vm_of
 
 Footprint = tuple[int, int, int]
 
@@ -50,7 +50,6 @@ def deleted(harness: Harness, vm_id: str) -> list[dict[str, Any]]:
 
 def test_outdated_vms_without_sessions_are_retired_without_a_running_successor(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     stopped: VmRow = stop_vm_of(harness, WG_A)
     running: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_B))
     harness.session(running.id, WG_B, "stopped")  # an ended session holds nothing
@@ -79,7 +78,6 @@ def test_outdated_vms_without_sessions_are_retired_without_a_running_successor(h
 
 def test_a_switch_by_hand_of_a_vm_without_sessions_retires_it_and_the_request_ends(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     stopped: VmRow = stop_vm_of(harness, WG_A)
     harness.add_golden("g2", minute=5)
     hook = Checkpoints(harness)

@@ -3615,9 +3615,6 @@
    "DETAIL_LIMIT": "page",
    "_MAX_NAME": "size"
   },
-  "src/agent_runner/vm/pool.py": {
-   "MAX_PARALLEL_FILLS": "rate"
-  },
   "src/agent_runner/vm_size.py": {
    "MAX_CPUS": "integer",
    "_REASON_LIMIT": "size"

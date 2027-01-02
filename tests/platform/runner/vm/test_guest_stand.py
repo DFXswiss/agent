@@ -22,7 +22,7 @@ from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.records import VmRow
 
 from .guests import NOW, ORG, PREFIX, WG_A, Harness
-from .test_lifecycle import settings, stop_vm_of
+from .test_lifecycle import stop_vm_of
 
 RELAY = ("ADR-538-P3-relay",)
 """The guest change the minimum stand requires since ADR-538 step P3 (`guest_stand.MIN_CHANGES`)."""
@@ -31,7 +31,6 @@ RELAY = ("ADR-538-P3-relay",)
 def old_and_new(harness: Harness, *, old: str = "0.2.0", new: str = "0.12.0") -> None:
     """`g1` (guest `old`) was ready when the first VM was made; `g2` (guest `new`) is the newest ready golden."""
     harness.add_golden(guest=old)
-    harness.settings = settings(pool_size=0)
 
 
 def test_a_running_vm_below_the_minimum_is_passed_over_for_a_current_one(harness: Harness) -> None:

@@ -38,7 +38,7 @@ def test_the_runner_settings_of_an_own_device(kit: Kit) -> None:
 
 
 def test_an_own_device_sets_no_pool_setting(kit: Kit) -> None:
-    """The warm pool is fixed at 1 on every device (ADR-009 addendum): the installation writes no pool setting."""
+    """No device keeps a pool of VMs: the installation writes no pool setting."""
     env = runnerctl.runner_env(kit.system, owner_of(kit.layout), manifest())
     assert not any("POOL_SIZE" in name for name in env)
 

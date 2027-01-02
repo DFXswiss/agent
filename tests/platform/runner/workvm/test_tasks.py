@@ -24,7 +24,6 @@ ROUND = [
     "slot_pass",
     "sweep",
     "space_pass",
-    "pool_pass",
     "run_files_pass",
 ]
 """The passes of one round of the task `workvm`, in their order."""
@@ -35,7 +34,6 @@ class FakeWorkVms:
         self.stopping = stopping
         self.passes = passes
         self.calls: list[str] = []
-        self.pool_wanted = asyncio.Event()
         self.lines: list[str] = []
         self.deps = SimpleNamespace(log=self.lines.append, now=lambda: datetime.now(UTC))
         self.kept_checks: dict[str, datetime] = {}
@@ -90,11 +88,7 @@ class FakeWorkVms:
 
     async def space_pass(self) -> int:
         self.calls.append("space_pass")
-        return 0
-
-    async def pool_pass(self) -> int:
-        self.calls.append("pool_pass")
-        if self.calls.count("pool_pass") == self.passes:
+        if self.calls.count("space_pass") == self.passes:
             self.stopping.set()
         return 0
 
@@ -360,7 +354,7 @@ def test_a_failing_pass_is_logged_with_its_place_and_the_round_goes_on(monkeypat
         return workvms
 
     workvms = asyncio.run(run())
-    assert workvms.calls.count("pool_pass") == 2
+    assert workvms.calls.count("space_pass") == 2
     failed, alarm, again = workvms.lines  # the alarm once, the failure of every round in the log
     assert failed.startswith("runner.workvm pass_failed pass=idle_pass error=PermissionError errno=EACCES at=")
     assert "test_tasks.py" in failed
@@ -505,29 +499,6 @@ def test_a_stopped_daemon_reconciles_only(monkeypatch: pytest.MonkeyPatch) -> No
         return workvms.calls
 
     assert asyncio.run(run()) == ["check_volume", "left_over", "runs", "reconcile"]
-
-
-def test_an_assigned_pool_entry_refills_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(tasks, "INTERVAL", 60.0)
-
-    async def run() -> list[str]:
-        stopping = asyncio.Event()
-        workvms = FakeWorkVms(stopping, passes=2)
-        monkeypatch.setattr(tasks, "workvms_for", lambda context: workvms)
-        task = asyncio.ensure_future(tasks.run_workvm(SimpleNamespace(stopping=stopping)))
-        for _ in range(5):
-            await asyncio.sleep(0)
-        workvms.pool_wanted.set()
-        await asyncio.wait_for(task, 5)
-        return workvms.calls
-
-    assert asyncio.run(run()) == [
-        "check_volume",
-        "left_over",
-        "runs",
-        "reconcile",
-        *ROUND * 2,
-    ]
 
 
 def test_the_disk_task_asks_the_wrappers_every_interval_until_stopping(monkeypatch: pytest.MonkeyPatch) -> None:

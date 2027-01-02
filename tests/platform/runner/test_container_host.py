@@ -85,7 +85,7 @@ def test_the_vm_passes_wait_and_never_touch_the_vm_manager(host_config: Config) 
 
     async def go() -> None:
         Context.stopping.set()
-        await asyncio.wait_for(vm_tasks.run_pool(Context()), 1.0)
+        await asyncio.wait_for(vm_tasks.run_upkeep(Context()), 1.0)
         await asyncio.wait_for(vm_tasks.run_idle(Context()), 1.0)
 
     asyncio.run(go())

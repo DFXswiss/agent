@@ -765,7 +765,7 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
         "home": home,
         "tmp_dir": home / "tmp",
         "memory_reserve_mib": 4096,
-        "vm_pool_memory_mib": 8192,
+        "vm_memory_mib": 8192,
         "cpu_load_max_percent": 85,
         "test_mode": False,
         "vm_prefix": "agent",
@@ -774,7 +774,6 @@ def config(home: Path, **changes: Any) -> SimpleNamespace:
         "workvm_run_limit": None,
         "workvm_idle_seconds": 14400,
         "workvm_keep_stopped_seconds": 7200,
-        "workvm_pool_size": 1,
         "vm_class": "M6",  # the device's class (`vm.device_class`)
         "workvm_queue_seconds": 900,
         "workvm_ssh_port_base": 47200,
@@ -960,7 +959,6 @@ def test_wiring_with_slot_accounts(monkeypatch: pytest.MonkeyPatch, tmp_path: Pa
         queue_seconds=900,
         ssh_port_base=47200,
         test_mode=False,
-        pool_size=1,
         keep_stopped_seconds=7200,
     )
     assert deps.admission is admission.of(ctx)  # the device's one admission, shared with the workgroup VMs
@@ -1489,6 +1487,16 @@ def workvm_row(workvm_id: str, *, slot: int, state: str, memory_mib: int) -> Wor
     )
 
 
+async def leftover(db: Any, name: str, slot: int, *, image: str, memory_mib: int = 8192, disk: int | None) -> None:
+    """The entry of a reserve VM an earlier daemon left (no code of this version writes one)."""
+    async with db.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.workvm_pool (lima_name, slot, image, memory_mib, state, created_at, disk_gib)"
+            " VALUES (%s, %s, %s, %s, 'ready', %s, %s)",
+            (name, slot, image, memory_mib, AT, disk),
+        )
+
+
 async def insert_workvm(db: Any, vm: WorkVm) -> None:
     await records.insert(db, vm)
 
@@ -1498,7 +1506,7 @@ def test_the_measured_figures_count_each_disk_once_on_its_volume(
 ) -> None:
     """#1855 and its review of 2026-12-19: the device reports the raw free space of the container and of a legacy
     work volume with a limit of its own (a quota shows as a size below the container's), and what each disk may still
-    take on the volume it lies on - a pool entry with the disk a pool clone holds (70 GiB from a larger base), counted
+    take on the volume it lies on - a reserve VM an earlier daemon left with the disk its clone got (70 GiB), counted
     in full since APFS sharing is unknown; the session VMs' disk in flight lands in the container alone. Once the work
     volume has no limit of its own, only the container is reported."""
     gib = 1024**3
@@ -1511,7 +1519,7 @@ def test_the_measured_figures_count_each_disk_once_on_its_volume(
     async def run() -> list[Any]:
         db = await open_pool(store_dsn)
         try:
-            await records.pool_add(db, records.Pooled("agent-pool", 0, "img", 8192, "ready", AT))
+            await leftover(db, "agent-pool", 0, image="img", disk=70)
             measured = service.disk_measured_of(
                 db,
                 lambda: "/home",
@@ -1522,9 +1530,9 @@ def test_the_measured_figures_count_each_disk_once_on_its_volume(
                 allocated=lambda _home, _name: 6 * gib,
                 in_flight=lambda: 40,
             )
-            capped = await measured(70)
+            capped = await measured()
             volumes["/var/agent-workvm"] = (1000 * gib, 357 * gib)  # migrated: the container's size, no own limit
-            migrated = await measured(70)
+            migrated = await measured()
             return [capped, migrated]
         finally:
             await db.close()
@@ -1596,9 +1604,10 @@ def test_settling_vms_cut_the_room_of_a_start_but_not_of_the_pressure_pass(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, store_dsn: str
 ) -> None:
     """ADR-364 addendum of 2026-12-15, review 2 of DFXswiss/agent#1313: on a measured host `free_memory_mib` takes the
-    VMs still booting off the room - a running work VM settling in the device's admission and a warm pool entry that
-    boots - while `real_free_memory_mib`, the figure of the pressure pass, does not; a settling entry whose VM no longer
-    holds memory counts for neither."""
+    VMs still booting off the room - a running work VM settling in the device's admission - while
+    `real_free_memory_mib`, the figure of the pressure pass, does not; a settling entry whose VM no longer holds memory
+    counts for neither, and a reserve VM an earlier daemon left does not boot any more: the measurement holds what it
+    uses."""
     monkeypatch.setattr(service, "physical_memory_mib", lambda: 65536)
     monkeypatch.setattr(service, "measured_used_mib", lambda: 20000)
 
@@ -1612,7 +1621,7 @@ def test_settling_vms_cut_the_room_of_a_start_but_not_of_the_pressure_pass(
             device = admission.of(ctx)
             device.pending = lambda: 0
             await insert_workvm(db, workvm_row("wvm-00000000", slot=0, state="running", memory_mib=8192))
-            await records.pool_add(db, records.Pooled("agent-pool", 1, "img", 4096, "starting", AT))
+            await leftover(db, "agent-pool", 1, image="img", memory_mib=4096, disk=None)
             device.settle(capacity.vm_footprint_mib(8192), "wvm-00000000")  # started just now
             device.settle(capacity.vm_footprint_mib(16384), "wvm-gone")  # deleted meanwhile: holds nothing
             assert workvms.deps.real_free_memory_mib is not None
@@ -1623,7 +1632,7 @@ def test_settling_vms_cut_the_room_of_a_start_but_not_of_the_pressure_pass(
     free, real = asyncio.run(run())
     really_free = 65536 - 20000 - 4096
     assert real == really_free
-    assert free == really_free - capacity.vm_footprint_mib(8192) - capacity.vm_footprint_mib(4096)
+    assert free == really_free - capacity.vm_footprint_mib(8192)
 
 
 # -- test runs, log capture and credit (KOR-43) ----------------------------------------------------------------------
@@ -1696,28 +1705,9 @@ def test_a_start_asks_for_another_device_only_once_the_connection_announced_the_
     assert workvms.deps.asks_elsewhere() is True
 
 
-def test_the_warm_pool_follows_the_device_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """ADR-1824: the work VM pool keeps entries only while the hub's device state names `warm_pool` true; a state
-    without the field (an older hub) is off, and before the first device state the pool is held (None)."""
-    env = SimpleNamespace(db=None, wall=lambda: WALL, device_kind="platform", desired=None)
-    monkeypatch.setattr(sessions_service, "service_for", lambda ctx: SimpleNamespace(env=env))
-    workvms = service.workvms_for(context(tmp_path))
-    assert workvms is not None
-    assert workvms.deps.settings.pool_size == 1  # the device's setting stays; the hub's switch decides its use
-    assert workvms.deps.warm_pool() is None
-    for desired, expected in (({"warm_pool": True}, True), ({"warm_pool": False}, False), ({}, False)):
-        env.desired = desired
-        assert workvms.deps.warm_pool() is expected
-        assert workvms.deps.warm_pool_unreadable() is False
-        assert workvms.pool_target() == (1 if expected else 0)
-    env.desired = {"warm_pool": "on"}  # no boolean: kept off and reported (ADR-820 §5)
-    assert (workvms.deps.warm_pool(), workvms.deps.warm_pool_unreadable()) == (False, True)
-
-
 def test_the_guest_links_follow_the_device_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """ML-06 (Review 2 of #2235 at fb6ceffa): the health pass calls the hub's guest link routes only while the hub's
-    device state names `guest_links` true; a value that is no boolean is off and reported (ADR-820 §5), as
-    `warm_pool`."""
+    device state names `guest_links` true; a value that is no boolean is off and reported (ADR-820 §5)."""
     env = SimpleNamespace(db=None, wall=lambda: WALL, device_kind="platform", desired=None)
     monkeypatch.setattr(sessions_service, "service_for", lambda ctx: SimpleNamespace(env=env))
     workvms = service.workvms_for(context(tmp_path))
@@ -1905,11 +1895,11 @@ def test_the_hub_link_posts_signed_and_reads_the_current_key(monkeypatch: pytest
     assert asyncio.run(link.key("wg")) == (2, b"wg")
 
 
-def test_a_work_vm_and_a_pool_entry_count_what_they_wrote_once_beside_their_slot_base(store_dsn: str) -> None:
-    """Review 1 of #1855: each work VM - also a stopped one - and each pool entry counts its nominal disk less what it
-    provably wrote on its own beside its slot's clone base (allocated less the base's allocated), measured through the
-    slot's wrapper (`slot_allocated`, the runner may not read the 0700 home); a slot whose base is unknown counts its
-    disk in full."""
+def test_a_work_vm_and_a_reserve_vm_count_what_they_wrote_once_beside_their_slot_base(store_dsn: str) -> None:
+    """Review 1 of #1855: each work VM - also a stopped one - and each reserve VM left counts its nominal disk less what
+    it provably wrote on its own beside its slot's clone base (allocated less the base's allocated), measured through
+    the slot's wrapper (`slot_allocated`, the runner may not read the 0700 home); a slot whose base is unknown counts
+    its disk in full."""
     from agent_runner.workvm.image import base_suffix  # noqa: PLC0415 - only this test
 
     gib = 1024**3
@@ -1931,7 +1921,7 @@ def test_a_work_vm_and_a_pool_entry_count_what_they_wrote_once_beside_their_slot
         try:
             await insert_workvm(db, workvm_row("wvm-0000000a", slot=0, state="running", memory_mib=8192))
             await insert_workvm(db, workvm_row("wvm-0000000b", slot=1, state="stopped", memory_mib=8192))
-            await records.pool_add(db, records.Pooled("agent-pool", 0, "agent-wimg-1", 8192, "ready", AT))
+            await leftover(db, "agent-pool", 0, image="agent-wimg-1", disk=15)
             measured = service.disk_measured_of(
                 db,
                 lambda: "/home",
@@ -1942,7 +1932,7 @@ def test_a_work_vm_and_a_pool_entry_count_what_they_wrote_once_beside_their_slot
                 slot_allocated=slot_allocated,
                 base_of=service.base_names("agent-", self_mode=False),
             )
-            return await measured(15)
+            return await measured()
         finally:
             await db.close()
 
@@ -2002,17 +1992,17 @@ def test_the_host_tells_what_the_vm_of_a_slot_account_holds() -> None:
     assert len(calls) == asked
 
 
-def test_a_pool_entry_is_measured_with_the_disk_its_clone_really_got(store_dsn: str) -> None:
-    """Review 1 of #1855 at the merge of develop (dfa7a4b): a pool entry cloned from an older, larger base keeps that
-    disk (#1858, `Pooled.disk_gib`), and the measured growth counts it - never the pool's size, which would let the
-    hub promise bytes the entry may still write; an entry without a recorded disk counts the pool's size."""
+def test_a_leftover_reserve_vm_is_measured_with_the_disk_its_clone_really_got(store_dsn: str) -> None:
+    """Review 1 of #1855 at the merge of develop (dfa7a4b): a reserve VM an earlier daemon left counts the disk recorded
+    for its clone (#1858, `Pooled.disk_gib`) until the clean-up deleted it; one without a recorded disk promises
+    nothing beside what the free space shows."""
     gib = 1024**3
 
     async def run() -> Any:
         db = await open_pool(store_dsn)
         try:
-            await records.pool_add(db, records.Pooled("agent-pool-a", 0, "agent-wimg-1", 8192, "ready", AT, 100))
-            await records.pool_add(db, records.Pooled("agent-pool-b", 1, "agent-wimg-1", 8192, "ready", AT))
+            await leftover(db, "agent-pool-a", 0, image="agent-wimg-1", disk=100)
+            await leftover(db, "agent-pool-b", 1, image="agent-wimg-1", disk=None)
             measured = service.disk_measured_of(
                 db,
                 lambda: "/home",
@@ -2022,12 +2012,12 @@ def test_a_pool_entry_is_measured_with_the_disk_its_clone_really_got(store_dsn: 
                 mounted=lambda _path: False,
                 slot_allocated=lambda _slot, names: dict.fromkeys(names),
             )
-            return await measured(15)
+            return await measured()
         finally:
             await db.close()
 
     found = asyncio.run(run())
-    assert found.heartbeat()["disk_container_growth_mib"] == (100 + 15) * 1024
+    assert found.heartbeat()["disk_container_growth_mib"] == 100 * 1024
 
 
 def test_a_read_of_the_slot_answers_never_starts_a_process_and_the_refresh_does() -> None:
@@ -2095,10 +2085,10 @@ def test_the_figures_read_the_slot_answers_and_never_measure_under_the_lock(stor
                 slot_allocated=cache,
                 base_of=service.base_names("agent-", self_mode=False),
             )
-            before = await measured(15)
+            before = await measured()
             assert Command.calls == 0
             cache.refresh()
-            after = await measured(15)
+            after = await measured()
             assert before is not None
             assert after is not None
             return [before.container_growth_mib, after.container_growth_mib]

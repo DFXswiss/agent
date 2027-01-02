@@ -1,6 +1,6 @@
 """The VM manager reads the hub's decisions where it uses them (ADR-820, WP-00; `vm.pool.DecidedVmSettings`): it starts
 and keeps its running VMs - heartbeat, health, idle stop - while `vm_size` is missing (a device without a class, whose
-hub names none), and refuses only the work that needs the size: no pool VM, no slots counted in a size of its own."""
+hub names none), and refuses only the work that needs the size: no VM and no room counted in a size of its own."""
 
 from __future__ import annotations
 
@@ -28,12 +28,12 @@ def _settings(tmp_path: Path) -> VmSettings:
 def test_the_settings_read_each_decision_when_used(tmp_path: Path) -> None:
     settings = _settings(tmp_path)  # built before any decision is there, as at a daemon's start
     decided.install(None, base=None)
-    assert (settings.size_known(), settings.pool_known()) == (False, False)
+    assert settings.size_known() is False
     with pytest.raises(decisions.DecisionMissing, match="decision_missing decisions"):
         _ = settings.vm_idle_seconds
     decided.install(None, base=WITHOUT_SIZE)
-    assert (settings.size_known(), settings.pool_known()) == (False, True)
-    assert (settings.vm_idle_seconds, settings.pool_size, settings.operator_root) == (1800, 1, True)
+    assert settings.size_known() is False
+    assert (settings.vm_idle_seconds, settings.operator_root) == (1800, True)
     with pytest.raises(decisions.DecisionMissing, match=r"decision_missing vm_size\.cpus"):
         _ = settings.cpus
     decided.install({"idle.vm_s": 600})
@@ -45,14 +45,8 @@ def test_a_vm_manager_runs_its_vms_without_vm_size(harness: Harness, tmp_path: P
     harness.settings = _settings(tmp_path)
 
     async def body(manager: VmManager) -> Any:
-        env = manager.env
-        report = await manager.report()
-        held = (env.pool_size(), env.pool_unknown(), manager.pool.disk_in_flight(), await manager.pool.purge(None))
-        return report, held
+        return await manager.report(), manager.slots.disk_in_flight()
 
-    report, held = harness.run(body)
-    # the heartbeat goes on, without pool cores while the hub names no size
-    assert report["pool_ready"] == 0
-    assert "vm_pool_cpus" not in report
-    # the pool fills nothing and gives nothing back
-    assert held == (0, True, 0, 0)
+    report, in_flight = harness.run(body)
+    assert report["vms_running"] == 0  # the heartbeat goes on
+    assert in_flight == 0

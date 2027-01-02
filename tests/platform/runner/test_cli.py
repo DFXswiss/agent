@@ -575,7 +575,7 @@ def test_run_with_a_left_over_pool_setting_starts_and_reports_it_once(
     left_over: str,
 ) -> None:
     """ADR-009 addendum: an old AGENT_RUNNER_POOL_SIZE in runner.env is no config_invalid; the daemon starts and names
-    it once in its log; the pool is the hub's `pool.session` (ADR-820)."""
+    it once in its log; no device keeps a pool of VMs."""
     tools, _ = store_tools
     marker = tmp_path / "marker"
     pkg = area_package({"probe/tasks.py": STOP_TASK})

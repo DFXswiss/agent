@@ -20,7 +20,7 @@ from agent_runner.vm.records import VmRow
 from agent_runner.vm.room import Room
 
 from .guests import ORG, WG_A, WG_B, Harness
-from .test_placement import FULL, ROOM, measured, new_session, placements, set_state, settings
+from .test_placement import FULL, ROOM, measured, new_session, placements, set_state
 
 TASK = "0193001e-0000-7000-8000-0000000000aa"
 
@@ -33,7 +33,6 @@ def instruction(order: Sequence[str], withheld: Sequence[str] = (), wg_id: str =
 def two_vms(harness: Harness) -> tuple[VmRow, VmRow]:
     """Two running 4-core VMs of the workgroup, the one with the smaller ID first."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first, second = new_session(harness), new_session(harness)
 
     async def body(manager: VmManager) -> tuple[VmRow, VmRow]:
@@ -96,7 +95,6 @@ def test_the_room_check_stays_for_every_vm_of_the_hubs_order(harness: Harness) -
 
 def test_a_withheld_vm_is_passed_over_and_a_new_vm_takes_the_session(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
     before = clones(harness)
     chosen, seen = place(harness, {vm.id: ROOM}, instruction([], [vm.id]))
@@ -112,7 +110,6 @@ def test_a_withheld_vm_takes_the_session_when_no_new_vm_can_be_had_and_nothing_i
     by now): the runner takes the withheld VM, measured and with room, instead of refusing - and it asked for the new
     VM without stopping a VM of another workgroup (`evict` False)."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
     harness.physical_mib = 32768 + 8400  # one slot, held by the VM: no slot for a new one
     asked: list[bool] = []
@@ -139,7 +136,6 @@ def test_a_withheld_vm_takes_the_session_when_no_new_vm_can_be_had_and_nothing_i
 
 def test_a_withheld_vm_without_room_is_never_taken(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
     harness.physical_mib = 32768 + 8400
 
@@ -158,7 +154,6 @@ def test_a_withheld_vm_takes_the_session_when_the_new_vm_fails_to_start(harness:
     """Review 1 D1: a clone that fails (`vm_start_failed`) is no reason to refuse a session a withheld VM with room can
     take - develop placed it on that running VM before it tried a clone."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
 
     async def body(manager: VmManager) -> VmRow:
@@ -179,7 +174,6 @@ def test_a_withheld_vm_of_an_older_golden_keeps_its_last_resort(harness: Harness
     """Review 1 D1: a withheld VM of an older golden is passed over for its golden as on develop (not as withheld), so
     it takes the session when no VM of the newest golden can be had."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
     harness.add_golden("g2", minute=5)
     harness.physical_mib = 32768 + 8400  # one slot, held by the VM
@@ -198,7 +192,6 @@ def test_a_withheld_vm_without_room_leaves_the_eviction_as_on_develop(harness: H
     """Review 1 D1: while the withheld VM has no room either, the new VM may stop an idle VM of another workgroup, as
     it does without the hub's order: the first attempt without eviction, then once more with it."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     other = new_session(harness)
     harness.sql("UPDATE runner.session SET wg_id = %s WHERE id = %s", (WG_B, other))
     idle = harness.run(lambda manager: manager.ensure_vm(ORG, WG_B, session_id=other))
@@ -232,7 +225,6 @@ def test_a_workgroup_with_a_vm_set_aside_evicts_nothing_while_a_withheld_vm_has_
     idle VM of another workgroup while the hub withheld a VM - the withheld VM with room takes the session, as the
     order by ID would have placed it there."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     other = new_session(harness)
     harness.sql("UPDATE runner.session SET wg_id = %s WHERE id = %s", (WG_B, other))
     idle = harness.run(lambda manager: manager.ensure_vm(ORG, WG_B, session_id=other))
@@ -271,7 +263,6 @@ def test_a_withheld_vm_the_runner_does_not_run_is_left_out(harness: Harness) -> 
     resort: with no new VM possible and the running VM full, the session is refused `capacity_exhausted`, and only the
     running VM is measured."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
     harness.physical_mib = 32768 + 8400
 
@@ -330,7 +321,6 @@ def test_a_new_subagent_takes_its_parents_vm_with_room_as_before(harness: Harnes
 def test_no_new_vm_while_a_named_vm_has_room(harness: Harness) -> None:
     """At, around or above 12 open the hub names a VM with room in its order: it takes the session, no VM starts."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     vm = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=new_session(harness)))
     before = clones(harness)
     assert place(harness, {vm.id: ROOM}, instruction([vm.id]))[0] == vm.id

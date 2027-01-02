@@ -71,7 +71,7 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert (cfg.vm_load_max_percent, cfg.retired) == (85, ())
     # the former settings are the hub's decisions (ADR-820): the test device holds the hub's seeded ones
     # (`tests/platform/runner/decided.py`), and the configuration holds none of its own
-    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib, cfg.vm_disk_gib, cfg.pool_size) == (4, 8192, 60, 1)
+    assert (cfg.vm_cpus, cfg.vm_memory_mib, cfg.vm_disk_gib) == (4, 8192, 60)
     assert (cfg.session_idle_seconds, cfg.vm_idle_seconds, cfg.guest_operator_root) == (1800, 1800, True)
     assert cfg.textfile_dir is None
     assert cfg.model_catalog is None
@@ -364,7 +364,7 @@ def test_integers(name: str, base: dict[str, str]) -> None:
 
 
 def test_the_pool_size_is_no_setting() -> None:
-    """The warm pools are the hub's decision (`pool`, ADR-820): neither a constant nor a setting of the device."""
+    """A device keeps no reserve VMs: their number is neither a constant nor a setting nor a value of the device."""
     assert not hasattr(config_module, "POOL_SIZE")
     assert "POOL_SIZE" not in NAMES
     assert "POOL_SIZE" not in config_module._INTEGERS
@@ -386,7 +386,7 @@ def test_retired_pool_size_is_ignored(value: str, kind: str | None, base: dict[s
     base["AGENT_RUNNER_POOL_SIZE"] = value
     cfg = load(base, device_kind=kind)
     assert cfg.ignored == ("POOL_SIZE",)
-    assert cfg.pool_size == 1  # the hub's `pool.session`
+    assert not hasattr(cfg, "pool_size")
     assert "AGENT_RUNNER_POOL_SIZE" not in environment(cfg)
 
 
@@ -460,7 +460,7 @@ def test_a_moved_setting_is_never_read(name: str, value: str, base: dict[str, st
     assert cfg.moved_operator_root is expected
     assert dataclasses.replace(cfg, moved=(), moved_operator_root=None) == load(base, device_kind="org")
     assert PREFIX + name not in environment(cfg)
-    assert (cfg.session_idle_seconds, cfg.workvm_max_cpus, cfg.pool_size, cfg.workvm_pool_size) == (1800, 8, 1, 1)
+    assert (cfg.session_idle_seconds, cfg.workvm_max_cpus) == (1800, 8)
     assert (cfg.browser_search_url, cfg.guest_operator_root, cfg.log_max_mib) == ("", True, 256)
     lines: list[tuple[str, dict[str, str | int]]] = []
     lifecycle._announce(cfg, lambda line, fields: lines.append((line, fields)))
@@ -934,11 +934,11 @@ def test_the_token_files_leave_the_operators_github_account_as_it_is(base: dict[
 
 def test_workvm_defaults_offer_no_work_vm(base: dict[str, str]) -> None:
     cfg = load(base)
-    # ADR-059 addendum 4: no fixed number of work VMs; the free resources decide; the times, the pool and the largest
-    # size are the hub's decisions (ADR-820)
+    # ADR-059 addendum 4: no fixed number of work VMs; the free resources decide; the times and the largest size
+    # are the hub's decisions (ADR-820)
     assert (cfg.workvm_slots_self, cfg.workvm_max_cpus) == (False, 8)
     assert cfg.cpu_load_max_percent is None  # the device's one admission: about 1-2 cores stay free
-    assert (cfg.workvm_idle_seconds, cfg.workvm_queue_seconds, cfg.workvm_pool_size) == (600, 900, 1)
+    assert (cfg.workvm_idle_seconds, cfg.workvm_queue_seconds) == (600, 900)
     assert cfg.workvm_keep_stopped_seconds == 86400  # ADR-059 addendum 4
     assert not hasattr(cfg, "workvm_disk_quota_gib")  # retired (#1855): the hub allocates the whole disk
     assert (cfg.workvm_ssh_port_base, cfg.workvm_template) == (47200, None)
@@ -979,13 +979,13 @@ def test_workvm_settings_are_checked(base: dict[str, str]) -> None:
 
 @pytest.mark.parametrize("vm_class", ["M5", "M6"])
 def test_the_class_of_the_device_changes_no_size_the_hub_decides(base: dict[str, str], vm_class: str) -> None:
-    """ADR-820: the pool size and the largest work VM are the hub's (`vm_size`, `workvm.max_size`), which sends the RAM
-    and disk of the device's class itself; the class read at the start sizes only the VMs the runner creates from the
-    hub's cores (`vm_size.memory_mib`)."""
+    """ADR-820: the size of a VM and the largest work VM are the hub's (`vm_size`, `workvm.max_size`), which sends the
+    RAM and disk of the device's class itself; the class read at the start sizes only the VMs the runner creates from
+    the hub's cores (`vm_size.memory_mib`)."""
     cfg = config_module.with_class(load(base), vm_class)
-    assert (cfg.vm_class, cfg.vm_pool_cpus, cfg.workvm_max_cpus) == (vm_class, 4, 8)
+    assert (cfg.vm_class, cfg.vm_cpus, cfg.workvm_max_cpus) == (vm_class, 4, 8)
     decided.install({"vm_size.cpus": 16, "vm_size.memory_mib": 49152, "vm_size.disk_gib": 240, "workvm.max_size": 16})
-    assert (cfg.vm_pool_cpus, cfg.vm_pool_memory_mib, cfg.vm_disk_gib, cfg.workvm_max_cpus) == (16, 49152, 240, 16)
+    assert (cfg.vm_cpus, cfg.vm_memory_mib, cfg.vm_disk_gib, cfg.workvm_max_cpus) == (16, 49152, 240, 16)
 
 
 def test_only_a_persons_limit_holds_a_test_vm(base: dict[str, str]) -> None:
@@ -1004,11 +1004,9 @@ def test_only_a_persons_limit_holds_a_test_vm(base: dict[str, str]) -> None:
 @pytest.mark.parametrize(
     ("field", "read"),
     [
-        ("vm_size.cpus", lambda cfg: cfg.vm_pool_cpus),
-        ("vm_size.memory_mib", lambda cfg: cfg.vm_pool_memory_mib),
+        ("vm_size.cpus", lambda cfg: cfg.vm_cpus),
+        ("vm_size.memory_mib", lambda cfg: cfg.vm_memory_mib),
         ("vm_size.disk_gib", lambda cfg: cfg.vm_disk_gib),
-        ("pool.session", lambda cfg: cfg.pool_size),
-        ("pool.workvm", lambda cfg: cfg.workvm_pool_size),
         ("idle.session_s", lambda cfg: cfg.session_idle_seconds),
         ("idle.vm_s", lambda cfg: cfg.vm_idle_seconds),
         ("idle.workvm_s", lambda cfg: cfg.workvm_idle_seconds),

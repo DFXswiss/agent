@@ -32,8 +32,7 @@ import pytest
 
 from agent_runner.vm.lima import Lima
 from agent_runner.workvm import image, service, shell
-from agent_runner.workvm.manager import POOL_CPUS, SIZES, Deps, Settings, WorkVms
-from agent_runner.workvm.records import Pooled
+from agent_runner.workvm.manager import LOGIN_CPUS, SIZES, Deps, Settings, WorkVms
 from agent_runner.workvm.shell import SlotCommand, VmShell
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -48,7 +47,7 @@ chmod 0755 /usr/local/bin/node /usr/local/sbin/workvm-job /usr/local/bin/workvm-
 echo built > {MARKER}
 """
 SMALL = {r"^cpus: \d+$": "cpus: 2", r"^memory: \S+$": "memory: 2GiB", r"^disk: \S+$": "disk: 10GiB"}
-GROWN_GIB = SIZES[POOL_CPUS][2]
+GROWN_GIB = SIZES[LOGIN_CPUS][2]
 
 pytestmark = pytest.mark.timeout(1200)
 
@@ -105,11 +104,11 @@ def free_port() -> int:
 
 
 def clone_sets(slot: int) -> list[str]:
-    """The `limactl clone --set` expressions of production (`WorkVms._sets` of a pool entry, `POOL_CPUS`: 4 CPUs,
+    """The `limactl clone --set` expressions of production (`WorkVms._sets` of a VM of `LOGIN_CPUS`: 4 CPUs,
     8 GiB, 50 GiB disk, pinned SSH port, resolvers), then CPUs and memory made small again (a later `--set` wins)."""
     settings = Settings(
         slots=1,
-        max_cpus=POOL_CPUS,
+        max_cpus=LOGIN_CPUS,
         idle_seconds=60,
         queue_seconds=60,
         ssh_port_base=free_port() - slot,
@@ -119,7 +118,7 @@ def clone_sets(slot: int) -> list[str]:
     deps = Deps(
         unused,
         settings,
-        unused,
+        lambda: datetime.now(UTC),
         unused,
         unused,
         unused,
@@ -132,8 +131,7 @@ def clone_sets(slot: int) -> list[str]:
         guest_states=unused,
     )
     vms = WorkVms(deps)
-    entry = Pooled("wvm-probe", slot, "image", SIZES[POOL_CPUS][1], "starting", datetime.now(UTC))
-    probe = vms._probe(entry, SIZES[POOL_CPUS][2])
+    probe = vms._unnamed("wvm-probe", slot)
     return [*vms._sets(probe), ".cpus=2", '.memory="2GiB"']
 
 

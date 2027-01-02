@@ -58,9 +58,10 @@ def test_the_extension_point_is_discovered() -> None:
     assert billing_vms.work_vms in meter.sources()
 
 
-def test_a_ready_pool_entry_is_borne_by_the_device(migrated_dsn: str) -> None:
-    """Owner rule of 2026-12-14: a started pool entry holds capacity no workgroup holds - the device bears it, with the
-    RAM of its entry and the disk of its cores; an entry still starting is not running yet."""
+def test_a_reserve_vm_an_earlier_daemon_left_is_borne_by_the_device(migrated_dsn: str) -> None:
+    """Owner rule of 2026-12-14: a started reserve VM holds capacity no workgroup holds - the device bears it until the
+    clean-up deleted it, with the RAM of its entry and the disk of its cores; an entry still starting is not
+    running yet."""
     with psycopg.connect(migrated_dsn, autocommit=True) as conn:
         for name, slot, state in (("wp-t-wvm-0000000b", 1, "ready"), ("wp-t-wvm-0000000c", 2, "starting")):
             conn.execute(

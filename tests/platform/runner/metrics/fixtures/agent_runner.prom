@@ -25,9 +25,6 @@ agent_runner_device_vm_memory_budget_bytes 68719476736
 # HELP agent_runner_device_vm_memory_used_bytes Memory the host really uses (vm_stat; the promise when unmeasured).
 # TYPE agent_runner_device_vm_memory_used_bytes gauge
 agent_runner_device_vm_memory_used_bytes 17179869184
-# HELP agent_runner_device_pool_ready Warm pool VMs ready for assignment.
-# TYPE agent_runner_device_pool_ready gauge
-agent_runner_device_pool_ready 1
 # HELP agent_runner_device_capacity_low 1 when a new VM is short of room: under 10 % of the RAM above the reserve free for it (really free or still to be promised).
 # TYPE agent_runner_device_capacity_low gauge
 agent_runner_device_capacity_low 0
@@ -77,16 +74,16 @@ agent_runner_device_reads_slow_total 0
 # HELP agent_runner_github_identity_foreign_total GitHub steps refused because they named another person's own GitHub account than the task owner's (ADR-628).
 # TYPE agent_runner_github_identity_foreign_total counter
 agent_runner_github_identity_foreign_total 0
-# HELP agent_runner_workvm_starts_total Work VMs started (from the warm pool or cloned on demand).
+# HELP agent_runner_workvm_starts_total Work VMs started (cloned on demand or a stopped one started again).
 # TYPE agent_runner_workvm_starts_total counter
 agent_runner_workvm_starts_total 3
-# HELP agent_runner_workvm_cold_starts_total Work VMs cloned and booted on demand (not from the warm pool).
+# HELP agent_runner_workvm_cold_starts_total Work VMs cloned and booted on demand.
 # TYPE agent_runner_workvm_cold_starts_total counter
 agent_runner_workvm_cold_starts_total 1
 # HELP agent_runner_device_start_timeouts_total Session starts ended because the agent made no progress or took too long (agent_start_timeout).
 # TYPE agent_runner_device_start_timeouts_total counter
 agent_runner_device_start_timeouts_total 0
-# HELP agent_runner_workvm_start_failures_total Work VM starts that failed in Lima or in the ready check (new, stopped and pool VMs).
+# HELP agent_runner_workvm_start_failures_total Work VM starts that failed in Lima or in the ready check (new and stopped VMs).
 # TYPE agent_runner_workvm_start_failures_total counter
 agent_runner_workvm_start_failures_total 0
 # HELP agent_runner_workvm_start_queue_seconds_total Seconds work VM starts spent waiting in the capacity queue for a free slot, RAM and disk.

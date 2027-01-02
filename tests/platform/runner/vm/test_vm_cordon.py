@@ -36,7 +36,7 @@ from .test_choice import add_row, rows_only
 from .test_golden_switch import Checkpoints
 from .test_golden_switch_store import StoreHook, accept, context_row
 from .test_lifecycle import ensure, stop_vm_of
-from .test_placement import FULL, ROOM, measured, new_session, placements, sessions, set_state, settings
+from .test_placement import FULL, ROOM, measured, new_session, placements, sessions, set_state
 from .test_preferred_room import alerts, complete, paused, resume_bond, two_vms
 from .test_vm_replace import lose, replace, request, running_vm
 
@@ -49,7 +49,6 @@ def cordon(harness: Harness, vm_id: str) -> None:
 
 def with_golden(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
 
 
 # -- new tasks ----------------------------------------------------------------------------------------------------

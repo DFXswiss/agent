@@ -16,9 +16,8 @@ from agent_runner.vm.lima import LimaError
 from agent_runner.workvm import manager as manager_module
 from agent_runner.workvm import records
 from agent_runner.workvm.manager import WorkVms
-from agent_runner.workvm.records import Pooled
 
-from .kit import CHILD, START, TASK_B, World, session
+from .kit import CHILD, TASK_B, World, session
 
 BASE_GIB = 50
 """The disk of the work image (`images/workvm.yaml`), so of every clone base made from it."""
@@ -84,7 +83,7 @@ def test_the_disk_booking_counts_the_disk_of_the_base(world: World) -> None:
 
     async def body(vms: WorkVms) -> int:
         await vms.request(session(), {"cpus": 1})
-        return await records.disk_in_use(vms.deps.db, 0)
+        return await records.disk_in_use(vms.deps.db)
 
     assert world.run(body) == BASE_GIB  # not the 15 GiB of one core
 
@@ -95,28 +94,6 @@ def test_a_base_lima_does_not_know_leaves_the_disk_of_the_cores(world: World) ->
     result = world.run(lambda vms: vms.request(session(), {"cpus": 1}))
     assert disk_set(world) == '.disk="15GiB"'
     assert result["disk_gib"] == 15
-
-
-def test_a_pool_entry_keeps_the_disk_of_a_larger_base(world: World) -> None:
-    """Review 1 of #1858: a base larger than the known one (an older base whose replacement failed) gives the pool
-    entry 70 GiB. The entry records the 70 GiB its clone got, the next pass keeps it (not cloned again and again), and
-    its assignment books 70 GiB - never the 60 GiB of the pool's 4 cores."""
-    on_class(world, vm_size.M6, pool_size=1)
-    assert world.image is not None
-    world.bases[world.image] = 70  # more than the 60 GiB of the pool's 4 cores; the known base is not raised
-
-    async def body(vms: WorkVms) -> tuple[Any, ...]:
-        started = await vms.pool_pass()
-        [entry] = await records.pool(vms.deps.db)
-        again = await vms.pool_pass()
-        kept = [found.lima_name for found in await records.pool(vms.deps.db)]
-        assigned = await vms.request(session(), {"cpus": 4})
-        return started, entry, again, kept, assigned
-
-    started, entry, again, kept, assigned = world.run(body)
-    assert disk_set(world) == '.disk="70GiB"'
-    assert (started, entry.disk_gib, again, kept) == (1, 70, 0, [entry.lima_name])
-    assert (assigned["disk_gib"], disks(world)) == (70, [70])
 
 
 def test_the_disk_of_a_known_base_is_booked_before_the_clone(world: World) -> None:
@@ -151,41 +128,6 @@ def test_can_start_charges_the_disk_of_the_base_up_to_one_start(world: World) ->
     assert world.run(lambda vms: vms.can_start(1)) is True
 
 
-def test_a_pool_entry_is_charged_while_it_starts_and_then_measured(world: World) -> None:
-    """ADR-2928: an entry cloned from a 70 GiB base is charged 16 GiB while it starts; once ready, the free space
-    shows what it wrote and nothing is charged for it. The report of the slots still names its whole disk."""
-    on_class(world, vm_size.M6, disk_free_gib=20 + 16 + 15)
-    assert world.image is not None
-    image = world.image
-    world.known_bases[image] = 70
-
-    async def body(vms: WorkVms) -> tuple[bool, bool, bool, int, int]:
-        await records.pool_add(vms.deps.db, Pooled("wp-t-pool", 0, image, 8192, "starting", START))
-        short = await vms.can_start(1)
-        world.disk_free_gib = 20 + 16 + 16
-        beside = await vms.can_start(1)
-        await records.pool_remove(vms.deps.db, "wp-t-pool")
-        await records.pool_add(vms.deps.db, Pooled("wp-t-pool", 0, image, 8192, "ready", START))
-        world.disk_free_gib = 20 + 16
-        ready = await vms.can_start(1)
-        return short, beside, ready, vms.pool_gib, (await vms.slot_state()).disk_used_gib
-
-    assert world.run(body) == (False, True, True, 70, 70)
-
-
-def test_a_pool_entry_assigned_books_the_disk_of_the_base(world: World) -> None:
-    on_class(world, vm_size.M6, pool_size=1)
-    assert world.image is not None
-    world.bases[world.image] = world.known_bases[world.image] = 70  # more than the 60 GiB of the pool's 4 cores
-
-    async def body(vms: WorkVms) -> dict[str, Any]:
-        assert await vms.pool_pass() == 1
-        return await vms.request(session(), {"cpus": 4})
-
-    result = world.run(body)
-    assert (result["disk_gib"], disks(world), disk_set(world)) == (70, [70], '.disk="70GiB"')
-
-
 def test_a_base_lima_cannot_look_up_leaves_the_booked_disk(world: World) -> None:
     """`_clone_disk`: a failed lookup of the base (`LimaError`) leaves the disk booked for the clone."""
     on_class(world, vm_size.M6)
@@ -205,30 +147,3 @@ def test_the_fake_lima_refuses_to_shrink_as_lima_does(world: World) -> None:
     with pytest.raises(LimaError) as caught:
         lima.clone(world.image, "wp-t-x", sets=['.disk="25GiB"'])
     assert "shrinking the disk (50GiB --> 25GiB) is not supported" in caught.value.detail
-
-
-def test_a_pool_entry_from_before_the_upgrade_is_never_assigned_and_is_replaced(world: World) -> None:
-    """15 GiB per vCPU (2026-12-19), the first refill after an upgrade with the image unchanged: an entry the former
-    runner made records no disk - its clone may hold a disk of another table or base. A request of the pool's cores
-    before the refill never takes it (it is cloned cold with its real disk), the pool pass replaces it, and the new
-    entry is assigned with exactly the disk its clone got; no assigned VM is touched."""
-    on_class(world, vm_size.M6, pool_size=1)
-    assert world.image is not None
-    image = world.image
-    world.bases[image] = world.known_bases[image] = 15
-
-    async def body(vms: WorkVms) -> tuple[Any, ...]:
-        await records.pool_add(vms.deps.db, Pooled("wp-t-legacy", 7, image, 8192, "ready", START))
-        first = await vms.request(session(), {"cpus": 4})
-        kept = [entry.lima_name for entry in await records.pool(vms.deps.db)]
-        assert await vms.pool_pass() == 1  # the legacy entry goes, a new one is made
-        [fresh] = await records.pool(vms.deps.db)
-        second = await vms.request(session(CHILD, task_id=TASK_B), {"cpus": 4})
-        return first, kept, fresh, second, await records.get(vms.deps.db, first["workvm_id"])
-
-    first, kept, fresh, second, row = world.run(body)
-    assert kept == ["wp-t-legacy"]  # not taken by the request before the refill
-    assert row is not None
-    assert (first["disk_gib"], row.disk_gib, row.lima_name != "wp-t-legacy") == (60, 60, True)
-    assert fresh.disk_gib == 60
-    assert second["disk_gib"] == 60

@@ -1,5 +1,5 @@
-"""U-RUN-vm on demand (rule of HOT-50: a VM when one is needed; ADR-074, ADR-308): an own device builds no golden and
-keeps no pool VM until a VM session needs one, and an update removes what such a device made for nothing.
+"""U-RUN-vm on demand (rule of HOT-50: a VM when one is needed; ADR-074, ADR-308): an own device builds no golden
+until a VM session needs one, and an update removes the goldens such a device made for nothing.
 
 Lima is the fake of `guests.py` with real guest control processes, the store a real PostgreSQL database."""
 
@@ -15,7 +15,6 @@ import pytest
 
 from agent_runner.errors import RunnerError
 from agent_runner.vm import demand, tasks
-from agent_runner.vm import records as vm_records
 from agent_runner.vm.golden import BUILD_LOCK
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.on_demand import OnDemand
@@ -58,7 +57,6 @@ def test_an_own_device_reports_room_until_a_vm_session_asks_and_then_builds(harn
     async def body(manager: VmManager) -> tuple[Any, ...]:
         on_demand = own(manager, tmp_path, build)
         quiet = await manager.report()  # no golden, no demand: the hub may place a VM session here
-        assert await manager.refill() == 0
         with pytest.raises(RunnerError) as waiting:
             await manager.ensure_vm(ORG, WG_A)
         with pytest.raises(RunnerError):
@@ -71,81 +69,52 @@ def test_an_own_device_reports_room_until_a_vm_session_asks_and_then_builds(harn
     quiet, waiting, building = harness.run(body)
     assert quiet["memory_free_mib"] > 0
     assert (waiting.code, waiting.name) == ("capacity_exhausted", "golden")
-    assert (building["memory_free_mib"], building["pool_ready"]) == (0, 0)
+    assert building["memory_free_mib"] == 0
     assert demand.wanted(tmp_path)
     assert build.started == 2
     assert [line for line in harness.logs if line[0] == "vm.golden_wanted"] == [("vm.golden_wanted", {})]
-    assert not [line for line in harness.logs if line[0] == "vm.pool_no_golden"]  # nothing to say without demand
 
 
 def test_a_platform_device_waits_for_its_golden_as_before(harness: Harness) -> None:
     async def body(manager: VmManager) -> dict[str, object]:
-        assert await manager.refill() == 0
         with pytest.raises(RunnerError):
             await manager.ensure_vm(ORG, WG_A)
         return await manager.report()
 
     report = harness.run(body)
-    assert (report["memory_free_mib"], report["pool_ready"]) == (0, 0)
-    assert ("vm.pool_no_golden", {}) in harness.logs
+    assert report["memory_free_mib"] == 0
+    assert harness.fake.ops().count("clone") == 0
 
 
-def test_the_update_removes_the_pool_vm_and_the_golden_nobody_asked_for(harness: Harness, tmp_path: Path) -> None:
+def test_the_update_removes_the_goldens_nobody_asked_for(harness: Harness, tmp_path: Path) -> None:
     records = tmp_path / "golden"
     records.mkdir()
     (records / "g1.json").write_text("{}")
     harness.add_golden("g1", minute=1)
     harness.add_golden("cachetag", state="retired")
     harness.sql("UPDATE runner.golden SET lima_name = 'cache-golden-cachetag' WHERE version = 'cachetag'")
+    harness.reserve("vm-0000aaaa")
 
-    async def body(manager: VmManager) -> tuple[dict[str, int], dict[str, int], int]:
-        await manager.refill()  # the pool VM the first version kept
+    async def body(manager: VmManager) -> tuple[list[str], dict[str, int], dict[str, int]]:
+        reserve = await manager.reserve_pass()  # the reserve VM the first version kept goes first: it names g1
         manager.env.golden_records = records
         on_demand = own(manager, tmp_path / "home")
         (tmp_path / "home").mkdir()
         removed = await on_demand.clean_pass()
         again = await on_demand.clean_pass()
-        return removed, again, await manager.refill()
+        return reserve, removed, again
 
-    removed, again, refilled = harness.run(body)
-    assert removed == {"vms": 1, "goldens": 2}
-    assert again == {"vms": 0, "goldens": 0}
-    assert refilled == 0  # no golden, no pool
+    reserve, removed, again = harness.run(body)
+    assert reserve == ["vm-0000aaaa"]
+    assert removed == {"goldens": 2}
+    assert again == {"goldens": 0}
     assert harness.live() == []
     assert harness.sql("SELECT version FROM runner.golden") == []
     assert list(records.iterdir()) == []
     deleted = [argv[-1] for argv, _timeout in harness.fake.calls if argv[0] == "delete"]
     assert f"{PREFIX}golden-g1" in deleted
     assert "cache-golden-cachetag" not in deleted  # a shared cache is never deleted here
-    assert ("vm.on_demand_removed", {"vms": 1, "goldens": 2}) in harness.logs
-
-
-def test_a_pool_vm_taken_for_a_workgroup_meanwhile_is_left_to_it(
-    harness: Harness, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """The removal claims each pool VM before it deletes it: one a session took after the listing stays."""
-    harness.add_golden("g1")
-    real_live = vm_records.live
-
-    async def taken_after_listing(db: Any, state: str) -> Any:
-        found = await real_live(db, state)
-        for row in found:
-            harness.sql(
-                "UPDATE runner.vm SET state = 'assigning', wg_id = %s, org_id = %s WHERE id = %s", (WG_A, ORG, row.id)
-            )
-        return found
-
-    async def body(manager: VmManager) -> tuple[dict[str, int], list[str]]:
-        await manager.refill()
-        pool = [row.id for row in await vm_records.live(manager.env.db, "pool")]
-        (tmp_path / "home").mkdir()
-        monkeypatch.setattr(vm_records, "live", taken_after_listing)
-        return await own(manager, tmp_path / "home").clean_pass(), pool
-
-    removed, pool = harness.run(body, reconcile=False)
-    assert len(pool) == 1
-    assert removed["vms"] == 0
-    assert [row["state"] for row in harness.vms() if row["id"] == pool[0]] == ["assigning"]
+    assert ("vm.on_demand_removed", {"goldens": 2}) in harness.logs
 
 
 def test_a_device_where_a_vm_session_ran_keeps_its_golden(harness: Harness, tmp_path: Path) -> None:
@@ -183,7 +152,7 @@ def test_nothing_is_removed_while_a_release_runs_or_a_vm_names_the_golden(
         " VALUES ('vm-0000000c', 'z-arp', 'g1', 'stopped', 'x', 4, 8192, %s)",
         (NOW,),
     )
-    assert harness.run(body, reconcile=False) == {"vms": 0, "goldens": 0}
+    assert harness.run(body, reconcile=False) == {"goldens": 0}
     assert [row["version"] for row in harness.sql("SELECT version FROM runner.golden")] == ["g1"]
 
 
@@ -194,7 +163,7 @@ def test_an_instance_lima_cannot_delete_is_logged(harness: Harness, tmp_path: Pa
     async def body(manager: VmManager) -> dict[str, int]:
         return await own(manager, tmp_path).clean_pass()
 
-    assert harness.run(body, reconcile=False) == {"vms": 0, "goldens": 1}
+    assert harness.run(body, reconcile=False) == {"goldens": 1}
     assert [line[1] for line in harness.logs if line[0] == "vm.golden_remove_failed"] == [
         {"version": "g1", "code": "lima_failed"}
     ]

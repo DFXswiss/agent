@@ -243,7 +243,7 @@ def test_a_bound_of_100_percent_or_more_keeps_no_reserve_but_the_session_core(pe
 
 
 def test_a_vm_no_request_waited_for_holds_its_boot_cores_too() -> None:
-    """A warm pool clone (`booting`) holds `START_CORES` like an admitted VM, and leaves the holds of sessions alone."""
+    """A VM that boots (`booting`) holds `START_CORES` like an admitted VM, and leaves the holds of sessions alone."""
     gate = Admission(cpu_load_max=1.0, clock=lambda: 0.0, cpu_sample=measured(2.5))
 
     async def body() -> tuple[bool, bool, int]:

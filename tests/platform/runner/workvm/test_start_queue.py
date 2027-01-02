@@ -90,7 +90,7 @@ def test_a_start_is_not_held_by_blocking_calls_in_the_default_pool(world: World)
     the next VM would wait behind them. Here the only thread of the default pool is held for the whole start; the
     `limactl` calls run in their own pool (`lima.blocking`). Red before: the clone waited for the held thread and the
     start ran into its bound."""
-    world.settings = dataclasses.replace(world.settings, pool_size=0)
+    world.settings = dataclasses.replace(world.settings)
 
     async def body(vms: WorkVms) -> list[Any]:
         asyncio.get_running_loop().set_default_executor(concurrent.futures.ThreadPoolExecutor(max_workers=1))
@@ -361,22 +361,6 @@ def test_the_default_alarm_does_nothing(world: World, monkeypatch: pytest.Monkey
     assert world.run(body) == 1
 
 
-def test_a_ready_pool_entry_gives_its_slot_to_a_larger_request(world: World) -> None:
-    """A large VM cannot take the standard pool entry; with every slot held, the entry gives its slot back at once."""
-    world.settings = dataclasses.replace(world.settings, slots=2, pool_size=1)
-    working(world, TASK, TASK_B)
-
-    async def body(vms: WorkVms) -> list[Any]:
-        await vms.request(of(TASK), {"cpus": 4})
-        assert await vms.pool_pass() == 1
-        world.sleeps.clear()
-        created = await vms.request(of(TASK_B), {"cpus": 8})
-        return [created["cpus"], await records.pool(vms.deps.db), list(world.sleeps)]
-
-    cpus, pool, sleeps = world.run(body)
-    assert (cpus, pool, sleeps) == (8, [], [])
-
-
 def test_a_stopped_vm_whose_own_slot_an_idle_vm_holds_starts_at_once(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -465,8 +449,8 @@ def test_a_busy_cpu_lets_one_start_boot_at_a_time(world: World) -> None:
 
 
 def test_the_cpu_stays_a_hard_bound_for_a_vm_that_can_go_elsewhere() -> None:
-    """A workgroup VM (the hub places a refused session on another device), a CI VM, a look and the pool refill
-    (`booting` None) are refused while the CPU is busy; a work VM a request waits for only while another start boots."""
+    """A workgroup VM (the hub places a refused session on another device), a CI VM and a look (`booting`
+    None) are refused while the CPU is busy; a work VM a request waits for only while another start boots."""
 
     async def busy() -> float:
         return 2.0

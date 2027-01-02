@@ -1,7 +1,7 @@
 """U-RUN-vm placement (HOT-32; 05-runner.md sections 1.1, 3.2, 3.3): the room of a running VM is measured before every
 placement, no fixed number of sessions per VM; a full or unmeasured VM gets no further session, a new VM takes it; a
 change of the VM size applies to new VMs only - a VM of the older size keeps its sessions, takes no new one and stops
-when its last session ended; the pool follows the current size; a restart of the runner ends no VM and no session;
+when its last session ended; a restart of the runner ends no VM and no session;
 every placement is logged and counted with the chosen VM, the measured room and the reason.
 
 Lima is the fake of `guests.py` with real guest control processes, the store a real PostgreSQL database; every
@@ -82,7 +82,6 @@ def placements(harness: Harness) -> list[dict[str, str | int]]:
 
 def test_a_full_vm_the_new_session_lands_in_a_new_vm(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first, second = new_session(harness), new_session(harness)
     rooms: dict[str, Room] = {}
 
@@ -112,7 +111,6 @@ def test_a_full_vm_the_new_session_lands_in_a_new_vm(harness: Harness) -> None:
 
 def test_a_vm_with_room_the_new_session_lands_in_the_same_vm(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first, second = new_session(harness), new_session(harness)
 
     async def body(manager: VmManager) -> Any:
@@ -146,7 +144,6 @@ def test_a_placement_on_a_running_vm_holds_no_core_and_a_new_vm_counts_once(harn
     only a VM that really boots holds `START_CORES` and counts for the wait estimate - the new VM once (where its slot
     was taken), the second session on that running VM not at all."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first, second = new_session(harness), new_session(harness)
 
     async def body(manager: VmManager) -> Any:
@@ -167,7 +164,6 @@ def test_a_new_subagent_leaves_its_parents_full_vm_for_a_new_one(harness: Harnes
     gets another VM - here a new one (`moved`, `via=new_vm`), not the full VM (formerly `stay=subagent`, HOT-48). A
     new task then takes the new VM that has room."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child, other = new_session(harness), new_session(harness), new_session(harness)
     rooms: dict[str, Room] = {}
 
@@ -196,7 +192,6 @@ def test_a_start_set_up_again_avoids_the_vm_it_failed_on(harness: Harness) -> No
     """HOT-42: the start of a session that made no progress on its VM is set up again on another VM; `avoid` leaves
     that VM out even when it is preferred and has room, and it does not count as lost."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first, second = new_session(harness), new_session(harness)
 
     async def body(manager: VmManager) -> Any:
@@ -260,7 +255,6 @@ def test_a_session_placed_but_not_started_yet_holds_its_room(harness: Harness) -
     `room.checker` counts such a session (`records.session_tasks` names it, the guest does not report it yet) as one
     more largest task, so two new tasks one after the other do not both take the room for one."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     running, first, second = new_session(harness), new_session(harness), new_session(harness)
     guest = Guest([running])
 
@@ -300,7 +294,6 @@ def test_a_session_placed_but_not_started_yet_holds_its_room(harness: Harness) -
 def test_an_unmeasured_vm_gets_no_new_session(harness: Harness) -> None:
     """A guest that does not answer its metrics in time is not a VM with room (HOT-32: look first)."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first, second = new_session(harness), new_session(harness)
     rooms: dict[str, Room] = {}
 
@@ -321,7 +314,6 @@ def test_a_vm_short_of_disk_takes_no_session_and_opens_again_once_its_guest_free
     such a VM over as `disk` with the measured free MiB in the log; once its guest removed ended sessions and the free
     disk is above `VM_DISK_FREE_MIN_MIB` again, the next placement takes it again, without an operator."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     running, first, second = new_session(harness), new_session(harness), new_session(harness)
     guest = Guest([running], disk_free_mib=0)
     full = Guest([first], disk_free_mib=0)  # the further VM fills up as well: only the freed one has room at the end
@@ -364,7 +356,6 @@ def test_a_preferred_vm_short_of_disk_is_left_like_a_full_one(harness: Harness) 
     """A new main session that prefers a VM (`vm_id_pref`, `resume_from`) leaves it when its disk is short, and the
     VM is passed over as `disk` (05-runner.md section 3.3.1 "Preferred VMs")."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first, second = new_session(harness), new_session(harness)
     rooms: dict[str, Room] = {}
     short = Room(False, 4096, 480, 0.35, 0.4, disk_free_mib=100, disk_low=True)
@@ -386,7 +377,6 @@ def test_after_a_size_change_new_sessions_land_in_a_new_vm_and_the_old_ones_go_o
     """D5 of the sizes in cores: the hub owns the size (`vm_cpus` of each placement, the workgroup's
     `session_vm_cpus`); a running VM of another size keeps its sessions, takes no new task and is never resized."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first = new_session(harness)
     old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=first, cpus=4))
     assert (old.cpus, old.memory_mib) == (4, 8192)
@@ -442,7 +432,6 @@ def test_a_new_vm_has_the_cores_of_its_placement(harness: Harness, cpus: int) ->
     """Every size of the class sold (M6, the device's class without a device state): N cores and `2048 * N` MiB RAM,
     cloned with exactly these values."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first = new_session(harness)
     row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=first, cpus=cpus))
     assert (row.cpus, row.memory_mib) == (cpus, 2048 * cpus)
@@ -468,10 +457,9 @@ def test_a_placement_of_other_cores_starts_nothing(harness: Harness, cpus: int) 
 
 def test_a_session_whose_size_the_hub_named_nowhere_gets_no_new_vm(harness: Harness) -> None:
     """Review 2 of #1085: a session the hub does not list and whose size it named nowhere (`size_named` False) never
-    gets a VM of the pool's size: no new VM and no other VM of the workgroup - refused `vm_start_failed`
+    gets a VM of the default size: no new VM and no other VM of the workgroup - refused `vm_start_failed`
     `vm_size_invalid`, logged. The VMs that run go on."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first, unnamed = new_session(harness), new_session(harness)
 
     async def body(manager: VmManager) -> Any:
@@ -491,7 +479,6 @@ def test_a_session_whose_size_the_hub_named_nowhere_gets_no_new_vm(harness: Harn
 def test_a_session_whose_size_the_hub_named_nowhere_keeps_its_preferred_vm(harness: Harness) -> None:
     """Review 2 of #1085: its own or its parent's VM needs no size decision - a resume or a child still goes there."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     parent, child = new_session(harness), new_session(harness)
 
     async def body(manager: VmManager) -> Any:
@@ -512,7 +499,6 @@ def test_a_test_task_session_whose_size_the_hub_named_nowhere_gets_only_the_task
     of the task a fresh VM would need the size the hub did not name - refused `vm_start_failed`
     `vm_size_invalid`, logged, nothing started."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     task = str(uuid.uuid4())
     first, second, child, other = (new_session(harness) for _ in range(4))
 
@@ -546,7 +532,6 @@ def test_after_a_newer_golden_new_tasks_land_in_a_new_vm_and_the_old_one_keeps_i
     operation types, e.g. `github.bundle`, and a VM that keeps taking tasks never drains to move); it keeps its own
     sessions, a resume (here of a child) still goes there. A new subagent does not (`test_subagent_placement.py`)."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first = new_session(harness)
     old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=first))
     set_state(harness, first, "working")
@@ -576,7 +561,6 @@ def test_without_a_slot_a_vm_of_an_older_golden_with_room_still_takes_the_new_ta
     """No slot for a VM of the newest golden (`capacity_exhausted`): a running VM of an older golden with room takes the
     new task rather than refusing it; without room there the placement is refused."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first = new_session(harness)
     old = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=first))
     set_state(harness, first, "working")
@@ -604,7 +588,6 @@ def test_without_a_slot_a_vm_of_an_older_golden_with_room_still_takes_the_new_ta
 
 def test_a_stopped_vm_of_the_old_size_whose_sessions_may_not_move_stays_for_them(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first = new_session(harness)
 
     async def stop(manager: VmManager) -> Any:
@@ -613,7 +596,7 @@ def test_a_stopped_vm_of_the_old_size_whose_sessions_may_not_move_stays_for_them
 
     old = harness.run(stop)
     set_state(harness, first, "suspended")  # paused without a checkpoint: it may not move
-    harness.settings = settings(pool_size=0, **LARGER)
+    harness.settings = settings(**LARGER)
     second = new_session(harness)
     new = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, session_id=second))
     assert new.id != old.id
@@ -628,7 +611,6 @@ def test_a_stopped_vm_of_the_old_size_whose_sessions_may_not_move_stays_for_them
 def test_a_restart_of_the_runner_ends_no_session(harness: Harness) -> None:
     """05-runner.md section 1.1: VMs and sessions go on over a restart of the runner, also when the size changed."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     working, idle = new_session(harness), new_session(harness)
 
     async def start(manager: VmManager) -> Any:
@@ -640,12 +622,12 @@ def test_a_restart_of_the_runner_ends_no_session(harness: Harness) -> None:
     set_state(harness, working, "working")
     set_state(harness, idle, "idle")
     before = sessions(harness)
-    harness.settings = settings(pool_size=1, **LARGER)
+    harness.settings = settings(**LARGER)
     harness.logs.clear()
 
     async def restart(manager: VmManager) -> Any:
         counts = await manager.reconcile()  # what the daemon does first after its start
-        await manager.refill()
+        await manager.reserve_pass()
         await manager.golden_switch.run_pass()
         await manager.health_pass()
         return counts, await manager.idle_pass()
@@ -662,33 +644,11 @@ def test_a_restart_of_the_runner_ends_no_session(harness: Harness) -> None:
     assert not [name for name, _fields in harness.logs if name in ("vm.idle_stopped", "vm.resized_stopped")]
 
 
-def test_the_pool_follows_the_current_size(harness: Harness) -> None:
-    harness.add_golden()
-    harness.settings = settings(pool_size=1)
-    assert harness.run(lambda manager: manager.refill()) == 1
-    old = harness.live()[0]["id"]
-    harness.settings = settings(pool_size=1, **LARGER)
-    first = new_session(harness)
-
-    async def take(manager: VmManager) -> Any:
-        # before the refill replaced it, the pool VM of the old size is not taken for a session
-        return await manager.ensure_vm(ORG, WG_A, session_id=first)
-
-    taken = harness.run(take)
-    assert taken.id != old
-    assert (taken.cpus, taken.memory_mib) == (8, 16384)
-    assert harness.run(lambda manager: manager.refill()) == 1
-    pool = [row for row in harness.sql("SELECT id, state, cpus, memory_mib FROM runner.vm") if row["state"] == "pool"]
-    assert [(row["cpus"], row["memory_mib"]) for row in pool] == [(8, 16384)]
-    assert ("vm.pool_resized", {"vm_id": old, "cpus": 4, "memory_mib": 8192}) in harness.logs
-
-
 def test_a_placement_that_waited_for_its_workgroup_says_how_long(harness: Harness) -> None:
     """2026-12-04: a start's step `vm` took 11 minutes (`path=clone`). Every choice of a workgroup runs under the
     workgroup's lock (its clones and restarts do not, `test_parallel_starts`); the placement line names that wait
     (`wg_wait_ms`) from `WG_WAIT_NOTED_S` on, a short one is left out (tests above)."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first = new_session(harness)
 
     async def body(manager: VmManager) -> Any:
@@ -717,7 +677,6 @@ def test_a_start_behind_others_of_its_workgroup_goes_back_to_the_hub(
     wait for its turn to choose longer than `LOCK_WAIT_S`; it is refused, so another device takes it. One
     without a task of the hub, and a resume, wait as before, and the lock is free for the next one."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     monkeypatch.setattr(lifecycle, "LOCK_WAIT_S", 0.05)
     first, second, third = new_session(harness), new_session(harness), new_session(harness)
 
@@ -744,7 +703,6 @@ def test_a_start_behind_others_of_its_workgroup_goes_back_to_the_hub(
 
 def test_a_refused_placement_is_logged_and_counted(harness: Harness) -> None:
     """No running VM with room, no stopped VM and no ready golden: refused (the hub places the next attempt)."""
-    harness.settings = settings(pool_size=0)
 
     async def body(manager: VmManager) -> Any:
         with pytest.raises(RunnerError) as caught:

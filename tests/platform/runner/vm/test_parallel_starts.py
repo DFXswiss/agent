@@ -25,7 +25,7 @@ from agent_runner.vm.lifecycle import Bond, VmManager
 
 from ..held import no_frame_kept
 from .guests import ORG, WG_A, WG_B, Harness
-from .test_placement import FULL, measured, new_session, placements, sessions, settings
+from .test_placement import FULL, measured, new_session, placements, sessions
 
 
 class Gate:
@@ -72,7 +72,6 @@ def test_starts_of_one_workgroup_clone_side_by_side(harness: Harness, monkeypatc
     """2026-12-26: 36 starts stood behind one another's clones on one device while its machine was idle. Two starts that
     need a VM each clone at the same time, and each books its own."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     monkeypatch.setattr(lifecycle, "JOIN_WAIT_S", 0.0)  # nobody waits for the other's VM
     first, second = new_session(harness), new_session(harness)
     clones = Gate(harness, "clone")
@@ -91,7 +90,6 @@ def test_starts_of_one_workgroup_clone_side_by_side(harness: Harness, monkeypatc
 
 def test_starts_that_come_together_share_the_vm_the_first_one_makes(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     ids = [new_session(harness) for _ in range(3)]
     clones = Gate(harness, "clone")
 
@@ -116,7 +114,6 @@ def test_a_start_makes_its_own_vm_when_the_other_one_takes_too_long(
 ) -> None:
     """The placement line says how long it waited for the other's VM and how long its own took."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     monkeypatch.setattr(lifecycle, "JOIN_WAIT_S", 0.3)
     monkeypatch.setattr(lifecycle, "WG_WAIT_NOTED_S", 0.1)
     first, second = new_session(harness), new_session(harness)
@@ -143,7 +140,6 @@ def test_a_start_makes_its_own_vm_when_the_other_one_takes_too_long(
 
 def test_a_start_that_waits_for_one_clone_never_holds_another_workgroup(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     clones = Gate(harness, "clone")
 
     async def body(manager: VmManager) -> set[str]:
@@ -161,7 +157,6 @@ def test_a_resume_waits_for_its_own_vm_and_others_pass_a_busy_one_over(
     """A session tied to a VM somebody stops now has no other one: it waits until that ended, then the VM restarts. A
     session that only prefers it goes on without it (`busy`)."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first, resumed, other = (new_session(harness) for _ in range(3))
     stops = Gate(harness, "stop")
     monkeypatch.setattr(lifecycle, "JOIN_WAIT_S", 0.0)
@@ -190,7 +185,6 @@ def test_a_stop_and_a_deletion_leave_a_vm_somebody_starts_alone(harness: Harness
     """The stop of the VM waits for the start on it, the passes come again; the deletion of the workgroup takes the VM
     a start was still making as well."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     clones = Gate(harness, "clone")
 
     async def body(manager: VmManager) -> list[str]:
@@ -211,7 +205,6 @@ def test_a_start_that_gets_no_turn_to_give_room_back_is_refused_when_the_hub_pla
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     harness.physical_mib = 32768  # nothing beyond the reserve: the start has to make room
     monkeypatch.setattr(lifecycle, "LOCK_WAIT_S", 0.05)
 
@@ -231,7 +224,6 @@ def test_a_start_refused_for_want_of_a_turn_leaves_no_failure_behind(
     harness: Harness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     harness.physical_mib = 32768
     monkeypatch.setattr(lifecycle, "LOCK_WAIT_S", 0.05)
 
@@ -251,7 +243,6 @@ def test_a_start_cancelled_while_it_waits_for_another_one_leaves_no_frame_behind
     """`Joining` tells `ensure_vm` what to wait for: with the traceback of its way there it would hold the frames of
     the choice, and they it, once the wait fails."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first, second = new_session(harness), new_session(harness)
     clones = Gate(harness, "clone")
 
@@ -274,7 +265,6 @@ def test_a_start_cancelled_while_it_waits_for_another_one_leaves_no_frame_behind
 
 def test_a_cancelled_start_frees_its_vm_and_the_lock(harness: Harness, monkeypatch: pytest.MonkeyPatch) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     clones = Gate(harness, "clone")
 
     async def body(manager: VmManager) -> None:
@@ -293,7 +283,6 @@ def test_a_cancelled_start_frees_its_vm_and_the_lock(harness: Harness, monkeypat
 def test_a_full_vm_makes_the_starts_share_one_new_vm(harness: Harness) -> None:
     """The running VM has no room: the first start clones, the second takes the VM the first one made."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
 
     async def body(manager: VmManager) -> tuple[str, set[str]]:
         full = await manager.ensure_vm(ORG, WG_A, session_id=new_session(harness))
@@ -353,7 +342,7 @@ def test_a_vm_is_held_by_one_work_at_a_time() -> None:
 def test_a_work_takes_a_further_vm_once_nobody_else_holds_it() -> None:
     async def body() -> None:
         claims = Claims()
-        claims.claim("nobody")  # outside a work (the pool's refill)
+        claims.claim("nobody")  # outside a work
         await claims.own("wg", "nobody")
         assert claims.works == []
         free = asyncio.Event()

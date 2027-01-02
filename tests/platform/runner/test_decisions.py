@@ -279,7 +279,7 @@ def test_the_idle_times_that_give_way_to_waiting_sessions_restart_nothing(tmp_pa
     named = f"runner.decisions changed leaves={len(stored)} names=idle.session_s,idle.vm_s\n"
     assert run.context.log.lines == [named] * 4
 
-    run.desired = {"state": "active", "decisions": section({**pressed, "pool.workvm": 0})}
+    run.desired = {"state": "active", "decisions": section({**pressed, "queue.workvm_s": 60})}
     asyncio.run(reconcile.decisions_step(run, ask=ask))
     assert asked == [reconcile.REASON]
 
@@ -310,7 +310,7 @@ def test_a_pending_restart_is_asked_for_when_only_the_idle_times_change(tmp_path
 
     decided.install()
     run = _run(tmp_path, None, [])
-    for changes in ({"pool.workvm": 0}, {"pool.workvm": 0, "idle.vm_s": 300}):
+    for changes in ({"queue.workvm_s": 60}, {"queue.workvm_s": 60, "idle.vm_s": 300}):
         run.desired = {"state": "active", "decisions": section({**decided.PLATFORM, **changes})}
         asyncio.run(reconcile.decisions_step(run, ask=ask))
     assert asked == [reconcile.REASON] * 2
@@ -329,7 +329,7 @@ def test_a_new_daemon_beside_an_older_hub_reports_the_missing_decisions_once(tmp
     assert run.context.log.lines == ["runner.decisions decision_missing field=decisions leaves=1\n"]
     assert [body["detail"] for body in enqueued] == [{"alert": "decision_missing", "value": 1}]
     with pytest.raises(decisions.DecisionMissing, match="decision_missing decisions"):
-        decisions.require("pool.session")
+        decisions.require("vm_size.cpus")
 
 
 def test_a_restart_the_bound_holds_back_is_asked_for_again_until_it_comes(tmp_path: Path) -> None:
@@ -343,7 +343,7 @@ def test_a_restart_the_bound_holds_back_is_asked_for_again_until_it_comes(tmp_pa
         return answers.pop(0)
 
     decided.install()
-    run = _run(tmp_path, {"state": "active", "decisions": section({**decided.PLATFORM, "pool.workvm": 0})}, [])
+    run = _run(tmp_path, {"state": "active", "decisions": section({**decided.PLATFORM, "queue.workvm_s": 60})}, [])
     for _ in range(4):
         asyncio.run(reconcile.decisions_step(run, ask=ask))
     assert asked == [reconcile.REASON] * 3

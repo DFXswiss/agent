@@ -19,7 +19,7 @@ from agent_runner.vm.records import VmRow
 from agent_runner.vm.room import Room
 
 from .guests import ORG, WG_A, Harness
-from .test_lifecycle import settings, stop_vm_of
+from .test_lifecycle import stop_vm_of
 
 
 class Hooks:
@@ -47,7 +47,6 @@ class Hooks:
 
 def test_stop_and_delete_run_the_hooks_while_the_vm_still_runs(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     hooks = Hooks(harness)
 
     async def body(manager: VmManager) -> Any:
@@ -69,7 +68,6 @@ def test_stop_and_delete_run_the_hooks_while_the_vm_still_runs(harness: Harness)
 
 def test_deleting_a_stopped_vm_runs_no_hook(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     stop_vm_of(harness)
     hooks = Hooks(harness)
 
@@ -85,7 +83,6 @@ def test_a_stopped_vm_a_hook_needs_is_kept_instead_of_replaced(harness: Harness)
     """A stopped VM of an older golden that a retire hook still needs is not replaced; a new task does not restart it
     either but gets a VM of the newest golden (ADR-075 addendum 8). Once nothing is due, the next start replaces it."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     stopped = stop_vm_of(harness)
     harness.sql("UPDATE runner.golden SET state = 'retired'")
     harness.add_golden("g2", minute=5)
@@ -118,7 +115,6 @@ def test_a_stopped_vm_a_hook_needs_is_kept_instead_of_replaced(harness: Harness)
 
 def test_failing_and_slow_hooks_never_block_the_vm(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     logs: list[tuple[str, dict[str, Any]]] = []
 
     async def boom(_context: Any, _row: VmRow) -> None:

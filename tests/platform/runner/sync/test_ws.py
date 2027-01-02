@@ -187,7 +187,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
             frame = env.hub.frames[0]
             assert frame["vms"] == [{"vm_id": "vm-0000abcd", "state": "running"}]
             assert frame["sessions"] is None  # the read failed: unknown, never "the device has none"
-            assert frame["capacity"]["pool_ready"] == 0
+            assert "pool_ready" not in frame["capacity"]
             assert not {"vm_slots_total", "vm_slots_free", "sessions_per_vm", "vms_max"} & set(frame["capacity"])
             for hint in (
                 '{"type":"events","scope_id":"' + SCOPE + '","scope_seq":4}',
@@ -712,7 +712,7 @@ def test_the_upgrade_without_a_host_name(harness: Harness, outcome: str) -> None
 
 
 def test_beat_soon_sends_the_next_heartbeat_at_once(harness: Harness) -> None:
-    """A capacity change (VM area) does not wait for the 15 s period: the hub's estimate uses `pool_ready`."""
+    """A capacity change (VM area) does not wait for the 15 s period: the hub places by it."""
 
     async def body() -> None:
         async with harness.env() as env:

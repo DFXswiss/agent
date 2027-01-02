@@ -31,7 +31,6 @@ def test_the_active_agents_of_a_vm(harness: Harness) -> None:
     harness.fake.hook = answer
 
     async def body(manager: VmManager) -> Any:
-        await manager.refill()
         row = await manager.ensure_vm(ORG, WG_A)
         return [await manager.active_agents(row) for _ in range(4)]
 
@@ -47,7 +46,6 @@ def test_a_lima_failure_concludes_nothing(harness: Harness) -> None:
     harness.add_golden()
 
     async def body(manager: VmManager) -> Any:
-        await manager.refill()
         row = await manager.ensure_vm(ORG, WG_A)
         harness.fake.shell_answers["other"] = (lima.EXIT_TIMEOUT, "", lima._TIMED_OUT)
         return await manager.active_agents(row)

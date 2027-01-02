@@ -365,8 +365,8 @@ def test_two_entries_of_one_vm_fail_the_whole_read_in_either_order(first: str) -
     ids=["no-state", "absent", "on", "off", "text", "number", "null"],
 )
 def test_a_guest_links_that_is_no_boolean_is_unreadable(desired: Any, unreadable: bool) -> None:
-    """Review 2 of #2235 at fb6ceffa: as `vm.pool.warm_pool_unreadable`, a present `guest_links` that is no boolean is
-    reported (`decision_missing`), never taken as a silent off; an absent one is the switch off."""
+    """Review 2 of #2235 at fb6ceffa: a present `guest_links` that is no boolean is reported
+    (`decision_missing`), never taken as a silent off; an absent one is the switch off."""
     assert service.guest_links_unreadable(desired) is unreadable
 
 

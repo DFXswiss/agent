@@ -132,7 +132,7 @@ def test_the_waiter_keeps_what_the_hub_said_last() -> None:
     assert waiter.reason == "busy"
 
 
-@pytest.mark.parametrize("answer", ["moving", "grant", {"state": "grant_yield"}, "closed"])
+@pytest.mark.parametrize("answer", ["moving", "grant", {"state": "grant"}, "closed"])
 def test_an_answer_other_than_a_wait_drops_the_hubs_sentence_and_keeps_its_reason(answer: Any) -> None:
     """Review 2 of #2233: the sentence of a wait that is over stayed, so a moving or granted start still showed the
     figures of its last wait; the reason stays, as the `start_phases` line names what held the start back last."""

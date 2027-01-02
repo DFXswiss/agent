@@ -807,32 +807,13 @@ def test_every_phase_of_a_cold_start_is_logged_and_counted(world: World) -> None
     times = world.run(body)
     [line] = [line for line in world.logs if line.startswith("runner.workvm start_phases")]
     parts = dict(part.split("=", 1) for part in line.split()[2:])
-    assert (parts["scope"], parts["pooled"]) == ("task", "0")
-    assert set(parts) == {"workvm_id", "scope", "pooled", "total_ms", "held_back"} | {
-        f"{phase}_ms" for phase in START_PHASES
-    }
+    assert parts["scope"] == "task"
+    assert set(parts) == {"workvm_id", "scope", "total_ms", "held_back"} | {f"{phase}_ms" for phase in START_PHASES}
     assert parts["held_back"] == "none"  # nothing held it back in the queue
     assert all(int(parts[f"{phase}_ms"]) >= 0 for phase in START_PHASES)
     assert (times.starts, times.cold) == (1, 1)
     assert set(times.seconds) == set(START_PHASES)
     assert all(seconds >= 0 for seconds in times.seconds.values())
-
-
-def test_a_start_from_the_warm_pool_is_counted_without_clone(world: World) -> None:
-    from dataclasses import replace  # noqa: PLC0415
-
-    world.settings = replace(world.settings, pool_size=1)
-
-    async def body(vms: WorkVms) -> manager_module.StartTimes:
-        assert await vms.pool_pass() == 1
-        await vms.request(session(), {"cpus": 4})
-        return vms.start_times
-
-    times = world.run(body)
-    [line] = [line for line in world.logs if line.startswith("runner.workvm start_phases")]
-    assert " pooled=1 queue_ms=0 clone_ms=0 boot_ms=0 ready_ms=0 total_ms=0" in line
-    assert (times.starts, times.cold) == (1, 0)
-    assert times.seconds == dict.fromkeys(START_PHASES, 0.0)
 
 
 # -- times in UTC whatever the local time zone ---------------------------------------------------------------------

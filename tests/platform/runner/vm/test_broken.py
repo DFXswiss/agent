@@ -2,7 +2,7 @@
 
 The incident: the only VM of a workgroup was stopped, `limactl start` ended `lima_timeout` twice at every restart, and
 every new session of the workgroup tried that same VM again and failed `vm_start_failed`. Now the first failed restart
-sets the VM aside (`runner.vm_broken`): the session that hit it gets a new VM (pool, else clone), the VM keeps its
+sets the VM aside (`runner.vm_broken`): the session that hit it gets a new VM (a clone), the VM keeps its
 instance and disk for the analysis but is never chosen again, the switch to a newer golden leaves it alone, and the
 runner raises the alert (`runner.alert vm_broken`, metric `agent_runner_device_vms_broken`).
 
@@ -19,16 +19,11 @@ import pytest
 from agent_runner.errors import RunnerError
 from agent_runner.vm import records
 from agent_runner.vm.lifecycle import VmManager
-from agent_runner.vm.pool import VmSettings
 
 from ..held import no_frame_kept
-from .guests import GOLDEN, ORG, SETTINGS, WG_A, WG_B, Harness
+from .guests import GOLDEN, ORG, WG_A, WG_B, Harness
 
 TIMED_OUT = (124, "", "limactl: timed out\n")
-
-
-def settings(**changes: Any) -> VmSettings:
-    return VmSettings(**{**SETTINGS.__dict__, **changes})
 
 
 def stopped_vm(harness: Harness, wg: str = WG_A) -> Any:
@@ -56,7 +51,6 @@ def starts_of(harness: Harness, lima_name: str) -> int:
 def test_two_timed_out_starts_move_the_session_to_a_new_vm(harness: Harness) -> None:
     """The session that hits the failed restart starts on a new VM instead of failing `vm_start_failed`."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)
     paused = harness.session(old.id, WG_A, "suspended")
     time_out_starts_of(harness, old.lima_name)
@@ -83,7 +77,6 @@ def test_two_timed_out_starts_move_the_session_to_a_new_vm(harness: Harness) -> 
 
 def test_the_vm_set_aside_gets_no_session_any_more(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)
     booted = starts_of(harness, old.lima_name)  # its first boot as a clone
     time_out_starts_of(harness, old.lima_name)
@@ -116,7 +109,6 @@ def test_the_vm_set_aside_gets_no_session_any_more(harness: Harness) -> None:
 
 def test_the_alert_is_raised_once(harness: Harness) -> None:
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)
     paused = harness.session(old.id, WG_A, "suspended")
     assert paused
@@ -139,7 +131,6 @@ def test_the_alert_is_raised_once(harness: Harness) -> None:
 def test_no_replacement_is_vm_broken_not_vm_start_failed(harness: Harness) -> None:
     """When the replacement fails as well, the session ends with the reason that says what happened."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)
 
     def hook(argv: list[str]) -> None:
@@ -161,7 +152,6 @@ def test_no_replacement_is_vm_broken_not_vm_start_failed(harness: Harness) -> No
 def test_without_slot_or_golden_the_replacement_waits(harness: Harness) -> None:
     """No slot or no ready golden is `capacity_exhausted` as before: the hub places the next attempt."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)
     time_out_starts_of(harness, old.lima_name)
     harness.sql("UPDATE runner.golden SET state = 'retired'")
@@ -180,7 +170,6 @@ def test_a_refused_slot_for_the_replacement_waits(harness: Harness) -> None:
     `capacity_exhausted` - the hub places the next attempt -, not `vm_set_aside`; the VM stays set aside. The CPU
     refuses no slot of a session's VM any more (ADR-819 section 8), so the disk is the refusal here."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)
     time_out_starts_of(harness, old.lima_name)
 
@@ -206,7 +195,6 @@ def test_a_failed_restart_raised_again_leaves_no_failure_behind(harness: Harness
     """The failure raised again is a parameter of the frame it passes: kept there, both wait for a garbage
     collection."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)  # not set aside: `vm_start_failed` is raised again as well
 
     async def body(manager: VmManager) -> bool:
@@ -221,7 +209,6 @@ def test_a_failed_restart_raised_again_leaves_no_failure_behind(harness: Harness
 def test_the_replacement_is_a_placement_like_any_other(harness: Harness) -> None:
     """HOT-32 (#286): every placement is logged and counted; the replacement of a VM set aside is a new VM."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)
     time_out_starts_of(harness, old.lima_name)
 
@@ -238,7 +225,6 @@ def test_the_replacement_is_a_placement_like_any_other(harness: Harness) -> None
 def test_a_failed_health_restart_sets_the_vm_aside(harness: Harness) -> None:
     """The same class of failure from the health check: the VM is not restarted for every later session."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     harness.fake.dead.add(row.lima_name)
 
@@ -258,7 +244,6 @@ def test_a_vm_set_aside_during_the_pass_is_not_switched(harness: Harness) -> Non
     """Review of #305: a session start sets a VM aside while the switch pass is busy with an earlier VM (the pass read
     its list before). Under the workgroup lock the visit reads it again: the VM stays stopped, it is not deleted."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     first = stopped_vm(harness, WG_B)
     second = stopped_vm(harness)
     if first.id > second.id:  # the pass visits by VM ID: `first` is the earlier one
@@ -287,7 +272,6 @@ def test_a_vm_set_aside_during_the_pass_is_not_switched(harness: Harness) -> Non
 def test_no_caller_replaces_or_starts_a_vm_set_aside(harness: Harness) -> None:
     """The same guard inside `replacement` and `restart_for_switch`: neither deletes nor starts such a VM."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)
 
     async def body(manager: VmManager) -> Any:
@@ -307,7 +291,6 @@ def test_no_caller_replaces_or_starts_a_vm_set_aside(harness: Harness) -> None:
 def test_the_golden_switch_leaves_a_vm_set_aside_alone(harness: Harness) -> None:
     """A newer golden would replace and delete an outdated stopped VM; one set aside keeps its disk."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness, WG_B)
     other = stopped_vm(harness)
     time_out_starts_of(harness, old.lima_name)
@@ -330,7 +313,6 @@ def test_the_golden_switch_leaves_a_vm_set_aside_alone(harness: Harness) -> None
 def test_a_vm_whose_instance_the_operator_deleted_no_longer_counts(harness: Harness) -> None:
     """After the analysis the operator deletes the instance; the reconciliation marks the row deleted."""
     harness.add_golden()
-    harness.settings = settings(pool_size=0)
     old = stopped_vm(harness)
     time_out_starts_of(harness, old.lima_name)
     harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
