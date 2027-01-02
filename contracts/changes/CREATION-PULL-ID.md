@@ -32,7 +32,8 @@ No body, code or field of an existing answer changes.
   Otherwise the author is unknown and gives no exemption: until the next read of a replaced repository, and after it until a delivery of the present pull request was projected.
 - In front of these rules stands the ID the reader keeps with its own row (`hub.core_pull.github_id`, ADR-695, addendum of 2027-01-02): a creation that names another ID is never proven, whatever the mirror and the times say.
   An equal ID, or one missing on either side, leaves the decision to the rules above.
-- One gap stays, only where the creation or the reader's row has no ID (an older device, or a row that no delivery or read wrote since the column exists).
+- One gap stays, only where the two IDs cannot tell the pull requests apart: the creation has none (an older device), the reader's row has none (no delivery or read wrote it since the column exists), or the row still has the old pull request's.
+  The last happens when a hub of the version before the column writes the replacement over the row; until the next delivery or read by this version the creation of the replacement is not proven either.
   - A creation decided by the times alone, reported late or within the 60 seconds, still counts for a replacement opened before the report arrived.
   - When the old repository and its replacement opened the number in the same second by the same account, the old creation still counts until a delivery of the new pull request is projected; a pull request of another account is no part of it.
 - A read of GitHub that began earlier never writes over what a newer read or a delivery wrote (`agent_hub.pulls.store`: the repository and its read error, a listed branch's head and the blob IDs of its lists, a pull request).

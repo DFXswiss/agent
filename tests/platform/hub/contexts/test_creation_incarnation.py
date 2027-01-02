@@ -367,21 +367,33 @@ def test_the_times_prove_no_creation_of_an_old_pull_request(
 
 
 @pytest.mark.parametrize(
-    ("present", "expected"),
-    [(NEW_PULL, NOBODY), (None, OWNERS), (OLD_PULL, OWNERS)],
-    ids=["another-id", "no-id-the-gap", "the-same-id"],
+    ("given", "present", "expected"),
+    [
+        (OLD_PULL, NEW_PULL, NOBODY),
+        (OLD_PULL, None, OWNERS),
+        (None, NEW_PULL, OWNERS),
+        (OLD_PULL, OLD_PULL, OWNERS),
+    ],
+    ids=["another-id", "no-id-in-the-row-the-gap", "no-id-of-the-creation-the-gap", "the-same-id"],
 )
 def test_a_late_creation_the_mirror_never_held_is_compared_with_the_reader_s_id(
-    checkpoints: Checkpoints, ops: Ops, core_org: CoreOrg, present: int | None, expected: tuple[bool, ...]
+    checkpoints: Checkpoints,
+    ops: Ops,
+    core_org: CoreOrg,
+    *,
+    given: int | None,
+    present: int | None,
+    expected: tuple[bool, ...],
 ) -> None:
     """The mirror never held the pull request the creation names, and the hub received the end an hour after GitHub
     created the present #544, so nothing but the times is left to compare, and they fit. The ID in the reader's row
-    decides: another one is no proof (red before it was compared), the same one leaves the decision to the times."""
+    decides: another one is no proof (red before it was compared), the same one, or none on either side, leaves the
+    decision to the times."""
     owner, session, repo_id = owner_task(checkpoints, ops)
     core_org(ops.scene.org)
     incarnation(ops, repo_id, NEW_REPO, None, ops.hub.clock() - HOUR)
     created = done(ops, session, "github.create_pull_request")
-    assert involve(ops, session, created, "created", pull=pull(OLD_PULL)) == (200, {"replayed": False})
+    assert involve(ops, session, created, "created", pull=pull(given)) == (200, {"replayed": False})
     assert ops.desk.rows("SELECT count(*) FROM hub.gh_pull") == [(0,)]
     held(ops, repo_id, present)
     assert exempt(checkpoints, repo_id, owner) == expected

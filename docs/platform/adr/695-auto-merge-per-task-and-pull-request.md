@@ -1456,16 +1456,18 @@ There is no new feature switch; the owner asked for none.
   So neither the repository's stale GitHub ID nor a mirror that does not hold the present pull request yet counts an old creation for it, also where the same account opened both in the same second or the hub received the end late.
 - **It only takes a proof away**: where the IDs are equal, or one of them is missing, the rules of the addendum of 2026-12-31 decide as before.
   An equal ID alone is not enough: a hub of the version before the column writes a replacement over the row and leaves the old pull request's ID in it.
-- **What stays**: a creation or a reader's row without an ID is decided as before, with the two gaps named there.
-  A newer device names the ID with every creation, and the next delivery or read of a pull request gives its row one, so this ends by itself.
+- **One gap stays**, with the two cases named there, only where the two IDs cannot tell the pull requests apart: the creation has none, the reader's row has none, or the row still has the old pull request's because a hub of the version before the column wrote the replacement over it.
+  In the last case the creation of the replacement, which names its own ID, is not proven either.
+  A newer device names the ID with every creation, and the next delivery or read of a pull request by this version gives its row the present one; only a creation stored without an ID stays so.
 - **The author's account** (`owners.AUTHOR`) needs no such comparison: it asks for the same creation time and login, and an old pull request by the same login names the same account.
 - **Two reads that began at the same time** (`agent_hub.pulls.store`), or in processes whose clocks differ, stay without an order; of their two writes the later one stands.
   This is accepted for these reasons:
-  - the ID, the creation time and the author of a row always come from the same answer or delivery of GitHub, so the creation proof never compares parts of two pull requests;
+  - the ID, the creation time and the author of a row this version writes come from the same answer or delivery of GitHub, so the creation proof compares no parts of two pull requests, apart from the row of an older hub named above;
   - a listed branch's head has its own order by the number of its moves, not by a time;
-  - the next delivery or reconciliation finds a row that differs from GitHub and reads it again;
+  - the next delivery of a pull request writes its row anew, and the next reconciliation reads each one again that GitHub lists as open and whose time, head, checks, number of comments or answered merge state differ from the row, and each one the hub alone holds open;
+    it compares neither the ID, the author nor the creation time, and no pull request that is closed on both sides, which nothing merges any more;
   - a merge names the exact head it was decided for, so GitHub refuses it when the branch has another one.
-  A number per read would need a counter for every repository and pull request that each read and delivery has to lock, for a difference that the next read removes.
+  A number per read would need a counter for every repository and pull request that each read and delivery has to lock, for a difference that the next delivery or read removes.
 
 Data: no migration and no changed row.
 
