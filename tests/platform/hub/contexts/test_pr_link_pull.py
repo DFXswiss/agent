@@ -33,7 +33,7 @@ from agent_hub.contexts import store as context_store
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.dfx_app.provider import Listed, RepositoryFacts
+from agent_hub.dfx_app.provider import RepositoryFacts
 from agent_hub.errors import HubError
 from agent_hub.operations import limits
 from agent_hub.pulls import handoff, linked, tasks
@@ -2752,7 +2752,7 @@ def test_a_change_of_an_installation_is_asked_for_and_kept_at_once(ops: Ops, cor
 
     scope = github_access.Scope(
         ops.scene.org,
-        lambda: Listed({NAME: replace(fact, writes=granted["writes"])}),
+        reach=lambda: (frozenset({NAME}), False, {NAME: replace(fact, writes=granted["writes"])}),
         clock=lambda: 0.0,
         wall=wall_of(ops),
         renew=renew,

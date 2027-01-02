@@ -1499,7 +1499,7 @@ def test_a_renewal_takes_a_new_grant_at_once_and_says_whether_github_answered(
     world.own.installation["permissions"]["contents"] = "read"
     world.gifts.installation["permissions"]["contents"] = "read"
     made = _verified(world, key)
-    scope = Scope(TENANT, reach=made.reach, renew=made.renew, clock=lambda: 0.0)
+    scope = Scope(TENANT, reach=made.reach_answer, renew=made.renew, clock=lambda: 0.0)
 
     def writes() -> list[bool | None]:
         return [scope.facts()[name].writes for name in ("dfxswiss/agent", GIFT.lower())]
