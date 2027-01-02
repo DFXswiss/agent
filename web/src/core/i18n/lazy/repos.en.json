@@ -176,6 +176,8 @@
   "open.all.title": "All repositories with their open pull requests",
   "open.uncounted.title": "Repositories without a current count",
   "open.uncounted.every": "Show all repositories",
+  "open.uncounted.empty": "Every repository has a current count right now.",
+  "open.uncounted.unnamed": "The hub has not named these repositories yet. They appear by themselves after its next count.",
   "open.all.search": "Search a repository",
   "open.history.title": "Open pull requests over time",
   "open.history.series": "Open pull requests",

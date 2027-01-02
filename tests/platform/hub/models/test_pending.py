@@ -243,6 +243,37 @@ def test_a_stored_login_is_looked_at_for_a_session_seen_before_it(keys: Keys, mo
     assert open_count(keys) == 0
 
 
+def test_a_stored_login_alone_leads_to_the_look_at_its_session(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
+    """No earlier row of the queue names the session, which has no access because of the block: the row of the stored
+    login finds it, looks at it once, gives it its own subscription again with the login as the recorded trigger, and
+    writes the end of the block."""
+    writer = keys.bill.scene.writer.id
+    _record(keys, writer, SUBSCRIPTION)
+    _settings(keys, "subscription")
+    session = _session(keys)
+    _mark(keys, OWN(writer), "blocked", session)
+    _decide(keys, session, _now(keys), applied=True)
+    assert _current(keys, session)[1] is None
+    blocks = "SELECT count(*) FROM hub.access_limit WHERE kind = 'blocked' AND ended_at IS NULL"
+    assert keys.rows(blocks) == [(1,)]
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        pending.credential(connection, Effects(), UUID(writer), SUBSCRIPTION, _now(keys))
+    looked: list[UUID] = []
+    real = access.changes
+
+    def changes(connection: Any, found: UUID, *args: Any, **options: Any) -> bool:
+        looked.append(found)
+        return real(connection, found, *args, **options)
+
+    monkeypatch.setattr(access, "changes", changes)
+    assert pending.drain(keys.hub) == 1
+    assert looked == [UUID(session)]
+    assert _current(keys, session)[1:3] == ("subscription", "own")
+    assert _log(keys, session)[-1][1] == access.STORED
+    assert keys.rows(blocks) == [(0,)]
+    assert open_count(keys) == 0
+
+
 def test_many_readings_look_at_a_waiting_session_once(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """Red before: every row of a reading looked at every waiting session again and read the releases again, so the
     work was rows times sessions. One read of rows looks at a session once and reads the releases once."""

@@ -285,7 +285,7 @@ from agent_hub.automerge import (
     unchanged,
     visual_carry,
 )
-from agent_hub.automerge.conditions import Conditions, Facts
+from agent_hub.automerge.conditions import Conditions, Facts, without_review
 from agent_hub.automerge.rules import checks, database_notice, gate, guard_config, methods, migrations, paths, reviews
 from agent_hub.automerge.rules.read import Params, is_holding
 from agent_hub.automerge.rules.visual_copy import APP_LOGINS
@@ -301,7 +301,7 @@ from agent_hub.jobs import wake
 from agent_hub.mergepolicy import inputs as merge_inputs
 from agent_hub.openpulls import noted as guard_noted
 from agent_hub.operations.releases import RELEASE_BASES, RELEASE_HEADS
-from agent_hub.pulls import core_repos, derive, leftovers
+from agent_hub.pulls import core_repos, derive, leftovers, result_rows
 from agent_hub.pulls import metrics as pull_metrics
 from agent_hub.pulls.github_app import RECONCILE_SECONDS, GitHubApp, GitHubAppError, KeptAnswers, RestAnswer
 from agent_hub.pulls.sync import TICK, end_apart, ended_runs, lock_head, new_id
@@ -325,8 +325,10 @@ PER_PASS = 24
 """The pull requests the reader builds facts of after its own reads in one pass at most (`build_due`); `PASS_S` bounds
 the time of the call as well. How many builds a call makes follows from the time of a build: it starts new builds
 for `PASS_S`, so with `CONCURRENT` at once and builds of 20 seconds (the replay of 2026-12-24) eight, with one at a
-time (`at_once`) two. The changes come first in any case (`_RANK`), and a rebuild of a head that did not move reads no
-code-bearing answer again (`SETTLED`)."""
+time (`at_once`) two. The changes come first in any case (`_RANK`), and a rebuild of a head that did not move reads
+none of the code-bearing answers `SETTLED` keeps again; it still reads the comparisons with a base branch of H-54
+(`coordinator.basemerge`) and GitHub's own file list where the comparison of the files does not serve
+(`AppRead._pull_files`)."""
 CONCURRENT = 4
 """The builds of one pass that read at once (`build_due`, `at_once`), each its reads one after another: at most this
 many requests of the builds are in flight at a time. While the reader's guard is slow (fewer than `SLOW_BELOW` points
@@ -3525,6 +3527,8 @@ async def build(
         {
             WORKFLOWS: changes_workflows(changed),  # the merge writer's token (ADR-1759 section 3)
             rulesrelease.RULES_FILES: rules_files(files),  # `rules_mixed` and `rules_release` (ADR-4767)
+            # result rows alone need no review; kept only while it holds, so every other head's facts stay as they were
+            **({result_rows.KEY: True} if result_rows.alone(files, repo) else {}),
             "head_release": _head_release(pull, repo),
             "review1": guarded.review1,
             "guard_source": guard_source,
@@ -4101,14 +4105,19 @@ def waiting(connection: Connection, now: datetime, repos: Collection[UUID]) -> W
     the later of its change and the time this process first found it so (`_SEEN`), one with facts since the later of
     its change and the time it became due (`_DUE_SEEN`) -, the heads whose facts are older
     than `AGED_WAIT_S`, each waiting since the later of that age and the time it became due (`_AGED_SEEN`), and the
-    failed builds apart."""
+    failed builds apart. What was observed of a repository that left the scope is forgotten, also with an empty scope:
+    back in it, its pull requests wait only since they are measured again (Review 2 of #5132)."""
+    known = set(repos)
+    for observed in (_SEEN, _DUE_SEEN, _AGED_SEEN):
+        for key in [key for key in observed if key[0] not in known]:
+            del observed[key]
     if not repos:
+        _REPO_MEASURED.clear()
         return Waiting()
     statement = _WAITING if review_columns.records() else _WAITING.replace(_UNRECORDED, "", 1)
     rows = connection.execute(
         statement, {**_params(now), "repos": sorted(repos, key=str), "limit": WAITING_ROWS}
     ).fetchall()
-    known = set(repos)
     unbuilt = {(cast(UUID, row[0]), int(row[1])) for row in rows if row[4] is True and row[5] is not True}
     for key in [key for key in _SEEN if key[0] in known and key not in unbuilt]:
         del _SEEN[key]
@@ -4997,7 +5006,7 @@ def _renew(context: Any, state: _Pass, job: _Job) -> bool:
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
     unchanged.UNCHANGED.renewed(key, seen, proven)
     readied.DRAFTS.renewed(key, seen.built_at, proven)  # a Ready after it still finds these facts
-    _renewed(state, key, waited=waited, finished=seen.finished)
+    _renewed(state, job, context.clock(), waited=waited, finished=seen.finished)
     return True
 
 
@@ -5009,13 +5018,24 @@ def _decide_again(key: tuple[UUID, int]) -> None:
     decide.again(*key)
 
 
-def _renewed(state: _Pass, key: tuple[UUID, int], *, waited: bool, finished: bool) -> None:
-    """Count the facts kept without a build; `waited`: a live merge request waited for them."""
+def _kept_after(job: _Job, now: datetime, *, kept: bool) -> None:
+    """After the commit of the facts of `job`, kept or failed, at the reader's time `now` read after that commit:
+    decide it again (`_decide_again`) and, where facts were kept (`kept`), count their lag (`_lagged`). Never before
+    the commit, so a transaction that rolls back counts nothing (Review 2 of #5132)."""
+    _decide_again((job.pull.repo_id, job.pull.number))
+    if kept:
+        _lagged(job, now)
+
+
+def _renewed(state: _Pass, job: _Job, now: datetime, *, waited: bool, finished: bool) -> None:
+    """Count the facts kept without a build, committed before `now` (`_renew`, `_carry`): a change they keep counts its
+    lag like a build's (`_kept_after`; Review 2 of #5132); `waited`: a live merge request waited for them."""
     from agent_hub.merging import requests  # noqa: PLC0415 - the merging area imports auto-merge
 
+    key = (job.pull.repo_id, job.pull.number)
     if waited:
         wake(requests.EXECUTE_JOB)
-    _decide_again(key)
+    _kept_after(job, now, kept=True)
     state.kept += 1
     state.renewed += 1
     buildhours.ended(buildhours.RENEWED)
@@ -5104,11 +5124,11 @@ async def _carry(context: Any, read: AppRead, state: _Pass, job: _Job) -> bool:
         ):
             return False
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
-    _lagged(job, now)
     unchanged.UNCHANGED.keep(key, None)
     readied.DRAFTS.keep(key, None)
     built = Built("", drafted.base, facts, Checked(read=True))
-    _renewed(state, key, waited=waited, finished=hubdecide.finished_of(built, records=review_columns.records()))
+    finished = hubdecide.finished_of(built, records=review_columns.records())
+    _renewed(state, job, context.clock(), waited=waited, finished=finished)
     return True
 
 
@@ -5124,19 +5144,14 @@ def _proven_at(job: _Job, used: Used) -> datetime:
     return job.at
 
 
-def _keep(
-    connection: Connection, job: _Job, built: Built | None, failure: str | None, used: Used, *, kept_at: datetime
-) -> bool:
-    """`keep` for a build that ended, how it ended for the count of the builds (`buildhours`), and the lag of facts
-    kept for a change at the reader's time `kept_at` (`_lagged`)."""
+def _keep(connection: Connection, job: _Job, built: Built | None, failure: str | None, used: Used) -> bool:
+    """`keep` for a build that ended, and how it ended for the count of the builds (`buildhours`)."""
     proven = _proven_at(job, used)
     done = keep(connection, job.org_id, job.pull, job.at, built=built, failure=failure, proven_at=proven)
     outcome = buildhours.KEPT if built is not None else buildhours.FAILED
     if failure == "moved":
         outcome = buildhours.MOVED
     buildhours.ended(outcome if done else buildhours.SUPERSEDED)
-    if done and built is not None:
-        _lagged(job, kept_at)
     return done
 
 
@@ -5238,10 +5253,10 @@ async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], s
     with transaction(context.pool) as connection:
         if built is not None and used.changed():
             built, failure = None, "outdated"
-        if not _keep(connection, job, built, failure, used, kept_at=context.clock()):
+        if not _keep(connection, job, built, failure, used):
             return  # a build of a newer state was kept meanwhile
         waited = requests.facts_kept(connection, job.org_id, pull.full_name, pull.number)
-    _decide_again((pull.repo_id, pull.number))
+    _kept_after(job, context.clock(), kept=built is not None)
     finished = built is not None and hubdecide.finished_of(built, records=records)
     unsure = bool(faults) or (built is not None and basestate.unread(built.facts))
     # the hub's own base merge is proven before the head is decided (`takenin`)
@@ -5674,7 +5689,9 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
     request's review columns (`Kept.reviews`, `review_columns.words`; none read: both missing), never those the build
     parsed from the comments, the class the build owes holds only when the same records confirm it
     (`review_columns.confirmed_class`), a person's draft hold ends once the Review 1 record of exactly the head is
-    newer than it (`review_columns.released`), and the facts key follows them."""
+    newer than it (`review_columns.released`), and the facts key follows them. A head whose whole change is result
+    rows of test runs (the kept fact `result_rows.KEY`) is owed no review: its reviews read as clean unless one
+    recorded a defect (`conditions.without_review`)."""
     facts = dict(found.facts)
     rows = checks.rows_state(facts)
     alone = (REVIEW2_MODEL_READ, READY_HOLD, LIGHT_UNREAD, MIGRATIONS_SHOWN, release_hold.KEY, check_details.KEY)
@@ -5726,7 +5743,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         and (name != rulesrelease.RULES_FILES or value != paths.RULES_NONE)
         and (name != rulesrelease.RELEASED or value is not False)
     }
-    return Facts(
+    built = Facts(
         **{
             **{name: value for name, value in decided.items() if name in known},
             "head_key": head,
@@ -5741,3 +5758,5 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
             "workflow_red": found.facts.get(checks.WORKFLOW_RED),  # the tell's alone, so no part of the key
         }
     )
+    # a head of result rows alone is owed no review (`result_rows`); the key above keeps what was read
+    return without_review(built)

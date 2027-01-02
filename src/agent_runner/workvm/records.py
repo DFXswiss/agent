@@ -786,3 +786,15 @@ async def active_sessions(db: Any, task_id: str, *, except_id: str | None = None
         (task_id, except_id),
     )
     return int(rows[0]["n"])
+
+
+async def staying_sessions(db: Any, task_id: str, *, without: Sequence[str]) -> int:
+    """Sessions of the task on this device, other than those of `without`, that neither ended nor are ending: a
+    `stopping` one may end at any moment and then no longer keeps the task VM."""
+    rows = await _rows(
+        db,
+        "SELECT count(*) AS n FROM runner.session WHERE task_id = %s"
+        " AND state NOT IN ('stopping', 'stopped', 'failed') AND id <> ALL(%s::uuid[])",
+        (task_id, list(without)),
+    )
+    return int(rows[0]["n"])
