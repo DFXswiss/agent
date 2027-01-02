@@ -895,6 +895,16 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([held, value]) => ho
         ("(0041) 79 123 45 67", "(0041)(0)791234567", True),
         ("+41 79 123 45 67 ", "+41-(0)79-1234567", True),
         ("+41 79 123 45 67", "\uff10\uff17\uff19 1234567", True),
+        ("+41 41 123 45 67", "041 123 45 67", True),
+        ("0041 41 123 45 67", "041 123 45 67", True),
+        ("+41 041 123 45 67", "041 123 45 67", True),
+        ("+39 041 123 4567", "041 1234567", True),
+        ("+41 123 45 67", "041 123 45 67", False),
+        ("0041 123 45 67", "041 123 45 67", False),
+        ("+41 41 123 45 6", "041 123 45 67", False),
+        ("+41 123", "041 123", False),
+        ("+41 79 123 45 67", "41791234567", True),
+        ("+41 79 123 45 67", "041791234567", False),  # a zero before the country code is no writing of it
     ]
     pairs = json.dumps([case[:2] for case in cases])
     ran = subprocess.run(

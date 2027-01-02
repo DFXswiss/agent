@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
@@ -97,9 +98,15 @@ class Device:
         self.paired = vnc.PAIRED
         self.refusals: list[Exception] = []
         self.reason: str | None = "closed"
+        self.prepare: Callable[[], None] = lambda: None
+        """What the client does before its connection starts."""
 
     @contextlib.asynccontextmanager
-    async def connect(self, url: str, headers: Mapping[str, str]) -> AsyncIterator[End]:
+    async def connect(
+        self, url: str, headers: Mapping[str, str], *, start: Callable[[], None] = lambda: None
+    ) -> AsyncIterator[End]:
+        self.prepare()
+        start()
         if self.refusals:
             raise self.refusals.pop(0)
         request = url.rsplit("/", 1)[1]
@@ -846,8 +853,10 @@ def test_no_request_of_opening_starts_once_the_time_is_over(
 
     def request(client: AgentClient, method: str, path: str, body: object | None) -> Any:
         sent.append((now[0], method, path))
-        now[0] += 1
-        return asked(client, method, path, body)
+        try:
+            return asked(client, method, path, body)
+        finally:
+            now[0] += 1
 
     monkeypatch.setattr(AgentClient, "_request", request)
     monkeypatch.setattr(operate, "OPTIONS", Options(connect=device.connect, poll=0.01, clock=lambda: now[0]))
@@ -895,22 +904,31 @@ def test_the_wait_for_the_limit_of_the_key_ends_with_the_time(monkeypatch: pytes
     assert (asked, slept) == ([0.0, 30.0], [])
 
 
-@pytest.mark.parametrize(("late", "attempts"), [(False, 2), (True, 1)])
-def test_a_request_is_repeated_on_a_new_connection_only_in_time(
-    monkeypatch: pytest.MonkeyPatch, *, late: bool, attempts: int
+@pytest.mark.parametrize(
+    ("last", "attempts", "code"), [(3, 2, "hub_unreachable"), (2, 1, "hub_timeout"), (1, 0, "browser_failed")]
+)
+def test_a_signed_request_and_its_repeat_go_out_only_in_time(
+    monkeypatch: pytest.MonkeyPatch, last: int, attempts: int, code: str
 ) -> None:
-    """The first attempt met a connection the hub had closed, and took the time that was left."""
-    sent = list[str]()
+    """Every attempt meets a connection the hub had closed, and the signature number `last` takes the time left."""
+    sent, signed, sign = list[str](), list[str](), http.Signer.sign
 
-    async def stale(_client: Any, _method: str, target: str, *_: Any) -> Any:
-        sent.append(target)
-        raise http._StaleConnection("hub_unreachable", reused=True, cause="ReadError", sent=True)
+    class Gone(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            sent.append(request.url.path)
+            await request.extensions["trace"]("http11.send_request_headers.started", {})
+            raise httpx.ReadError("closed")
+
+    def signing(signer: http.Signer, method: str, target: str, body: bytes) -> Any:
+        signed.append(target)
+        return sign(signer, method, target, body)
 
     def in_time(_wait: float) -> None:
-        if late and sent:
+        if len(signed) >= last:
             raise PlatformError("browser_failed")
 
-    monkeypatch.setattr(http.HubClient, "_send", stale)
+    monkeypatch.setattr("agent_platform.hub.relay.transport", Gone)
+    monkeypatch.setattr(http.Signer, "sign", signing)
     client = AgentClient("https://hub.test", uuid7(), Identity.generate(), bytes(Identity.generate().sig_public()))
     client.before_request = in_time
     try:
@@ -918,7 +936,7 @@ def test_a_request_is_repeated_on_a_new_connection_only_in_time(
             client.call("POST", "/v1/tasks", {})
     finally:
         client.close()
-    assert failed.value.code == ("hub_timeout" if late else "hub_unreachable")
+    assert failed.value.code == code
     assert sent == ["/v1/tasks"] * attempts
 
 
@@ -1283,6 +1301,23 @@ def test_no_further_try_of_the_tunnel_starts_after_a_slow_renewal(
     found = tool.run("browser", "open", "--session", session, "--wait", "30")[1]
     assert (found["reason"], found["may_have_run"]) == ("conversation_ended", False)
     assert (len(signed), len(device.refusals)) == (2, 1)
+    assert device.steps == []
+
+
+def test_no_connection_of_the_tunnel_starts_after_a_slow_preparation(
+    tool: Tool, device: Device, session: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The TLS context is made in one piece, which the clock of the loop cannot end."""
+    now = [0.0]
+
+    def slow() -> None:
+        now[0] += 60.0
+
+    device.prepare, device.refusals = slow, [HandshakeFailed(403)]
+    monkeypatch.setattr(operate, "OPTIONS", Options(connect=device.connect, poll=0.01, clock=lambda: now[0]))
+    found = tool.run("browser", "open", "--session", session, "--wait", "30")[1]
+    assert (found["reason"], found["may_have_run"]) == ("conversation_ended", False)
+    assert len(device.refusals) == 1  # the connection never started
     assert device.steps == []
 
 

@@ -559,7 +559,9 @@ function holdsAll(held, value) {
     if (!typed.includes('+') && /\(\d+\)/.test(typed) && digitsOf(shown) === digitsOf(typed)) return true;
     const [to, from] = [shown, typed].map(international);
     const all = digitsOf(typed).replace(/^0+/, '');
-    if (/^[\s(]*(\+|00)/.test(shown) && digitsOf(shown).replace(/^0+/, '').endsWith(all)) return true;
+    // behind a national zero the digits begin with an area code, which the country code is not, also when it looks alike
+    const behind = to && /^0[1-9]/.test(digitsOf(typed)) ? to.own : digitsOf(shown).replace(/^0+/, '');
+    if (/^[\s(]*(\+|00)/.test(shown) && behind.endsWith(all)) return true;
     // the same country code, and at most a zero more behind it
     if (to && from && to.code === from.code && to.own === from.own && to.rest.endsWith(from.rest)) return true;
     if (to && cutOf(to.own, from ? from.own : all)) return false;
