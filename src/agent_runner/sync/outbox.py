@@ -4,7 +4,8 @@
 the item exists exactly when the change is committed. `origin_seq` is gapless: the writer takes
 `pg_advisory_xact_lock(742180201)` (held until its commit or rollback) and inserts `MAX(origin_seq) + 1` (pattern of the
 legacy `agent_cli.store` `origin_seq`), never below `pushed_origin_seq + 1` (a wiped store that adopted the hub's
-position before it wrote any item continues there, DR-01). A rolled-back writer releases the lock without leaving a
+position before it wrote any item continues there, DR-01). Only after a conflict it leaves a hole, under numbers the hub
+gave to other items (`adopt_after_loss`, `UNPROVEN`). A rolled-back writer releases the lock without leaving a
 number behind. The insert sends `NOTIFY runner_outbox`, delivered after the commit, which wakes the push loop.
 
 Writing at the end of the transaction (HOT-40, `deferred`): the outbox lock serializes every writer until its
@@ -34,8 +35,8 @@ row versions keep of the task.
 back by `rewind` and `realign` for an `origin_seq_gap`),
 `hub_ws_last_connect`, `outbox_asked` (the number of the item the push loop asks the hub for, the first after that
 position, `asked`; removed when the hub lost items), `outbox_narrowed` (the last number of a push of several items that
-met a conflict, `narrowed`; removed when that is settled), `outbox_unproven` (the numbers a stop for a missing receipt
-left open, `unproven`),
+met a conflict, `narrowed`; removed when that is settled), `outbox_unproven` (the hub's position at a stop for a missing
+receipt, `unproven`; removed once every item up to it is done),
 `sync_fatal` (an `origin_seq_conflict` that is not a lost tail, `adopt_after_loss`, stops pushing until an operator
 clears it), `outbox_numbering` (counted up by every renumbering that moved an item, `position`).
 
@@ -100,9 +101,11 @@ NARROWED = "outbox_narrowed"
 """The `sync_state` key with the last number of a push of several items that met a conflict, until the push loop knows
 which item it was (`narrowed`)."""
 UNPROVEN = "outbox_unproven"
-"""The `sync_state` key `<through> <hub>` of a stop for a missing receipt (`unproven`): the items up to `through` were
-written before it and nothing tells whether the hub has them, those behind it up to the hub's position `hub` were
-written after it and never sent."""
+"""The `sync_state` key with the hub's position at a stop for a missing receipt (`unproven`): nothing tells whether the
+hub has the items up to it. An item written later gets a number behind it (`_next_seq`), so it never takes one the hub
+gave to another item."""
+FLOOR = [PUSHED, UNPROVEN]
+"""The keys whose numbers no new item gets."""
 NUMBERING = "outbox_numbering"
 """The `sync_state` key counted up by every renumbering that moved stored items (`position`)."""
 EVENT = "event"
@@ -282,11 +285,12 @@ async def _insert_held(
 
 
 async def _next_seq(conn: AsyncConnection[Any]) -> int:
-    # Never below the adopted hub position: a wiped store adopts it while its outbox may still be empty (DR-01).
+    # Never below the adopted hub position: a wiped store adopts it while its outbox may still be empty (DR-01); nor
+    # below the one of a stop for a missing receipt (`UNPROVEN`).
     cur = await conn.execute(
         "SELECT GREATEST(COALESCE(MAX(origin_seq), 0),"
-        " COALESCE((SELECT value::bigint FROM runner.sync_state WHERE key = %s), 0)) + 1 FROM runner.outbox",
-        (PUSHED,),
+        " COALESCE((SELECT MAX(value::bigint) FROM runner.sync_state WHERE key = ANY(%s)), 0)) + 1 FROM runner.outbox",
+        (FLOOR,),
     )
     row = await cur.fetchone()
     assert row is not None
@@ -363,9 +367,9 @@ async def write(conn: AsyncConnection[Any], storage_key: bytes, items: list[tupl
         await _lock(conn)
         cur = await conn.execute(
             "SELECT GREATEST(COALESCE(MAX(origin_seq), 0),"
-            " COALESCE((SELECT value::bigint FROM runner.sync_state WHERE key = %s), 0)) + 1,"
+            " COALESCE((SELECT MAX(value::bigint) FROM runner.sync_state WHERE key = ANY(%s)), 0)) + 1,"
             " EXISTS (SELECT 1 FROM runner.outbox_held) FROM runner.outbox",
-            (PUSHED,),
+            (FLOOR,),
         )
     row = await cur.fetchone()
     assert row is not None
@@ -498,28 +502,35 @@ async def set_narrowed(conn: AsyncConnection[Any], last: int | None) -> None:
         await set_state(conn, NARROWED, str(last))
 
 
-async def unproven(conn: AsyncConnection[Any], pushed: int) -> tuple[int, int]:
-    """`(through, hub)` of the last stop for a missing receipt (`UNPROVEN`), zeros once every number up to `hub` is
-    acknowledged."""
+async def unproven(conn: AsyncConnection[Any], pushed: int) -> int:
+    """The hub's position at the last stop for a missing receipt (`UNPROVEN`), 0 once every number up to it is done."""
     value = await get_state(conn, UNPROVEN)
-    if value is None:
-        return 0, 0
-    through, hub = (int(number) for number in value.split(" "))
-    return (through, hub) if hub > pushed else (0, 0)
+    return 0 if value is None or int(value) <= pushed else int(value)
 
 
-async def set_unproven(conn: AsyncConnection[Any], through: int, hub: int) -> None:
-    await set_state(conn, UNPROVEN, f"{through} {hub}")
+async def set_unproven(conn: AsyncConnection[Any], hub: int) -> None:
+    await set_state(conn, UNPROVEN, str(hub))
 
 
-async def kinds(conn: AsyncConnection[Any], first: int, last: int) -> list[tuple[str, int]]:
-    """How many items of each kind have a number from `first` to `last`."""
+async def pass_unproven(conn: AsyncConnection[Any], pushed: int) -> int:
+    """`pushed_origin_seq`, moved on to the position of a stop for a missing receipt once no item up to it is left to
+    push: the hub has others under the numbers in between, and the next item follows that position."""
+    hub = await unproven(conn, pushed)
+    if not hub or await kinds(conn, pushed + 1, hub):
+        return pushed
+    await acknowledge(conn, hub)
+    await delete_state(conn, UNPROVEN)
+    return hub
+
+
+async def kinds(conn: AsyncConnection[Any], first: int, last: int) -> list[tuple[str, int, int]]:
+    """How many items of each kind have a number from `first` to `last`, and the highest of these numbers."""
     cur = await conn.execute(
-        "SELECT item_kind, count(*) FROM runner.outbox WHERE origin_seq BETWEEN %s AND %s"
+        "SELECT item_kind, count(*), max(origin_seq) FROM runner.outbox WHERE origin_seq BETWEEN %s AND %s"
         " GROUP BY item_kind ORDER BY item_kind",
         (first, last),
     )
-    return [(str(kind), int(count)) for kind, count in await cur.fetchall()]
+    return [(str(kind), int(count), int(highest)) for kind, count, highest in await cur.fetchall()]
 
 
 async def settle(conn: AsyncConnection[Any]) -> None:
@@ -729,9 +740,10 @@ CONFLICT_ALERT = "outbox_conflict_recovered"
 
 async def adopt_after_loss(conn: AsyncConnection[Any], storage_key: bytes, hub_last: int) -> int | None:
     """`origin_seq_conflict` after the store lost its newest commits in a power cut (HOT-25): the hub holds items up
-    to `hub_last` that the store no longer has, and the store gave their numbers to new items. Every item after
-    `pushed_origin_seq` moves by `hub_last - pushed_origin_seq` (highest first, bodies re-sealed for the new context;
-    the sealed events are kept, the seal does not bind `origin_seq`), `pushed_origin_seq` becomes `hub_last` and one
+    to `hub_last` that the store no longer has, and the store gave their numbers to new items. The items after
+    `pushed_origin_seq` get the numbers from `hub_last + 1` on without a hole (`UNPROVEN` may have left one; bodies
+    re-sealed for the new context; the sealed events are kept, the seal does not bind `origin_seq`), `pushed_origin_seq`
+    becomes `hub_last` and one
     audit `runner.alert` `{alert: "outbox_conflict_recovered", value: <the hub's items the store lost>}` is appended
     behind them. Caller's transaction, under the outbox lock. Returns that number, or None when the store does not
     look like a lost tail (position unknown, `hub_last` not ahead of it, or the first item after it is not
@@ -741,15 +753,16 @@ async def adopt_after_loss(conn: AsyncConnection[Any], storage_key: bytes, hub_l
     if pushed is None or hub_last <= pushed:
         return None
     cur = await conn.execute(
-        "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq > %s ORDER BY origin_seq DESC",
-        (pushed,),
+        "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq > %s ORDER BY origin_seq", (pushed,)
     )
     rows = await cur.fetchall()
-    if not rows or int(rows[-1][0]) != pushed + 1:
+    if not rows or int(rows[0][0]) != pushed + 1:
         return None
     shift = hub_last - pushed
-    for seq, kind, blob in rows:
-        new_seq = int(seq) + shift
+    moves = [(int(seq), new_seq, kind, blob) for new_seq, (seq, kind, blob) in enumerate(rows, start=hub_last + 1)]
+    # every target is free: behind a hole an item may move down, lowest first; then the ones before it up, highest first
+    down = [move for move in moves if move[1] < move[0]]
+    for seq, new_seq, kind, blob in [*down, *reversed(moves[: len(moves) - len(down)])]:
         raw = _json(open_item(storage_key, seq, kind, bytes(blob)))
         await conn.execute(
             "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s",
@@ -930,6 +943,7 @@ async def purge_recordings(
             kept.append((int(seq), kind, _json(body)))
     for new_seq, (seq, kind, raw) in enumerate(kept, start=floor + 1):
         if new_seq != seq:
+            numbered = True  # also without a recording, when a stop left a hole (`UNPROVEN`)
             await conn.execute(
                 "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s",
                 (new_seq, seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw), seq),
@@ -953,8 +967,8 @@ async def prune(conn: AsyncConnection[Any], *, retain_s: float = RETAIN_S, batch
     `batch` per call; returns the number deleted. Nothing while the hub's position is unknown. The item with the
     highest `origin_seq` always stays, so the numbering (`MAX + 1`) never goes back. Only a prefix goes: nothing above
     the lowest item that is still younger than `retain_s` (`created_at` is the writer's transaction start and does not
-    follow `origin_seq`), so the stored items never have a hole and a hub restored below them misses only the range
-    under the lowest one (`realign`, KOR-10). Runs under the outbox lock in the caller's transaction, like `enqueue`."""
+    follow `origin_seq`), so it makes no hole and a hub restored below the stored items misses only the range under the
+    lowest one, or under a hole a conflict left (`adopt_after_loss`, `UNPROVEN`; `realign`, KOR-10). Runs under the outbox lock in the caller's transaction, like `enqueue`."""
     await _lock(conn)
     pushed = await pushed_origin_seq(conn)
     if pushed is None:
@@ -1020,14 +1034,15 @@ async def hold(
         moved.append(int(seq))
     await conn.execute("DELETE FROM runner.outbox WHERE origin_seq = ANY(%s)", (moved,))
     # ascending, each to a number at or below its own: the target is free (moved away or vacated just before)
-    for new_seq, (seq, kind, raw) in enumerate(staying, start=origin_seq):
+    new_seq, hub = origin_seq, await unproven(conn, origin_seq - 1)
+    for seq, kind, raw in staying:
+        if seq > hub >= new_seq:
+            new_seq = hub + 1  # an item behind the hub's position at a stop stays behind it (`UNPROVEN`)
         blob = seal_local(storage_key, "outbox", outbox_context(new_seq, kind), raw)
         await conn.execute(
             "UPDATE runner.outbox SET origin_seq = %s, body_ct = %s WHERE origin_seq = %s", (new_seq, blob, seq)
         )
-    through, hub = await unproven(conn, origin_seq - 1)
-    if through >= origin_seq:  # the items behind the moved ones have lower numbers now
-        await set_unproven(conn, through - sum(seq <= through for seq in moved), hub)
+        new_seq += 1
     # always: the event at `origin_seq` left the numbered items, so that number (or a later one) is given again
     await _renumbered(conn)
     return scope[0], scope[1], len(moved)

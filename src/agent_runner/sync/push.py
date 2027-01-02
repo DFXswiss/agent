@@ -111,10 +111,11 @@ Answer handling:
   age of the item tells none of these apart, since the hub's clock may have been set forward for a while. So an item
   never gets another number for a receipt that is missing, and nothing is left out or charged twice unseen. The same
   holds for every other item stored by then, as far as the hub's position reaches: the stop names them all
-  (`conflict_range`), and the store keeps their numbers (`outbox.UNPROVEN`). Once an operator cleared the marker, each
+  (`conflict_range`), and the store keeps that position (`outbox.UNPROVEN`). Once an operator cleared the marker, each
   of them that is `replayed` without a receipt is done, whatever its age, and the log names it (`item_unproven`); one
-  that still meets a conflict is repaired. An item written after the stop was never sent, so under such a number it
-  moves behind the hub's position, however far that is, and also after an answered push of this process. When the item
+  that still meets a conflict is repaired. An item written after the stop has a number behind that position from the
+  start, so it meets no item of the hub and never needs another one. Once the items before it are done, the position
+  counts as pushed (`outbox.pass_unproven`). When the item
   asked for met no conflict, only its receipt is gone, as after any hour without a connection: it
   counts as acknowledged, whatever its age. That holds also when its first measurement met one, which mostly is the
   combined item of a late push; a foreign item there cannot be told from it any more, and the item then stays uncharged.
@@ -397,9 +398,9 @@ class Pusher:
         self._met = outbox.UNMET
         # the last number of those items that met a conflict together: one of them has it (`outbox.NARROWED`)
         self._narrowed: int | None = None
-        # the numbers a stop for a missing receipt left open (`outbox.UNPROVEN`), and the hub's position in the last
-        # answer about the item asked for
-        self._open, self._hub_at = (0, 0), 0
+        # up to where a stop for a missing receipt left the items open (`outbox.UNPROVEN`), and the hub's position in the
+        # last answer about the item asked for
+        self._open, self._hub_at = 0, 0
         # whether the store may not have one of the two, because the write failed (`_questions`)
         self._unsaved = False
         # whether what an earlier process left in the store about both was read (`outbox.asked`, `outbox.narrowed`)
@@ -486,7 +487,6 @@ class Pusher:
         min_epoch = 1 if refused is None else refused + 1
         scope, scope_id, moved = await outbox.hold(conn, self.storage_key, item.origin_seq, min_epoch=min_epoch)
         await conn.commit()
-        self._open = await outbox.unproven(conn, item.origin_seq - 1)
         # the numbers from this item on changed: a refused epoch noted for them belongs to the moved event
         self.reseal = {seq: epoch for seq, epoch in self.reseal.items() if seq < item.origin_seq}
         self._waiting_logged[(scope, scope_id)] = self.clock()
@@ -497,10 +497,12 @@ class Pusher:
         batch = _Batch()
         if self._asked != pushed + 1:
             self._asked = None  # its repair was stored, only the confirmation of the commit was lost
-        single = self.probe or max(self._narrowed or 0, self._open[1]) > pushed
+        single = self.probe or max(self._narrowed or 0, self._open) > pushed
         items = await outbox.load_batch(conn, self.storage_key, pushed, 1 if single else self.batch_items)
         size = _ENVELOPE_BYTES
         for item in items:
+            if batch.wire and item.origin_seq != batch.wire[-1]["origin_seq"] + 1:
+                break  # the hub refuses a push with a hole in it; alone the item behind it is answered with a gap
             body = await self._wire_body(conn, item, batch)
             if body is None:
                 break
@@ -545,12 +547,14 @@ class Pusher:
                 await conn.commit()
                 pushed = await outbox.pushed_origin_seq(conn)
                 assert pushed is not None
+            pushed = await outbox.pass_unproven(conn, pushed)
             await self._questions(conn, pushed)
             try:
                 await self._release(conn)
                 batch = await self._walk(conn, pushed)
                 while batch.unsealable is not None:
                     await self._hold(conn, batch.unsealable)
+                    pushed = await outbox.pass_unproven(conn, pushed)
                     batch = await self._walk(conn, pushed)
             except CryptoError:
                 corrupt = True
@@ -649,6 +653,8 @@ class Pusher:
         self._answers = []
         self._row, self._given, self._late, self._slow = 0, 0, 0, False
         async with self.pool.connection() as conn:
+            if reason == UNPROVEN:
+                await outbox.order_lock(conn)  # an item written meanwhile is named or gets a number behind the range
             if self._acked is not None:
                 await outbox.acknowledge(conn, self._acked)
             await outbox.set_state(conn, outbox.FATAL, code)
@@ -664,18 +670,13 @@ class Pusher:
 
     async def _keep_open(self, conn: Any, first: int) -> None:
         """Log and keep which items nothing proves anything about: from `first` to the last one written so far, as far
-        as the hub's position reaches. Logged before the commit, whose confirmation may get lost."""
-        through, hub = self._open
-        if first > through:  # an earlier stop knows better which items were written before it
-            through, hub = min(self._hub_at, await outbox.last_origin_seq(conn)), self._hub_at
-        found = ",".join(f"{kind}:{count}" for kind, count in await outbox.kinds(conn, first, through))
-        self.line(f"conflict_range from={first} to={through} hub={hub} items={found}")
-        await outbox.set_unproven(conn, through, hub)
-
-    def _never_sent(self, number: int) -> bool:
-        """Whether the item was written after a stop for a missing receipt, under a number the hub had by then: it
-        never took this one."""
-        return self._open[0] < number <= self._open[1]
+        as the hub's position reaches; an item written later gets a number behind that (`outbox.UNPROVEN`). Logged
+        before the commit, whose confirmation may get lost. The caller holds the outbox lock."""
+        found = await outbox.kinds(conn, first, self._hub_at)
+        through = max((highest for _kind, _count, highest in found), default=first)
+        items = ",".join(f"{kind}:{count}" for kind, count, _highest in found)
+        self.line(f"conflict_range from={first} to={through} hub={self._hub_at} items={items}")
+        await outbox.set_unproven(conn, self._hub_at)
 
     def _body(self, batch: _Batch) -> dict[str, Any]:
         """The request body of a batch: with `needs` when it holds a combined item, or in a form no hub stores when that
@@ -740,7 +741,7 @@ class Pusher:
             self._asked_read = True  # only now: a failed read is repeated
             if left is not None:
                 self._asked, self._met = left
-        elif self._open[1]:  # `_hold` may have changed it without a confirmation of its commit
+        elif self._open:  # done once every item up to it is (`outbox.pass_unproven`)
             self._open = await outbox.unproven(conn, pushed)
         if self._unsaved and self._asked == pushed + 1:
             await outbox.set_asked(conn, self._asked, self._met)
@@ -817,15 +818,12 @@ class Pusher:
     async def _suspected(self, pushed: int, batch: _Batch, position: int) -> PushOutcome | None:
         """Whether a `replayed` item may be the one of several that met a conflict, its receipt deleted since (module
         docstring): the next step for a young combined one below the hub's `position`, else None, and the log names the
-        item. Under a number a stop for a missing receipt left open, one written before the stop is done and named as
-        well; one written after it moves behind the hub's position."""
+        item. One that a stop for a missing receipt left open is done and named as well."""
         entry = batch.wire[0]  # alone in its push while a conflict is narrowed (`_walk`)
         number = entry["origin_seq"]
         if number >= position:
             return None  # the receipt at the hub's position is never deleted
-        if self._never_sent(number):
-            return await self._repair(pushed, number)
-        if number > self._open[0]:
+        if number > self._open:
             if number > (self._narrowed or 0):
                 return None
             # an item old enough may have lost its receipt long before: it is `replayed` like any other
@@ -843,14 +841,11 @@ class Pusher:
         self._narrowed, self._unsaved = last, False
 
     async def _end_narrowing(self, replayed: bool) -> None:
-        """Once the hub stored something of this process, an earlier conflict of several items is settled, and so are
-        the numbers a stop left open: a restored hub may take them again."""
+        """Once the hub stored something of this process, an earlier conflict of several items is settled. What a stop
+        left open is not: that the hub stores one of these items, restored to right before it, says nothing of the
+        others, and the next item keeps its number."""
         if not replayed and self._narrowed is not None:
             await self._narrow(None)
-        if not replayed and self._open[1]:
-            async with self.pool.connection() as conn:
-                await outbox.delete_state(conn, outbox.UNPROVEN)
-            self._open = (0, 0)
 
     def _taken(self, origin_seq: int, body: str) -> PushOutcome:
         """The hub has `body`: the combined item, or its first measurement and nobody knows which others, or an item
@@ -899,7 +894,7 @@ class Pusher:
         if fatal:
             raise await self._fail(GAP)
         # the hub was restored: what it held may be gone
-        self._asked, self._narrowed, self._hub_has, self._open = None, None, 0, (0, 0)
+        self._asked, self._narrowed, self._hub_has, self._open = None, None, 0, 0
         if missing is not None:
             return await self._realign(missing)
         self.line(f"gap pushed={pushed} expected={expected}")
@@ -946,8 +941,7 @@ class Pusher:
             return PushOutcome(more=True)
         if divided:
             return await self._undivide(pushed, first)
-        asks = self.conflict_repairable and not self._never_sent(first)
-        if asks and resync.combined(entry["item_kind"], entry["body"]):
+        if self.conflict_repairable and resync.combined(entry["item_kind"], entry["body"]):
             return await self._ask(pushed, first, COMBINED, DIFFERS, outbox.MET)
         return await self._repair(pushed, first)
 
@@ -983,17 +977,15 @@ class Pusher:
         if reason is not None:
             raise await self._stop(reason)
         self.conflict_repairable = False
-        self._asked, self._narrowed, self._open = None, None, (0, 0)
+        self._asked, self._narrowed, self._open = None, None, 0
         self.reseal.clear()  # numbers moved: a pending reseal named an item that has another number now
         self.log.write(f"runner.alert {outbox.CONFLICT_ALERT} pushed={pushed} hub={hub_last} lost={lost}\n")
         self.log.flush()
         return PushOutcome(more=True)
 
     async def _conflict_reason(self, pushed: int, first: int) -> tuple[str | None, int]:
-        """Why the conflict cannot be a lost tail (None when it may be) and the hub's confirmed position. An item that
-        was never sent cannot be the one the hub has there, whatever was answered before and however far the hub is."""
-        never_sent = self._never_sent(first)
-        if not self.conflict_repairable and not never_sent:
+        """Why the conflict cannot be a lost tail (None when it may be) and the hub's confirmed position."""
+        if not self.conflict_repairable:
             return "after_answer", 0
         if first != pushed + 1:
             return "not_contiguous", 0
@@ -1004,7 +996,7 @@ class Pusher:
             raise HubTransportError("position_unconfirmed")
         if last < first:
             return "hub_behind", last
-        if last - pushed > LOSS_LIMIT and not never_sent:
+        if last - pushed > LOSS_LIMIT:
             return "too_far", last
         return None, last
 
