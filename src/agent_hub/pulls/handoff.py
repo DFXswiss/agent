@@ -591,26 +591,26 @@ def write_pull(
     effects: Effects | None = None,
 ) -> bool:
     """The fast path of a `pull_request` payload (module docstring); False when the stored row is newer. That row loses
-    its IDs alone when the payload names another pull request (`_same_pull`): one of the two is not the present one, and
-    only the queued read tells which. That write counts as the delivery's, so a read that began before it is refused
-    and read again (`store.write_pull`). A new pull request or a changed title writes the title's task link in the same
-    transaction (`tasks.link_title`); the repository's claim lock is taken before the row's (`tasks.lock_claims`), and
-    before it the lock of the head's checks (`lock_head`): a writer of these checks has locked the pull requests of the
-    head before (`store.write_pull`, `write_check`), so none may join them until it committed
-    (`agent_hub.pulls.locks`). With `count_contained` (switch `task_todos` on) a write that makes a release pull request
-    new or changes its state, base or head, or that links a merged pull request to a task by its title, queues the count
-    of the repository's release pull requests at its end (`agent_hub.records.contained`). `readied` takes the row's
-    `changed_at` before and after a write that only took the pull request out of draft (`Read.readied`), `titled` the
-    number of one whose title the write tied to a task (`Reads.moved`). A pull request of a measuring run that is new or
-    changed its state or base stores the rows that need a person anew (`agent_hub.measuring.renewal.moved`); `effects`
-    takes the frame that tells it."""
+    its IDs alone unless the payload proves the same pull request (`_same_pull`): only the queued read tells which one
+    is present. That write counts as the delivery's, also where the row held no ID, so a read that began before it is
+    refused and read again (`store.write_pull`). A new pull request or a changed title writes the title's task link in
+    the same transaction (`tasks.link_title`); the repository's claim lock is taken before the row's
+    (`tasks.lock_claims`), and before it the lock of the head's checks (`lock_head`): a writer of these checks has
+    locked the pull requests of the head before (`store.write_pull`, `write_check`), so none may join them until it
+    committed (`agent_hub.pulls.locks`). With `count_contained` (switch `task_todos` on) a write that makes a release
+    pull request new or changes its state, base or head, or that links a merged pull request to a task by its title,
+    queues the count of the repository's release pull requests at its end (`agent_hub.records.contained`). `readied`
+    takes the row's `changed_at` before and after a write that only took the pull request out of draft
+    (`Read.readied`), `titled` the number of one whose title the write tied to a task (`Reads.moved`). A pull request
+    of a measuring run that is new or changed its state or base stores the rows that need a person anew
+    (`agent_hub.measuring.renewal.moved`); `effects` takes the frame that tells it."""
     lock_head(connection, repo.id, fields["head_sha"])
     tasks.lock_claims(connection, repo.id, org_id=repo.org_id, title=fields["title"])
     found = _pulls(connection, repo, "number = %s", (number,))
     old = found[0] if found else None
     same = None if old is None else _same_pull(old, fields)
     if old is not None and old["updated_at"] > fields["updated_at"]:
-        if same is False:
+        if not same:  # also where the row holds no ID to compare: a read under way began before this delivery
             store_pull(connection, repo, number, old, values=dict.fromkeys(IDENTITY), seq=seq, now=now)
         return False
     values = dict(fields)

@@ -1588,8 +1588,9 @@ def _open(stored: store.Stored | None) -> bool:
 def _unsaid(stored: store.Stored | None, listed: Listed) -> bool:
     """Whether GitHub lists a pull request the hub does not hold open, or one with another time, head, CI or number of
     comments: what a delivery says too, unlike a merge state GitHub computed or a rule of the hub that changed. GitHub's
-    rollup counts the entries the stored CI leaves out (`Stored.own`, `derive.with_own`)."""
-    if stored is None or stored.state != "open":
+    rollup counts the entries the stored CI leaves out (`Stored.own`, `derive.with_own`). A pull request without its
+    node ID counts as well (`Stored.unidentified`): the read queued with the delivery that took it never came."""
+    if stored is None or stored.state != "open" or stored.unidentified:
         return True
     return (stored.updated_at, stored.head_sha, derive.with_own(stored.ci, stored.own), stored.comments) != (
         listed.updated_at,

@@ -331,7 +331,8 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
     A delivery of the replaced pull request can arrive after the new one was read, and neither GitHub's times nor the order of arrival tell the two apart, since a repository moved to the name can be the older one.
     So a delivery that names another ID, or that no ID proves to be of the same pull request, leaves the row without IDs.
     Every release stops holding at once, the stored level is asked for again after the commit, and the read queued with the delivery brings the IDs of the present pull request.
-    Where that read was lost, the reconciliation reads an open pull request without a node ID again.
+    Such a delivery always counts as the row's newest write, whatever its time and also when the row holds no ID, so a read that began before it writes nothing and is queued again.
+    Where that read was lost, the reconciliation reads an open pull request without a node ID again and logs it as a change the event path lost (`pulls_reconcile_lost`).
 - **Which pull requests.**
   Those of a listed, coordinated core repository, never a release pull request and never one into `staging` or `main`.
   The write refuses the others with `409 conflict` and the reason `not_core`, `release_pull` or `release_base`, and every decision asks again, so one retargeted there since waits for both reviews.

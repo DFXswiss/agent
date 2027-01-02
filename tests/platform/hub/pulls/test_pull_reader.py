@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import features
-from agent_hub.automerge import asked
+from agent_hub.automerge import asked, mergerules
 from agent_hub.contexts import linkstates
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
@@ -572,11 +572,13 @@ def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothi
 
 
 @pytest.mark.parametrize("lost", [False, True], ids=["the queued read", "the reconciliation after a lost read"])
-def test_the_read_brings_the_ids_a_delivery_took_and_asks_for_the_stored_level(scene: Scene, *, lost: bool) -> None:
+def test_the_read_brings_the_ids_a_delivery_took_and_asks_for_the_stored_level(
+    scene: Scene, caplog: pytest.LogCaptureFixture, *, lost: bool
+) -> None:
     """Review 2 of #5053 (ADR-1153): a delivery that does not prove the row's pull request leaves it without GitHub's
     IDs. The read queued with it writes those of the present one, and that alone is a change, so the level stored for
     the page follows; where the queue was lost, the reconciliation orders the read although GitHub lists nothing new,
-    once."""
+    once, and only then the log names a change the event path lost (KONZEPT E-105, point 6)."""
     scene.run()
     scene.run(30)
     repo = scene.repo().id
@@ -593,6 +595,51 @@ def test_the_read_brings_the_ids_a_delivery_took_and_asks_for_the_stored_level(s
     count = len(scene.github.queries)
     scene.run(60)
     assert "pull" not in scene.operations()[count:]
+    said = [record.getMessage() for record in caplog.records if reader.LOST_METRIC in record.getMessage()]
+    assert [f"repo={repo} pull=11:" in line for line in said] == [True] * lost
+
+
+def test_a_read_that_began_before_an_older_delivery_of_another_pull_request_brings_no_ids_back(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1153: a delivery took the row's IDs, and a further one of the other pull request, older by GitHub's time,
+    comes while a read is under way. The row holds no ID to compare it with, yet it counts as the newest write: the
+    read writes nothing, its pull request's release does not count, and the read is queued again."""
+    scene.run()
+    repo = scene.repo()
+    scene.writer.execute(
+        "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at, pull_node_id)"
+        " SELECT repo_id, number, org_id, true, org_id, now(), node_id FROM hub.core_pull WHERE number = 11"
+    )
+    counts = "SELECT EXISTS (SELECT 1 " + mergerules.PULL_RELEASE + ") FROM hub.core_pull p WHERE p.number = 11"
+    assert (scene.pull(11, "node_id"), scene.one(counts)) == (("PR_node11",), (True,))
+
+    def deliver(seq: int) -> None:
+        other = pull_payload(id=99, node_id="PR_other", updated_at="2026-11-21T10:00:00Z")
+        scene.clock.advance(5)
+        with scene.writer.transaction():
+            handed = handoff.hand_off_safely(scene.writer, "pull_request", other, seq, scene.clock())
+        assert isinstance(handed, handoff.Reads)
+
+    deliver(1)
+    assert (scene.pull(11, "node_id, github_id"), scene.one(counts)) == ((None, None), (False,))
+    scene.clock.advance(5)
+    answer = scene.github._pull
+
+    def late(of: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        found = answer(of, variables)
+        deliver(2)
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scene.github, "_pull", late)
+        changed = scene.reader.loop.run_until_complete(scene.reader.read_pull(scene.context, repo, 11, False))
+    assert changed is False
+    assert scene.pull(11, "node_id, github_id, written_by, delivery_seq") == (None, None, "delivery", 2)
+    assert scene.one(counts) == (False,)
+    scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
+    again = [item for item in scene.reader.queue.take(1000) if item.key == Key.pull(repo.id, 11)]
+    assert [("pull_request" in item.reasons) for item in again] == [True], "the refused read was not queued again"
 
 
 def meanwhile(scene: Scene, patch: pytest.MonkeyPatch, work: Any) -> None:
