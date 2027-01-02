@@ -12,8 +12,8 @@ requests of other organizations per operator. The read of the last credit change
   slower than its call.
 - `WORK notices.pushes_beside_requests`: the slowest push (`POST /v1/device/outbox`) of two devices at once that
   compete with the rule for the lock, over `ROUNDS` rounds. Each is measured at the hub (`HubTime`) and sent once the
-  rule holds the lock. The client's own work is no part of it: before its first request it loads the contracts for
-  about two seconds, so the pushes of the first round meet a cold hub after the rule, all later ones wait for the rule.
+  rule holds the lock. The client's own work is no part of it: its contract checks, whose first one loads the contracts
+  for about two seconds in the process the hub runs in, wait until all rounds are over (`contracts_after`).
 
 No test judges a time (ADR-3753): the figures go to `tests/platform/hub/measured.py` and the list of the response times
 judges them."""
@@ -24,6 +24,7 @@ import threading
 import time
 from collections.abc import Callable
 from contextlib import closing
+from contextvars import copy_context
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -37,6 +38,7 @@ from agent_hub.notifications import rules
 from tests.platform.hub import statement_budget
 from tests.platform.hub.attention.support import Situation
 from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.contract_checks import contracts_after
 from tests.platform.hub.measured import measured
 from tests.platform.hub.quiet import quiet
 from tests.platform.hub.scheduler.test_runner_version_timing import HubTime
@@ -165,7 +167,8 @@ def test_the_pushes_beside_the_requests_to_many_people_are_measured(
         assert response.status_code == 200, response.text
         assert [found["status"] for found in response.json()["results"]] == ["ok"]
 
-    with closing(open_pool(parse_connection_string(migrated_db.writer_url), min_size=1, max_size=1)) as pool:
+    writer = parse_connection_string(migrated_db.writer_url)
+    with contracts_after(), closing(open_pool(writer, min_size=1, max_size=1)) as pool:
 
         def ask() -> None:
             with transaction(pool) as connection:
@@ -180,7 +183,11 @@ def test_the_pushes_beside_the_requests_to_many_people_are_measured(
             ]
             locked.clear()
             holder = threading.Thread(target=run, args=(ask,))
-            pushes = [threading.Thread(target=run, args=(partial(push, device, item),)) for device, item in items]
+            # a thread sees the open `contracts_after` only in a copy of this context
+            pushes = [
+                threading.Thread(target=copy_context().run, args=(run, partial(push, device, item)))
+                for device, item in items
+            ]
             holder.start()
             assert locked.wait(WAIT_S), failures
             for thread in pushes:
