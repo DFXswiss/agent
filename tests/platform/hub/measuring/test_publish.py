@@ -493,8 +493,8 @@ def test_a_row_that_left_the_list_is_not_finished_and_says_so(scene: Scene) -> N
 
 @pytest.mark.parametrize("current", [True, False], ids=["current", "moved"])
 def test_a_row_an_entry_took_out_of_the_list_is_not_finished_and_says_so(scene: Scene, current: bool) -> None:
-    """Its line may still stand in the file. Until the hub has read develop's files of now the line enters, and the
-    entry keeps the row gone."""
+    """Its line may still stand in the file. Until the hub has read develop's files of now the line enters, with the
+    time of its run because it takes the place of a good one, and the entry keeps the row gone."""
     lists_now = {**files(red="pass", green="fail"), ENTRY: "a mark"}
     scene.github.develop(lists_now)
     scene.develop("red", "pass", "")
@@ -505,7 +505,7 @@ def test_a_row_an_entry_took_out_of_the_list_is_not_finished_and_says_so(scene: 
         scene.github.develop({**lists_now, ENTRY.replace("e6d06af0", "00000000"): "another mark"})
     run = scene.run(result("red", "fail", "pass"), result("green", "pass", "fail"))
     assert scene.publish() == 1
-    lines = ran("red", OLD, "pass") if current else ran("red", AT, "fail"), ran("green", AT, "pass")
+    lines = ran("red", OLD, "pass") if current else ran("red", AT, "fail") + AT, ran("green", AT, "pass")
     assert scene.github.branch().files[TESTS] == RUNS + "\n".join([*lines, ""])
     body = scene.body()
     assert (f"| `red` | {text.GONE} |" in body, "**Not finished: 1**" in body) == (current, current)
@@ -732,11 +732,14 @@ def test_a_sound_line_enters_while_its_row_says_the_same_below_the_maximum_of_de
     enters: bool,
     end: str,
 ) -> None:
-    """`own` is the maximum of the VM's line and `held` that of develop's."""
+    """`own` is the maximum of the VM's line and `held` that of develop's. One over it in the place of a good run says
+    the time of its own run."""
     change = store.Change(TIME, "x", took("x", *was) + own, took("x", *becomes) + own)
     assert publish.sound(change, verdict, milliseconds, None, NOW + timedelta(hours=1))
     line = publish.judged(change, verdict, milliseconds, NOW + timedelta(hours=1), None)
-    before, after = (end.join([MAXIMA, took("x", *run) + held, ""]) for run in (was, becomes))
+    ends = AT if was[0] == OLD and float(becomes[1]) > 500 else ""
+    before = end.join([MAXIMA, took("x", *was) + held, ""])
+    after = end.join([MAXIMA, took("x", *becomes) + ends + held, ""])
     carried = carry(before, [line], entries=True)
     assert (carried.text, carried.refused) == ((after, ()) if enters else (before, (line,)))
 

@@ -648,10 +648,10 @@ def test_the_end_of_the_writing_names_its_row_at_once(
     *,
     written: bool,
 ) -> None:
-    def ends(_context: Any, _run: publish.Run) -> writer.Written:
+    def ends(_context: Any, _run: publish.Run) -> tuple[writer.Written, store.LeftOut]:
         if not written:
             raise writer.NotWritten("commit_unverified")
-        return writer.Written("a" * 40, 7, "a text")
+        return writer.Written("a" * 40, 7, "a text"), {}
 
     now = tries_failed(desk, seed, 2)
     assert renewed(desk, now - 2 * HOUR) == 1

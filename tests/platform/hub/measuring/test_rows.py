@@ -77,14 +77,16 @@ def test_a_line_is_judged_by_the_maximum_it_gets(named: str, judged: float, take
 def test_a_rounded_duration_and_the_reported_one_are_on_one_side_of_the_maximum(
     reported: float, written: str, taken: bool, held: str, entries: bool
 ) -> None:
-    """The line stands as it was or has another maximum on develop; where both are far below it, it always enters."""
+    """The line stands as it was or has another maximum on develop; where both are far below it, it always enters.
+    Beside entries one over its maximum says the time of its own run."""
     for own in {",500,", held}:
         old, new = f"GET /a,10.0,{OLD},", f"GET /a,{written},{AT},"
         text = "\n".join([FULL, old + held, ""])
         change = Change("response-times", "GET /a", old + own, new + own, reported)
         carried = carry(text, [change], entries=entries)
         enters = taken or "900" in held
-        assert carried.text == ("\n".join([FULL, new + held, ""]) if enters else text)
+        ends = AT if entries and float(written) > 500 and "900" not in held else ""
+        assert carried.text == ("\n".join([FULL, new + ends + held, ""]) if enters else text)
         assert carried.refused == (() if enters else (change,))
 
 
@@ -490,14 +492,16 @@ def test_the_maximum_develop_has_now_decides_whether_the_ignore_ends(
 def test_below_another_maximum_only_a_reported_duration_changes_what_its_row_says(
     *, end: str, entries: bool, own: str, held: str, milliseconds: str, same: bool
 ) -> None:
-    """`own` is the maximum of the VM's line and `held` that of develop's."""
+    """`own` is the maximum of the VM's line and `held` that of develop's. Beside entries a run over the maximum says
+    the time of its own run where it takes the place of a good one."""
     old, new = f"GET /a,10.0,{OLD},", f"GET /a,{milliseconds},{AT},"
     text = end.join([FULL, old + held, ""])
+    ends = AT if entries and float(milliseconds) > (900 if "900" in held else 500) else ""
     for measured in (True, False):
         renewed = Change("response-times", "GET /a", old + own, new + own, float(milliseconds) if measured else None)
         carried = carry(text, [renewed], entries=entries)
         taken = measured or same
-        assert carried.text == (end.join([FULL, new + held, ""]) if taken else text)
+        assert carried.text == (end.join([FULL, new + ends + held, ""]) if taken else text)
         assert (carried.newer, carried.refused) == ((), () if taken else (renewed,))
 
 
