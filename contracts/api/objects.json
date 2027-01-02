@@ -3470,19 +3470,6 @@
         },
         {
           "type": "object",
-          "description": "subscription.attention about several subscriptions of an organization that need a person: the organization",
-          "properties": {
-            "several": {
-              "$ref": "../common.json#/$defs/uuid"
-            }
-          },
-          "required": [
-            "several"
-          ],
-          "additionalProperties": false
-        },
-        {
-          "type": "object",
           "description": "skills.failed (ADR-433 section 5): the settings.skills event the start used (null for none) and the skill error",
           "properties": {
             "setting": {
@@ -3775,6 +3762,19 @@
             "causes",
             "repo",
             "branch"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "subscription.attention about several subscriptions of an organization that need a person: the organization",
+          "properties": {
+            "several": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "several"
           ],
           "additionalProperties": false
         }

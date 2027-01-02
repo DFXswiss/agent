@@ -1354,11 +1354,11 @@ def test_a_reading_is_not_sent_for_the_login_that_takes_its_place_while_it_settl
         provider.forbidden = {"access-0"} if answer == "403" else set()
         provider.renewals.append(DENIED)
 
-        async def replaced(context: Any, record_id: str, version: int, now: float, *, refused: bool) -> None:
+        async def replaced(context: Any, record_id: str, version: int, now: float, **said: bool) -> None:
             if scene.id == old:
                 await replace_login(scene)
                 await stores(context, scene.id, 1, now, refused=True)  # what the new login's own reading said
-            await stores(context, record_id, version, now, refused=refused)
+            await stores(context, record_id, version, now, **said)
 
         async def handler(request: httpx.Request) -> httpx.Response:
             if not marks and scene.id == old:
