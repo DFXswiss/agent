@@ -19,7 +19,9 @@ web client's release dialog in the workgroup settings).
   with their access, the log position and the time of the release (`since`, from `GET /v1/orgs/{org}/support` when
   the hub's row names the same position, else null), and the current support persons of the verified platform log
   with the display names the hub keeps for them (`name`, null when it has none) and their mark (`#XXXX`, the ID mark
-  of the web client, which a name the hub changes cannot hide).
+  of the web client, which a name the hub changes cannot hide). `people_pending` names each of these orgs that the hub
+  still has to tell that a person joined or left support, `{org_id, since, failed}`: the time of the oldest change that
+  waits, and whether the last try failed. The hub is asked only for orgs with a release, the ones it tells.
 """
 
 from __future__ import annotations
@@ -141,9 +143,11 @@ def _person(user: str, name: object) -> dict[str, Any]:
 
 
 def support_list(account: Account, wg: str | None) -> dict[str, Any]:
-    """The active releases of the verified logs and the current support persons (module docstring)."""
+    """The active releases of the verified logs, the current support persons and the orgs that still wait to be told of a
+    change of them (module docstring)."""
     orgs = _org_ids(account) if wg is None else [find_org(account, require_id(wg))]
     releases: list[dict[str, Any]] = []
+    waiting: list[dict[str, Any]] = []
     for org in orgs:
         try:
             state = account.org_log(org).state
@@ -158,6 +162,9 @@ def support_list(account: Account, wg: str | None) -> dict[str, Any]:
         rows = {row.get("wg_id"): row for row in rows_of(answer, "releases")}
         given = {row.get("user_id"): row.get("name") for row in rows_of(answer, "people")}
         people = [_person(user, given.get(user)) for user in sorted(roster)]
+        pending = answer.get("people_pending")  # an older hub does not say it
+        if isinstance(pending, dict):
+            waiting.append({"org_id": org, "since": pending.get("since"), "failed": pending.get("failed")})
         names = account.names(org)
         for released_wg, (access, seq) in released:
             row = rows.get(released_wg, {})
@@ -173,7 +180,7 @@ def support_list(account: Account, wg: str | None) -> dict[str, Any]:
                     "people": people,
                 }
             )
-    return {"releases": releases}
+    return {"releases": releases, "people_pending": waiting}
 
 
 # --- command line ---
@@ -219,7 +226,7 @@ def register(tree: Tree) -> None:
         group,
         "list",
         _list,
-        "workgroups released to DFX support and the current support persons",
+        "workgroups released to DFX support, the current support persons and changes of them still to be told",
         example="agent-platform wg support list [--wg <wg_id>]",
         words="support freigaben freigegeben wer dfx-support personen releases released people who",
         trim="first",

@@ -142,7 +142,7 @@ def test_list_names_the_releases_and_the_support_persons(
     org = team(tool)
     wg = wg_create(tool, org)
     quiet = wg_create(tool, org, "Quiet")
-    assert tool.run("wg", "support", "list")[1] == {"ok": True, "releases": []}
+    assert tool.run("wg", "support", "list")[1] == {"ok": True, "releases": [], "people_pending": []}
     sam, tom = person(hub, "Sam"), person(hub)
     seq = hub.orgs[org].log.head.seq + 1
     tool.run("wg", "support", "grant", "--wg", wg, "--access", "read")
@@ -157,6 +157,10 @@ def test_list_names_the_releases_and_the_support_persons(
         seq,
     )
     assert isinstance(release["since"], str)
+    assert listed["people_pending"] == []
+    waits = {"since": "2026-11-25T12:00:00.000Z", "failed": True}
+    support(hub).people_pending[org] = waits
+    assert tool.run("wg", "support", "list")[1]["people_pending"] == [{"org_id": org, **waits}]
     by_id = {row["user_id"]: row for row in release["people"]}
     assert (by_id[sam.id]["name"], by_id[tom.id]["name"]) == ("Sam", None)
     assert by_id[sam.id]["mark"].startswith("#")
@@ -171,7 +175,9 @@ def test_list_names_the_releases_and_the_support_persons(
             "people": [{"user_id": sam.id, "name": 5}, {"user_id": stranger, "name": "Eve"}],
         },
     )
-    [shifted] = tool.run("wg", "support", "list", "--wg", wg)[1]["releases"]
+    older = tool.run("wg", "support", "list", "--wg", wg)[1]
+    assert older["people_pending"] == []  # a hub that does not say it
+    [shifted] = older["releases"]
     assert shifted["since"] is None
     assert [(row["user_id"], row["name"]) for row in shifted["people"]] == sorted([(sam.id, None), (tom.id, None)])
     hub.hooks[("GET", f"/v1/orgs/{org}/support")] = lambda body, request: (

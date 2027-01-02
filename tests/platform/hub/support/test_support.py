@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 
 from agent_hub.audit.chain import append_audits, brief_audit_lock, try_audit_lock, wait_audit_lock
-from agent_hub.crypto.encoding import b64u_encode
+from agent_hub.crypto.encoding import b64u_encode, format_time
 from agent_hub.crypto.ids import is_uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import runner
@@ -546,6 +546,91 @@ def test_a_step_that_fails_is_halved_down_to_the_organization_that_fails(
     assert told_orgs(world) == [draft.id for draft in drafts if draft.id != str(bad)]
     assert jobs.tell_people(world.hub.app.state.hub) == 1
     assert told_orgs(world) == [draft.id for draft in drafts]
+
+
+def pending_of(draft: OrgDraft, **params: str) -> Any:
+    """What the organization's admin reads of the change it still waits for."""
+    answer = draft.founder.browser.get(f"/v1/orgs/{draft.id}/support", params=params)
+    assert answer.status_code == 200, answer.text
+    return answer.json()["people_pending"]
+
+
+def test_an_organization_sees_that_it_waits_and_that_its_last_try_failed(
+    roots: Roots, world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Each organization by itself, also of one row: one that fails, and one that only waits since another process has
+    it. Told, neither waits any more."""
+    person = world.user()
+    roots.support(person)
+    bad, held = drafts = released_orgs(world, 2, [person])
+    assert [pending_of(draft) for draft in drafts] == [None, None]
+    since = format_time(world.hub.clock())
+    roots.leave(person)
+    assert [pending_of(draft) for draft in drafts] == [{"since": since, "failed": False}] * 2
+    assert pending_of(bad, limit="2") == {"since": since, "failed": False}
+    page = bad.founder.browser.get(f"/v1/orgs/{bad.id}/support", params={"part": "people"}).json()
+    assert sorted(page) == ["next_before", "part", "people", "total"]
+    # a later change: the oldest one that waits counts
+    world.hub.clock.advance(1)
+    assert roots.post({"type": "role_grant", "subject": person.id, "role": "support"}).status_code == 200
+
+    def broken(_connection: Any, _root: bytes, _due: uuid.UUID, step: list[uuid.UUID], _audited: bool) -> None:
+        if uuid.UUID(bad.id) in step:
+            raise RuntimeError("the organization cannot be told")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(people, "tell", broken)
+        for _ in range(2):  # stored once, however often it fails
+            assert jobs.tell_people(world.hub.app.state.hub) == 0
+    failed = [([uuid.UUID(draft.id) for draft in drafts], [uuid.UUID(bad.id)])] * 2
+    assert world.rows("SELECT org_ids, failed_ids FROM hub.support_people_due") == failed
+    assert [pending_of(draft) for draft in drafts] == [
+        {"since": since, "failed": True},
+        {"since": since, "failed": False},
+    ]
+    # told of the older change alone, it is failed for the later one still
+    with world.hub.pool.connection() as connection, connection.transaction():
+        older, later = people.waiting(connection, None)
+        root = world.hub.config.platform_root_key
+        assert people.tell(connection, root, older.due, [uuid.UUID(bad.id)]) == [uuid.UUID(bad.id)]
+    assert world.rows("SELECT org_ids, failed_ids FROM hub.support_people_due WHERE id = %s", older.due) == [
+        ([uuid.UUID(held.id)], [])
+    ]
+    assert pending_of(bad) == {"since": format_time(later.at), "failed": True}
+    assert jobs.tell_people(world.hub.app.state.hub) == 3
+    assert [pending_of(draft) for draft in drafts] == [None, None]
+
+
+def test_a_failure_that_cannot_be_stored_ends_no_pass(
+    roots: Roots, world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    person = world.user()
+    roots.support(person)
+    first, second = released_orgs(world, 2, [person])
+    roots.leave(person)
+    tell = people.tell
+
+    def broken(connection: Any, root: bytes, due: uuid.UUID, step: list[uuid.UUID], audited: bool) -> Any:
+        if uuid.UUID(first.id) in step:
+            raise RuntimeError("the organization cannot be told")
+        return tell(connection, root, due, step, audited)
+
+    def unstored(*_given: Any) -> None:
+        raise RuntimeError("the failure cannot be stored")
+
+    with monkeypatch.context() as failing:
+        failing.setattr(people, "tell", broken)
+        failing.setattr(people, "note_failed", unstored)
+        assert jobs.tell_people(world.hub.app.state.hub) == 1
+    assert f"organization {first.id}: its failure could not be stored" in caplog.text
+    assert (pending_of(first)["failed"], pending_of(second)) == (False, None)
+    # a row another process holds is not waited for, and one that no longer names the organization stays as it is
+    with world.hub.pool.connection() as other, world.hub.pool.connection() as connection:
+        ((due,),) = other.execute("SELECT id FROM hub.support_people_due FOR UPDATE").fetchall()
+        people.note_failed(connection, due, uuid.UUID(first.id))
+        other.rollback()
+        people.note_failed(connection, due, uuid.UUID(second.id))
+    assert world.rows("SELECT failed_ids FROM hub.support_people_due") == [([],)]
 
 
 def test_a_step_is_bounded_by_its_organizations_and_its_rows(desk: Desk) -> None:
@@ -1183,7 +1268,7 @@ def test_the_support_of_an_organization_is_read_by_pages(
     desk: Desk, roots: Roots, world: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     reader, path = desk.scene.writer.browser, f"/v1/orgs/{desk.org}/support"
-    empty = {"releases": [], "releases_total": 0, "people": [], "people_total": 0}
+    empty = {"releases": [], "releases_total": 0, "people": [], "people_total": 0, "people_pending": None}
     assert reader.get(path, params={"limit": "2"}).json() == empty
     for name in ("cy", "Ann", "Bo", "Ann", "nameless"):
         roots.support(world.user(), name)
@@ -1198,7 +1283,8 @@ def test_the_support_of_an_organization_is_read_by_pages(
             age,
         )
     whole = reader.get(path).json()
-    assert (len(whole["releases"]), len(whole["people"]), sorted(whole)) == (5, 5, ["people", "releases"])
+    assert (len(whole["releases"]), len(whole["people"])) == (5, 5)
+    assert sorted(whole) == ["people", "people_pending", "releases"]
     # the whole lists stay in the order of their IDs; a page has the latest grant first and the people by name
     releases = sorted(whole["releases"], key=lambda row: str(row["granted_at"]), reverse=True)
     people = sorted(whole["people"], key=lambda row: (row["name"] is None, str(row["name"]).lower()))
@@ -1208,6 +1294,7 @@ def test_the_support_of_an_organization_is_read_by_pages(
         "releases_total": 5,
         "people": people[:2],
         "people_total": 5,
+        "people_pending": None,
     }
     for limit in (1, 2, 5):
         assert walk(reader, path, "releases", limit=limit, part="releases") == (releases, {5})

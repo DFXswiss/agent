@@ -1,7 +1,7 @@
 """Support routes of the hub fake as the hub runs them (`agent_hub.support.routes`, `agent_hub.orgs.routes`; ADR-096):
 
 - `GET /v1/orgs/{org}/support` (`org:member`): the active releases of the org's log with the position and time of
-  their entry, and the persons of the support roster of the platform log with the names of `Support.names`;
+  their entry, and the persons of the support roster of the platform log with the names of `Support.names`, and `Support.people_pending`;
 - `GET /v1/orgs/{org}` (`org:member`): the org's head and `rotation_pending` as `Support.pending` keeps it (the hub
   marks released workgroups there after a person left support).
 
@@ -23,6 +23,8 @@ class Support:
     """The display names the operator stored for support persons."""
     pending: dict[str, list[Json]] = field(default_factory=dict)
     """`rotation_pending` per org."""
+    people_pending: dict[str, Json] = field(default_factory=dict)
+    """`people_pending` per org that waits to be told of a change of the roster."""
 
 
 def support(hub: HubFake) -> Support:
@@ -66,6 +68,7 @@ def install(hub: HubFake) -> None:
                 for wg, (access, seq) in released
             ],
             "people": [{"user_id": user, "name": found.names.get(user)} for user in sorted(roster)],
+            "people_pending": found.people_pending.get(org),
         }
 
     def org_view(request: Request, body: Any, org: str) -> tuple[int, Any]:

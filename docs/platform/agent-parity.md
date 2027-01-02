@@ -821,7 +821,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: support-release-list
   - Screen: screens/wg-settings (the active releases with access and since, and the current support persons by name and mark, ADR-096)
-  - Command: `wg support list --wg`
+  - Command: `wg support list --wg` (also `people_pending`: the organizations that still have to be told that a person joined or left support)
   - State: done
 - Action: support-area
   - Screen: screens/support (the support area of a support person: the releases given to support, ADR-096 §4)

@@ -2135,7 +2135,7 @@ agent-platform wg rename --wg <wg_id> --name "Research"
 agent-platform wg archive --wg <wg_id>
 agent-platform wg support grant --wg <wg_id> --access read      # release to DFX support (write: support may write)
 agent-platform wg support revoke --wg <wg_id>                   # ends the release; changes the workgroup's key
-agent-platform wg support list [--wg <wg_id>]                   # releases, since when, the support persons by name
+agent-platform wg support list [--wg <wg_id>]                   # releases, since when, the support persons by name; people_pending: changes of them still to be told
 agent-platform wg settings --wg <wg_id> [--protected-branch main] [--pr-draft-default true]
 agent-platform wg settings --wg <wg_id> --merge-verdicts 1 --merge-checks-green true --separate-duties true
 agent-platform wg settings publish --wg <wg_id>                  # the stored settings' merge constraints to the hub again

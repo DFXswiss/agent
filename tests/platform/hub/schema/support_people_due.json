@@ -4,17 +4,20 @@
     ["joined_ids", "ARRAY"],
     ["left_ids", "ARRAY"],
     ["org_ids", "ARRAY"],
-    ["at", "timestamp with time zone"]
+    ["at", "timestamp with time zone"],
+    ["failed_ids", "ARRAY"]
   ],
   "primary_key": ["id"],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "notes": {
     "columns": [
       "the organizations still to be told that a person joined or left support, one row per append to the platform log",
-      "that changed the roster (ADR-096 section 5, migration 20270102014000_support_people_due)"
+      "that changed the roster (ADR-096 section 5, migration 20270102014000_support_people_due);",
+      "failed_ids: those whose last try failed (migration 20270102135800_support_people_failed)"
     ],
     "writer": [
-      "the job support.tell_people takes off the organizations a step told and removes the row with the last one"
+      "the job support.tell_people takes off the organizations a step told, names one that failed and removes the row",
+      "with the last one"
     ]
   }
 }

@@ -387,7 +387,7 @@ platform_policy: logs | name:code on:flag seq:number
 platform_role: logs | user_id:uuid role:code granted_seq:number revoked_seq:number
 support_access: support | wg_id:uuid user_id:uuid granted_seq:number first_at:time
 support_access_due: support | id:uuid org_id:uuid user_id:uuid wg_ids:uuids at:time
-support_people_due: support | id:uuid joined_ids:uuids left_ids:uuids org_ids:uuids at:time
+support_people_due: support | id:uuid joined_ids:uuids left_ids:uuids org_ids:uuids at:time failed_ids:uuids
 support_person: support | user_id:uuid active:flag name:operator changed_at:time
 support_release: support | wg_id:uuid org_id:uuid access:code granted_seq:number granted_at:time
 pr_link: contexts | wg_id:uuid@ids epoch:number tag:code task_id:uuid@ids session_id:uuid@ids created_at:time

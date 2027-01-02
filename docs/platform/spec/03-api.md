@@ -5561,7 +5561,9 @@ a task handled by an orchestrator session gets them; an older device gets the pr
     With `?before=&limit=1..200` one page (§1, Pagination) with `next_before` and `total`, the number of active releases counted up to 10,001 (10,001: more than 10,000)
 - Method and path: `GET /v1/orgs/{org}/support`
   - Auth, right: browser, `org:member`
-  - Answer: `{releases: [{wg_id, access, granted_seq, granted_at}], people: [{user_id, name}]}` (the current roster)
+  - Answer: `{releases: [{wg_id, access, granted_seq, granted_at}], people: [{user_id, name}], people_pending}` (the current roster)
+  - `people_pending`: null, or `{since, failed}` while the organization still waits to be told that a person joined or left support (ADR-096 §5): the time of the oldest change that waits, and whether the last try of one of them failed.
+    A page with `part` does not carry it, and an older hub does not send it.
   - Limited (contracts/changes/LISTS-ADMIN.md): `?limit=` (1 to 200) gives at most that many rows of each list with `releases_total` and `people_total`; `?part=releases|people&before=&limit=` gives one page `{part,<list>,next_before,total}`; each number is bounded: 10001 means more than 10000.
     The releases come latest grant first, `&wg=` with `part=releases` names one workgroup; the people come by name, those without one last
 - Method and path: `PUT /v1/platform/support/{user}`
