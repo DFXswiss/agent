@@ -287,6 +287,15 @@ def test_the_hub_keeps_nothing_uncompared_but_the_kept_steps() -> None:
     assert set(table.OWN_ANSWER) <= set(later) & table.DEEP
 
 
+def test_a_count_differs_by_all_but_the_moment_it_was_taken() -> None:
+    """Two counts of different moments are equal; another number, a missing time and one in another unit are not."""
+    count = {"unread": 0, "counted_at": 1_798_860_810_595_099}
+    shown = plain(count, {})
+    assert plain({**count, "counted_at": 1_798_860_804_507_645}, {}) == shown
+    others = ({**count, "unread": 1}, {"unread": 0}, {**count, "counted_at": 1_798_860_810}, {**count, "counted_at": 0})
+    assert [other for other in others if plain(other, {}) == shown] == []
+
+
 def test_the_generic_comparison_reaches_the_handlers() -> None:
     """The comparison says little where both sides are refused: the person, as the admin or as the writer, succeeds on
     every route of `BASELINE` that `REFUSALS` does not name, and on none it names. No route answers with a fault of the

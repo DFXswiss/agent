@@ -7,23 +7,29 @@ again through the notifications of the person.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 import psycopg
 
+from agent_hub.db.arrays import uuid_array
+
 _VOID = (
-    "UPDATE hub.agent_proof SET voided_at = %s WHERE agent_id = %s AND acted_at IS NULL AND voided_at IS NULL"
-    " RETURNING id"
+    "UPDATE hub.agent_proof SET voided_at = %s WHERE agent_id = ANY(%s::uuid[]) AND acted_at IS NULL"
+    " AND voided_at IS NULL RETURNING id"
 )
 _CLOSE_STAGES = (
-    "UPDATE hub.bundle_stage SET closed_at = %s, outcome = 'revoked' WHERE agent_id = %s AND closed_at IS NULL"
+    "UPDATE hub.bundle_stage SET closed_at = %s, outcome = 'revoked' WHERE agent_id = ANY(%s::uuid[])"
+    " AND closed_at IS NULL"
 )
 
 
-def void(connection: psycopg.Connection[Any], agent_id: UUID, now: datetime) -> int:
-    """End every challenge and every proven act of the agent nobody acted on yet, and every key bundle it staged, in the
-    transaction of its revocation, which holds the agent's row; the number of proofs ended."""
-    connection.execute(_CLOSE_STAGES, (now, agent_id))
-    return len(connection.execute(_VOID, (now, agent_id)).fetchall())
+def void(connection: psycopg.Connection[Any], agents: Sequence[UUID], now: datetime) -> int:
+    """End every challenge and every proven act of the agents nobody acted on yet, and every key bundle they staged, in
+    the transaction of their revocation, which holds the agents' rows; two statements however many they are (ADR-1191).
+    The number of proofs ended."""
+    ids = uuid_array(agents)
+    connection.execute(_CLOSE_STAGES, (now, ids))
+    return len(connection.execute(_VOID, (now, ids)).fetchall())

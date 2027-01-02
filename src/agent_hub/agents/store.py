@@ -51,12 +51,13 @@ import psycopg
 import psycopg.errors
 
 from agent_hub.agents import fullaccess, hosted, lineage, orchestrator, proofend
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, append_audit, append_audits
 from agent_hub.audit.recorder import unchanged
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, format_time
 from agent_hub.crypto.errors import CryptoError
+from agent_hub.db.arrays import uuid_array
 from agent_hub.errors import HubError
 from agent_hub.profiles.model import ORCHESTRATOR
 
@@ -309,21 +310,22 @@ class Confirmation:
 
 
 def _audit(connection: Connection, action: str, user: UUID, agent_id: UUID, now: datetime, *, remote: bool) -> None:
+    append_audit(connection, _audit_row(action, user, agent_id, now, remote=remote))
+
+
+def _audit_row(action: str, user: UUID, agent_id: UUID, now: datetime, *, remote: bool) -> AuditRow:
     detail: dict[str, Any] = {"agent": str(agent_id)}
     if remote:
         detail["remote"] = True
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="user",
-            actor_id=user,
-            action=action,
-            result="ok",
-            target_kind="agent",
-            target_id=str(agent_id),
-            detail=detail,
-        ),
+    return AuditRow(
+        at=now,
+        actor_kind="user",
+        actor_id=user,
+        action=action,
+        result="ok",
+        target_kind="agent",
+        target_id=str(agent_id),
+        detail=detail,
     )
 
 
@@ -400,13 +402,15 @@ def confirm(
     is idempotent (`changed` False). A remote pairing needs `handover_ct` (`400 handover_required`), a loopback pairing
     refuses it (`400 handover_unexpected`). The new form (`own`) is checked by `check_own`; the old form (`bundle_ct`)
     only from the agent of an account without a passkey (a browser gets `409 client_outdated`). The log batches of
-    the new form are the caller's (`agents.identity`).
+    the new form are the caller's (`agents.identity`). The audit lock comes before the agent's row, as in every writer
+    of one (`agents.fullaccess`, **Locks**).
 
     `confirming` is an own-identity agent with full access that confirms with its own key (ADR-5003): the caller checks
     in this transaction that it is one (`agents.steps.taken`). It gives no gesture and never the old form; the
     certificate is its own signature over the chain the hub's rows give (`check_own`), and the row names it
     (`confirmed_by`), so the new agent ends with it (`revoke_tree`)."""
     _admit(connection, user, key_id, body, now, by_agent=by_agent, confirming=confirming)
+    fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state, user_id, expires_at, bundle_ct, label_ct, claim_hash, remote, handover_ct, gen, cert, user_ct,"
         " kem_pub, sig_pub, session_id FROM hub.agent WHERE id = %s FOR UPDATE",
@@ -852,7 +856,9 @@ def _agent_json(connection: Connection, row: tuple[Any, ...]) -> dict[str, Any]:
 def claim(connection: Connection, agent_id: UUID, claim_raw: bytes, now: datetime) -> dict[str, Any] | None:
     """Activate a confirmed agent that proves the claim; a repeat by an active agent with the right claim returns the
     same answer. A wrong claim is counted (the fifth deletes an unclaimed pairing, or revokes an own-identity one,
-    `unclaimed`) and answered None: the caller commits the count and refuses with `401 claim_invalid`."""
+    `unclaimed`) and answered None: the caller commits the count and refuses with `401 claim_invalid`. The audit lock
+    comes before the row (`fullaccess`, **Locks**)."""
+    fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state, user_id, expires_at, claim_hash, claim_misses, remote, own_identity FROM hub.agent"
         " WHERE id = %s FOR UPDATE",
@@ -1006,20 +1012,26 @@ def revoke_tree(
     if reason not in REVOKED_REASONS:
         raise ValueError("unknown revocation reason")
     ending.sort(key=lambda found: found != agent_id)
-    for found in ending:
-        _revoke_row(connection, user, found, now, reason if found == agent_id else "revoked")
+    revoke_locked(connection, [(user, found) for found in ending if found == agent_id], now, reason=reason)
+    revoke_locked(connection, [(user, found) for found in ending if found != agent_id], now, reason="revoked")
     return ending
 
 
-def _revoke_row(connection: Connection, user: UUID, agent_id: UUID, now: datetime, reason: str) -> None:
-    """The change of one revoked agent's row, locked by `revoke_tree`, and what ends with it."""
+def revoke_locked(connection: Connection, agents: Sequence[tuple[UUID, UUID]], now: datetime, *, reason: str) -> None:
+    """Revoke the `(user, agent)` pairs, whose rows the caller holds locked and not revoked, for `reason`
+    (`REVOKED_REASONS`), with one audit row each in their order: three statements and one append however many they are
+    (ADR-1191), none without a pair. The sealed identity or anchor of each is deleted, its challenges and its
+    approvals nobody acted on are void and the key bundles it staged are closed (`proofend.void`, ADR-4880, ADR-5003):
+    every revocation comes through here."""
+    if not agents:
+        return
     connection.execute(
         "UPDATE hub.agent SET state = 'revoked', revoked_at = %s, revoked_reason = %s, bundle_ct = NULL,"
-        " user_ct = NULL, handover_ct = NULL, handover_sig = NULL WHERE id = %s",
-        (now, reason, agent_id),
+        " user_ct = NULL, handover_ct = NULL, handover_sig = NULL WHERE id = ANY(%s::uuid[])",
+        (now, reason, uuid_array(agent_id for _user, agent_id in agents)),
     )
-    proofend.void(connection, agent_id, now)
-    _audit(connection, "agent.revoke", user, agent_id, now, remote=False)
+    proofend.void(connection, [agent_id for _user, agent_id in agents], now)
+    append_audits(connection, [_audit_row("agent.revoke", user, each, now, remote=False) for user, each in agents])
 
 
 def revoke_all(connection: Connection, user: UUID, now: datetime) -> list[UUID]:
@@ -1058,7 +1070,8 @@ def clear_expired_handovers(connection: Connection, now: datetime) -> int:
 def purge_unclaimed(connection: Connection, now: datetime) -> int:
     """Revoke (`unclaimed`) own-identity rows past their claim deadline: the agent is in its user's logs and its
     generation stays counted; delete the other open and confirmed rows one hour after their claim deadline. The number
-    of rows revoked or deleted."""
+    of rows revoked or deleted. The caller takes the audit lock before it changes a row of an agent
+    (`agents.jobs.purge`; `fullaccess`, **Locks**)."""
     expired = connection.execute(
         "SELECT id, user_id FROM hub.agent WHERE state = 'confirmed' AND own_identity AND expires_at <= %s"
         " ORDER BY id FOR UPDATE",

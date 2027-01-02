@@ -10,7 +10,8 @@
 keeps the disk (`stop`, `store.stop`) or starts the kept disk again on the same device (`resume`, `store.resume`), and
 answers `{state, kept_until, reason, resumed_at}`; and `{held}` is the source's list of every placement it still holds,
 sent once a minute per device; the hub ends those with a VM or a kept disk that two reports in a row did not name
-(`store.held`) and answers them in `ended`. The list is judged against the caller's own placements alone. A report, a
+(`store.held`) and answers them in `ended`. The list is judged against the caller's own placements alone. The answer's
+`standing` says how the named ones stand, so the source polls only those it leaves out (`store.standing`). A report, a
 stop and a resume name in `resumed_at` the resume they belong to, so a late one of an older attempt changes nothing
 (`store`, "A stopped VM keeps its disk").
 
@@ -27,11 +28,12 @@ records (`agent_runner.workvm.remote`), never through a route of this module.
 
 **Timing (ADR-1191).** `report` and `cancel` are short writes: the placement's row under its primary key and the
 ticket's row, a handful of statements, and neither takes the global placement lock; a list of `held` placements is one
-statement over the live ones while nothing changes, and skips a row another request holds. Neither waits for the global
-audit lock either: the write log's first row of a key of either route (`request.write`, `request.refused`) is appended
-at once while the lock is free, else stored to wait for its place (`agent_hub.audit.readwait.WORK_PLACEMENT_ROUTES`),
-and its repeats are counted. M-PR2142 of the hub call inventory names the figures, measured with the lock held for both:
-the first row of a window and a repeat in it; it is the entry of the list as well.
+statement over the live ones while nothing changes and one over the named ones, and skips a row another request holds.
+Neither waits for the global audit lock either: the write log's first row of a key of either route (`request.write`,
+`request.refused`) is appended at once while the lock is free, else stored to wait for its place
+(`agent_hub.audit.readwait.WORK_PLACEMENT_ROUTES`), and its repeats are counted. M-PR2142 of the hub call inventory
+names the figures, measured with the lock held for both: the first row of a window and a repeat in it; it is the entry
+of the list as well.
 
 **Audit.** Both are traced by the placement's row and its history (`hub.row_history`, the trigger
 `work_placement_history` of migration `20261222222426_work_placement`); their audit is the generic `request.write`
@@ -143,15 +145,20 @@ async def post_cancel(
     context: Context, principal: ActiveDevice, body: CancelRequest | KeepRequest | HeldRequest
 ) -> dict[str, Any]:
     """The source ends its placement (`store.cancel`), stops or resumes its VM (`store.stop`, `store.resume`), or lists
-    those it holds and the hub ends the ones it forgot (`store.held`); each target gets the hint `reconcile` and deletes
-    the VM once its orders no longer name the placement."""
+    those it holds: the hub ends the ones it forgot (`store.held`) and answers how the others stand (`store.standing`);
+    each target gets the hint `reconcile` and deletes the VM once its orders no longer name the placement."""
     device, now = device_id(principal), context.clock()
     if isinstance(body, HeldRequest):
         placements = [UUID(item) for item in body.held]
-        ended = await _write(context, lambda connection: store.held(connection, device, placements=placements, now=now))
+
+        def listed(connection: Any) -> tuple[list[tuple[str, UUID]], list[dict[str, Any]]]:
+            ended = store.held(connection, device, placements=placements, now=now)
+            return ended, store.standing(connection, device, placements=placements, now=now)
+
+        ended, standing = await _write(context, listed)
         for target in {target for _placement, target in ended}:
             hint(target, "reconcile")
-        return {"ended": [placement for placement, _target in ended]}
+        return {"ended": [placement for placement, _target in ended], "standing": standing}
     placement_id = UUID(body.placement_id)
 
     def work(connection: Any) -> dict[str, Any]:

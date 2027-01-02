@@ -193,6 +193,9 @@ Nobody saw that these wakes changed nothing.
   An order is taken back and recorded by the task it was made for (#5303).
   When another task becomes responsible for the pull request at the same head, the next pass retires the orders nobody took yet of the former one, also while the new one works or the pull request waits for a person, and audits them on the former task.
   This holds for the pull requests of every author, since otherwise both tasks get the same work.
+  One transaction retires at most 50 of them (`store.FORMER_LIMIT`), since it holds the global audit lock for which every other writer waits (#5547).
+  While more are left, the pass orders nothing for the pull request and decides it again about a second later, so the new task gets its order only after the last of them is retired.
+  The job `openpulls.step` repeats it also while the new task works (section 12).
   What the guard orders next asks only what the responsible task was given: the starts, the refused rows (section 9) and the model of a new Review 2 (section 7) told to another task do not count for it.
   `gave_up`, `waits` and `no_task` stay once per head, and so does the lead of the head between guard and supervision (section 5).
   What a hub of an earlier release does with a retired order stands below ("A hub from before the retirement").
@@ -212,6 +215,7 @@ Nobody saw that these wakes changed nothing.
   Only wakes of this rule count, which are the orders that keep a step, or `unknown` where the hub knew none (`wakes.UNKNOWN`): the hourly notices from before the release have neither, and would have ended the wakes of a task at once.
 - **Shown**: while `limit` is the newest order of an open pull request of the idle task, its attention record is `blocked/pulls_unfinished` ([ADR-076](076-situation-view-and-attention-categories.md) rule 6).
   It ends with a person's input, work the task pushed, another wake, the end of the pull request, or once no agent has the next step.
+  When an agent has the next step again and none of the others happened, it is shown again, also on a failed task.
   A closed task shows nothing, so the guard opens it again for its `limit`, without a session; when a person closes it once more, it stays closed.
   A failed task keeps the reason of its failure and shows beside it that its wakes are used up (`attention_row.pulls_unfinished`), since otherwise nobody sees that no further session starts by itself.
   A failure that already waits for a person's decision, as used-up credit does, names that decision alone.
@@ -220,6 +224,9 @@ Nobody saw that these wakes changed nothing.
   While a pull request is closed, its notice is not on offer, so that time says nothing about the device.
   That first notice may be one of an earlier head, so a head somebody else moves does not start the silence anew; the record shows only an order of the present head.
   The notice of the present head is on offer for ten minutes (`GUARD_AFTER`) before the silence is recorded, so a device that is back takes it first.
+  The time a wait kept the notice back does not count towards these ten minutes, and the times between such waits count together, so a busy base does not start them anew with every push.
+  The word that the hub stopped leading (section 13) stays on offer also during such a wait, but it counts here like every other notice: a device must have had ten minutes to take it, so its silence may be recorded later than the hour and only once the wait is over or no person has the step any more.
+  The row of the wait keeps when the last wait ended (`wakes.FREE`) and how long the notice was on offer before (`offered_seconds`); a new notice starts both anew.
   The guard records it once per silence and head as the order `unheard` with that beginning (`silent_since`), audited `pr.unattended`, and the attention record is `blocked/pulls_unheard` since then: whether the agent still works is unknown.
   The hub derives the state word `unknown` for it, never `failed`, so page, CLI and API say the same, and `diagnose` names it as a finding instead of a running task.
   It wakes no hosted orchestrator, since none of its events says unknown; the next pass by its schedule reads the state.
@@ -234,7 +241,7 @@ Nobody saw that these wakes changed nothing.
   The open step and the time of the order stay on the order (`hub.core_pull_order.next_step`, `ordered_at`) and in its audit row; the record does not name them.
   The guard asks for the open pull request and for what runs, never for the task state `idle`, so it still fires once a waiting task has a state of its own.
 - The decision needs neither the working mode `coordinator` nor the switch `pull_supervision`; rule 5 (section 5) holds unchanged.
-- The pass of every minute stays (since section 12 as the safety net), with one read by keys more per own pull request, a write of one row when its wait changed, one indexed read more for a task that may be woken, one of its orders on offer and one more when a wake is due.
+- The pass of every minute stays (since section 12 as the safety net), with one read by keys more per own pull request, a write of one row when its wait changed or a notice was ordered, one indexed read more for a task that may be woken, one of its orders on offer and one more when a wake is due.
   The listing of a device's notices asks two statements more for all of its orders together.
 - **Locks**: `hub.core_pull_wait` names its pull request without a foreign key, because the check of one locked the row of `hub.core_pull` while the guard waited for the audit lock, and the registration of a review record takes those two the other way round.
   Before it reads anything, a decision takes the turn of its pull request, an advisory lock that is tried and never waited for, so of two hubs that pass at once the older view never overwrites the newer one.
@@ -242,7 +249,15 @@ Nobody saw that these wakes changed nothing.
 - **A hub from before the retirement** (amendment of 2027-01-01, replaces an earlier one of that day): code from before the migration `20270101090000_core_pull_order_retired` does not read `retired_at`.
   While it serves devices on this schema, as in a deployment that starts the hubs one after another, it listed a retired order as well as the one that replaced it, and the session could get both.
   Every release finds the orders of a device by `session_id`, so the retirement moves that session to `retired_session` (migration `20270101222500_core_pull_order_retired_session`, which does the same for the orders retired before it).
-  No release lists such an order, and at most one order per session and head is on offer.
+  No release lists an order retired so, and at most one order per session and head is on offer.
+  Whether that holds depends on the release of the guard that retires the order and on the one of the hub that lists it (correction of 2027-01-02, #5547):
+  - A guard of #5420 or later: it holds for a listing of every release.
+  - A guard of #4958 or later and before #5420 sets `retired_at` alone, also after that migration: it holds for a listing of #4958 or later, which asks for `retired_at`.
+  - The same guard and a listing from before #4958: it does not hold.
+    That listing hands the retired order as well as its replacement, until either is delivered or the head changes, and no later pass moves the session, since a pass retires only what is not retired yet.
+  - A guard from before #4958 retires nothing and gives no second order while one is not taken, so at most one is on offer, which may name a step that is done.
+  The third case needs three releases at work at once: one from before #4958, one between the two and the present schema.
+  A deployment that replaces one release by the next never has it, so nothing in the code repairs it.
   The order keeps its kind, its head, its step and its session, so nothing of the record is lost.
   A late report of it at the present hub finds the session there, moves it back and counts, and the silence of the device counts as before.
   Limits, only while the older code serves a device: it answers a late report of a retired order with `404`, which the device takes as told, so that one wake is not counted.
@@ -268,15 +283,19 @@ The pass of every minute was the way by which a change reached the guard and the
 - **Events**: each is noted after its commit for the job `openpulls.step` (`agent_hub.openpulls.noted`), with the notes of the coordinator's step ([ADR-3487](3487-a-finished-pull-request-is-decided-at-once.md)), one entry in memory and no statement.
   They are a delivery or a review record of a pull request, also its close and its merge (`pulls.told.announce`), the facts of its newest change (`automerge.hubfacts`), a stored next step that changed (`coordinator.nextstore`), and the end of a turn or an operation (`session.rested`, `operation.finished`).
 - **Deadlines**: a decision that ends with the time alone says when (`store.Step.due`), for example ten minutes after a turn or an hour after a wake, and the job comes at that time.
-- **The pass**: one read by keys says what the noted pull requests need, and a pull request whose task works needs nothing more.
+- **The pass**: one read by keys says what the noted pull requests need, and a pull request whose task works needs nothing more, except the repetition of a decision that was left over.
   For a resting task the pass makes the hub's decision anew, brings the status up to it (`attention.jobs.follow`), works out the next step and lets the guard decide.
 - **Facts first**: the guard waits for the facts of the newest change, whose build is an event of its own, for at most ten minutes (`GUARD_AFTER`); until then the hub may take the next step itself.
   Every build of changed facts notes its pull request, whatever the working mode of its task.
   A lock or a failed read at the end of the ten minutes does not start them again, and a pull request the hub builds no facts of is not waited for.
 - **Bounds**: a pass takes at most 50 pull requests and 50 tasks, and the next one follows at once with the rest.
   A part of a pass that fails is logged and costs the other decisions nothing.
+  A pass of `openpulls.sweep` takes at most 500 together, those a lock left over first.
 - **The safety net**: `openpulls.sweep` and `attention.recheck` still run every minute and log a warning with the pull request or the task for what they had to correct, since an event or a deadline should have brought it.
-  The first round of a new process is none: notes and deadlines live in memory, and that round, within seconds of the start, decides every open pull request and sets the deadlines again.
+  The first round of a new process is none: notes and deadlines live in memory, and that round decides every open pull request and sets the deadlines again.
+  It begins within seconds of the start and takes one page a pass, at most 500 with those a lock left over, a pass every minute.
+  With up to 500 open pull requests the first pass decides them all, and each further 500 take one pass more: of 1,200 the last ones are decided about two minutes after the first (correction of 2027-01-02).
+  A pull request whose facts are still to come waits for them in every pass without a deadline of its own, so a restart or a second hub wakes no session too early.
 - **Without an event** stay the status of a pull request outside the core repositories and a wait whose end a runner never reported: the minute pass corrects them, and the warning names the first ones.
   What the hub works out from several rows, such as the place in the merge queue, reaches the guard with the pass of `coordinator.next_steps` every five seconds.
 - A decision waits for a lock only for a moment; one left over comes first in a pass that follows soon ([ADR-4716](4716-the-mirror-runs-in-a-process-of-its-own.md) section 7).
@@ -294,6 +313,7 @@ The pass of every minute was the way by which a change reached the guard and the
   It does not wait for the base merge of section 11 either, as a refused row does not.
   Nor does it wait for an outdated next step, since the switch-off itself changes that step; its notice then names none.
   When another task becomes responsible before a device took that order, section 10 retires it; it told nobody then, so the next task the hub stopped leading it for is told at once.
+  One that no device took yet and that names a Review 2 model the head no longer needs is retired too (`openpulls.store._retire_words`), and the same decision orders it anew with the right model or without one.
 - The notice of that order says first that the hub no longer leads the pull request and the session leads it itself again.
 - The job `coordinator.step` decides such a pull request within a second (`openpulls.jobs.owed`): after the switch-off, after the end of the turn or operation it waited for, and after another task that drove it left the mode or was closed.
   An order that waited while the hub drove the pull request for another task is told to its device again then.

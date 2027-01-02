@@ -112,9 +112,10 @@ def test_a_hub_of_a_smaller_bound_cuts_only_the_last_tokens(monkeypatch: pytest.
     assert cut[-len(LAST) :] == LAST[max(0, len(LAST) - len(cut)) :]
     assert {features.LOG_CAPACITY, features.MAC_REFUSAL} <= set(kept)
     assert {features.PROGRAM_RENEWAL, features.RENEWAL_FRESHNESS} <= set(kept)
-    # `log.agent_chain` (ADR-5003) sorts before these two: a hub of 48 cuts the first, and one of 56 or less the second,
-    # which `hold.files` (ADR-4767) and `log.agent_access` (ADR-4880) moved out of a hub of 52 before
+    # cut by a hub of 48 since `browser.operate` (ADR-5285) and `log.agent_access` (ADR-4880) both sort before it
     assert (features.PROGRAM_PERSONAL in kept) is (bound > 48)
+    # cut by a hub of 48, since `hold.files` (ADR-4767) and `log.agent_access` (ADR-4880) sort before it also by one of
+    # 52, and since `log.agent_chain` (ADR-5003) does also by one of 56
     assert (features.PROGRAM_SESSIONS in kept) is (bound > 56)
     assert features.parse_features(",".join(FULL[:bound])) == tuple(sorted(FULL[:bound]))
 

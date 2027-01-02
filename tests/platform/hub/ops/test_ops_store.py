@@ -442,6 +442,37 @@ def test_a_search_selects_among_all_items_before_the_limit(hub: HubHarness) -> N
     assert (len(found["items"]), found["truncated"], found["summary"]["total"]) == (2, True, 7)
 
 
+@pytest.mark.parametrize("order", list(store.ORDERS))
+def test_what_a_search_names_exactly_is_never_cut(hub: HubHarness, order: str) -> None:
+    """More items hold the text than the answer lists, and all of them are worse than the one it names whole: that one
+    is listed, at its place in the order."""
+    now = hub.clock()
+    worse = {"d": "device-a", "r": "Rack 7", "l": "Rack · no. 7"}
+    items = [item(f"{key}{n}", RED, now, name=f"{name}{n}") for key, name in worse.items() for n in range(3)]
+    items += [
+        item("whole", GREEN, now, name="Device-A"),
+        item("seventh", GREEN, now, name="Rack", value={"number": 7}),
+        item("nameless", GREEN, now, name=None),
+    ]
+    write(hub, items)
+
+    def keys(text: str, numbered: str = "", **codes: Any) -> list[str]:
+        found = read(hub, order, 2, store.Search(text, numbered=numbered, **codes))
+        assert found["truncated"] is True
+        return [row["key"] for row in found["items"]]
+
+    assert keys("device-a") == ["d0", "whole"]  # its name
+    assert keys("rack 7") == ["r0", "seventh"]  # its name and its number
+    assert keys("Rack · no. 7", "Rack 7") == ["l0", "seventh"]  # both as the page shows them
+    assert keys("no. 7", "7") == ["l0", "seventh"]
+    assert keys("7") == ["r0", "seventh"]  # its number
+    assert keys("other", kinds=[PROBE]) == ["d0", "d1"]  # nothing is named: the first ones
+    write(hub, [*items, item("blank", GREEN, now, name=None, value={"number": 7})])
+    for label in ("Device 7", "Gerät 7"):  # the page's word for a device without a name, and its number
+        found = read(hub, order, 1, store.Search(label, numbered="7"))
+        assert ([row["key"] for row in found["items"]], found["truncated"]) == (["blank"], True)
+
+
 def test_an_item_that_left_is_removed_by_its_writer_alone(hub: HubHarness, published: MemoryPublisher) -> None:
     operator = person(hub)
     write(hub, [item("a", GREEN, hub.clock()), item("b", GREEN, hub.clock())])

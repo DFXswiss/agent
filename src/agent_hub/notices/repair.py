@@ -15,7 +15,7 @@ apart (`takes`).
   is no longer its open task's newest main session, is `404 not_found`.
 
 Names that come from GitHub stand in one JSON block that the text calls data, at most `LIST_MAX` per list and
-`NAME_MAX` characters each, without a character that could close the block.
+`NAME_MAX` characters each and `ESCAPED_MAX` as JSON escapes them, without a character that could close the block.
 """
 
 from __future__ import annotations
@@ -34,12 +34,15 @@ from agent_hub.errors import HubError
 from agent_hub.redrepair.case import ATTEMPTS, DEVELOP, WATCHED
 from agent_hub.sessions.prompts import routing_of
 
-from .note import KIND
+from .note import KIND, cut
 from .pull import ALONE, RULE
 
 AUDIT = "branch.repair"
 LIST_MAX = 10
 NAME_MAX = 120
+ESCAPED_MAX = 360
+"""The characters of a name as the JSON block escapes it: two full lists of them leave a text within the limit of the
+runner (`agent_runner.notices.delivery.TEXT_MAX`)."""
 LINE = "a branch of a repository is red and this task repairs it."
 LINE_ENDED = "a red branch this task repaired is no longer red by that cause."
 FIRST_PROMPT = "prompt_delivering"
@@ -103,7 +106,7 @@ WHAT = {
 
 def _named(values: Iterable[object]) -> list[str]:
     """The first names of a list from GitHub, cut and without a character that closes the block of the data."""
-    return [str(value)[:NAME_MAX].replace("`", "'") for value in list(values)[:LIST_MAX]]
+    return [cut(str(value)[:NAME_MAX], ESCAPED_MAX) for value in list(values)[:LIST_MAX]]
 
 
 def _data(row: Sequence[Any]) -> str:
@@ -210,10 +213,14 @@ def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
     return found
 
 
-def takes(connection: Any, key: UUID) -> bool:
-    """Whether the notice `key` of the kind `note` is one of these messages."""
-    asked = "SELECT 1 FROM hub.core_branch_repair_order WHERE id = %s"
-    return connection.execute(asked, (key,)).fetchone() is not None
+def takes(connection: Any, device: UUID, key: UUID) -> bool:
+    """Whether the notice `key` of the kind `note` is one of these messages for a main session of the calling device.
+    Every other ID is answered as an unknown note."""
+    asked = (
+        "SELECT 1 FROM hub.core_branch_repair_order o WHERE o.id = %s AND EXISTS (SELECT 1 FROM hub.session s"
+        " WHERE s.task_id = o.task_id AND s.device_id = %s AND s.depth = 0)"
+    )
+    return connection.execute(asked, (key, device)).fetchone() is not None
 
 
 def outcome(

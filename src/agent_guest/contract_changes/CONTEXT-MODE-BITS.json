@@ -1,0 +1,6 @@
+{
+  "summary": "The trees of a context export may name their executable files as executable_bits, one bit per path in code point order, so the file modes never take the request over its limit (ADR-4681 section 8).",
+  "parts": [
+    "contracts/guest/session-context-export.request.json"
+  ]
+}

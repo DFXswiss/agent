@@ -119,7 +119,7 @@ STRENGTHS: dict[tuple[str, str], str] = {
 session; any other such clause fails the scan."""
 _STRENGTH = re.compile(r"\bFOR \{\w+\}")
 _LOCK = re.compile(r"\bFOR UPDATE\b")
-_OF = re.compile(r"(?:\s|\x01|FOR|NO|KEY|UPDATE)*\bOF\b((?:\s*\w+)?(?:\s*,\s*\w*)*)")
+_OF = re.compile(r"(?:\s|\x01|FOR|NO|KEY|UPDATE|SHARE)*\bOF\b((?:\s*\w+)?(?:\s*,\s*\w*)*)")
 """The `OF` list of a lock clause, from the clause on (`\\x01`: `GAP`)."""
 _TABLE = re.compile(r"\bhub\.(\w+)(?:\s+(?:AS\s+)?([a-z_]\w*))?")
 """A table and its alias: the hub writes the words of SQL in capitals and an alias in small letters."""
@@ -974,6 +974,10 @@ class LockOrder:
     after the audit lock the same way (`guarded`). A function used by reference (a table of handlers, a route) is
     guarded only as an entry of `roots`. A module constant counts as the functions that name it."""
 
+    tables = ORDERED
+    write = _WRITE
+    clause = _ROW_CLAUSE
+
     def __init__(self, root: Path) -> None:
         self.files: dict[str, list[str]] = {}
         self.prose: dict[str, set[int]] = {}
@@ -1152,12 +1156,12 @@ class LockOrder:
                 code = self.code(name, line)
                 if not code:
                     continue
-                found += [(name, line, match.start()) for match in _WRITE.finditer(code)]
-                for clause in _ROW_CLAUSE.finditer(code):
+                found += [(name, line, match.start()) for match in self.write.finditer(code)]
+                for clause in self.clause.finditer(code):
                     tables = _locked(*_statement(lines, line - 1, clause.start(), self.sql[name]))
                     if (name, lines[line - 1].strip()) in SEEN:
                         tables = {SEEN[(name, lines[line - 1].strip())]}
-                    if tables & (ORDERED | {HIDDEN}):
+                    if tables & (self.tables | {HIDDEN}):
                         found.append((name, line, clause.start()))
         return found
 
@@ -1181,6 +1185,126 @@ def test_every_task_or_session_write_comes_after_the_audit_lock() -> None:
     for root in AFTER_AUDIT_LOCK:
         assert root in graph.spans, root
         assert graph.unordered(set(AFTER_AUDIT_LOCK) - {root}), f"{root} is proven without its entry"
+
+
+OWN, CALLERS, LISTED = "own", "callers", "listed"
+"""How a statement comes after the audit lock: its function takes the lock before it; every function that calls its
+function does (`LockOrder.guarded`); the graph shows neither, and `AGENT_ROOTS` says why."""
+AGENT_WRITES: dict[tuple[str, str], tuple[int, str]] = {
+    ("agents/fullaccess.py", "_AGENT"): (1, CALLERS),
+    ("agents/keys.py", "touch"): (1, LISTED),
+    ("agents/orchestrator.py", "register"): (2, OWN),
+    ("agents/orchestrator.py", "_insert"): (1, CALLERS),
+    ("agents/orchestrator.py", "store_handover"): (2, OWN),
+    ("agents/orchestrator.py", "report_claim"): (2, OWN),
+    ("agents/orchestrator.py", "expire_restores"): (2, OWN),
+    ("agents/orchestrator.py", "resumed"): (1, CALLERS),
+    ("agents/orchestrator.py", "end_session"): (2, CALLERS),
+    ("agents/orchestrator.py", "_PARKED"): (1, CALLERS),
+    ("agents/orchestrator.py", "_park"): (1, CALLERS),
+    ("agents/orchestrator.py", "take_over"): (1, CALLERS),
+    ("agents/orchestrator.py", "_PARKED_OF_TASKS"): (1, CALLERS),
+    ("agents/orchestrator.py", "revoke_unfit"): (1, OWN),
+    ("agents/statement.py", "_SUBJECT"): (1, CALLERS),
+    ("agents/store.py", "confirm"): (2, OWN),
+    ("agents/store.py", "convert"): (2, OWN),
+    ("agents/store.py", "install"): (1, OWN),
+    ("agents/store.py", "claim"): (4, OWN),
+    ("agents/store.py", "revoke_tree"): (1, OWN),
+    ("agents/store.py", "revoke_locked"): (1, CALLERS),
+    ("agents/store.py", "revoke_all"): (1, OWN),
+    ("agents/store.py", "clear_expired_handovers"): (1, CALLERS),
+    ("agents/store.py", "purge_unclaimed"): (2, CALLERS),
+    ("auth/jobs.py", "AGENT_ROWS"): (1, LISTED),
+}
+"""Every function or constant of the hub's code with a statement that locks, updates or deletes a row of `hub.agent`,
+how many it holds and how they come after the audit lock (`agents.fullaccess`, **Locks**)."""
+AGENT_ROOTS: dict[tuple[str, str], str] = {
+    ("agents/keys.py", "touch"): (
+        "the one writer without the audit lock: a single update in a transaction of its own, which waits for nothing"
+        " while it holds the row"
+    ),
+    ("auth/jobs.py", "AGENT_ROWS"): (
+        "a statement of the table `USER_ROWS`, which `_release` runs in a loop: it takes the audit lock right before"
+        " this one (`stepconfirm/test_full_access.py`)"
+    ),
+    ("tasks/completion.py", "agent_done"): (
+        "no gap: the graph takes the text `AGENT_REASON`, the word `agent_done`, for a use by reference; both callers"
+        " (`taskstate._booked`, `recheck_reports`) hold the task's row and so the audit lock (`lock_task`)"
+    ),
+}
+"""As `AFTER_AUDIT_LOCK`, for `AGENT_WRITES`; every entry must be needed."""
+
+
+class AgentOrder(LockOrder):
+    """`LockOrder` for the rows of `hub.agent`, whose readers that decide an act lock them `FOR SHARE`. It reads what
+    `LockOrder.statements` reads, so it passes an `UPDATE` or `DELETE` split over two lines and one whose table is given
+    at run time; an `INSERT` locks no row another transaction sees."""
+
+    tables = frozenset({"agent"})
+    write = re.compile(r"\b(?:UPDATE|DELETE FROM|MERGE INTO)(?: ONLY)? hub\.agent\b")
+    clause = re.compile(rf"{_ROW_CLAUSE.pattern}|\bFOR (?:KEY )?SHARE\b")
+
+    def writes(self, roots: Iterable[_Key]) -> dict[tuple[str, str], tuple[int, str]]:
+        """`AGENT_WRITES` as the source has it; a statement outside every function and constant counts for its line."""
+        roots = set(roots)
+        guarded = self.guarded(roots)
+        found: dict[tuple[str, str], list[str]] = {}
+        for name, line, column in self.statements():
+            key = self.owner[name][line] or (name, str(line))
+            how = CALLERS if key in guarded - roots else LISTED
+            found.setdefault(key, []).append(OWN if self.before(name, line, column) else how)
+        return {
+            key: (len(each), each[0] if len(set(each)) == 1 else LISTED if LISTED in each else CALLERS)
+            for key, each in found.items()
+        }
+
+
+def test_every_write_of_an_agent_comes_after_the_audit_lock() -> None:
+    """The guard of ADR-4880's order: the statements of the source that lock or change an agent's row are those of
+    `AGENT_WRITES`, each after the audit lock as it says there. A new one fails until its order is looked at."""
+    graph = AgentOrder(SOURCE)
+    assert graph.writes(AGENT_ROOTS) == AGENT_WRITES
+    assert graph.unordered(AGENT_ROOTS) == []
+    for root in AGENT_ROOTS:
+        assert root in graph.spans, root
+        assert graph.unordered(set(AGENT_ROOTS) - {root}), f"{root} is proven without its entry"
+
+
+def test_the_scan_of_the_agents_finds_a_row_taken_before_the_audit_lock(tmp_path: Path) -> None:
+    """The scan itself: a lock before the audit lock, also through a join, a share and a helper, and a plain update;
+    none of another table whose name begins alike, and none where the audit lock comes first."""
+    (tmp_path / "agents.py").write_text(
+        "def first(c):\n"
+        '    c.execute("SELECT 1 FROM hub.agent WHERE id = %s FOR UPDATE", (x,))\n'
+        "    c.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))\n"
+        "def shared(c):\n"
+        '    c.execute("SELECT 1 FROM hub.agent a JOIN hub.session s ON true FOR SHARE OF a", (x,))\n'
+        "def other(c):\n"
+        '    c.execute("SELECT 1 FROM hub.agent a JOIN hub.session s ON true FOR SHARE OF s", (x,))\n'
+        '    c.execute("UPDATE hub.agent_proof SET voided_at = %s", (x,))\n'
+        "def helper(c):\n"
+        '    c.execute("DELETE FROM hub.agent WHERE id = %s", (x,))\n'
+        "def early(c):\n"
+        "    helper(c)\n"
+        "    c.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))\n"
+        "def after(c):\n"
+        "    c.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))\n"
+        '    c.execute("UPDATE hub.agent SET state = 1 WHERE id = %s", (x,))\n'
+        "    under(c)\n"
+        "def under(c):\n"
+        '    c.execute("UPDATE hub.agent SET state = 2 WHERE id = %s", (x,))\n',
+        encoding="utf-8",
+    )
+    graph = AgentOrder(tmp_path)
+    assert graph.unordered(()) == ["agents.py:2", "agents.py:5", "agents.py:10"]
+    assert graph.writes(()) == {
+        ("agents.py", "first"): (1, LISTED),
+        ("agents.py", "shared"): (1, LISTED),
+        ("agents.py", "helper"): (1, LISTED),
+        ("agents.py", "after"): (1, OWN),
+        ("agents.py", "under"): (1, CALLERS),
+    }
 
 
 def test_the_order_scan_finds_a_write_before_the_audit_lock(tmp_path: Path) -> None:
