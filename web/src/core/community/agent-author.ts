@@ -1,7 +1,7 @@
 // The author of a community message that is an own-identity agent (ADR-082): the hub's `agent` entry names its user,
 // the user's signing key, the agent's KEM key, generation and certificate; the certificate must verify under that key.
 // A static import of the community engine, which itself is loaded lazily (not part of the initial JavaScript).
-import { verifyCert } from '../crypto/agent';
+import { certAccess } from '../crypto/agent';
 import { b64uDecode } from '../encoding/b64u';
 import { isRecord } from '../registry';
 
@@ -15,7 +15,7 @@ export async function agentUser(
   const text = (value: unknown): value is string => typeof value === 'string';
   if (!isRecord(agent) || !text(agent.user) || !text(agent.user_sig_pub) || !text(agent.kem_pub)) return null;
   try {
-    await verifyCert(b64uDecode(agent.user_sig_pub, 32), agent.cert, {
+    await certAccess(b64uDecode(agent.user_sig_pub, 32), agent.cert, {
       agent: agentId,
       pub: { kem: agent.kem_pub, sig: sigPub },
       user: agent.user,

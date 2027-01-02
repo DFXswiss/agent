@@ -21,8 +21,12 @@ releases or with the session orchestrators on the decertified devices. Every sig
 that of the root and, for a certification, the two of the device's enrollment. With three of them a certification takes
 the longest to verify, so a batch holds at most `rules.MAX_CERTIFICATIONS` of them.
 
-Lock order of the transaction: `PLATFORM_LOG_LOCK`, the rows of the organizations, those of the agents, and last the
-audit lock, which every writer of the chain waits for; so an append waits for no row while it holds that one.
+Lock order of the transaction: `PLATFORM_LOG_LOCK`, the rows of the organizations, the audit lock, which every writer of
+the chain waits for, and last the rows of the agents on a decertified device. Every statement of the hub that locks or
+changes an agent's row comes after the audit lock (`agent_hub.agents.fullaccess`, Locks), but for the time of an
+agent's last use (`agent_hub.agents.keys.touch`), a single update in a transaction of its own. So no transaction waits
+for the audit lock while it holds an agent's row it locked or changed. `AGENT_WRITES` in
+`tests/platform/hub/contexts/test_row_locks.py` lists these statements, and its test fails for a new one.
 
 Stored entries were verified when they were appended; the batch is verified on top of the verified state of the stored
 log (`agent_hub.orgs.logs.platform_state`, kept per process at its head), and the route keeps the state after the batch
@@ -161,7 +165,7 @@ def _append(
             projection.mark_rotation_pending(connection, decertified)
         joined, left = support.sync_people(connection, final, now)
         support_due = people.note(connection, joined, left, now)
-        if decertified:  # its audit rows take the audit lock: after every row of an organization (module docstring)
+        if decertified:  # it takes the audit lock: after every row of an organization (module docstring)
             revoked = orchestrator.revoke_unfit(connection, now, decertified=decertified)
     return AppendResult(
         head=final.head_value(),
