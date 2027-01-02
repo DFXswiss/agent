@@ -24,6 +24,7 @@ from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.prompts import queue, speaker
 from agent_runner.prompts.resume import RESUMED
+from agent_runner.subagents import guest_features
 from agent_runner.sync.http import HubRefusal
 
 from ..operations.kit import TASK, WG
@@ -154,6 +155,50 @@ def test_a_notice_waits_while_the_session_cannot_take_it(
         assert await watch.relayed(deliverer, link, sealed_notice(link), current) is False  # handed: never again
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
+
+
+def test_notices_of_one_moment_all_reach_the_guest_marked_to_share_a_turn(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-5761: the watch reads its links side by side, so several have a notice for one session at once. Red before:
+    the first took the session's lock, and each of the others was left to a later round and a turn of its own. A guest
+    that does not know the mark gets none; one that does not answer is asked once, not once per notice."""
+    files = guest(tmp_path)
+
+    async def golden(r: R10, *changes: str) -> None:
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.golden SET guest_changes = %s", (list(changes),))
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+
+        async def at_once() -> tuple[list[str], list[bool]]:
+            ids = [uuid7() for _ in range(3)]
+            told = await asyncio.gather(*(watch._hand(deliverer, sid, one, f"Notice {one}.", None) for one in ids))
+            return ids, list(told)
+
+        await golden(r, guest_features.SHARED_TURN.name)
+        ids, told = await at_once()
+        assert told == [True] * 3
+        assert sorted(prompt[1] for prompt in files.prompts) == sorted(ids)
+        assert sorted(files.shared) == sorted(ids)
+        await golden(r)
+        older, told = await at_once()
+        assert told == [True] * 3
+        assert sorted(prompt[1] for prompt in files.prompts) == sorted([*ids, *older])
+        assert sorted(files.shared) == sorted(ids)
+        asked: list[str] = []
+
+        async def down(*_args: Any, **kwargs: Any) -> None:
+            asked.append(kwargs["prompt_id"])
+            await asyncio.sleep(0.2)  # the others queue behind it meanwhile
+            raise GuestUnreachable("down")
+
+        monkeypatch.setattr(speaker, "register", down)
+        _ids, told = await at_once()
+        assert (told, len(asked)) == ([False] * 3, 1)
+
+    run10(store_dsn, start_github(world=world()), tmp_path, body, guest=files, extra=SIGNED)
 
 
 def test_the_person_acted_for_is_checked_again(

@@ -931,6 +931,10 @@ or accepted. A guest without it gets no registration again: its binding is left 
 JOBS_ATTEMPT = Change("COORDINATOR-ATTEMPT")
 """The gate of the attempt of a prompt with jobs of the coordinator (`agent_runner.notices.delivery._keeping`, #4786):
 the guest takes `attempt` also without `turn` and names it in its refusal; an older guest refuses the registration."""
+SHARED_TURN = Change("NOTICES-ONE-TURN")
+"""The gate of `shared` of a prompt's registration (`agent_runner.prompts.speaker.register`, ADR-5761): the guest hands
+the notices of the platform that wait together to the session in one turn and accepts each with its own prompt ID; an
+older guest refuses the field, so it gets none and hands each notice over in a turn of its own."""
 QUESTION_ATTEMPT = HANDOVER
 """The gate of the attempt of a start (`agent_runner.rules.questions`): the start of a main session names the runner's
 attempt (`sessions-create.request.json#/properties/question_attempt`), and the guest's `sandbox_ready` names the

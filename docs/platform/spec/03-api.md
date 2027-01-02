@@ -8666,7 +8666,7 @@ JSON bodies except tar streams.
     `subscription_id` names the subscription record of the credential (null: it has none), which the `usage` record of each request it serves repeats (guest change `USAGE-SERVED-BY`).
     `wire` (`openai-responses`) names the program wire of Codex's direct form, which only that program's route forwards (`05-runner.md` §10.2b)
 - Endpoint: `POST /v1/sessions/{id}/prompts`
-  - Request → Response: `{prompt_id,text,speaker?,first?,turn?,again?,attempt?}` → `{state:"registered"}`; `speaker`: the sender line (ADR-083 §1), returned with the acceptance as hook context; delivery result via journal (`session.state` with `prompt_accepted`/`prompt_refused`).
+  - Request → Response: `{prompt_id,text,speaker?,first?,turn?,again?,attempt?,shared?}` → `{state:"registered"}`; `speaker`: the sender line (ADR-083 §1), returned with the acceptance as hook context; delivery result via journal (`session.state` with `prompt_accepted`/`prompt_refused`).
     `first` true (ADR-1088 §6, guest change `ADR-1088-first`): queued behind the prompt in delivery and ahead of the other waiting ones; an older guest answers `400 request_invalid`
     `turn` (ADR-2194, guest change `WORK-THROUGH-HANDOVER`): the number of the turn the continuation answers.
     The guest registers it only while its count of the session's accepted prompts equals it, else `409 state_conflict`; the count starts at the start's `accepted_turns`.
@@ -8681,6 +8681,8 @@ JSON bodies except tar streams.
     The runner sends a new one with every registration that may create the row and the bound one with `again`, and a refusal settles the continuation `held` only when it names the bound one or none (Review 2 of #2335 at 25f020d, finding 3).
     So the refusal of an earlier registration that the runner reads after the row was created anew settles nothing.
     Without `turn` it goes with every registration of a prompt with jobs of the coordinator, and once such an attempt is bound only the refusal that names it releases those jobs (#4786).
+    `shared` true (ADR-5761, guest change `NOTICES-ONE-TURN`, an older guest answers `400 request_invalid`): a notice of the platform that may share its turn.
+    The guest hands it over with the shared ones waiting directly behind it as one text and accepts each with its own `prompt_id`; with `first` or `turn` it says nothing.
     After a lost VM, a continuation the old guest accepted but whose acceptance the runner had not read is created again on the new VM and can run a second time, as an instruction is handed again there; its effects outside the VM can then happen twice (no at-most-once guarantee, ADR-2194).
 - Endpoint: `POST /v1/sessions/{id}/control`
   - Request → Response: `{action:"interrupt"|"stop"|"suspend"|"end_turn"|"purge",task_id?}` → `{}`; `end_turn` (CHECKPOINT-CAUSE): a `working` session whose Stop hook never came ends its turn (journal `idle`, no key into the pane) only when it waits for input - its conversation ends with a final answer and was quiet for a minute, the pane shows an input box and no running turn -,

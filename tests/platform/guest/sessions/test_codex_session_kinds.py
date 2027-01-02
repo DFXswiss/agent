@@ -22,7 +22,7 @@ from typing import Any, cast
 
 import pytest
 
-from agent_guest import contexts, files, harness, orchestrator, relay, sessions, turn_rules
+from agent_guest import bundles, contexts, files, harness, orchestrator, relay, sessions, turn_rules
 from agent_guest.codex_terminal import Typed
 from agent_guest.control import ControlContext
 from agent_guest.orchestrator import Orchestrator
@@ -816,9 +816,7 @@ def test_a_worker_checks_its_stop_and_accepts_a_prompt_under_the_lock(
     held: list[bool] = []
     decide = PromptRegistry.decide
 
-    def watched(
-        registry: PromptRegistry, session_id: str, text: str, prompt_id: str | None = None, stage: Any = None
-    ) -> Any:
+    def watched(registry: PromptRegistry, session_id: str, text: str, **given: Any) -> Any:
         def try_lock() -> None:
             free = manager._lock.acquire(blocking=False)
             if free:
@@ -828,7 +826,7 @@ def test_a_worker_checks_its_stop_and_accepts_a_prompt_under_the_lock(
         probe = threading.Thread(target=try_lock)
         probe.start()
         probe.join()
-        return decide(registry, session_id, text, prompt_id=prompt_id, stage=stage)
+        return decide(registry, session_id, text, **given)
 
     monkeypatch.setattr(PromptRegistry, "decide", watched)
     PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Now.", None)
@@ -866,6 +864,92 @@ def test_a_reload_hands_over_only_prompts_never_the_old_workers_end_mark(
     assert current is not old
     assert current.thread is not None
     assert current.thread.is_alive()
+    manager.stop(SESSION)
+
+
+def queue_notices(manager: sessions.SessionManager, context: ControlContext, *waiting: tuple[str, str, bool]) -> None:
+    """Registered prompts ``(prompt_id, text, shared)`` that wait together: the worker decides on none before all of
+    them are queued, as it needs the same lock."""
+    registry = PromptRegistry(context.journal, context.state)
+    with manager._lock:
+        for prompt_id, text, shared in waiting:
+            registry.register(SESSION, prompt_id, text, None)
+            assert manager.submit_codex(SESSION, prompt_id, text, shared) is True
+
+
+def accepted_prompts(context: ControlContext) -> list[str]:
+    return [body["prompt_id"] for body in records(context, "session.state") if body["state"] == "prompt_accepted"]
+
+
+def test_notices_that_wait_together_run_in_one_turn(manager: sessions.SessionManager, context: ControlContext) -> None:
+    """ADR-5761 for a piped program: one turn with every notice, each accepted with its own ID, once and in order."""
+    launcher = started(manager, context)
+    before, known = len(turns(launcher)), accepted_prompts(context)
+    queue_notices(manager, context, (FOLLOW_UP, "One.", True), (HANDED, "Two.", True), (QUEUED, "Three.", True))
+    wait_for(lambda: len(turns(launcher)) > before and state_of(context) == "idle")
+    assert turns(launcher)[before:] == [bundles.text(["One.", "Two.", "Three."])]
+    assert accepted_prompts(context) == [*known, FOLLOW_UP, HANDED, QUEUED]
+    worker = manager._codex[SESSION]
+    wait_for(lambda: worker.prompts.empty() and not worker.queued and not worker.shared)
+    queue_notices(manager, context, (OTHER, "Alone.", True))  # a later one comes with the next turn, as it is
+    wait_for(lambda: len(turns(launcher)) == before + 2 and state_of(context) == "idle")
+    assert turns(launcher)[-1] == "Alone."
+    manager.stop(SESSION)
+
+
+def test_an_instruction_between_two_notices_keeps_its_place_and_its_turn(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    launcher = started(manager, context)
+    before, known = len(turns(launcher)), accepted_prompts(context)
+    queue_notices(
+        manager,
+        context,
+        (FOLLOW_UP, "One.", True),
+        (HANDED, "Please stop.", False),
+        (QUEUED, "Two.", True),
+        (OTHER, "Three.", True),
+    )
+    wait_for(lambda: len(turns(launcher)) == before + 3 and state_of(context) == "idle")
+    assert turns(launcher)[before:] == ["One.", "Please stop.", bundles.text(["Two.", "Three."])]
+    assert accepted_prompts(context) == [*known, FOLLOW_UP, HANDED, QUEUED, OTHER]
+    manager.stop(SESSION)
+
+
+def test_a_withdrawn_notice_is_left_out_of_the_turn(manager: sessions.SessionManager, context: ControlContext) -> None:
+    launcher = started(manager, context)
+    before = len(turns(launcher))
+    with manager._lock:
+        queue_notices(manager, context, (FOLLOW_UP, "One.", True), (HANDED, "Gone.", True), (QUEUED, "Two.", True))
+        with context.journal.transaction() as db:
+            assert withdraw(db, SESSION, HANDED) is True
+    wait_for(lambda: len(turns(launcher)) > before and state_of(context) == "idle")
+    assert turns(launcher)[before:] == [bundles.text(["One.", "Two."])]
+    manager.stop(SESSION)
+
+
+def test_notices_still_share_a_turn_after_a_reload(manager: sessions.SessionManager, context: ControlContext) -> None:
+    """A reload hands the waiting notices to the new worker, which knows that they may share a turn."""
+    launcher = ThreadLauncher()
+    enable(manager, launcher)
+    manager.create(codex_request())
+    session = context.state.session(SESSION)
+    assert session is not None
+    manager._transition(session, "idle")
+    manager._codex_thread(SESSION, THREAD)
+    old = sessions._CodexRunning(manager._starts[SESSION], [], {})
+    for prompt_id, text in ((FOLLOW_UP, "One."), (QUEUED, "Two.")):
+        PromptRegistry(context.journal, context.state).register(SESSION, prompt_id, text, None)
+        old.prompts.put((prompt_id, text))
+        old.queued.add(prompt_id)
+        old.shared.add(prompt_id)
+    manager._codex[SESSION] = old
+    assert manager.reload(SESSION, (orchestrator.MCP_CONFIG,), SENTENCE) is True
+    wait_for(lambda: bool(launcher.processes) and len(turns(launcher)) == 1)
+    wait_for(lambda: state_of(context) == "idle")
+    (together,) = turns(launcher)
+    assert together.endswith(bundles.text(["One.", "Two."]))
+    assert accepted_prompts(context)[-2:] == [FOLLOW_UP, QUEUED]
     manager.stop(SESSION)
 
 

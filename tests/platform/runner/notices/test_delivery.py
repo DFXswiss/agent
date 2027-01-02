@@ -155,6 +155,29 @@ async def rest(_context: Any, _session_id: str) -> bool:
 RESULTS: list[bool] = []
 
 
+@pytest.mark.parametrize(
+    ("kind", "shared"),
+    [("pull", True), ("supervision", True), ("note", True), ("monitor", False), ("moved_target", False)],
+)
+def test_only_a_notice_whose_turn_nothing_reads_may_share_it(
+    monkeypatch: pytest.MonkeyPatch, kind: str, shared: bool
+) -> None:
+    """ADR-5761 no. 4; a job of the coordinator and the continuation of an early stop are bound to their own turn."""
+    marked: list[bool] = []
+
+    async def deliver(*_args: Any, **given: Any) -> bool:
+        marked.append(given.get("shared", False))
+        return True
+
+    monkeypatch.setattr(drivers, "deliver", deliver)
+    monkeypatch.setattr(delivery, "rests", rest)
+    notice = delivery.notice_of({**NOTICE, "kind": kind})
+    assert notice is not None
+    asyncio.run(delivery.hand(context(), notice))
+    assert marked == [shared]
+    assert delivery.SHARED.isdisjoint({"coordinator", *delivery.TURN_BOUND, *delivery.IDLE_ONLY})
+
+
 def test_a_notice_is_read_only_in_its_form() -> None:
     assert delivery.notice_of(NOTICE) == delivery.Notice(KEY, "monitor", SESSION, PROMPT, TEXT, LINE, (OLDER, KEY))
     # #2310: the turn a notice of the kind `early_stop` answers is read with it, from 1 to the contract's largest

@@ -90,8 +90,9 @@ SPEC_GUEST = {
     ),
     # speaker: ADR-083; first: ADR-1088 (src/agent_guest/contract_changes/ADR-1088-first.json); turn, again and
     # attempt: src/agent_guest/contract_changes/WORK-THROUGH-HANDOVER.json (#2335); attempt without turn:
-    # src/agent_guest/contract_changes/COORDINATOR-ATTEMPT.json (#4786)
-    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn again attempt", "state"),
+    # src/agent_guest/contract_changes/COORDINATOR-ATTEMPT.json (#4786); shared:
+    # src/agent_guest/contract_changes/NOTICES-ONE-TURN.json (ADR-5761)
+    ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker first turn again attempt shared", "state"),
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)
     ("POST", "/v1/sessions/{id}/files/import"): ("dir replace changes", "files bytes"),
     # known and omitted: contracts/changes/FIX-02.md

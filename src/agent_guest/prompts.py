@@ -71,16 +71,26 @@ never runs and is typed again; and the text of a prompt whose delivery was just 
   that reaches the guest only after a newer attempt was refused cannot create the row anew; the same and a newer
   attempt are taken as before, and a registration without one as before this check (Review 2 of #2335 at 217e299,
   point 2). It is no state of a refusal: a new hand-over of the prompt carries a newer attempt and is taken.
+
+* Notices that share a turn (guest change ``NOTICES-ONE-TURN``, ADR-5761, ``agent_guest.bundles``): each keeps its own
+  row. Before ``agent_guest.delivery`` types the common text it keeps the digest of that text with the IDs of its
+  notices (``keep_bundle``, ``guest_meta`` ``bundle:<session>``), so the submission is recognised also by a control
+  process that started meanwhile; the piped programs' worker names the IDs itself (``members``). ``decide`` accepts all
+  of them in one transaction while every one of their rows is unused - each row used, counted and journaled
+  ``prompt_accepted`` with its own ``prompt_id`` and attempt, in their order - and none of them otherwise. The answer
+  carries their sender lines, each different one once. ``part_bundle`` ends the kept text when it could not be
+  delivered: the rows stay, and each notice goes on alone.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import sqlite3
 import time
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 
 from agent_guest import journalseal
@@ -105,9 +115,12 @@ AGAIN = "again"
 ATTEMPT = "attempt"
 """The field of ``POST /v1/sessions/{id}/prompts`` and of the ``prompt_accepted`` and ``prompt_refused`` records with
 the runner's identity of a registration (module docstring)."""
+SHARED = "shared"
+"""The field of ``POST /v1/sessions/{id}/prompts`` that marks a notice which may share its turn (module docstring)."""
 _TURNS_KEY = "turns:"
 _HOLD_KEY = "turn_hold:"
 _ATTEMPT_KEY = "turn_attempt:"
+_BUNDLE_KEY = "bundle:"
 
 
 def _hold_key(session_id: str, prompt_id: str) -> str:
@@ -222,6 +235,55 @@ def _unused(
     return None if row is None else (str(row[0]), row[1])
 
 
+def keep_bundle(journal: Journal, session_id: str, text: str, prompt_ids: Sequence[str]) -> None:
+    """``text`` is about to be typed for the notices ``prompt_ids`` together (module docstring); it replaces what was
+    kept of an earlier common text of the session."""
+    kept = json.dumps({"sha256": prompt_digest(journal, session_id, text), "prompts": list(prompt_ids)})
+    with journal.transaction() as db:
+        db.execute("INSERT OR REPLACE INTO guest_meta (key, value) VALUES (?, ?)", (_BUNDLE_KEY + session_id, kept))
+
+
+def _kept_bundle(db: sqlite3.Connection, session_id: str) -> tuple[str, list[str]] | None:
+    """The digest of the common text kept of the session and the IDs of its notices (``keep_bundle``)."""
+    row = db.execute("SELECT value FROM guest_meta WHERE key = ?", (_BUNDLE_KEY + session_id,)).fetchone()
+    if row is None:
+        return None
+    kept = json.loads(row[0])
+    return str(kept["sha256"]), [str(prompt_id) for prompt_id in kept["prompts"]]
+
+
+def part_bundle(db: sqlite3.Connection, session_id: str) -> tuple[str, list[str]] | None:
+    """The common text of the session is kept no longer, so no submission is taken for it; what was kept of it, None
+    when there was none (module docstring)."""
+    kept = _kept_bundle(db, session_id)
+    db.execute("DELETE FROM guest_meta WHERE key = ?", (_BUNDLE_KEY + session_id,))
+    return kept
+
+
+def _bundled(db: sqlite3.Connection, session_id: str, digest: str) -> list[str]:
+    """The notices whose common text has ``digest`` (``keep_bundle``); empty for any other text."""
+    kept = _kept_bundle(db, session_id)
+    return kept[1] if kept is not None and kept[0] == digest else []
+
+
+def _all_unused(db: sqlite3.Connection, session_id: str, prompt_ids: Sequence[str]) -> list[tuple[str, str | None]]:
+    """The rows of ``prompt_ids`` in that order while every one of them is unused, else none (module docstring)."""
+    rows = [
+        db.execute(
+            "SELECT prompt_id, speaker FROM prompt_registry WHERE session_id = ? AND prompt_id = ? AND used_at IS NULL",
+            (session_id, prompt_id),
+        ).fetchone()
+        for prompt_id in prompt_ids
+    ]
+    return [] if None in rows else [(str(row[0]), row[1]) for row in rows]
+
+
+def waits(journal: Journal, session_id: str, prompt_id: str) -> bool:
+    """The registration ``prompt_id`` is there and unused."""
+    with journal.transaction() as db:
+        return bool(_all_unused(db, session_id, [prompt_id]))
+
+
 def withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
     """The unused row withdrawn and the turn it held dropped; True only when an unused row was removed. The one place
     every withdrawal goes through (``_superseded``, ``withdraw_stale``, the stale row of ``decide``, the refusal and
@@ -297,10 +359,16 @@ def _superseded(db: sqlite3.Connection, session_id: str) -> list[tuple[str, str 
 
 
 def forget(db: sqlite3.Connection, session_id: str) -> None:
-    """The session's count, the turns its rows hold and the newest attempt of each of its prompts (its purge)."""
+    """The session's count, the turns its rows hold, the newest attempt of each of its prompts and its common text (its
+    purge)."""
     db.execute(
-        "DELETE FROM guest_meta WHERE key = ? OR key LIKE ? OR key LIKE ?",
-        (_TURNS_KEY + session_id, f"{_HOLD_KEY}{session_id}:%", f"{_ATTEMPT_KEY}{session_id}:%"),
+        "DELETE FROM guest_meta WHERE key IN (?, ?) OR key LIKE ? OR key LIKE ?",
+        (
+            _TURNS_KEY + session_id,
+            _BUNDLE_KEY + session_id,
+            f"{_HOLD_KEY}{session_id}:%",
+            f"{_ATTEMPT_KEY}{session_id}:%",
+        ),
     )
 
 
@@ -414,31 +482,31 @@ class PromptRegistry:
         delivering: bool = False,
         prompt_id: str | None = None,
         stage: Callable[[str | None], None] | None = None,
+        members: Sequence[str] = (),
     ) -> tuple[bool, str | None]:
         """The decision on a submitted prompt (module docstring). ``prompt_id``: a registered prompt the guest itself
         submits (the piped programs' worker, ``agent_guest.sessions``) is taken only as exactly that unused row, never
         as typed text: a row that is gone - withdrawn, refused or accepted, its outcome journaled then - is not
-        accepted and nothing more is journaled. ``stage`` gets the sender line of exactly the row that is accepted
-        (None for typed text) inside the transaction, so what it keeps is there before the acceptance is."""
+        accepted and nothing more is journaled. ``members``: the same for the notices of a common text, all of them or
+        none. ``stage`` gets the sender line of exactly the row that is accepted (None for typed text; the lines of all
+        rows of a common text) inside the transaction, so what it keeps is there before the acceptance is."""
         now = self.journal.clock.now()
         at = iso_ms(now)
         with self.journal.transaction() as db:
             session = self._active(session_id)
-            row: tuple[str, str | None] | None = None
+            rows: list[tuple[str, str | None]] = []
             stale: str | None = None
             # past `answer_by` (taken under the journal's lock, so the waiting for it counts) Claude Code already saw
             # the closed `block`: the decision is the refusal, never an acceptance it did not see (HOT-51 stage 2)
             if prompt is not None and (answer_by is None or MONOTONIC() <= answer_by):
-                row = _unused(db, session_id, prompt_digest(self.journal, session_id, prompt), prompt_id)
-                if row is not None and _stale(db, session_id, row[0]):
-                    stale, row = row[0], None  # a newer turn came after its registration (module docstring)
-                if row is None and prompt_id is not None and stale is None:
+                rows, stale = self._rows(db, session_id, prompt, prompt_id, members)
+                if not rows and (prompt_id is not None or members) and stale is None:
                     return False, None  # no typed turn: the worker's prompt is gone with its outcome journaled
-                if row is None and not delivering and stale is None:
-                    row = (uuid7(now), None)  # typed into the pane (E-52): a turn of no platform prompt
-                if row is not None and answer_by is not None and MONOTONIC() > answer_by:
-                    row = None  # checked again right before the acceptance is written: still in time, or refused
-            if row is None:
+                if not rows and not delivering and stale is None:
+                    rows = [(uuid7(now), None)]  # typed into the pane (E-52): a turn of no platform prompt
+                if answer_by is not None and MONOTONIC() > answer_by:
+                    rows = []  # checked again right before the acceptance is written: still in time, or refused
+            if not rows:
                 attempt: str | None = None
                 if stale is not None:
                     attempt = attempt_of(db, session_id, stale)
@@ -453,22 +521,39 @@ class PromptRegistry:
                 body = prompt_record("prompt_refused", refused, at, attempt, "unregistered")
                 self.journal.insert(db, "session.state", body, session_id)
                 return False, None
-            speaker = self._opened(session_id, row[1])
+            lines = [line for line in (self._opened(session_id, row[1]) for row in rows) if line is not None]
+            speaker = "\n\n".join(dict.fromkeys(lines)) or None
             if stage is not None:
                 stage(speaker)
-            db.execute(
-                "UPDATE prompt_registry SET used_at = ? WHERE session_id = ? AND prompt_id = ?",
-                (at, session_id, row[0]),
-            )
-            taken = attempt_of(db, session_id, row[0])  # the registration of the row it accepted (module docstring)
-            _counted(db, session_id, row[0])
             self.journal.insert(db, "session.hook", {"event": "UserPromptSubmit", "decision": "allow"}, session_id)
-            self.journal.insert(db, "session.state", prompt_record("prompt_accepted", row[0], at, taken), session_id)
+            for accepted, _line in rows:
+                db.execute(
+                    "UPDATE prompt_registry SET used_at = ? WHERE session_id = ? AND prompt_id = ?",
+                    (at, session_id, accepted),
+                )
+                taken = attempt_of(db, session_id, accepted)  # the registration of the row it accepted (docstring)
+                _counted(db, session_id, accepted)
+                body = prompt_record("prompt_accepted", accepted, at, taken)
+                self.journal.insert(db, "session.state", body, session_id)
+            part_bundle(db, session_id)  # a common text was this one, or was never submitted
             for gone, held in _superseded(db, session_id):  # this acceptance began a newer turn (module docstring)
                 body = prompt_record("prompt_refused", gone, at, held, "unregistered")
                 self.journal.insert(db, "session.state", body, session_id)
             self.state.save_session(replace(session, state="working"), db)
             return True, speaker
+
+    def _rows(
+        self, db: sqlite3.Connection, session_id: str, prompt: str, prompt_id: str | None, members: Sequence[str]
+    ) -> tuple[list[tuple[str, str | None]], str | None]:
+        """The unused rows a submission takes (``decide``): the one of its text, or those of a common text (module
+        docstring); and the row of its text that a newer turn overtook, which is not taken."""
+        if members:
+            return _all_unused(db, session_id, members), None
+        digest = prompt_digest(self.journal, session_id, prompt)
+        row = _unused(db, session_id, digest, prompt_id)
+        if row is not None:
+            return ([], row[0]) if _stale(db, session_id, row[0]) else ([row], None)
+        return ([] if prompt_id is not None else _all_unused(db, session_id, _bundled(db, session_id, digest))), None
 
     def _opened(self, session_id: str, speaker: str | None) -> str | None:
         """A stored sender line in clear (``journalseal``)."""

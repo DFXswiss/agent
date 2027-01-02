@@ -438,6 +438,51 @@ def test_a_registration_once_more_without_the_mark_never_brings_back_an_accepted
     assert prompts.decide(session_id(), "Later.") == (True, None)
 
 
+def test_the_notices_of_a_common_text_are_accepted_together_each_with_its_own_record(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """ADR-5761: one decision, one record per notice with its own attempt, each counted; the sender lines once each."""
+    _start(context, 3)
+    later = "01a1ee56-6000-7003-8f1b-340691d99f14"
+    prompts.register(session_id(), PROMPT_ID, "One.", SPEAKER, attempt=ATTEMPT)
+    prompts.register(session_id(), PROMPT_ID_2, "Two.", OTHER_SPEAKER)
+    prompts.register(session_id(), later, "Three.", SPEAKER)
+    members = [PROMPT_ID, PROMPT_ID_2, later]
+    prompts_module.keep_bundle(context.journal, session_id(), "All three.", members)
+    assert prompts.decide(session_id(), "Other text.", delivering=True) == (False, None)  # kept: still to come
+    assert prompts.decide(session_id(), "All three.", delivering=True) == (True, f"{SPEAKER}\n\n{OTHER_SPEAKER}")
+    taken = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    assert [(body["prompt_id"], body.get("attempt")) for body in taken] == [
+        (PROMPT_ID, ATTEMPT),
+        (PROMPT_ID_2, None),
+        (later, None),
+    ]
+    assert [body["decision"] for body in bodies(context, "session.hook")] == ["block", "allow"]
+    prompts.register(session_id(), "01a1ee56-6000-7003-8f1b-340691d99f15", "Go on.", None, 6)  # three more turns
+    assert prompts.decide(session_id(), "All three.", delivering=True) == (False, None)  # once
+
+
+def test_a_common_text_is_accepted_whole_or_not_at_all(context: ControlContext, prompts: PromptRegistry) -> None:
+    prompts.register(session_id(), PROMPT_ID, "One.")
+    prompts.register(session_id(), PROMPT_ID_2, "Two.")
+    members = [PROMPT_ID, PROMPT_ID_2]
+    prompts_module.keep_bundle(context.journal, session_id(), "Both.", members)
+    with context.journal.transaction() as db:
+        assert prompts_module.withdraw(db, session_id(), PROMPT_ID_2) is True
+    assert prompts.decide(session_id(), "Both.", delivering=True) == (False, None)
+    assert prompts.decide(session_id(), "Both.", members=members) == (False, None)
+    assert prompts_module.waits(context.journal, session_id(), PROMPT_ID) is True
+    assert prompts_module.waits(context.journal, session_id(), PROMPT_ID_2) is False
+    with context.journal.transaction() as db:
+        kept = prompts_module.part_bundle(db, session_id())
+        assert kept == (prompt_sha256("Both."), members)
+        assert prompts_module.part_bundle(db, session_id()) is None
+    prompts_module.keep_bundle(context.journal, session_id(), "Both.", members)
+    with context.journal.transaction() as db:
+        prompts_module.forget(db, session_id())
+        assert prompts_module.part_bundle(db, session_id()) is None
+
+
 ATTEMPT = "01a1ee56-6000-7003-8f1b-340691d99f16"
 ATTEMPT_2 = "01a1ee56-6000-7003-8f1b-340691d99f17"
 """The runner's identities of two registrations of a continuation (`attempt`, Review 2 of #2335 at 25f020d)."""

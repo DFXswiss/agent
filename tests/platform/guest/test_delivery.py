@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import delivery, orchestrator, sessions, tmux, toolsready
+from agent_guest import bundles, delivery, orchestrator, sessions, tmux, toolsready
 from agent_guest import prompts as guest_prompts
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import prompts as control_prompts
@@ -27,6 +27,8 @@ from tests.platform.guest.sessions.conftest import FakeSystem, TmuxRunner
 
 PROMPT_ID = "01a1ee56-5e00-7007-8f1b-340691d99f07"
 SECOND_ID = "01a1ee56-5e00-7007-8f1b-340691d99f08"
+NOTICES = [f"01a1ee56-5e00-7007-8f1b-340691d99f{number:02x}" for number in range(0x20, 0x24)]
+"""The prompt IDs of notices that may share a turn (ADR-5761)."""
 NAME = f"s-{SESSION_ID}"
 CLAUDE_ID = "5f0c6a3e-2b1d-4c8e-9a7f-1e2d3c4b5a69"
 RULE = "─" * 40
@@ -1152,15 +1154,261 @@ def test_the_prompts_route_passes_first_and_refuses_another_form(
     context: ControlContext, control_client: ControlClient, engine: delivery.Delivery, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     put(context, "idle")
-    seen: list[tuple[str, bool]] = []
-    monkeypatch.setattr(engine, "submit", lambda _sid, prompt_id, _text, first=False: seen.append((prompt_id, first)))
-    for prompt_id, extra in ((PROMPT_ID, {}), (SECOND_ID, {"first": True}), (FIX_ID, {"first": False})):
+    seen: list[tuple[str, bool, bool]] = []
+
+    def submit(_sid: str, prompt_id: str, _text: str, first: bool = False, shared: bool = False) -> None:
+        seen.append((prompt_id, first, shared))
+
+    monkeypatch.setattr(engine, "submit", submit)
+    asked: tuple[tuple[str, dict[str, Any]], ...] = (
+        (PROMPT_ID, {}),
+        (SECOND_ID, {"first": True}),
+        (FIX_ID, {"first": False}),
+        (NOTICES[0], {"shared": True}),
+        (NOTICES[1], {"shared": False}),
+        (NOTICES[2], {"shared": True, "first": True}),  # the priority-1 order has a turn of its own (ADR-5761)
+    )
+    for prompt_id, extra in asked:
         body = {"prompt_id": prompt_id, "text": "Over the socket.", **extra}
         reply = control_client.request("POST", f"/v1/sessions/{SESSION_ID}/prompts", body)
         assert (reply.status, reply.json()) == (200, {"state": "registered"})
-    assert seen == [(PROMPT_ID, False), (SECOND_ID, True), (FIX_ID, False)]
-    body = {"prompt_id": FIX_LATER_ID, "text": "Over the socket.", "first": "yes"}
-    assert control_client.request("POST", f"/v1/sessions/{SESSION_ID}/prompts", body).status == 400
+    assert seen == [
+        (PROMPT_ID, False, False),
+        (SECOND_ID, True, False),
+        (FIX_ID, False, False),
+        (NOTICES[0], False, True),
+        (NOTICES[1], False, False),
+        (NOTICES[2], True, False),
+    ]
+    for wrong in ({"first": "yes"}, {"shared": "yes"}):
+        body = {"prompt_id": FIX_LATER_ID, "text": "Over the socket.", **wrong}
+        assert control_client.request("POST", f"/v1/sessions/{SESSION_ID}/prompts", body).status == 400
+
+
+# -------------------------------------------------------------------------------------------- notices in one turn
+
+
+def held(context: ControlContext, engine: delivery.Delivery, *waiting: tuple[str, str, bool]) -> Callable[[], object]:
+    """Registered prompts ``(prompt_id, text, shared)`` that wait for the session together; the work of its worker."""
+    begun: list[Callable[[], object]] = []
+    engine.spawn = begun.append
+    for prompt_id, text, shared in waiting:
+        register(context, text, prompt_id)
+        engine.submit(SESSION_ID, prompt_id, text, shared=shared)
+    (work,) = begun
+    return work
+
+
+def ends_turns(context: ControlContext, clock_: Clock) -> None:
+    """Every turn ends at the next pause of the delivery."""
+
+    def end(_elapsed: float) -> None:
+        if context.state.session(SESSION_ID).state == "working":  # type: ignore[union-attr]
+            set_state(context, "idle")
+
+    clock_.on_sleep = end
+
+
+def accepted(*prompt_ids: str) -> list[dict[str, Any]]:
+    return [{"state": "prompt_accepted", "prompt_id": prompt_id} for prompt_id in prompt_ids]
+
+
+def test_notices_that_wait_for_a_working_session_arrive_in_one_turn(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    """ADR-5761: red before, each of them began a turn of its own. Each is accepted with its own ID, once, in order."""
+    put(context, "working")
+    texts = ["Pull request #1 conflicts.", "Pull request #2 conflicts.\nIts base moved.", "An operation finished."]
+    work = held(context, engine, *[(NOTICES[index], text, True) for index, text in enumerate(texts)])
+
+    def finish(elapsed: float) -> None:
+        if elapsed >= 3.0 and not tui.submitted:
+            set_state(context, "idle")
+
+    clock_.on_sleep = finish
+    work()
+    assert tui.submitted == [bundles.text(texts)]
+    assert without_at(journal(context)) == accepted(*NOTICES[:3])
+    assert (engine._queues, engine._queued, engine._shared) == ({}, set(), set())
+
+
+def test_a_notice_alone_is_typed_as_every_prompt_without_a_further_pause(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    put(context, "idle")
+    held(context, engine, (PROMPT_ID, "The same length.", False))()
+    plain, keys = list(clock_.slept), list(tui.keys)
+    clock_.slept.clear()
+    tui.keys.clear()
+    set_state(context, "idle")
+    held(context, engine, (NOTICES[0], "The same length.", True))()
+    assert (clock_.slept, tui.keys) == (plain, keys)
+    assert tui.submitted == ["The same length."] * 2
+
+
+def test_a_prompt_between_two_notices_keeps_its_place_and_its_turn(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    put(context, "idle")
+    ends_turns(context, clock_)
+    held(
+        context,
+        engine,
+        (NOTICES[0], "One.", True),
+        (NOTICES[1], "Two.", True),
+        (PROMPT_ID, "A person asks.", False),
+        (NOTICES[2], "Three.", True),
+        (NOTICES[3], "Four.", True),
+    )()
+    assert tui.submitted == [bundles.text(["One.", "Two."]), "A person asks.", bundles.text(["Three.", "Four."])]
+    assert without_at(journal(context)) == accepted(*NOTICES[:2], PROMPT_ID, *NOTICES[2:4])
+
+
+def test_a_first_prompt_still_goes_ahead_of_the_waiting_notices(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    put(context, "idle")
+    ends_turns(context, clock_)
+    work = held(context, engine, *[(NOTICES[index], f"Notice {index}.", True) for index in range(3)])
+    register(context, "Fix the conflict.", FIX_ID)
+    engine.submit(SESSION_ID, FIX_ID, "Fix the conflict.", first=True)
+    work()
+    assert tui.submitted == ["Notice 0.", "Fix the conflict.", bundles.text(["Notice 1.", "Notice 2."])]
+
+
+def test_a_notice_after_the_hand_over_comes_with_the_next_turn(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    put(context, "idle")
+    ends_turns(context, clock_)
+    work = held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))
+
+    def late() -> None:
+        tui.on_enter = None
+        register(context, "Late.", NOTICES[2])
+        engine.submit(SESSION_ID, NOTICES[2], "Late.", shared=True)
+
+    tui.on_enter = late
+    work()
+    assert tui.submitted == [bundles.text(["One.", "Two."]), "Late."]
+    assert without_at(journal(context)) == accepted(*NOTICES[:3])
+
+
+def test_notices_that_come_while_one_is_typed_join_it_once(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    """Notices handed over back to back to an idle session: the first is in the input box when the next ones are
+    queued. It is typed once more with them, and what comes during that comes with the next turn."""
+    put(context, "idle")
+    work = held(context, engine, (NOTICES[0], "One.", True))
+    coming = [(NOTICES[1], "Two."), (NOTICES[2], "Three.")]
+
+    def more(_elapsed: float) -> None:
+        if clock_.slept[-1] == delivery.ENTER_PAUSE and coming:
+            prompt_id, text = coming.pop(0)
+            register(context, text, prompt_id)
+            engine.submit(SESSION_ID, prompt_id, text, shared=True)
+        elif tui.submitted and context.state.session(SESSION_ID).state == "working":  # type: ignore[union-attr]
+            set_state(context, "idle")
+
+    clock_.on_sleep = more
+    work()
+    assert tui.submitted == [bundles.text(["One.", "Two."]), "Three."]
+    assert without_at(journal(context)) == accepted(*NOTICES[:3])
+
+
+def test_notices_whose_common_text_the_hook_refuses_are_delivered_alone(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    """The submitted text is never the common one: after the retries each notice goes alone, none is refused, and a late
+    submission of the common text is not taken as typed text."""
+    put(context, "idle")
+    ends_turns(context, clock_)
+    common = bundles.text(["One.", "Two."])
+
+    def mixed() -> None:
+        if tui.text == common:
+            tui.text += " mixed"
+
+    tui.on_enter = mixed
+    held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))()
+    assert tui.submitted == [f"{common} mixed"] * (delivery.RETRIES + 1) + ["One.", "Two."]
+    found = without_at(journal(context))
+    assert found[-2:] == accepted(*NOTICES[:2])
+    assert {body["reason"] for body in found[:-2]} == {"unregistered"}
+    assert not {body["prompt_id"] for body in found[:-2]} & set(NOTICES)
+    assert delivery.withdrawn(context, SESSION_ID, common)
+    assert engine._shared == set()
+
+
+def test_notices_whose_common_text_cannot_be_written_are_delivered_alone(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    put(context, "idle")
+    ends_turns(context, clock_)
+    tui.fail["paste"] = tmux.TmuxError("gone")  # the common text has several lines, each notice is typed
+    held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))()
+    assert tui.submitted == ["One.", "Two."]
+    assert without_at(journal(context)) == accepted(*NOTICES[:2])
+
+
+def test_a_notice_withdrawn_while_the_common_text_is_typed_holds_the_others_not_back(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui
+) -> None:
+    """All notices of a text are accepted or none: one is gone at the submission, so the others are typed again."""
+    put(context, "idle")
+    work = held(context, engine, *[(NOTICES[index], f"Text {index}.", True) for index in range(3)])
+
+    def gone() -> None:
+        tui.on_enter = None
+        with context.journal.transaction() as db:
+            assert guest_prompts.withdraw(db, SESSION_ID, NOTICES[1]) is True
+
+    tui.on_enter = gone
+    work()
+    assert tui.submitted == [bundles.text(["Text 0.", "Text 1.", "Text 2."]), bundles.text(["Text 0.", "Text 2."])]
+    assert without_at(journal(context))[-2:] == accepted(NOTICES[0], NOTICES[2])
+
+
+def test_notices_of_a_session_a_pause_suspends_are_not_lost(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    """A pause suspends the session while the notices wait: the one next is withdrawn without a refusal, as a single
+    notice is, and the runner hands it over again with the resume; the other one waits for the resume itself."""
+    put(context, "working")
+    work = held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))
+
+    def pause(elapsed: float) -> None:
+        if not tui.submitted:
+            set_state(context, "working" if elapsed < 2 else "suspended" if elapsed < 180 else "idle")
+
+    clock_.on_sleep = pause
+    work()
+    assert tui.submitted == ["Two."]
+    assert not registered(context, NOTICES[0])
+    ends_turns(context, clock_)
+    set_state(context, "idle")
+    held(context, engine, (NOTICES[0], "One.", True))()
+    assert tui.submitted == ["Two.", "One."]
+    assert without_at(journal(context)) == accepted(NOTICES[1], NOTICES[0])
+
+
+def test_a_restarted_control_process_recognises_the_common_text(
+    context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui
+) -> None:
+    """The text was typed, the control process ended before the hook asked: the next one accepts every notice by what
+    was kept, and the runner's registrations once more hand nothing over twice."""
+    put(context, "idle")
+    texts = ["One.", "Two."]
+    for prompt_id, text in zip(NOTICES, texts, strict=False):
+        register(context, text, prompt_id)
+    guest_prompts.keep_bundle(context.journal, SESSION_ID, bundles.text(texts), NOTICES[:2])
+    assert PromptRegistry(context.journal, context.state).check(SESSION_ID, bundles.text(texts))
+    later = make()
+    for prompt_id, text in zip(NOTICES, texts, strict=False):
+        later.submit(SESSION_ID, prompt_id, text, shared=True)
+    assert tui.submitted == []
+    assert without_at(journal(context)) == accepted(*NOTICES[:2])
 
 
 def test_a_closed_delivery_leaves_the_queue(context: ControlContext, engine: delivery.Delivery, tui: FakeTui) -> None:

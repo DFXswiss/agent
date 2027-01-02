@@ -171,6 +171,7 @@ from typing import Any, Literal, Protocol
 
 from agent_guest import (
     antigravity_runtime,
+    bundles,
     codex_runtime,
     contexts,
     early_stop,
@@ -664,6 +665,16 @@ def _drain_and_end(prompts: queue.Queue[tuple[str, str] | Typed | None]) -> list
     return waiting
 
 
+def _take(running: _CodexRunning, accepted: list[tuple[str, str]]) -> None:
+    """(Under the manager's lock.) Notices accepted with the one the worker took wait no more: out of its queue."""
+    with running.prompts.mutex:
+        for notice in accepted:
+            running.prompts.queue.remove(notice)
+    for prompt_id, _text in accepted:
+        running.queued.discard(prompt_id)
+        running.shared.discard(prompt_id)
+
+
 @dataclass
 class _CodexRunning:
     """One trusted pipe-mode unit and its serialized protocol worker."""
@@ -685,6 +696,8 @@ class _CodexRunning:
     prompts: queue.Queue[tuple[str, str] | Typed | None] = field(default_factory=queue.Queue)
     queued: set[str] = field(default_factory=set)
     """The registered prompts handed to this worker that are not decided yet (``_codex_turn``)."""
+    shared: set[str] = field(default_factory=set)
+    """(Under the manager's lock.) Those registered as notices that may share a turn (``_together``, ADR-5761)."""
     typed: list[Typed] | None = field(default_factory=list)
     """(Under the manager's lock.) What a person asked for in the terminal and has no answer to yet, in the queue or
     taken by the worker; no other copy of it exists. None once this worker takes nothing more (``_refuse_typed``)."""
@@ -1799,7 +1812,10 @@ class SessionManager:
         session's next worker (``_hand_over``) instead of a turn on a protocol the reload tears down.
 
         ``typed``: the text comes from the session's terminal, so it is no registered prompt but a typed one, decided
-        as the first program's (``PromptRegistry.decide`` without an ID); the terminal gets the program's answer."""
+        as the first program's (``PromptRegistry.decide`` without an ID); the terminal gets the program's answer.
+
+        Notices that wait directly behind a notice go into its turn (``_together``), as the first program's
+        (``agent_guest.delivery``): one text, every one of them accepted with its own ID, or none."""
         prompt_id, text = prompt
         with self._lock:
             if running is not None and running.stop.is_set():
@@ -1808,6 +1824,8 @@ class SessionManager:
                 else:
                     typed.done(None)
                 return
+            together = [prompt] if running is None or typed is not None else self._together(session_id, prompt, running)
+            text = bundles.text([notice for _id, notice in together])
             registry = PromptRegistry(self.context.journal, self.context.state)
 
             def stage(sender: str | None) -> None:
@@ -1822,13 +1840,16 @@ class SessionManager:
                     # exactly its own unused registration, never typed text: a row a newer turn withdrew does not run
                     prompt_id=prompt_id if typed is None else None,
                     stage=stage if isinstance(protocol, CodexStdioSession) else None,
+                    members=[member for member, _text in together] if len(together) > 1 else (),
                 )
             except StateError:
                 accepted, speaker = False, None
             if running is not None:
                 running.queued.discard(prompt_id)  # decided: it waits no more (`suspend_piped`)
+                running.shared.discard(prompt_id)
                 if accepted:
                     running.settle_until = None
+                    _take(running, together[1:])
             kept = self._deferred_file_read(session_id)
             if kept is not None and kept[0] == prompt_id:
                 Path(self._deferred_file(session_id)).unlink(missing_ok=True)  # decided: no later process runs it
@@ -1842,6 +1863,22 @@ class SessionManager:
         turn_rules.prompt_accepted(self.context, self._meta(session_id), session_id, submitted, speaker)
         submitted = self._with_notice(session_id, _with_sender(text, speaker), running)
         self._codex_run(session_id, protocol, prompt_id, submitted, running, typed=typed)
+
+    def _together(self, session_id: str, prompt: tuple[str, str], running: _CodexRunning) -> list[tuple[str, str]]:
+        """(Under the lock.) The notices of the turn about to begin: ``prompt``, which the worker took, and the
+        ``shared`` ones directly behind it in the queue that are still unused (``agent_guest.bundles``); ``prompt``
+        alone when it is no such notice. They stay in the queue until they are accepted (``_take``)."""
+        if prompt[0] not in running.shared:
+            return [prompt]
+        with running.prompts.mutex:
+            queue_ = list(running.prompts.queue)
+        waiting = [prompt]
+        for notice in queue_:
+            if not isinstance(notice, tuple) or notice[0] not in running.shared:
+                break
+            if prompts.waits(self.context.journal, session_id, notice[0]):
+                waiting.append(notice)
+        return bundles.fit(waiting)
 
     def _codex_run(
         self,
@@ -1915,6 +1952,7 @@ class SessionManager:
             return
         if prompt[0] not in current.queued:
             current.queued.add(prompt[0])
+            current.shared |= running.shared & {prompt[0]}
             _put_first(current.prompts, prompt)
 
     def _codex_idle(
@@ -1954,8 +1992,9 @@ class SessionManager:
                 body.update(early_stop.proof(checked))
             self.context.journal.insert(db, "session.state", body, session_id)
 
-    def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
-        """Queue one already-registered prompt for the selected Codex session. While a reload replaces the worker, the
+    def submit_codex(self, session_id: str, prompt_id: str, text: str, shared: bool = False) -> bool:
+        """Queue one already-registered prompt for the selected Codex session (``shared``: a notice that may share its
+        turn, ``_together``). While a reload replaces the worker, the
         prompt waits with the old one behind those it left (``handed``) and goes to the next one with them; a session
         that is being stopped or suspended refuses it: its worker takes none any more."""
         with self._lock:
@@ -1975,6 +2014,8 @@ class SessionManager:
             if prompt_id in running.queued or any(prompt_id == waiting for waiting, _text in running.handed):
                 return True
             running.queued.add(prompt_id)
+            if shared:
+                running.shared.add(prompt_id)
             if replaced:
                 running.handed.append((prompt_id, text))
             else:
@@ -2224,6 +2265,7 @@ class SessionManager:
             handed, replaced.handed = list(replaced.handed), []
             current = self._codex[session_id]
             current.interrupted = interrupted
+            current.shared |= replaced.shared
             for waiting in handed:
                 current.queued.add(waiting[0])
                 current.prompts.put(waiting)

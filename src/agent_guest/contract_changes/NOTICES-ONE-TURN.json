@@ -1,0 +1,7 @@
+{
+  "summary": "A prompt's registration may be marked shared: the guest hands the marked notices of the platform that wait together to the session in one turn, accepts each with its own prompt ID, and the turn's hook context names the sender line of each, every different one once (pull request #5761).",
+  "parts": [
+    "contracts/guest/session-prompts.request.json",
+    "contracts/mcp/objects.json"
+  ]
+}

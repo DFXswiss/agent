@@ -27,9 +27,16 @@ class PromptGuest(FilesGuest):
 
     prompts: list[tuple[str, str, str, str | None]] = field(default_factory=list)
 
-    async def register_prompt(self, sid: str, prompt_id: str, text: str, speaker: str | None = None) -> None:
+    shared: list[str] = field(default_factory=list)
+    """The prompt IDs of `prompts` marked as notices that may share a turn (ADR-5761)."""
+
+    async def register_prompt(
+        self, sid: str, prompt_id: str, text: str, speaker: str | None = None, *, shared: bool = False
+    ) -> None:
         self._call("register_prompt", (sid, prompt_id))
         self.prompts.append((sid, prompt_id, text, speaker))
+        if shared:
+            self.shared.append(prompt_id)
 
 
 @dataclass

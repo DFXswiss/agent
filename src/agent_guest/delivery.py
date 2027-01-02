@@ -64,6 +64,16 @@ order by one worker thread; the same ``prompt_id`` is queued only once. A prompt
 priority-1 order "fix merge conflicts", ADR-1088 section 6) goes behind the prompt the worker is delivering now and
 behind earlier ``first`` prompts, ahead of every other waiting one; the prompt in delivery is never interrupted.
 
+Notices that wait together share a turn (ADR-5761, ``bundles``): when the prompt to type is registered ``shared``, the
+``shared`` ones directly behind it go with it as one text (``_together``), formed under the pane lock right before the
+text is typed. The first prompt that is not ``shared`` ends the group, so every prompt keeps its place. Nothing waits
+for company: a notice alone is typed as it is, and one that arrives later comes with the next turn. Only when further
+ones are already queued once the text stands in the input box - notices handed over back to back to an idle session -
+the text is typed once more with them before ``Enter``, at most once per delivery (``_Tries.late``). The common text
+is kept with the IDs of its notices (``prompts.keep_bundle``) and the hook accepts all of them or none. A common text
+that is not accepted in the end refuses nobody: it is emptied from the input and kept no longer (``_apart``), and each
+of its notices is delivered alone, so one bad text never holds the others back.
+
 Ready for a prompt (05 §6.1 step 6; Claude Code 2.1.330 sends no ``SessionStart`` hook, ADR-029): when a session
 reaches ``agent_starting`` (``SESSION_EVENTS`` of ``control_routes/prompts.py``) a watcher polls until the input box
 appears in the pane **and** the agent listed the platform tools (``toolsready.ready``, HOT-09: Claude Code connects its
@@ -100,11 +110,20 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import Protocol
 
-from agent_guest import orchestrator, sessions, tmux, toolsready
+from agent_guest import bundles, orchestrator, sessions, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.journal import JournalError
-from agent_guest.prompts import attempt_of, drop, prompt_digest, prompt_record, withdraw, withdraw_stale
+from agent_guest.prompts import (
+    attempt_of,
+    drop,
+    keep_bundle,
+    part_bundle,
+    prompt_digest,
+    prompt_record,
+    withdraw,
+    withdraw_stale,
+)
 from agent_guest.state import Session
 
 TYPED_MAX = 200
@@ -297,6 +316,17 @@ def marker(text: str) -> str:
 
 
 @dataclass
+class _Tries:
+    """The attempts of one delivery (``Delivery.deliver``)."""
+
+    count: int = 0
+    late: bool = True
+    """Notices queued while the text was typed may still join it (once, module docstring)."""
+    grown: bool = False
+    """The last attempt ended before ``Enter`` because of that; it was no failure."""
+
+
+@dataclass
 class Delivery:
     """Prompt delivery, interrupt and TUI-ready watcher of one control process (thread-safe)."""
 
@@ -315,6 +345,8 @@ class Delivery:
     _queued: set[tuple[str, str]] = field(default_factory=set, init=False)
     _firsts: set[tuple[str, str]] = field(default_factory=set, init=False)
     """``(session_id, prompt_id)`` of the queued prompts registered with ``first`` (``submit``)."""
+    _shared: set[tuple[str, str]] = field(default_factory=set, init=False)
+    """``(session_id, prompt_id)`` of the queued notices that may share a turn (``submit``, ``_together``)."""
     _pane_locks: dict[str, threading.Lock] = field(default_factory=dict, init=False)
     _restarts: dict[str, int] = field(default_factory=dict, init=False)
     _interrupted: dict[str, float] = field(default_factory=dict, init=False)
@@ -395,15 +427,18 @@ class Delivery:
 
     # -- queue ----------------------------------------------------------------------------------------------------
 
-    def submit(self, session_id: str, prompt_id: str, text: str, first: bool = False) -> None:
+    def submit(self, session_id: str, prompt_id: str, text: str, first: bool = False, shared: bool = False) -> None:
         """Queue a registered prompt; one worker per session delivers in arrival order - a ``first`` prompt behind the
-        one in delivery and the earlier ``first`` ones, ahead of the others (module docstring)."""
+        one in delivery and the earlier ``first`` ones, ahead of the others (module docstring). ``shared``: a notice
+        that may share its turn with the ones beside it (``_together``)."""
         with self._lock:
             if (session_id, prompt_id) in self._queued:
                 return
             self._queued.add((session_id, prompt_id))
             if first:
                 self._firsts.add((session_id, prompt_id))
+            if shared:
+                self._shared.add((session_id, prompt_id))
             queue = self._queues.get(session_id)
             if queue is not None:
                 at = len(queue) if not first else self._behind_firsts(session_id, queue)
@@ -442,6 +477,24 @@ class Delivery:
                 queue.popleft()  # the head stays the head: a `first` prompt goes behind it (`submit`)
                 self._queued.discard((session_id, prompt_id))
                 self._firsts.discard((session_id, prompt_id))
+                self._shared.discard((session_id, prompt_id))
+
+    def _together(self, session_id: str, prompt_id: str, text: str) -> list[tuple[str, str]]:
+        """The notices to type now: ``prompt_id``, in delivery, and the ``shared`` ones directly behind it that are
+        still to be delivered (module docstring); ``prompt_id`` alone when it is no such notice."""
+        alone = [(prompt_id, text)]
+        with self._lock:
+            queue = list(self._queues.get(session_id, ()))
+            shared = {waiting for session, waiting in self._shared if session == session_id}
+        if prompt_id not in shared or not queue or queue[0][0] != prompt_id:
+            return alone
+        waiting = alone
+        for other, notice in queue[1:]:
+            if other not in shared or not deliverable(notice):
+                break
+            if self._used(session_id, other) is False:
+                waiting.append((other, notice))
+        return bundles.fit(waiting)
 
     # -- delivery ---------------------------------------------------------------------------------------------
 
@@ -453,7 +506,7 @@ class Delivery:
             self._refuse(session_id, prompt_id)
             return False
         name = tmux.session_name(session_id)
-        attempts = 0
+        tries = _Tries()
         seen: set[str] = set()
         while True:
             if not self._wait_ready(session_id, seen):
@@ -466,34 +519,41 @@ class Delivery:
                 return False
             if self._settle(session_id):
                 continue  # an interrupt ended the turn just now: look at the state again (a pause suspends it)
-            ready, outcome = self._write(name, session_id, prompt_id, text)
-            if not ready:
-                continue  # suspended or stopped between the check and the lock: wait again
-            again = self._again(session_id, prompt_id, outcome, attempts)
+            tries.grown = False
+            ready, outcome = self._write(name, session_id, prompt_id, text, tries)
+            if not ready or tries.grown:
+                continue  # suspended or stopped between the check and the lock: wait again; or typed again with more
+            again = self._again(name, session_id, prompt_id, outcome, tries)
             if again is None:
                 return True
             if not again:
                 break
-            attempts += 1  # the TUI showed or submitted other text than the prompt: empty it, start again
         # Not verified, or the text left the input but the hook never took it (changed by a completion, blocked).
         if not self._closed.is_set():
             self._give_up(name, session_id, prompt_id)
         return False
 
-    def _again(self, session_id: str, prompt_id: str, outcome: bool | None, attempts: int) -> bool | None:
+    def _again(self, name: str, session_id: str, prompt_id: str, outcome: bool | None, tries: _Tries) -> bool | None:
         """After one attempt: ``None`` when the prompt is accepted (now, or meanwhile by a late answer of the hook),
-        ``True`` to try again (the TUI showed or submitted other text than the prompt, attempts left), ``False`` to
-        give up (not written, not verified, or no attempts left)."""
+        ``True`` to try again (the TUI showed or submitted other text than the prompt, attempts left: empty it, start
+        again; or it was a common text and the prompt goes alone now, ``_apart``), ``False`` to give up (not written,
+        not verified, or no attempts left)."""
         if outcome:
             return None
-        if outcome is None and attempts < RETRIES:
+        if outcome is None and tries.count < RETRIES:
+            tries.count += 1
             return None if self._used(session_id, prompt_id) is not False else True
-        return False
+        if self._closed.is_set() or not self._apart(name, session_id):
+            return False
+        tries.count = 0
+        return True
 
-    def _write(self, name: str, session_id: str, prompt_id: str, text: str) -> tuple[bool, bool | None]:
+    def _write(self, name: str, session_id: str, prompt_id: str, text: str, tries: _Tries) -> tuple[bool, bool | None]:
         """One attempt of steps 2-4 under the pane lock, marked as `writing` until the hook decided: ``(False, None)``
         when the session left the ready states before the lock, else ``(True, outcome)`` of ``_await_acceptance``
-        (``False`` when the text could not be written; ``True`` as well for a stale registration it withdrew)."""
+        (``False`` when the text could not be written; ``True`` as well for a stale registration it withdrew). The
+        notices that wait with this one are typed with it (``_together``); the hook accepts all of them or none, so the
+        outcome of ``prompt_id`` is that of all."""
         self._mark(session_id, True)
         try:
             with self.pane_lock(session_id):
@@ -507,13 +567,41 @@ class Delivery:
                 if self._used(session_id, prompt_id) is not False:
                     # withdrawn meanwhile (the acceptance of a newer turn, `prompts`) or accepted: nothing is typed
                     return True, True
+                together = self._together(session_id, prompt_id, text)
+                if len(together) > 1:
+                    text = bundles.text([notice for _id, notice in together])
+                    keep_bundle(self.context.journal, session_id, text, [member for member, _text in together])
+
+                def grown() -> bool:
+                    """More notices came while the text was typed: once, it is typed again with them."""
+                    if tries.late and len(self._together(session_id, *together[0])) > len(together):
+                        tries.late, tries.grown = False, True
+                    return tries.grown
+
                 try:
-                    written, mark = self._type(name, session_id, prompt_id, text)
+                    written, mark = self._type(name, session_id, prompt_id, text, grown)
                 except (tmux.TmuxError, OSError, subprocess.SubprocessError):
                     written, mark = False, 0
             return True, (self._await_acceptance(session_id, prompt_id, mark) if written else written)
         finally:
             self._mark(session_id, False)
+
+    def _apart(self, name: str, session_id: str) -> bool:
+        """The attempts with a common text are used up: nothing of it stays in the input, no submission is taken for it
+        any more - its text is refused like that of a refused prompt (``withdrawn``) -, and its notices share no turn
+        any more, so each is delivered alone. ``False`` when the prompt was typed alone (or the common text was accepted
+        meanwhile): there is nothing to part."""
+        with self.context.journal.transaction() as db:
+            parted = part_bundle(db, session_id)
+            if parted is None:
+                return False
+            digest, members = parted
+            with self._lock:
+                self._withdrawn[(session_id, digest)] = self.context.journal.clock.now() + WITHDRAWN_SECONDS
+                self._shared -= {(session_id, member) for member in members}
+        with self.pane_lock(session_id), contextlib.suppress(tmux.TmuxError, OSError, subprocess.SubprocessError):
+            self._empty(name, session_id)  # a pane that is gone keeps nothing
+        return True
 
     def _give_up(self, name: str, session_id: str, prompt_id: str) -> None:
         """Nothing of the prompt may stay in the input, and it is refused, so the runner learns the outcome and the row
@@ -599,9 +687,12 @@ class Delivery:
                 return False
         return self._box(session_id) == ""
 
-    def _type(self, name: str, session_id: str, prompt_id: str, text: str) -> tuple[bool | None, int]:
+    def _type(
+        self, name: str, session_id: str, prompt_id: str, text: str, grown: Callable[[], bool]
+    ) -> tuple[bool | None, int]:
         """One attempt: ``(True, mark)`` verified, ``(False, mark)`` failed, ``(None, mark)`` start again (the input
-        showed other text, or the hook refused what was submitted); ``mark`` is the journal head before ``Enter``."""
+        showed other text, the hook refused what was submitted, or ``grown`` says that the text is to be typed with
+        more notices); ``mark`` is the journal head before ``Enter``."""
         if not self._empty(name, session_id):
             return False, 0
         if typed(text):
@@ -613,6 +704,8 @@ class Delivery:
         self._pause(ENTER_PAUSE)
         if not self._shows(session_id, text, not typed(text)):
             return (False if self._closed.is_set() else None), 0
+        if grown():
+            return None, 0
         mark = self._head()
         probe = _squeezed(marker(text))
         for _ in range(RETRIES + 1):

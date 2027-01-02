@@ -46,6 +46,11 @@ wake of the hub's supervision of a task's pull requests is a notice about its br
 ADR-1490; so are the notes of other tasks about its pull requests, ADR-2925; so is the hub's answer of the moved-target
 check, ADR-1316 P9b, as the runner's own answer was before, and the hub's continuation of an early stop, #2194, which
 continues the same instruction as that answer does)."""
+SHARED = frozenset({"pull", "supervision", "note"})
+"""The kinds whose notices may share a turn with the other notices that wait for the session (ADR-5761,
+`speaker.register`): the hub learns of each that it was accepted, and nothing reads the turn it began. A job of the
+coordinator is judged by its own turn, the kinds of `TURN_BOUND` answer one turn's end, and what a monitor found is the
+one thing its turn is about: each keeps a turn of its own."""
 REPORT_UNLISTED = frozenset({"coordinator", "moved_target", "early_stop", "note", "pull"})
 """The kinds whose `delivered` is reported until the hub took it, also once the hub no longer lists the notice: the
 hub lists a moved-target answer only while its session has ended its turn, so after the session took the prompt a
@@ -396,6 +401,8 @@ async def hand(context: Any, notice: Notice) -> str:
         return HELD
     elif notice.kind in COVERS_KEPT:
         extra.update(_keeping(context, notice))
+    if notice.kind in SHARED:
+        extra["shared"] = True
     line = speaker.check(speaker.PLATFORM + notice.line)
     try:
         handed = await drivers.deliver(

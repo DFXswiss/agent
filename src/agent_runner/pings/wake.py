@@ -30,7 +30,9 @@ hands it a prompt when the thing it waits for is done:
    the wake is stored as a prompt of the platform (`runner.platform_prompt`, cause `wait`, a stable ID per ping,
    `wake_id`) with the person of the session's last turn while that person still writes in its workgroup, and its
    typed flag (`acting.continue_turn`, ADR-636). So a row exists only for a wake whose hand-over was attempted, and its
-   turn is reported as the platform's. A repeated attempt is the same prompt. One reconcile run wakes a session once.
+   turn is reported as the platform's. A repeated attempt is the same prompt. One reconcile run wakes a session once:
+   the turn shows the other pings with its next tool call. A wake that waits at the guest shares its turn with the
+   other notices waiting there (ADR-5761).
 3. **Bounds**: a wake that cannot be handed over now is tried again by the reconcile runs only while its ping is younger
    than `WINDOW_S`; after that the ping stays the fallback (the session sees it with its next prompt). So it is for a
    `suspended` session whose device has no room for its VM: it stays `suspended` (`resume.NO_ROOM`). An accepted wake
@@ -213,6 +215,7 @@ async def hand_over(deliverer: Any, session_id: str, ping_id: str, kind: str, re
                     prompt_id=prompt_id,
                     text=TEXTS[kind].format(ref=ref),
                     line=LINE,
+                    shared=True,
                 )
         except (GuestError, RunnerError) as exc:
             _line(env, f"wake_failed session_id={session_id} ping_id={ping_id} code={exc.code}")

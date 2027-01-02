@@ -1,0 +1,62 @@
+# ADR-5761: Notices that wait together arrive in one turn
+
+Status: Accepted (2027-01-02).
+It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sender lines of a shared turn) and section 2 of [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (how the notices held for a session reach it).
+
+- [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-105](../KONZEPT.md#e-105)
+- Deviates from DESIGN.md: no
+- Summary: The notices of the platform that wait for a session at the same time reach it in one turn, each complete and each settled on its own.
+  Nothing waits for company, and every other prompt keeps its place and its own turn.
+
+(Numbered after its pull request, `adr/README.md`.)
+
+## Context
+
+- The guest types the prompts that wait for a session one per turn.
+- So each notice of the platform costs a turn of its own: the agent reads it, looks at the state, says that nothing is left to do, and the next one begins.
+- One session was woken 487 times in about five and a half hours; in two and a half of them 220 of 260 turns ended without work, most of them begun by notices of conflicts.
+- The conflict watch also runs its links side by side: of several notices for one session at the same moment only the first went out, and the others followed in later rounds.
+
+## Decision
+
+1. **The guest joins what waits.**
+   When a notice that may share a turn is next for a session, the ones directly behind it go with it as one text (`agent_guest.bundles`).
+   It is the guest that decides, because it alone knows what waits at the moment it types.
+2. **Nothing waits for company.**
+   No timer, no pause and no lower bound collects notices: one that is alone is handed over at once and unchanged, and one that comes after the hand-over comes with the next turn.
+   Only when more notices are already queued while the text still stands in the input box of the first program, it is typed once more with them, at most once.
+3. **Every other prompt keeps its place.**
+   The first prompt that may not share a turn ends the group, so a person's prompt between two notices is handed over between them, and a prompt registered with `first` goes ahead as before.
+4. **What may share a turn is a notice: nobody's instruction, and its turn is read by nothing.**
+   - Shared: the notices of the conflict watch (conflict, text of a pull request, outcome of auto-merge), the wakes of a finished subagent, operation or step, the wake of a working mode's driver, and the hub's kinds `pull`, `supervision` and `note` (`agent_runner.notices.delivery.SHARED`).
+   - A turn of its own, because its answer or its end is read: a job of the coordinator, the answer to a moved target and the continuation of an early stop, and what a monitor found.
+   - A turn of its own, because it is an order or goes on with one: the priority-1 order to fix a conflict, the continuation after a pause or a refusal of the model provider, and the owed reviews of a merged pull request.
+   - A turn of its own always: the instruction of a person and of a parent session.
+5. **The session can tell them apart.**
+   The text says how many notices it holds, and each stands complete under `Notice k of n:` in the order of arrival.
+   A notice whose own text has a line of that form goes alone.
+   One turn takes at most 50 notices and 65,536 characters; the rest follows in the next one.
+   The hook context names the sender line of every notice, each different one once.
+6. **Each notice stays its own.**
+   It keeps its registration, its prompt ID and its attempt, and its source learns its outcome from its own `prompt_accepted` or `prompt_refused`.
+   The guest accepts all notices of a text in one transaction, or none of them.
+   It keeps the digest of the text with the IDs before it types, so the acceptance also holds when its control process restarts in between; a restart of the runner changes nothing, as it reads the same records.
+7. **A text that does not go through loses no notice.**
+   When the program does not take the joined text, the guest refuses nobody: it hands each of its notices over alone, and each has its own outcome.
+   A pause of the session withdraws them one by one, as single notices before.
+8. **The watch hands its notices of one session over one after the other** (`agent_runner.prompts.inorder`), so those of one moment wait at the guest together.
+   As before, a person's prompt comes first, and once one hand-over does not go through those behind it are left to a later round.
+
+## Consequences
+
+- A session that works gets everything that came meanwhile in its next turn, whatever its number; an idle one gets the first notice at once and what came after it in at most one more.
+- The number of turns no longer grows with the number of notices; how many notices there are is the matter of their sources.
+- The turn of several notices is attributed to the person of them when it is the same one, else to nobody, as for every turn with several accepted prompts ([ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)).
+- A guest before the change `NOTICES-ONE-TURN` gets no mark and hands each notice over in a turn of its own.
+- There is no feature switch: the change holds on every device whose guest and runner have it.
+
+## Rejected
+
+- Joining on the runner: it does not know what the guest already holds, and a joined prompt would need an outcome for each of its sources.
+- Waiting a moment to collect more: it would delay every notice, also the one that is alone.
+- Putting several notices into the tool answers of a running turn: the agent would be told of work in the middle of a step, and no acceptance would say that it read them.
