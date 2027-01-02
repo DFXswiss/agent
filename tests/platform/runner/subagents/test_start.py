@@ -22,12 +22,10 @@ from agent_runner.startguard import reconcile
 from agent_runner.subagents import controller
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.subscription_kinds import BY_KIND, SUBSCRIPTIONS
-from agent_runner.vm import tasks as vm_tasks
-from agent_runner.vm.room import Room
 from tests.platform.kind_cases import each_kind
 
 from ..reconcile.rig import Rig
-from ..sessions.kit import OWN_ORDERS, OWNER, PLATFORM, deciding, desired, order_wire, wire
+from ..sessions.kit import OTHER_VM, OWN_ORDERS, OWNER, PLATFORM, VM_MISSING, deciding, desired, order_wire, wire
 from .kit import PROMPT, PURPOSE, TASK, run, setup
 
 SCHEMAS = SchemaSet(Path(__file__).resolve().parents[4] / "contracts")
@@ -111,7 +109,7 @@ def test_an_accepted_request_starts_a_child_in_a_new_sandbox_of_the_same_vm(rig:
 
 def test_a_child_of_a_test_workgroup_task_starts_in_its_parents_vm_of_the_task(rig: Rig) -> None:
     """ADR-112 (review of HOT-38): the parent runs in a VM made for its task; the child started through
-    `Subagents.start_child` asks for that task's VM (`dedicated`), lands in its parent's VM and is accepted there."""
+    `Subagents.start_child` carries the task (`dedicated`) to the VM the hub names, its parent's, and is accepted."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -124,7 +122,7 @@ def test_a_child_of_a_test_workgroup_task_starts_in_its_parents_vm_of_the_task(r
         op = await found.subagent(parent, child=child)
         assert (op.state, op.child_session_id) == ("succeeded", child)
         call = found.ops.kit.vms.calls[-1]
-        assert (call["session_id"], call["prefer"], call["dedicated"]) == (child, [parent_vm], TASK)
+        assert (call["session_id"], call["vm"], call["dedicated"]) == (child, parent_vm, TASK)
         stored = await found.stored(child)
         assert (stored.vm_id, stored.state) == (parent_vm, "agent_starting")  # the child's amender accepted it
         (request,) = creates(found)
@@ -144,28 +142,45 @@ def test_a_child_of_an_ordinary_task_asks_for_no_vm_of_its_own(rig: Rig) -> None
     run(rig, body)
 
 
-def test_a_child_starts_with_the_cores_its_registration_answer_named(rig: Rig) -> None:
-    """ADR-1085 (Review 1 of #1226): the child starts before a device state lists it, so the registration answer names
-    the size of its new VM (`child_vm_cpus`); the pipeline keeps it (`orders.remember_cpus`) and the child's start asks
-    the VM manager for those cores (`Subagents._child_cpus`). Without it and without a listed session of its workgroup
-    the hub named no size: no new VM of a guessed size (`size_named` False)."""
+def test_a_child_starts_on_the_vm_its_registration_answer_named_and_no_other(rig: Rig) -> None:
+    """Rule E-110: the child starts before a device state lists it, so the registration answer names its VM
+    (`child_vm`); the pipeline keeps it (`orders.remember_vm`) and the child starts there, not on its parent's."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
         parent = await found.parent()
         vms = found.ops.kit.vms
         child = uuid7()
-        accepted = {"state": "accepted", "child_session_id": child, "child_access": order_wire(PLATFORM)}
-        op = await found.subagent(parent, child=child, decision={**accepted, "child_vm_cpus": 8})
+        op = await found.subagent(parent, child=child, vm=OTHER_VM)
         assert (op.state, op.child_session_id) == ("succeeded", child)
-        assert (vms.calls[-1]["session_id"], vms.cpus[-1], vms.named[-1]) == (child, 8, True)
-        assert orders.remembered_cpus(found.ops.pipeline.env.context, child) == 8
-        assert (await found.stored(child)).state == "agent_starting"
-        # no size in the answer and no listed session of the workgroup: the hub named none
-        plain = uuid7()
-        assert (await found.subagent(parent, child=plain)).state == "succeeded"
-        assert (vms.calls[-1]["session_id"], vms.cpus[-1], vms.named[-1]) == (plain, None, False)
-        assert orders.remembered_cpus(found.ops.pipeline.env.context, plain) is None
+        assert vms.calls == [{"session_id": child, "vm": OTHER_VM.id}]
+        assert orders.remembered_vm(found.ops.pipeline.env.context, child) == OTHER_VM
+        stored = await found.stored(child)
+        assert (stored.state, stored.vm_id) == ("agent_starting", OTHER_VM.id)
+        assert stored.vm_id != (await found.stored(parent)).vm_id
+
+    run(rig, body)
+
+
+def test_a_child_without_a_named_vm_is_refused_and_not_started_on_its_parents(rig: Rig) -> None:
+    """The answer of a hub that names no VM (null, or an older hub without the field): one refusal with the decision
+    left out, which the parent's hub learns; nothing stands in for it and nothing is tried again here."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent = await found.parent()
+        vms = found.ops.kit.vms
+        child = uuid7()
+        await found.subagent(parent, child=child, vm=None)
+        assert vms.calls == [{"session_id": child, "vm": None}]
+        assert creates(found) == []
+        assert (await found.ops.kit.transitions(child))[-1] == ("failed", "vm_start_failed")
+        statuses = [item["body"] for item in await found.ops.kit.of_kind("event")
+                    if item["header"]["kind"] == "session.status" and item["header"]["session"] == child]  # fmt: skip
+        assert statuses[-1]["details"] == VM_MISSING
+        for _ in range(3):
+            await found.tick()
+        assert len(vms.calls) == 1
 
     run(rig, body)
 
@@ -343,15 +358,15 @@ def test_a_stalled_child_is_set_up_again_on_the_model_of_its_entry(rig: Rig) -> 
         for child in (flash, plain):
             stored = await found.stored(child)
             assert stored.state == "agent_starting"
-            listed = replace(desired_of(senv, stored), vm_cpus=4, model_id_pref=task_model, model_required=True)
-            entries.append(wire(listed))  # the hub's entry names the size of the workgroup's VMs (`vm_cpus`)
+            listed = replace(desired_of(senv, stored), model_id_pref=task_model, model_required=True)
+            entries.append(wire(listed))
         # the hub lists one child with the model it asked for, the other with the task's
         entries[0]["model_id_pref"] = FLASH
         senv.desired = {"sessions": entries}
         service = SessionService(senv)
         restarts: list[Desired] = []
 
-        async def restart(session: LocalSession, desired: Desired) -> bool:
+        async def restart(session: LocalSession, desired: Desired, *, same: bool = False) -> bool:
             restarts.append(desired)
             return True
 
@@ -438,12 +453,12 @@ def test_a_stalled_child_on_the_decided_model_is_set_up_again_on_it(rig: Rig) ->
         stored = await found.stored(child)
         assert stored.state == "agent_starting"
         # the hub lists the child with its decided model (`session.requested_model`), required
-        listed = replace(desired_of(senv, stored), vm_cpus=4, model_id_pref=DECIDED, model_required=True)
+        listed = replace(desired_of(senv, stored), model_id_pref=DECIDED, model_required=True)
         senv.desired = {"sessions": [wire(listed)]}
         service = SessionService(senv)
         restarts: list[Desired] = []
 
-        async def restart(session: LocalSession, desired: Desired) -> bool:
+        async def restart(session: LocalSession, desired: Desired, *, same: bool = False) -> bool:
             restarts.append(desired)
             return True
 
@@ -536,11 +551,9 @@ def test_a_listed_child_runs_the_model_of_its_entry_whatever_it_asked_for(rig: R
     def named(at: Desired, model: str | None) -> Desired:
         """The child as the hub lists it with `model`."""
         if first:
-            return replace(at, vm_cpus=4, model_id_pref=model, model_required=model == DECIDED)
+            return replace(at, model_id_pref=model, model_required=model == DECIDED)
         runs = Program(model, ((str(model), 400_000),), (), ())
-        return replace(
-            at, vm_cpus=4, model_id_pref=model, model_required=True, agent_program=entry.program, program=runs
-        )
+        return replace(at, model_id_pref=model, model_required=True, agent_program=entry.program, program=runs)
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -722,28 +735,6 @@ def test_a_vm_with_an_older_guest_takes_no_child_deeper_than_2(rig: Rig) -> None
         )
         # a child of depth 2 still fits that guest
         assert (await found.subagent(child)).state == "succeeded"
-
-    run(rig, body)
-
-
-def test_a_full_vm_never_refuses_a_child(rig: Rig) -> None:
-    """HOT-32: a child belongs to running work - it is never refused because a VM is full (measured full here); where
-    it is placed is `vm.lifecycle`'s (ADR-075 addendum 9), a reserve for children is kept when new tasks are placed
-    (`vm.room`)."""
-
-    async def body(env: Any) -> None:
-        found = await setup(env)
-        parent = await found.parent()
-
-        async def session_room(row: Any) -> Room:
-            return Room(False, 512, 2048, 1.1, 1.2)  # full: RAM and CPU used up
-
-        vars(env.context)[vm_tasks.MANAGER_KEY] = SimpleNamespace(
-            env=SimpleNamespace(db=found.env.pool, session_room=session_room)
-        )
-        for n in range(11):  # eleven children run: no number and no full VM refuses the twelfth
-            await add_child(found, parent, "working", n)
-        assert (await found.subagent(parent)).state == "succeeded"
 
     run(rig, body)
 

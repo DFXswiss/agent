@@ -1,8 +1,8 @@
-"""U-RUN-contexts HOT-34: a paused session whose VM was set aside after a failed restart continues on another VM of
-the workgroup from its checkpoint (`prompts.resume`, `contexts.restore`; 05-runner.md section 3.3).
+"""U-RUN-contexts HOT-34: a paused session whose VM was set aside after a failed restart continues on the VM the hub
+names instead, from its checkpoint (`prompts.resume`, `contexts.restore`; 05-runner.md section 3.3).
 
-The VM manager never takes a VM set aside (`tests/platform/runner/vm/test_broken.py`); `FakeVms` follows the same rule,
-so the resume that prefers the session's own VM gets another one and the session is restored there.
+The VM manager never takes a VM set aside (`tests/platform/runner/vm/test_broken.py`), and `FakeVms` follows the same
+rule: an order that still names it is refused with that fact (rule E-110).
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from agent_runner.vm import records as vm_records
 
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
-from ..sessions.kit import session_id
+from ..sessions.kit import OTHER_VM, session_id
 from .test_checkpoint import observe
 from .test_restore import TS, checkpointed
 
@@ -31,8 +31,8 @@ def test_a_session_on_a_vm_set_aside_is_restored_on_a_new_vm(rig: Rig) -> None:
         await vm_records.update(env.pool, old, state="stopped")
         assert await vm_records.mark_broken(env.pool, old, "lima_timeout", ck.contexts.now())
 
+        ck.pk.name_vm(sid, OTHER_VM)
         assert await Resumer(ck.pk.kit.session_env).resume(await ck.pk.session(sid)) == "resumed"
-        assert ck.pk.kit.vms.calls[-1]["prefer"][0] == old  # the resume asked for its own VM first
         moved = (await ck.pk.session(sid)).vm_id
         assert moved is not None
         assert moved != old

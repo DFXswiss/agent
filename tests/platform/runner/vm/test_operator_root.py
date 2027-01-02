@@ -35,7 +35,7 @@ from agent_runner.vm.pool import (
 from agent_runner.vm.records import GoldenRef
 from tests.platform.guest import pyspy_fake
 
-from .guests import GOLDEN, LIMA_YAML, LIMA_YAML_OPERATOR_ROOT, ORG, PREFIX, SETTINGS, WG_A, WG_B, Harness
+from .guests import GOLDEN, LIMA_YAML, LIMA_YAML_OPERATOR_ROOT, ORG, PREFIX, SETTINGS, WG_A, WG_B, Harness, hub_start
 
 GOLDEN_REF = GoldenRef(version=GOLDEN, lima_name=f"{PREFIX}golden-{GOLDEN}")
 
@@ -89,7 +89,7 @@ def test_operator_root_params_of_an_unreadable_configuration_fail_the_start(tmp_
 
 
 @pytest.mark.parametrize("cached", [True, False])
-def test_a_restart_of_a_vanished_instance_is_still_rebuilt(harness: Harness, cached: bool) -> None:
+def test_a_restart_of_a_vanished_instance_is_still_reported_as_gone(harness: Harness, cached: bool) -> None:
     """HOT-38 stays as it was: an instance deleted outside the runner is reported by the start itself
     (`LimaNotFound`), also when the runner still holds its old directory - never taken for an unreadable `lima.yaml`
     and set aside as broken."""
@@ -98,7 +98,7 @@ def test_a_restart_of_a_vanished_instance_is_still_rebuilt(harness: Harness, cac
     harness.add_golden()
 
     async def stopped(manager: VmManager) -> Any:
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         return await manager.stop_vm(row.id)
 
     old = harness.run(stopped)
@@ -110,10 +110,11 @@ def test_a_restart_of_a_vanished_instance_is_still_rebuilt(harness: Harness, cac
         manager._reconciled.set()
         if cached:
             manager.env.dirs[old.lima_name] = str(directory)  # as reconcile and the sampler leave it
-        return await manager.ensure_vm(ORG, WG_A, prefer=[old.id])
+        with pytest.raises(RunnerError) as gone:
+            await hub_start(manager, WG_A, vm=old.id)
+        return gone.value.code, gone.value.name
 
-    fresh = harness.run(body, reconcile=False)
-    assert fresh.id != old.id
+    assert harness.run(body, reconcile=False) == ("vm_start_failed", "instance_missing")
     assert {vm["id"]: vm["state"] for vm in harness.vms()}[old.id] == "deleted"
     assert harness.sql("SELECT vm_id FROM runner.vm_broken") == []  # gone, not set aside (HOT-34)
     assert not any(fields.get("code") == "vm_config_unreadable" for _, fields in harness.logs)
@@ -153,7 +154,7 @@ def test_a_restart_retries_a_failed_lookup_like_a_failed_start(harness: Harness)
     harness.add_golden()
 
     async def stopped(manager: VmManager) -> Any:
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         return await manager.stop_vm(row.id)
 
     old = harness.run(stopped)
@@ -193,13 +194,13 @@ def test_a_failed_lookup_never_starts_without_the_parameter(harness: Harness) ->
 
 def test_a_restart_with_an_unreadable_configuration_does_not_start(harness: Harness) -> None:
     """A stopped VM that booted with `on`, on a device switched off, whose `lima.yaml` cannot be read: no `limactl
-    start` without the parameter; the restart fails and the session gets another VM."""
+    start` without the parameter; the restart fails, and the hub's next VM boots with the device's value."""
     harness.fake.lima_yaml = LIMA_YAML_OPERATOR_ROOT
     harness.settings = dataclasses.replace(SETTINGS, operator_root=True, pool_size=0)
     harness.add_golden()
 
     async def stopped(manager: VmManager) -> Any:
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         return await manager.stop_vm(row.id)
 
     old = harness.run(stopped)
@@ -207,8 +208,14 @@ def test_a_restart_with_an_unreadable_configuration_does_not_start(harness: Harn
     path = harness.fake.directory(old.lima_name) / "lima.yaml"
     path.rename(path.with_name("lima.yaml.away"))
     harness.settings = dataclasses.replace(harness.settings, operator_root=False)
-    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[old.id]))
-    assert row.id != old.id
+
+    async def refused(manager: VmManager) -> Any:
+        with pytest.raises(RunnerError) as failed:
+            await hub_start(manager, WG_A, vm=old.id)
+        return failed.value.code
+
+    assert harness.run(refused) == "vm_start_failed"
+    row = harness.run(lambda manager: hub_start(manager, WG_A, new=True))
     assert len(starts(harness, old.lima_name)) == booted  # never started without the parameter
     assert ("vm.restart_failed", {"vm_id": old.id, "code": "vm_config_unreadable"}) in harness.logs
     assert harness.fake.operator_root[row.lima_name] == "off"
@@ -260,7 +267,7 @@ def test_a_restart_applies_the_devices_current_setting(harness: Harness) -> None
     harness.add_golden()
 
     async def stopped(manager: VmManager) -> Any:
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         return await manager.stop_vm(row.id)
 
     old = harness.run(stopped)
@@ -269,7 +276,7 @@ def test_a_restart_applies_the_devices_current_setting(harness: Harness) -> None
         harness.settings = dataclasses.replace(harness.settings, operator_root=on)
 
         async def restart(manager: VmManager) -> Any:
-            row = await manager.ensure_vm(ORG, WG_A, prefer=[old.id])
+            row = await hub_start(manager, WG_A, vm=old.id)
             await manager.stop_vm(row.id)
             return row
 
@@ -359,7 +366,7 @@ def test_a_pool_vm_of_the_other_setting_is_never_handed_out(harness: Harness) ->
     assert harness.run(take) is None  # the only warm VM was stale
     assert ("vm.assign_failed", {"vm_id": warm.id, "code": "vm_operator_root_stale"}) in harness.logs
     assert {vm["id"]: vm["state"] for vm in harness.vms()}[warm.id] == "deleted"
-    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    row = harness.run(lambda manager: hub_start(manager, WG_A))
     assert (row.state, harness.fake.operator_root[row.lima_name]) == ("running", "off")
     # a warm VM of the current value is handed out as before
     fresh = harness.run(lambda manager: manager.pool.fill_one(GOLDEN_REF))
@@ -437,10 +444,10 @@ def test_a_restart_of_a_vm_of_an_older_golden_gets_no_parameter(harness: Harness
     harness.add_golden()
 
     async def stopped(manager: VmManager) -> Any:
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         return await manager.stop_vm(row.id)
 
     old = harness.run(stopped)
-    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[old.id]))
+    row = harness.run(lambda manager: hub_start(manager, WG_A, vm=old.id))
     assert (row.id, row.state) == (old.id, "running")
     assert [operator_sets(argv) for argv in starts(harness, old.lima_name)] == [[], []]

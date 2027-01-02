@@ -1749,8 +1749,6 @@
       "paths": [
         "tests/platform/runner/vm/test_pool*",
         "tests/platform/runner/vm/test_placement*",
-        "tests/platform/runner/vm/test_density*",
-        "tests/platform/runner/vm/test_preferred*",
         "tests/platform/runner/vm/test_warm*",
         "tests/platform/runner/vm/test_room*",
         "tests/platform/runner/vm/test_subagent_placement*",

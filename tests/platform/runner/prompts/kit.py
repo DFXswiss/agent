@@ -25,8 +25,11 @@ from agent_runner.prompts.queue import Delivery
 from agent_runner.sessions import records
 from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.journal import HANDLERS
+from agent_runner.vm import records as vm_records
+from agent_runner.vm.named import NamedVm
 from agent_runner.vm.records import VmRow
 
+from ..named_vms import vm_wire
 from ..reconcile.rig import Env, seal
 from ..sessions.kit import ORG, OWNER, TASK, WG, FakeGuest, Kit, desired, kit, session_id, wire
 
@@ -88,7 +91,14 @@ class PKit:
         return self.kit.lines
 
     async def vm(self) -> VmRow:
-        return await self.kit.vms.ensure_vm(ORG, WG)
+        return await self.kit.vms.live(ORG, WG)
+
+    async def vm_of(self, sid: str) -> VmRow:
+        """The VM the session runs in, whose guest reports it; the workgroup's VM when that one does not run."""
+        async with self.env.pool.connection() as conn:
+            found = await records.get(conn, sid)
+        own = None if found is None or found.vm_id is None else await vm_records.get(self.env.pool, found.vm_id)
+        return own if own is not None and own.state == "running" else await self.vm()
 
     async def add_session(
         self,
@@ -140,6 +150,16 @@ class PKit:
             )
         return sid
 
+    def name_vm(self, sid: str, vm: NamedVm | None) -> None:
+        """The hub names `vm` for the session from now on (rule E-110; None: it names none)."""
+        state = self.kit.session_env.desired
+        assert state is not None
+        entries = [dict(item) for item in state["sessions"]]
+        for item in entries:
+            if item["session_id"] == sid:
+                item["vm"] = vm_wire(vm)
+        self.kit.session_env.desired = {**state, "sessions": entries}
+
     async def session(self, sid: str) -> records.LocalSession:
         return await self.kit.stored(sid)
 
@@ -181,7 +201,7 @@ class PKit:
         record = JournalRecord(
             seq=self.seq, ts="2026-11-21T12:00:01.000Z", session_id=sid, kind="session.state", body=dict(body)
         )
-        await self.reader(await self.vm()).handle([record])
+        await self.reader(await self.vm_of(sid)).handle([record])
 
     async def audit_codes(self) -> list[str]:
         return [

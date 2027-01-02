@@ -44,6 +44,7 @@ from agent_runner.subagents.rules import cut_text, initial_prompt
 
 from ..operations.test_wiring import configure
 from ..reconcile.rig import Rig
+from ..sessions.kit import OTHER_VM
 from .kit import SKit, run, setup
 
 
@@ -293,10 +294,9 @@ def test_the_request_of_a_child_is_kept_until_its_agent_started(rig: Rig) -> Non
     run(rig, body)
 
 
-def test_a_child_whose_parent_vm_is_full_starts_on_another_vm(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    """ADR-075 addendum 9: the child's placement leaves its parent's full VM (the placement rule itself is
-    `vm.lifecycle`'s, `tests/platform/runner/vm/test_subagent_placement.py`); the start goes on there with the request
-    the platform asked for - before, the amender refused a child on another VM than its parent's."""
+def test_a_child_starts_on_another_vm_than_its_parents(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """ADR-075 addendum 9, rule E-110: the hub names another VM than the parent's; the start goes on there with the
+    request the platform asked for - before, the amender refused a child on another VM than its parent's."""
 
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -307,14 +307,11 @@ def test_a_child_whose_parent_vm_is_full_starts_on_another_vm(rig: Rig, monkeypa
             return parent_vm  # the parent's request is journaled by its own VM
 
         monkeypatch.setattr(found.ops, "vm", journal_vm)
-        found.ops.kit.vms.full.add(parent_vm.id)
         child = uuid7()
-        assert (await found.subagent(parent.id, child=child)).state == "succeeded"
+        assert (await found.subagent(parent.id, child=child, vm=OTHER_VM)).state == "succeeded"
         started = await found.stored(child)
-        assert started.vm_id is not None
+        assert (started.vm_id, started.state) == (OTHER_VM.id, "agent_starting")
         assert started.vm_id != parent.vm_id
-        assert started.state == "agent_starting"
-        assert found.ops.kit.vms.calls[-1] == {"session_id": child, "prefer": []}  # its parent's VM was left
 
     run(rig, body)
 

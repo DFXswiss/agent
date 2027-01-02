@@ -4,8 +4,7 @@
 independent random value), the golden it was cloned from, the workgroup once assigned, the state, the SHA-256 of the
 control token and the size. A workgroup may have several live VMs on the device (ADR-075 section 4, migration 0018);
 a VM belongs to one workgroup for its life, and the VM of a session is the `vm_id` of its `runner.session` row
-(`assign_session`, written by `VmManager.ensure_vm` under the workgroup lock; how many sessions a VM takes is measured
-on the VM, `vm.room`).
+(`assign_session`, written by `VmManager.ensure_vm` for the VM the hub named, `vm.named`).
 
 `runner.golden_switch` records a VM replaced by one of a newer golden while sessions on it were paused (`record_switch`,
 `switched_to`; ADR-093), `sessions_on` lists the sessions on a VM that are not stopped or failed. The switch keeps its
@@ -115,37 +114,6 @@ async def of_workgroup(db: Any, wg_id: str) -> list[VmRow]:
         db, f"SELECT {COLUMNS} FROM runner.vm WHERE wg_id = %s AND state <> 'deleted' ORDER BY id", (wg_id,)
     )
     return [VmRow(**row) for row in rows]
-
-
-async def session_tasks(db: Any, vm_id: str) -> dict[str, str]:
-    """The task of every session on the VM that has not ended (`vm.room` groups a task's main session and its
-    subagents, HOT-32)."""
-    rows = await _rows(
-        db,
-        "SELECT id::text AS id, task_id::text AS task_id FROM runner.session"
-        " WHERE vm_id = %s AND state NOT IN ('stopped', 'failed')",
-        (vm_id,),
-    )
-    return {row["id"]: row["task_id"] for row in rows}
-
-
-async def program(db: Any, session_id: str) -> str | None:
-    """The agent program the device provisioned the session for, None before that."""
-    rows = await _rows(db, "SELECT agent_program FROM runner.session WHERE id = %s", (session_id,))
-    return rows[0]["agent_program"] if rows else None
-
-
-async def programs(db: Any, vm_id: str, held: Sequence[str]) -> dict[str, str | None]:
-    """The agent program of every session on the VM that has not ended, and of the resumes `held` for it (their rows
-    still name the VM they left), as the device provisioned it (`runner.session.agent_program`, None before that):
-    a VM holds the sessions of one program (`vm.lifecycle`, ADR-3028)."""
-    rows = await _rows(
-        db,
-        "SELECT id::text AS id, agent_program FROM runner.session"
-        " WHERE (vm_id = %s OR id = ANY(%s::uuid[])) AND state NOT IN ('stopped', 'failed')",
-        (vm_id, list(held)),
-    )
-    return {row["id"]: row["agent_program"] for row in rows}
 
 
 async def assign_session(db: Any, session_id: str, vm_id: str) -> None:
@@ -365,18 +333,6 @@ async def sessions_on(db: Any, vm_id: str) -> list[SessionOnVm]:
     return [SessionOnVm(**row) for row in rows]
 
 
-async def task_active_on(db: Any, vm_id: str, task_id: str, other_than: str) -> bool:
-    """Whether a session of the task other than `other_than` lives on the VM and may work there (neither ended nor
-    suspended): a session placed for that task does not leave the VM without room (HOT-48)."""
-    rows = await _rows(
-        db,
-        "SELECT 1 AS found FROM runner.session WHERE vm_id = %s AND task_id = %s AND id <> %s"
-        " AND state NOT IN ('stopped', 'failed', 'suspended') LIMIT 1",
-        (vm_id, task_id, other_than),
-    )
-    return bool(rows)
-
-
 async def dedicated_done(db: Any, before: datetime) -> list[VmRow]:
     """The live VMs made for one task (ADR-112) on which no session lives any more (none, or all `stopped` or
     `failed`) and that were last used (made, assigned, touched) before `before` - a resume names its new VM only once
@@ -588,7 +544,7 @@ CORDONED = (
 )
 """The live workgroup VMs closed for new sessions and why (`cordon`: `agent-runner vm cordon`; `replace`: a requested
 replacement waits, `vm replace`; both: `cordon,replace`). A row of a VM deleted, replaced or gone counts no more. Read
-by the placement (`cordoned`) and by `agent-runner status`."""
+by the metrics (`cordoned`) and by `agent-runner status`."""
 
 
 async def cordoned(db: Any) -> dict[str, str]:

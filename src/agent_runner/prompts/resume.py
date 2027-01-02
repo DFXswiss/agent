@@ -4,16 +4,11 @@
 `Resumer.resume(session)` - a follow-up prompt for a `suspended` session (or one left `resuming` by a daemon restart):
 
 1. `resuming` (transition);
-2. a VM of the workgroup is made ready again (`VmManager.ensure_vm` preferring the session's own VM, then the task's
-   chosen VM, ADR-075 section 6; a VM stopped by the VM idle rule is restarted; its own VM without room is left when
-   its checkpoint is complete, `Bond`, HOT-48; else a new VM). A session that may not leave its own VM without room
-   (no complete checkpoint, another session of its task working there, a child) is never resumed there (ADR-364
-   addendum 1) unless the VM has room for the session itself: the placement - made before step 1 for this reason -
-   answers `vm_full`, the resume answers `retry` (`resume_deferred ... reason=vm_full`, not counted as an attempt)
-   without any transition, so the session stays `suspended` (not working on the VM) and the prompt waits for room
-   while the hub's watchdog of undelivered prompts bounds the wait. A wake that nothing of the hub follows
-   (`waits_for_room`) and that finds no room for any VM (`capacity_exhausted`) leaves the session `suspended` the same
-   way (`NO_ROOM`), for the next round of its caller. On a VM other than
+2. the VM the hub names for the session (`Desired.vm`, rule E-110) is made ready (`VmManager.ensure_vm`; a stopped one
+   is restarted): this VM and no other, normally the session's own. An order without a VM, a named VM that is gone or
+   cannot start and a device without room for it fail the resume with that fact (`vm_start_failed`, `vm_set_aside`,
+   `capacity_exhausted`, the details of `failure.vm_details`), and the hub decides what follows: the device lets no
+   session wait for room and tries no other VM. On a VM other than
    the session's (deleted, replaced by a new golden, another VM of the workgroup) the session's directories and
    transcript are not there: the session moves to that VM and is restored there from its newest context checkpoint by
    the request amenders (`contexts.restore`, ADR-072 section 7), or - when that is not possible - takes the reported
@@ -21,7 +16,7 @@
    `POST /v1/sessions` (KOR-33 review no. 4): a retry after a failed create therefore sees the move again and restores
    again instead of sending `--resume` to a VM that never had the transcript. A session whose entry names a guest change
    (`guest_change`: a window of the second program, ADR-544) resumes only on a VM whose guest holds it, as it starts:
-   the workgroup's other VMs are left out, and a new VM without it fails the session `combination_unavailable`;
+   a named VM without it fails the session `combination_unavailable`;
 3. guest health assigned to the workgroup, model access and credential as for a start: exactly what the session's
    access order names (`model.ordered.attempt`, ADR-818 section 5; the order of its entry in the desired state, for a
    child not listed yet the one its registration answer named) - a session without an order is not resumed on a
@@ -65,8 +60,8 @@ A **child session** (`depth` > 0, ADR-088 section 1) is resumed the same way by 
 depth (the guest's identity of the session) and the caller's `amend(session, request)`, which adds what a child's
 start had (resource limits, harness line). A child has no context checkpoint (ADR-072 takes them of main sessions), so
 its conversation and workspace exist only on its own VM - which need not be its parent's (ADR-075 addendum 9) - and a
-resumed child is never moved: without room there it waits (`vm_full`, ADR-364 addendum 1), and when that VM cannot
-be made ready again, the resume fails `vm_start_failed`.
+resumed child is never moved: when the hub names another VM, or that VM cannot be made ready again, the resume fails
+`vm_start_failed`.
 
 The steps reuse the start's building blocks (`sessions.start.Starter`: VM and guest checks, model choice, harness
 context, guest calls), so a resumed session gets exactly what a started one gets.
@@ -98,9 +93,7 @@ from agent_runner.sessions.desired import (
     Desired,
     desired_sessions,
     program_fields,
-    vm_choice,
     with_program,
-    workgroup_cpus,
 )
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
@@ -118,7 +111,6 @@ from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.sync.outbox import order_lock
 from agent_runner.vm import records as vm_records
-from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
 
 Amend = Callable[[LocalSession, dict[str, Any]], Awaitable[None]]
@@ -152,17 +144,6 @@ session fails - with `guest_unreachable`, or `model_access_unavailable` for the 
 RETRIED = frozenset({"guest_unreachable", access.CLAIM_UNANSWERED})
 """Failures of a resume that a later attempt may not meet (`MAX_ATTEMPTS`)."""
 UNEXPECTED = "agent_start_failed"
-VM_FULL = "vm_full"
-"""The session's own VM has no room and the session may not leave it (`VmManager._stays`): the resume waits."""
-NO_ROOM = "capacity_exhausted"
-"""The device has no room for any VM of the session, its own stopped one included. The resume fails with it, and the hub
-then goes on elsewhere: it places the next attempt for a pending prompt (03-api.md section 4.6), and a new session for a
-monitor, a fix order or a conflict notice once the last one ended. Every other resume fails with it too, such as the one
-for a person's terminal, a Telegram message, a merge obligation, a working mode or the end of a model pause, which would
-hold every prompt and notice back while it waited (`model.fallback`). Only with `waits_for_room` a `suspended` session
-is left as it is instead, as with `VM_FULL`, because the failure would end the task: the wake of a ping (`pings.wake`)
-and the continuation of a turn that failed (`model.retry`) or was paused for credit (`billing.pause`)."""
-VM_REASONS = frozenset({"vm_start_failed", NO_ROOM, "vm_set_aside", VM_FULL})
 RESTART_LINE = "- Restarted session: first read the messages of task {task_id} with `get_task_messages`."
 
 
@@ -208,22 +189,14 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
         owner_id=session.owner_id or "",
         model_access_pref=session.model_access or "auto",
         model_id_pref=model,
-        # the size of a new VM: the hub's `child_vm_cpus` of a child's registration answer, else its `vm_cpus` of the
-        # listed sessions of the workgroup; None: no new VM for it (`VmManager.ensure_vm`, ADR-1085)
-        vm_cpus=_named_cpus(env, session),
         model_required=required,
         # a child the hub does not list yet: the order its registration answer named (ADR-818 section 5)
         access=orders.remembered(env.context, session.id),
+        # and the VM that answer named (rule E-110)
+        vm=orders.remembered_vm(env.context, session.id),
     )
     # and the agent program that answer named, with its model (ADR-1027)
     return with_program(found, orders.remembered_program(env.context, session.id))
-
-
-def _named_cpus(env: SessionEnv, session: LocalSession) -> int | None:
-    """The size of a new VM the hub named for a session it does not list (ADR-1085): `child_vm_cpus` of a child's
-    registration answer (`orders.remembered_cpus`), else the `vm_cpus` of the listed sessions of its workgroup."""
-    named = orders.remembered_cpus(env.context, session.id)
-    return named if named is not None else workgroup_cpus(env.desired, session.wg_id)
 
 
 def requested(desired: Desired, model: str) -> Desired:
@@ -292,16 +265,12 @@ class Resumer:
         read one `suspended` before sends its guest no second request (`_taken`)."""
         self.resting: dict[str, float] = {}
         """Since when (`env.clock`) a `resuming` session could rest (`rest`)."""
-        self.waiting: set[str] = set()
-        """Sessions whose last resume waited for room (`vm_full`): their caller names that cause (`subagents.turns`)."""
 
     async def resume(
         self,
         session: LocalSession,
         amend: Amend | None = None,
         reason: str | None = None,
-        *,
-        waits_for_room: bool = False,
     ) -> str:
         """`resumed`, `retry` (guest or VM not reachable now, or the store too busy) or the failure reason the session
         ended with; `amend` completes the request of a child session (module docstring), `reason` is the reason of its
@@ -315,13 +284,11 @@ class Resumer:
         whose caller read the session `suspended` before another attempt resumed it, also while its agent is not ready
         yet (`_taken`): the guest gets one request. A caller that read it `resuming` asks for another request on
         purpose (a prompt the guest lost). A session on its way back without the prompt it was resumed for answers
-        `retry` (`waking`), also to one that waited or read an outdated state. `waits_for_room`: a device without room
-        for the session's VM answers `retry` and leaves a `suspended` session as it is (`NO_ROOM`)."""
+        `retry` (`waking`), also to one that waited or read an outdated state."""
         if reason is None and await self.waking(session):
             return RETRY
         before = self.brought.get(session.id, 0)
         async with self._lock(session.id), self.env.turn("resume", session.id):
-            self.waiting.discard(session.id)
             waited = self.brought.get(session.id, 0) != before
             if (waited and await self._came_back(session.id)) or await self._taken(session):
                 return RETRY if reason is None and await gate.waking(self.env, session.id) else RESUMED
@@ -329,9 +296,11 @@ class Resumer:
                 return ENDED
             made: list[str] = []
             try:
-                outcome = await self._resume_once(session, amend, made, reason, waits_for_room)
+                outcome = await self._resume_once(session, amend, made, reason)
             except PoolTimeout:
                 outcome = await self._store_busy(session.id, made)
+            finally:
+                self.env.vms.arrived(session.id)
             if outcome == RESUMED:
                 self.brought[session.id] = self.brought.get(session.id, 0) + 1
                 self.taken.add(session.id)
@@ -355,8 +324,6 @@ class Resumer:
         session: LocalSession,
         amend: Amend | None = None,
         reason: str = TERMINAL_WAKE,
-        *,
-        waits_for_room: bool = False,
     ) -> str:
         """Resume `session` - read under its caller's lock - for a wake without a prompt of the queue, with `reason`
         as its `resuming` reason: a person's terminal (`TERMINAL_WAKE`, the default; `Deliverer.wake_session` for a main
@@ -369,9 +336,8 @@ class Resumer:
         `suspended` sessions). A `RETRY` after the request went out keeps `resuming` - the
         guest may have taken it with only its answer lost, and its agent's ready report then makes the session `idle`
         (`sessions.journal`) -, and so does a request of an earlier attempt (another wake, a delivery), also when this
-        attempt's request never went out. `waits_for_room` is for a wake nothing of the hub follows once the session
-        failed (`NO_ROOM` names them)."""
-        outcome = await self.resume(session, amend, reason, waits_for_room=waits_for_room)
+        attempt's request never went out."""
+        outcome = await self.resume(session, amend, reason)
         if outcome == RETRY and session.id in self.unsent:
             async with self._lock(session.id):
                 await self._put_back(session.id)
@@ -520,7 +486,6 @@ class Resumer:
         amend: Amend | None,
         made: list[str],
         reason: str | None = None,
-        waits_for_room: bool = False,
     ) -> str:
         env = self.env
         sid = session.id
@@ -530,10 +495,6 @@ class Resumer:
         try:
             ran = await vm_running(env, session) is not None
             placed = await self._place(session, desired)
-        except StartFailed as exc:
-            if self._stays_for_room(session, exc.reason, waits_for_room):
-                return RETRY
-            placed = exc
         except PoolTimeout:
             raise  # a busy store fails nothing (`resume`)
         except Exception as exc:
@@ -573,19 +534,6 @@ class Resumer:
         env.line(f"resumed session_id={sid}")
         return RESUMED
 
-    def _stays_for_room(self, session: LocalSession, reason: str, waits_for_room: bool) -> bool:
-        """Whether a resume whose VM was not placed for `reason` waits for room before any transition: the session stays
-        as it is (`suspended`, not counted as working on the VM), nothing is reported to the hub, and the wait is not
-        counted as an attempt. So does every resume on a VM below its reserve (`VM_FULL`, ADR-364 addendum 1; the hub's
-        watchdog of undelivered prompts keeps bounding the wait of a prompt), and one on a device without room whose
-        failure would be final (`NO_ROOM` with `waits_for_room`)."""
-        if reason == VM_FULL:
-            self.waiting.add(session.id)
-        elif not (reason == NO_ROOM and waits_for_room and session.state == "suspended"):
-            return False
-        self.env.line(f"resume_deferred session_id={session.id} reason={reason}")
-        return True
-
     async def _not_resumed(self, session: LocalSession, exc: StartFailed | OrderPending) -> str:
         """The outcome of a resume whose steps 3-4 ended early. `OrderPending`: the runner's check refused the
         session's order and the hub's next one is not here yet - nothing went to the guest, and the resume answers
@@ -613,28 +561,12 @@ class Resumer:
         return await self._fail(sid, reason, exc.details)
 
     async def _place(self, session: LocalSession, desired: Desired) -> VmRow:
-        """Step 2: the VM the session resumes on (module docstring); `vm_full` when it must wait for room. The VMs whose
-        guest lacks the guest change the hub named are left out, and a VM without it fails the resume, as a start's
+        """Step 2: the VM the hub named for the session (module docstring). A child only on its own: its conversation
+        exists only there. A VM whose guest lacks the guest change the hub named fails the resume, as a start's
         (`Starter._ensure_vm`)."""
-        prefer = [vm for vm in (session.vm_id, desired.vm_id_pref) if vm is not None]
-        avoid: list[str] = []
-        if desired.guest_change is not None:
-            rows = await vm_records.of_workgroup(self.env.db, session.wg_id)
-            avoid = await self.starter._lacking(desired, [row.id for row in rows])
-        try:
-            bond = Bond(session.id, session.task_id, session.depth, session.vm_id)  # leaves a full VM when safe
-            row = await self.env.vms.ensure_vm(
-                session.org_id,
-                session.wg_id,
-                prefer=prefer,
-                avoid=avoid,
-                bond=bond,
-                task_id=session.task_id,
-                **vm_choice(desired),
-            )
-        except RunnerError as exc:
-            reason = exc.code if exc.code in VM_REASONS else "vm_start_failed"
-            raise StartFailed(reason, failure.vm_details(reason, exc.name)) from None
+        if session.depth > 0 and desired.vm is not None and desired.vm.id != session.vm_id:
+            raise StartFailed("vm_start_failed", failure.vm_details("vm_start_failed", "vm_moved"))
+        row = await self.starter.named_vm(desired, book=False)
         await self.starter._holds_change(desired, row.id)
         return row
 
@@ -645,8 +577,6 @@ class Resumer:
         goes out (its side effects may follow even when the answer is lost)."""
         env = self.env
         moved = row.id != session.vm_id
-        if moved and session.depth > 0:
-            raise StartFailed("vm_start_failed")  # a child's conversation exists only on its own VM
         if moved:
             # another VM: the session's directories and transcript are not there; it is restored there (KOR-33). The
             # row keeps the old VM until the guest took the request (a retry restores again).

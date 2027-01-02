@@ -28,8 +28,6 @@ from agent_runner.subagents import instructions, results, session_state, store, 
 from agent_runner.subagents.controller import GRACE_S, SETTLE_S, Subagents, ping_id
 from agent_runner.subagents.instructions import Instruction
 from agent_runner.terminal import attached
-from agent_runner.vm import tasks as vm_tasks
-from agent_runner.vm.room import Room
 
 from ..operations.kit import OpGuest
 from ..reconcile.rig import Rig
@@ -161,18 +159,6 @@ def limited(found: SKit, running: int) -> None:
                 "subagent_max_runtime_seconds": 0,
             }
         }
-    )
-
-
-def vm_full(found: SKit) -> None:
-    """The child's own VM measured full (`vm.room`, through the daemon's VM manager): RAM and CPU used up
-    (HOT-32)."""
-
-    async def session_room(_row: Any) -> Room:
-        return Room(False, 512, 2048, 1.1, 1.2)
-
-    vars(found.env.context)[vm_tasks.MANAGER_KEY] = SimpleNamespace(
-        env=SimpleNamespace(db=found.env.pool, session_room=session_room)
     )
 
 
@@ -560,10 +546,9 @@ def test_an_idle_child_is_suspended_and_resumed_by_its_next_instruction(rig: Rig
         answer = await result(found, parent, child)
         assert (answer["state"], answer["final_text"], answer["instruction_id"]) == ("suspended", "Answer.", first)
         # resuming makes it run again: no number of running children (an older hub's `subagent_max_running` is read
-        # past, ADR-075 addendum 2) and no refusal although the child's own VM is measured full (HOT-32: running work)
+        # past, ADR-075 addendum 2)
         _other_parent, _busy, _ = await full_child(found, await found.parent(2))
         limited(found, running=1)
-        vm_full(found)
         creates_before = len([1 for name, _ in found.guest.calls if name == "create_session"])
         op = await instruct(found, parent, child)
         assert op.state == "succeeded"
@@ -943,8 +928,7 @@ def test_a_wake_that_must_be_tried_again_leaves_the_child_suspended(rig: Rig, mo
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (child,))
 
-        async def retry(session: Any, _amend: Any = None, _reason: Any = None, *, waits_for_room: bool = False) -> str:
-            assert not waits_for_room
+        async def retry(session: Any, _amend: Any = None, _reason: Any = None) -> str:
             turns_of.resumer.unsent.add(session.id)
             return RETRY
 
@@ -1377,13 +1361,6 @@ def test_a_resume_that_must_be_retried_or_that_ended_the_child(rig: Rig) -> None
         assert (retried.state, retried.error_code, retried.retryable) == ("failed", "upstream_error", True)
         assert retried.answer is not None
         assert retried.answer["error"]["message"] == turns.UNREACHABLE
-        # its VM has no room for the resume (ADR-364 addendum 1): the message names that cause
-        turns_of.resumer.waiting.add(child)
-        outcomes[:] = [RETRY] * 4
-        waiting = await instruct(found, parent, child)
-        assert waiting.answer is not None
-        assert (waiting.retryable, waiting.answer["error"]["message"]) == (True, turns.NO_ROOM)
-        turns_of.resumer.waiting.discard(child)
         outcomes[:] = ["vm_start_failed"]
         ended = await instruct(found, parent, child)
         assert (ended.state, ended.error_code) == ("failed", "not_found")
@@ -1478,9 +1455,8 @@ def test_a_child_suspended_while_its_instruction_waited_is_resumed_also_on_a_ful
             found.controller.wake()
             return await waiting
 
-        # no number of running children (ADR-075 addendum 2) and no refusal on a full VM (HOT-32: running work)
+        # no number of running children (ADR-075 addendum 2)
         limited(found, running=1)
-        vm_full(found)
         creates_before = len([1 for name, _ in found.guest.calls if name == "create_session"])
         await_rows = await rows(found, child)
         resumed = await suspended_meanwhile()

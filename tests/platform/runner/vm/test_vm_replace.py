@@ -22,7 +22,7 @@ from agent_runner.vm.lima import Lima, LimaNotFound
 from agent_runner.vm.records import VmRow
 
 from .conftest import STATE_ENV, FakeLimactl, install_binary
-from .guests import ORG, WG_A, WG_B, Harness
+from .guests import ORG, WG_A, WG_B, Harness, hub_start
 from .test_golden_switch import Checkpoints, child_of, upgrades
 from .test_lifecycle import settings, stop_vm_of
 
@@ -30,7 +30,7 @@ from .test_lifecycle import settings, stop_vm_of
 def running_vm(harness: Harness, wg: str = WG_A) -> VmRow:
     harness.add_golden()
     harness.settings = settings(pool_size=0)
-    row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, wg))
+    row: VmRow = harness.run(lambda manager: hub_start(manager, wg))
     return row
 
 
@@ -55,8 +55,8 @@ def test_a_missing_instance_is_deleted_once_and_rebuilt_from_the_newest_golden(h
         for _ in range(UNHEALTHY_LIMIT * 4):  # long after the first round of failed probes
             await manager.health_pass()
         made = await manager.rebuild_pass()
-        # the session continues on the workgroup's new VM from its checkpoint at its next prompt (`prompts.resume`)
-        chosen = await manager.ensure_vm(ORG, WG_A, prefer=[old.id])
+        # the hub names the workgroup's new VM for the session's next prompt
+        chosen = await hub_start(manager, WG_A)
         return made, chosen
 
     made, chosen = harness.run(body, reconcile=False)
@@ -78,7 +78,7 @@ def test_a_rebuild_waits_for_a_golden_and_a_free_slot(harness: Harness) -> None:
     old = running_vm(harness)
     harness.session(old.id, WG_A, "suspended")  # it waits to continue
     harness.physical_mib = 32768 + 2 * 8400  # two slots (each VM with its host share)
-    harness.run(lambda manager: manager.ensure_vm(ORG, WG_B))  # takes the other one
+    harness.run(lambda manager: hub_start(manager, WG_B))  # takes the other one
     lose(harness, old)
 
     async def body(manager: VmManager) -> tuple[list[str], list[str], list[str]]:
@@ -89,7 +89,7 @@ def test_a_rebuild_waits_for_a_golden_and_a_free_slot(harness: Harness) -> None:
         no_golden = await manager.rebuild_pass()
         harness.sql("UPDATE runner.golden SET state = 'ready'")
         # one slot is free again (the lost VM's), but another workgroup took it meanwhile
-        await manager.ensure_vm(ORG, "01930002-0000-7000-8000-00000000000c")
+        await hub_start(manager, "01930002-0000-7000-8000-00000000000c")
         no_slot = await manager.rebuild_pass()
         harness.sql("UPDATE runner.vm SET state = 'deleted' WHERE wg_id = '01930002-0000-7000-8000-00000000000c'")
         return no_golden, no_slot, await manager.rebuild_pass()
@@ -113,7 +113,7 @@ def test_a_lost_vm_without_a_session_that_waits_is_not_rebuilt(harness: Harness)
         made = await manager.rebuild_pass()
         again = await manager.rebuild_pass()  # forgotten: nothing is made later either
         assert again == []
-        return made, await manager.ensure_vm(ORG, WG_A)
+        return made, await hub_start(manager, WG_A)
 
     made, fresh = harness.run(body, reconcile=False)
     assert made == []
@@ -126,7 +126,7 @@ def test_a_vm_of_a_test_task_is_not_rebuilt_and_a_stop_without_instance_never_lo
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     task = "01930003-0000-7000-8000-000000000001"
-    own: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, dedicated=task))
+    own: VmRow = harness.run(lambda manager: hub_start(manager, WG_A, dedicated=task))
     lose(harness, own)
 
     async def body(manager: VmManager) -> tuple[str, VmRow | None, list[str]]:
@@ -248,7 +248,7 @@ def test_a_vm_somebody_works_on_waits_for_the_next_pass(harness: Harness) -> Non
 
     async def body(manager: VmManager) -> tuple[list[str], list[str]]:
         manager._reconciled.set()
-        async with manager.claims.alone(WG_A, old.id, "stop", shared=False, wait=False) as mine:
+        async with manager.claims.alone(WG_A, old.id, "stop", wait=False) as mine:
             assert mine
             busy = await manager.missing_pass()
         return busy, await manager.missing_pass()

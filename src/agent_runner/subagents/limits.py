@@ -11,12 +11,8 @@ no copy: it reads the section of the desired state of the last reconcile (`Sessi
   runner does no local pre-check (the hub decides, check H4) and shows the limits as unknown.
 - `depth_refusal`, `total_refusal`: the sentence of a refusal (`limit_exceeded`) that names the limit, its value and
   the setting; None within the limit, without limits or for a limit of 0.
-- No refusal for room (HOT-32): a child is never refused because its parent's VM is full - that would refuse running
-  work. A new child takes another VM of the workgroup instead (`vm.lifecycle`, ADR-075 addendum 9); a resumed child
-  stays on its own VM, which holds its conversation, and waits there for room - no child starts on a VM without its
-  reserve (ADR-364 addendum 1). The room for subagents is also kept when a **new** task is placed: it goes to a VM
-  only while one more task as large as the largest one there, subagents included, still fits (`vm.room`,
-  05-runner.md section 3.3.1).
+- No refusal for room here (HOT-32): which VM a child runs in is the hub's decision (`child_vm`, `sessions[].vm`,
+  rule E-110), and only a device without memory or disk to make or start that VM refuses it (`vm.lifecycle`).
 - The waiting bounds (E-92-V5, ADR-088 section 2): a hub of E-92-V5 also sends the optional
   `subagent_max_task_live` (`SubagentLimits.max_task_live`, the sessions of a task that have not ended) and
   `subagent_max_device_waiting` (`SubagentLimits.max_device_waiting`, the first children that wait without a device
@@ -62,8 +58,7 @@ OLD_GUEST_MAX_TOTAL = 10
 class SubagentLimits:
     """The settings of the hub; 0 = no limit (`max_task_live` and `max_device_waiting` are never 0). There is no number
     of subagents running at once (ADR-075 addendum 2): an older hub's `subagent_max_running` is read past, and no
-    subagent is refused for the room of a VM (HOT-32: a new one takes another VM of the workgroup, ADR-075 addendum 9;
-    the placement of new tasks keeps a reserve, `vm.room`)."""
+    subagent is refused for a number (HOT-32); its VM is the hub's decision (`vm.lifecycle`)."""
 
     max_depth: int
     max_total: int

@@ -13,17 +13,17 @@ daemon restart starts the count again):
   (`agent_start_slow session_id= waited_s= cpu_ms=`), up to `AGENT_START_MAX_S` in all.
 - Without progress (or a guest that does not answer), or after `AGENT_START_MAX_S`, the start timed out
   (`agent_start_timeout`, counted for the alert `agent-runner-agent-start-timeout`). The runner tries it again itself:
-  a **main session** is set up again on another VM of the workgroup or a new one, once (`Starter.restart`, in the
-  background; `next=restart`, then `start_restarted ... from_vm= vm_id=`), and watched there from the start. When
-  that is not possible, or the second start times out as well, it ends `failed` with `capacity_exhausted`: the hub
-  creates the next attempt of the task at once (`agent_hub.sessions.retry`; the task never shows `failed` while an
+  the start is set up again, once, on the VM the hub names for the session by then (`Starter.restart`, in the
+  background; `next=restart`, then `start_restarted ... from_vm= vm_id=`), and watched there from the start. When the
+  hub still names the VM the start hung on, a step fails, or the second start times out as well, it ends `failed` with
+  `capacity_exhausted`, a main session and a subagent alike: the hub creates the next attempt (`agent_hub.sessions.
+  retry`, `agent_hub.sessions.child_retry`; the task never shows `failed` while an
   attempt is possible). A start set up again that fails for a reason a new attempt cannot help (`FINAL_REASONS` of
   `sessions.start`: `skills_unavailable`; and every failure decided at the step `model`, `sessions.failure.model_step`:
   a required model the new VM's golden does not know, `agent_start_failed` with the detail `model_guest_change`, or a
-  decision of the hub the model needs that it did not name, with the detail `decision_missing`) ends with that reason
-  and its details instead. A new subagent is set up again the same way
-  (it has its own empty workspace and may run on another VM than its parent, ADR-364 addendum 1); when that fails too
-  it ends `agent_start_failed`, which its parent learns. The ended start's guest session is stopped in the background.
+  decision of the hub the model needs that it did not name, with the detail `decision_missing`), and one whose named VM
+  the device refused (`Starter.named_vm`, also an order without a VM), ends with that reason and its details instead.
+  The ended start's guest session is stopped in the background.
 
 What a start waited for on a workgroup VM on 1 December (`load_pct=40`): every session of a VM shares the one guest
 API process, which had a fixed 64 handlers, and a read tool holds its handler while it waits for the runner's answer
@@ -64,7 +64,8 @@ REASON = "agent_start_failed"
 CONTROLLER = "subagent_controller"
 """The context attribute of the subagent area (`subagents.controller.ATTRIBUTE`), read without importing it."""
 RETRY_REASON = "capacity_exhausted"
-"""The end of a main session's start: the hub places the next attempt of the task (`agent_hub.sessions.retry`)."""
+"""The end of a start that could not be set up again: the hub places the next attempt (`agent_hub.sessions.retry`, of a
+subagent `agent_hub.sessions.child_retry`)."""
 SEEN = "_agent_starting_seen"
 
 
@@ -130,24 +131,17 @@ async def agent_start_timeout(run: Run) -> None:
         session = starting[sid]
         restarted = _restarted(run.context)
         if sid not in restarted:
-            # the runner sets the start up again itself, on another VM, in the background (it may clone a VM)
+            # the start is set up again on the VM the hub names now, in the background (it may have to be made)
             restarted.add(sid)
             env.line(f"agent_start_timeout session_id={sid} waited_s={waited} next=restart")
             service.schedule(sid, _start_again(run.context, service, session))
             continue
-        await _end(run.context, env, sid, _reason(session), waited)
-
-
-def _reason(session: LocalSession) -> str:
-    """The end of a start that could not be set up again: a main session `capacity_exhausted` (the hub places the next
-    attempt), a subagent `agent_start_failed` (its parent learns it and may ask again)."""
-    return REASON if session.depth > 0 else RETRY_REASON
+        await _end(run.context, env, sid, RETRY_REASON, waited)
 
 
 async def _start_again(context: Any, service: SessionService, session: LocalSession) -> None:
-    """`Starter.restart` on another VM; when that is not possible the session ends (`_reason`): a main session with
-    `capacity_exhausted`, so the hub creates the next attempt of the task (it never shows `failed` while an attempt is
-    possible)."""
+    """`Starter.restart` on the VM the hub names now; when that is not possible the session ends `capacity_exhausted`,
+    so the hub creates the next attempt (the task never shows `failed` while an attempt is possible)."""
     env = service.env
     async with env.transaction() as conn:
         current = await records.get(conn, session.id)
@@ -163,11 +157,11 @@ async def _start_again(context: Any, service: SessionService, session: LocalSess
         # a child that asked for a model of its own keeps the model its start took, the hub's decision (ADR-641
         # section 2, ADR-1882 amendment of 2026-12-23)
         restarted = await service.starter.restart(current, await child_model(env, desired_of(env, current)))
-    except StartFailed as final:  # a reason a new attempt cannot help (`FINAL_REASONS`, `failure.model_step`)
+    except StartFailed as final:  # the named VM was refused, or a reason a new attempt here cannot help
         await _end(context, env, session.id, final.reason, None, details=final.details)
         return
     if not restarted:
-        await _end(context, env, session.id, _reason(current), None)
+        await _end(context, env, session.id, RETRY_REASON, None)
 
 
 def _requested(context: Any, child_id: str) -> bool:

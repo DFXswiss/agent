@@ -62,7 +62,7 @@ class PKit:
     ) -> str:
         """A local session in `state`, on the workgroup's running VM unless `vm` is False."""
         sid = session_id(n)
-        row = await self.kit.vms.ensure_vm(ORG, wg_id) if vm else None
+        row = await self.kit.vms.live(ORG, wg_id) if vm else None
         async with self.env.pool.connection() as conn:
             await records.insert(
                 conn,

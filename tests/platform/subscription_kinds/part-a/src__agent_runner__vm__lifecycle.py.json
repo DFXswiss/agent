@@ -1,7 +1,0 @@
-{
-  "source": "src/agent_runner/vm/lifecycle.py",
-  "why": "A session without a recorded program counts as one of the first.",
-  "found": {
-    "value": 3
-  }
-}

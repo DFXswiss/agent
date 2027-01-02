@@ -14,8 +14,7 @@
   until the hub's watchdog failed it `stalled` (ADR-1495 section 7). It resumes through `Resumer.wake`: a resume that
   must be tried again (`retry`) before any request went to a guest puts the session back to `suspended`
   (`Resumer.wake`), where the next round of its caller resumes it again, instead of leaving it `resuming` until the
-  watchdog. With `waits_for_room` a device without room for its VM leaves it `suspended` as well (`resume.NO_ROOM`);
-  without it the session fails (a monitor run, for which the hub goes on elsewhere, and a mode's wake).
+  watchdog. A named VM the device has no room for fails the session, and the hub decides what follows.
 - `wake_aside(deliverer, session)`: the same resume of a `suspended` session for a notice whose caller does not hold the
   session's lock, so an instruction never waits for the VM's start (`github.watch`, `contexts.obligations`); True when
   it resumed. The notice itself is handed in a later round, once the session is `idle`: the callers hand nothing to a
@@ -67,17 +66,15 @@ async def running_vm(deliverer: Any, session_id: str) -> Any:
     return await vm_running(deliverer.env, found)
 
 
-async def wake_vm(deliverer: Any, session_id: str, *, waits_for_room: bool = False) -> Any:
+async def wake_vm(deliverer: Any, session_id: str) -> Any:
     """The running VM of the session, resumed for the wake when it was paused (module docstring)."""
     env = deliverer.env
     async with env.transaction() as conn:
         found = await records.get(conn, session_id)
     if found is None or found.state in records.FINAL:
         return None
-    if found.state == "suspended":
-        reason = records.PLATFORM_WAKE
-        if await deliverer.resumer.wake(found, reason=reason, waits_for_room=waits_for_room) != RESUMED:
-            return None
+    if found.state == "suspended" and await deliverer.resumer.wake(found, reason=records.PLATFORM_WAKE) != RESUMED:
+        return None
     async with env.transaction() as conn:
         current = await records.get(conn, session_id)
     return None if current is None else await vm_running(env, current)

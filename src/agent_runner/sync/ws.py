@@ -226,6 +226,7 @@ FEATURES = (
     "ci.placed_check",
     "ci.measuring",
     "ci.hub_check",
+    "vm.named",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `log.agent_access` - the kind of
@@ -365,7 +366,10 @@ names it only to such a device and tells an older one `checks` or `guard`;
 `browser.operate` - a person's agent operates the browser of a session here (`workvm.requests`, ADR-5285), so the agent
 tool sends that request only to such a device;
 `ci.central_build`, `ci.placed_check`, `ci.measuring` and `ci.hub_check` - the CI VMs the hub
-places (`DEVICE_WORK`)."""
+places (`DEVICE_WORK`);
+`vm.named` - it runs every session in the VM the hub names (`sessions[].vm` of the device state, `child_vm` of the
+registration answer of `subagent.request`; `agent_runner.vm.named`, rule E-110) and chooses none itself, so the hub
+sends `child_vm` only to such a device and reads another VM in its report as a defect."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

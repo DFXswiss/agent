@@ -34,6 +34,7 @@ from agent_runner.store.pool import open_pool
 from agent_runner.vm import lima
 from agent_runner.vm.capacity import physical_memory_mib
 from agent_runner.vm.lifecycle import VmManager
+from agent_runner.vm.named import NamedVm, NewVm
 from agent_runner.vm.pool import VmEnv, VmSettings
 from agent_runner.vm.records import TokenStore
 
@@ -121,6 +122,12 @@ class Runner:
     machine: TimedLima
     marks: Marks
     env: VmEnv
+
+
+def new_vm(runner: Runner) -> NamedVm:
+    """A new session VM of the probe's size under an ID of its own, in the form the hub orders one (`vm.named`)."""
+    found = runner.env.settings
+    return NamedVm(f"vm-{secrets.token_hex(4)}", NewVm(found.cpus, found.memory_mib, found.disk_gib))
 
 
 @contextlib.asynccontextmanager

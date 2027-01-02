@@ -7020,6 +7020,8 @@ covers that.
   - Items: VM-03, VM-04, VM-05, VM-06, VM-07, VM-08, VM-09, VM-10, VM-11, VM-13, VM-14, VM-15, VM-16, VM-18, VM-19, VM-24, VM-25, VM-26, VM-27, VM-28, VM-29, VM-35, VM-60
 - Module: `src/agent_runner/vm/lima.py`
   - Items: VM-19, VM-20
+- Module: `src/agent_runner/vm/named.py`
+  - Items: none - reads the VM the hub named (form only), chooses nothing (rule E-110)
 - Module: `src/agent_runner/vm/on_demand.py`
   - Items: VM-31
 - Module: `src/agent_runner/vm/pool.py`

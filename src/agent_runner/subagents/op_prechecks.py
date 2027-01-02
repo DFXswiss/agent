@@ -6,16 +6,15 @@ Before the registration the runner checks the subagent limits of the platform (`
 of the last desired state; 0 = no limit) with what it knows: the depth of the requesting session, and the children of
 the task on this device in total - sessions with `depth` > 0, the children the hub placed on another device
 (`runner.remote_child`, ADR-631 section 7) and accepted requests whose child has neither row yet (`store.counts`).
-How many run at once is no fixed number (ADR-075 addendum 2), and a child is never refused because its parent's VM is
-full (HOT-32: it takes another VM of the workgroup, ADR-075 addendum 9). Without the section (an older hub) the depth
-and total checks are left to the hub. On a VM whose guest is older than ADR-088 (`guest_features`) a child deeper than
-2 is refused as well (that guest's contract). A request over a limit is refused locally with `limit_exceeded` and a
-sentence that names the limit, its value and the setting (registered as `rejected`, never executed). The hub decides
-the limits bindingly (check H4, `denied` `limit_exceeded`), so a request that passes here may still be denied.
+How many run at once is no fixed number (ADR-075 addendum 2); on which VM a child runs is the hub's decision (rule
+E-110). Without the section (an older hub) the depth and total checks are left to the hub. On a VM whose guest is
+older than ADR-088 (`guest_features`) a child deeper than 2 is refused as well (that guest's contract). A request over
+a limit is refused locally with `limit_exceeded` and a sentence that names the limit, its value and the setting
+(registered as `rejected`, never executed). The hub decides the limits bindingly (check H4, `denied`
+`limit_exceeded`), so a request that passes here may still be denied.
 
 A child inherits the parent's access kind (05 section 13): for a parent with platform access the request is refused
-with `budget_exceeded` while the organization's daily platform budget is spent (`model.gateways`, RUN-12).
-"""
+with `budget_exceeded` while the organization's daily platform budget is spent (`model.gateways`, RUN-12)."""
 
 from __future__ import annotations
 

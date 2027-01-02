@@ -32,9 +32,9 @@ hands it a prompt when the thing it waits for is done:
    typed flag (`acting.continue_turn`, ADR-636). So a row exists only for a wake whose hand-over was attempted, and its
    turn is reported as the platform's. A repeated attempt is the same prompt. One reconcile run wakes a session once.
 3. **Bounds**: a wake that cannot be handed over now is tried again by the reconcile runs only while its ping is younger
-   than `WINDOW_S`; after that the ping stays the fallback (the session sees it with its next prompt). So it is for a
-   `suspended` session whose device has no room for its VM: it stays `suspended` (`resume.NO_ROOM`). An accepted wake
-   is never handed over again (the guest also refuses an accepted prompt ID, `state_conflict`).
+   than `WINDOW_S`; after that the ping stays the fallback (the session sees it with its next prompt). An accepted wake
+   is never handed over again (the guest also refuses an accepted prompt ID, `state_conflict`). A device without room
+   for the session's VM fails the session with that fact (`prompts.resume`): what follows is the hub's decision.
 """
 
 from __future__ import annotations
@@ -198,7 +198,7 @@ async def hand_over(deliverer: Any, session_id: str, ping_id: str, kind: str, re
     async with deliverer.lock(session_id):
         if not await _due(deliverer, session_id, ping_id, kind, ref):
             return False
-        row = await wake_vm(deliverer, session_id, waits_for_room=True)
+        row = await wake_vm(deliverer, session_id)
         if row is None:
             return False
         async with env.transaction() as conn:

@@ -308,7 +308,7 @@ class SessionService:
 
     async def vm_lost(self, row: VmRow) -> int:
         """The VM's instance is gone (HOT-38; `VmManager` rebuilds the VM): its sessions continue from their
-        checkpoints on another VM of the workgroup. A suspended session, one being resumed right now (it moves) and a
+        checkpoints on the VM the hub names. A suspended session, one being resumed right now (it moves) and a
         resting child are left as they are; a
         working or idle main session is suspended like in a stopped VM (`vms_stopped`, reason `vm_lost`); only a
         session still starting, or a child that was not resting (its conversation exists only on its VM), fails

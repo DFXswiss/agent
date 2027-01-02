@@ -53,6 +53,7 @@ from datetime import datetime
 from typing import Any
 
 from agent_runner.model import policy
+from agent_runner.vm.named import NamedVm
 
 API = 6
 """`subscriptions.api` of a hub that decides the model access of every session (ADR-818 section 5)."""
@@ -337,8 +338,8 @@ class Memory:
     held: dict[str, int] = field(default_factory=dict)
     refusals: dict[str, Refusal] = field(default_factory=dict)
     versions: dict[str, Version] = field(default_factory=dict)
-    cpus: dict[str, int] = field(default_factory=dict)
-    """The size of a new VM the registration answer named for a child (`child_vm_cpus`, ADR-1085)."""
+    vms: dict[str, NamedVm] = field(default_factory=dict)
+    """The VM the registration answer named for a child (`child_vm`, rule E-110)."""
     programs: dict[str, tuple[str, Any]] = field(default_factory=dict)
     """The agent program the registration answer named for a child, with the hub's decision for it (`child_program`,
     ADR-1027; a `sessions.desired.Program`)."""
@@ -370,26 +371,26 @@ def remember(context: Any, session_id: str, order: Order | None, model: ChildMod
         del children[next(iter(children))]
 
 
-def remember_cpus(context: Any, session_id: str, cpus: int) -> None:
-    """Keep the size of a new VM the registration answer named for a child (`child_vm_cpus`, ADR-1085): the child
-    starts before a device state lists it with its `vm_cpus`. Bounded like the orders (`MAX_CHILDREN`)."""
+def remember_vm(context: Any, session_id: str, vm: NamedVm) -> None:
+    """Keep the VM the registration answer named for a child (`child_vm`, rule E-110): the child starts before a device
+    state lists it with its `vm`. Bounded like the orders (`MAX_CHILDREN`)."""
     if context is None:
         return
-    found = memory(context).cpus
+    found = memory(context).vms
     found.pop(session_id, None)
-    found[session_id] = cpus
+    found[session_id] = vm
     while len(found) > MAX_CHILDREN:
         del found[next(iter(found))]
 
 
-def remembered_cpus(context: Any, session_id: str) -> int | None:
-    """The size of a new VM a registration answer named for the child, None without one."""
-    return None if context is None else memory(context).cpus.get(session_id)
+def remembered_vm(context: Any, session_id: str) -> NamedVm | None:
+    """The VM a registration answer named for the child, None without one."""
+    return None if context is None else memory(context).vms.get(session_id)
 
 
 def remember_program(context: Any, session_id: str, program: tuple[str, Any]) -> None:
     """Keep the agent program the registration answer named for a child (`child_program`, ADR-1027), as
-    `remember_cpus` keeps its size: the child starts before a device state lists it with its program."""
+    `remember_vm` keeps its VM: the child starts before a device state lists it with its program."""
     if context is None:
         return
     found = memory(context).programs
@@ -420,7 +421,7 @@ def drop(context: Any, session_id: str) -> None:
     if context is not None:
         memory(context).children.pop(session_id, None)
         memory(context).models.pop(session_id, None)
-        memory(context).cpus.pop(session_id, None)
+        memory(context).vms.pop(session_id, None)
         memory(context).programs.pop(session_id, None)
 
 
@@ -445,9 +446,9 @@ def forget(context: Any, keep: set[str], desired: Mapping[str, Any] | None = Non
     for stale in [session for session in found.children if session in listed_now or session in ended]:
         del found.children[stale]
         found.models.pop(stale, None)
-    # the size of a child's new VM (ADR-1085, kept until the device state lists the child): the listed entry's
-    # `vm_cpus` counts from then on, and a child that ended starts no VM any more; its agent program alike (ADR-1027)
-    for kept_child in (found.cpus, found.programs):
+    # the VM named for a child (rule E-110, kept until the device state lists the child): the listed entry's `vm` counts
+    # from then on, and a child that ended starts no more; its agent program alike (ADR-1027)
+    for kept_child in (found.vms, found.programs):
         for stale in [session for session in kept_child if session in listed_now or session in ended]:
             del kept_child[stale]
     for kept in (found.reported, found.held, found.refusals, found.versions):

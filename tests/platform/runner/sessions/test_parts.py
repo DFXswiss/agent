@@ -25,6 +25,7 @@ from agent_runner.sessions.extensions import (
     state_observers,
 )
 from agent_runner.sessions.start import Starter
+from agent_runner.vm.named import NamedVm, NewVm
 
 from ..reconcile.rig import Rig, World, scope_key, seal, standard_world
 from .kit import ORG, OWNER, TASK, WG, WG_OTHER, desired, kit, session_id, wire
@@ -112,27 +113,23 @@ def test_desired_sessions_are_parsed() -> None:
     assert desired_module.desired_sessions({"sessions": [wire(item)]}) == [item]
     child = desired(2, depth=1, parent_session_id=session_id(1))
     assert desired_module.parse(wire(child)) == child
-    # ADR-075: the previous session and the preferred VM
-    placed = replace(desired(3), resume_from=session_id(1), vm_id_pref="vm-0000abcd")
+    # ADR-075: the previous session; rule E-110: the named VM, one that exists and one to make
+    placed = replace(desired(3), resume_from=session_id(1), vm=NamedVm("vm-0000abcd"))
     assert desired_module.parse(wire(placed)) == placed
-    # an older hub's `vm_new_allowed` is read past: no fixed number of VMs per workgroup (ADR-075 addendum 2)
-    assert desired_module.parse({**wire(placed), "vm_new_allowed": False}) == placed
-    older = {key: value for key, value in wire(desired(4)).items() if key not in ("vm_id_pref", "vm_dedicated")}
+    made = replace(desired(3), vm=NamedVm("vm-0000abcd", NewVm(8, 16384, 120)))
+    assert desired_module.parse(wire(made)) == made
+    # what the hub still sends for older runners decides nothing here, whatever it holds
+    former = {"vm_id_pref": "vm-0000ffff", "vm_cpus": None, "vm_new_allowed": False, "session_vm_order": ["x"]}
+    assert desired_module.parse({**wire(placed), **former}) == placed
+    # an entry without a VM, or with null, is well-formed: the start refuses it by name (`decision_missing`)
+    older = {key: value for key, value in wire(desired(4)).items() if key not in ("vm", "vm_dedicated")}
     parsed = desired_module.parse({**older, "resume_from": None})
-    assert (parsed.resume_from, parsed.vm_id_pref) == (None, None)
+    assert (parsed.resume_from, parsed.vm) == (None, None)
+    assert desired_module.parse({**older, "vm": None}).vm is None
     # ADR-112: a session of a test workgroup (absent: an ordinary one)
     tested = replace(desired(5), vm_dedicated=True)
     assert desired_module.parse(wire(tested)) == tested
     assert parsed.vm_dedicated is False
-    assert desired_module.vm_choice(tested) == {"cpus": 4, "dedicated": tested.task_id}
-    assert desired_module.vm_choice(parsed) == {"cpus": 4}
-    # a session the hub does not list: no size named, so no new VM of a guessed size (Review 2 of #1085)
-    assert desired_module.vm_choice(replace(parsed, vm_cpus=None)) == {"size_named": False}
-    # ADR-3028: the session's agent program, where the hub named one
-    second = replace(parsed, agent_program="codex-app-server")
-    assert desired_module.vm_choice(second) == {"cpus": 4, "program": "codex-app-server"}
-    unsized = replace(tested, vm_cpus=None)
-    assert desired_module.vm_choice(unsized) == {"size_named": False, "dedicated": tested.task_id}
     # ADR-641 section 2: the task's model is a required model (absent, as from an older hub: a preference)
     required = replace(desired(6), model_id_pref="claude-sonnet-5-5", model_required=True)
     assert wire(required)["model_required"] is True
@@ -154,19 +151,14 @@ def test_desired_sessions_are_parsed() -> None:
         {"session_id": "not-a-uuid"},
         {"parent_session_id": "x"},
         {"resume_from": "x"},
-        {"vm_id_pref": "vm-1"},
-        {"vm_id_pref": 5},
+        {"vm": "vm-0000abcd"},
+        {"vm": {"id": "vm-0000abcd"}},
+        {"vm": {"id": "vm-1", "create": None}},
+        {"vm": {"id": "vm-0000abcd", "create": {"cpus": 4}}},
         {"vm_dedicated": 1},
         {"model_required": 1},
         {"model_required": "true"},
         {"model_required": None},
-        # the size of a new workgroup VM: 1-12 cores (`agent_runner.vm_size`), never a size name, never absent
-        {"vm_cpus": 0},
-        {"vm_cpus": 13},
-        {"vm_cpus": None},
-        {"vm_cpus": "large"},
-        {"vm_cpus": True},
-        {"vm_cpus": 4.0},
     ],
 )
 def test_malformed_desired_sessions_are_refused(change: dict[str, Any]) -> None:
@@ -174,31 +166,6 @@ def test_malformed_desired_sessions_are_refused(change: dict[str, Any]) -> None:
         desired_module.parse({**wire(desired()), **change})
     with pytest.raises(ResponseInvalid):
         desired_module.desired_sessions({"sessions": {}})
-
-
-def test_a_desired_session_without_vm_cpus_is_refused() -> None:
-    entry = {key: value for key, value in wire(desired()).items() if key != "vm_cpus"}
-    with pytest.raises(ResponseInvalid):
-        desired_module.parse(entry)
-
-
-@pytest.mark.parametrize("cpus", [1, 2, 4, 8, 12, 16])
-def test_every_size_of_every_class_is_a_placement(cpus: int) -> None:
-    assert desired_module.parse({**wire(desired()), "vm_cpus": cpus}).vm_cpus == cpus
-
-
-def test_workgroup_cpus_reads_the_hub_entries_of_the_workgroup() -> None:
-    entry = wire(desired())
-    other = {**wire(desired(2)), "wg_id": "01930000-0000-7000-8000-0000000000aa", "vm_cpus": 8}
-    assert desired_module.workgroup_cpus({"sessions": [other, entry]}, entry["wg_id"]) == 4
-    assert desired_module.workgroup_cpus({"sessions": [other]}, other["wg_id"]) == 8
-    # a malformed entry or one of another workgroup is passed over; none: a session the hub does not list yet
-    broken = {**entry, "vm_cpus": 13}
-    assert desired_module.workgroup_cpus({"sessions": [broken, "x", {**entry, "vm_cpus": 8}]}, entry["wg_id"]) == 8
-    assert desired_module.workgroup_cpus({"sessions": [broken]}, entry["wg_id"]) is None
-    assert desired_module.workgroup_cpus({"sessions": [other]}, entry["wg_id"]) is None
-    assert desired_module.workgroup_cpus({}, entry["wg_id"]) is None
-    assert desired_module.workgroup_cpus(None, entry["wg_id"]) is None
 
 
 # -- env defaults ---------------------------------------------------------------------------------------------------

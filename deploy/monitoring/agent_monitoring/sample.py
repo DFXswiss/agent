@@ -87,14 +87,12 @@ def snapshot(wall: float, step: int = 0, capacity_low: bool = False) -> Snapshot
                 for reason in SELF_CHECK_REASONS
             },
             **{f'agent_runner_device_self_restarts_total{{reason="{reason}"}}': 0 for reason in SELF_RESTART_REASONS},
-            # every placement reason and room check result (HOT-32): sessions in a VM with room, one full VM
+            # every placement reason: what the VM the hub named needed (rule E-110)
             **{
-                f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"room": 7 + step, "new_vm": 2}.get(reason, 0)
+                f'agent_runner_vm_placements_total{{reason="{reason}"}}': {"running": 7 + step, "new_vm": 2}.get(
+                    reason, 0
+                )
                 for reason in counters.PLACEMENT_REASONS
-            },
-            **{
-                f'agent_runner_vm_room_checks_total{{result="{result}"}}': {"room": 7 + step, "full": 1}.get(result, 0)
-                for result in counters.ROOM_RESULTS
             },
         },
         threads=180 + step,

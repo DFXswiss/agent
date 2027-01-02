@@ -12,6 +12,7 @@ import pytest
 from agent_runner.operations import register
 from agent_runner.operations.register import Decision, parse_decision, plain_type
 from agent_runner.sessions.desired import Program
+from agent_runner.vm.named import NamedVm, NewVm
 
 from ..reconcile.rig import Rig
 from .kit import ok, run, setup
@@ -127,6 +128,12 @@ def test_an_operation_older_than_the_expiry_gets_one_attempt(rig: Rig) -> None:
     run(rig, body)
 
 
+VM_TO_MAKE = {
+    "id": "vm-0000abcd",
+    "create": {"cpus": 8, "memory_mib": 16384, "disk_gib": 120, "image": "session"},
+}
+
+
 @pytest.mark.parametrize(
     ("status", "error", "code"), [(403, "forbidden", "rights_denied"), (400, "request_invalid", "upstream_error")]
 )
@@ -229,14 +236,18 @@ BOOKED = {"booking_id": UUID, "ends_at": "2026-12-15T10:00:00.000Z", "minimum_ho
             {"state": "accepted", "mac_booking": {"booking_id": UUID}},
             Decision("accepted", mac_booking={"booking_id": UUID}),
         ),
-        # ADR-1085: the size of a new VM of the child (`child_vm_cpus`, Review 2 of #1085), of any class
+        # rule E-110: the VM of the child, one that exists and one to make; the former size beside it is read past
         (
-            {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": 8},
-            Decision("accepted", child_session_id=UUID, child_vm_cpus=8),
+            {"state": "accepted", "child_session_id": UUID, "child_vm": {"id": "vm-0000abcd", "create": None}},
+            Decision("accepted", child_session_id=UUID, child_vm=NamedVm("vm-0000abcd")),
         ),
         (
-            {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": 16},
-            Decision("accepted", child_session_id=UUID, child_vm_cpus=16),
+            {"state": "accepted", "child_session_id": UUID, "child_vm": VM_TO_MAKE, "child_vm_cpus": 16},
+            Decision("accepted", child_session_id=UUID, child_vm=NamedVm("vm-0000abcd", NewVm(8, 16384, 120))),
+        ),
+        (
+            {"state": "accepted", "child_session_id": UUID, "child_vm": None, "child_vm_cpus": 8},
+            Decision("accepted", child_session_id=UUID),
         ),
         # ADR-1027: the agent program of a child this device starts, with the hub's decision for it
         (
@@ -291,6 +302,10 @@ def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
         {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": 3},  # no size of any class
         {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": True},
         {"state": "accepted", "child_session_id": UUID, "child_vm_cpus": "4"},
+        {"state": "accepted", "child_vm": VM_TO_MAKE},  # only with the child
+        {"state": "accepted", "child_session_id": UUID, "child_elsewhere": True, "child_vm": VM_TO_MAKE},  # not here
+        {"state": "accepted", "child_session_id": UUID, "child_vm": "vm-0000abcd"},
+        {"state": "accepted", "child_session_id": UUID, "child_vm": {**VM_TO_MAKE, "more": 1}},
         {"state": "accepted", "child_program": NAMED},  # only with the child
         {"state": "accepted", "child_session_id": UUID, "child_elsewhere": True, "child_program": NAMED},  # not here
         {"state": "accepted", "child_session_id": UUID, "child_program": "codex-app-server"},
@@ -300,7 +315,7 @@ def test_decisions_are_parsed(data: dict[str, Any], expected: Decision) -> None:
     ],
 )
 def test_decisions_outside_the_contract_are_refused(data: dict[str, Any]) -> None:
-    with pytest.raises(ValueError, match=r"uuid|decision|sessions"):
+    with pytest.raises(ValueError, match=r"uuid|decision|sessions|vm"):
         parse_decision(data)
 
 

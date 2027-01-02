@@ -55,7 +55,6 @@ def desired(**changes: Any) -> Desired:
         "owner_id": "0193000a-0000-7000-8000-00000000000a",
         "model_access_pref": "auto",
         "model_id_pref": None,
-        "vm_cpus": 4,
     }
     fields.update(changes)
     return Desired(**fields)

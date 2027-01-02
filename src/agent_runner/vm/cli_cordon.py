@@ -1,13 +1,12 @@
-"""`agent-runner vm cordon VM_ID` and `agent-runner vm uncordon VM_ID`: an operator closes one workgroup VM for new
-sessions and opens it again (05-runner.md section 3.3, ADR-075 addendum 10).
+"""`agent-runner vm cordon VM_ID` and `agent-runner vm uncordon VM_ID`: an operator marks one workgroup VM as closed and
+takes the mark back (05-runner.md section 3.3, ADR-075 addendum 10).
 
 `cordon` stores the VM in the runner store (`runner.vm_cordon`; a VM closed already keeps the time it was closed) and
-returns; from then on the placement (`VmManager.ensure_vm`) gives it no new session in any step: a new task passes it
-over (`passed_over=<vm>:cordoned`), a stopped one is not restarted for a new session, and a session that prefers it
-leaves it when nothing live ties it there (the rule of a full preferred VM, HOT-48: a resume only with a complete
-checkpoint). The sessions on it are not touched - nothing is stopped, interrupted or failed -, so the VM drains. The
+returns. The hub names the VM of every session (`vm.named`, rule E-110), and the device carries that out: the mark keeps
+no session away from the VM, it is shown by `agent-runner status`, `doctor` and the metrics only. The sessions on it are
+not touched - nothing is stopped, interrupted or failed. The
 state survives a restart of the runner and ends with `uncordon` or by itself once the VM is deleted or replaced
-(`VmManager.replace_pass`). A requested `vm replace` closes the VM in the same way until it is carried out or ends.
+(`VmManager.replace_pass`). A requested `vm replace` marks the VM in the same way until it is carried out or ends.
 
 Facts:
 
@@ -30,10 +29,10 @@ from agent_runner.vm.cli_replace import EXIT_OK, OperatorVm, operator_vm
 
 
 def register(actions: Any) -> None:
-    cordon = actions.add_parser("cordon", help="close a workgroup VM for new sessions (its sessions stay and drain)")
+    cordon = actions.add_parser("cordon", help="mark a workgroup VM as closed (shown only, the hub names the VMs)")
     cordon.add_argument("vm_id")
     cordon.set_defaults(handler=cmd_cordon)
-    uncordon = actions.add_parser("uncordon", help="open a workgroup VM closed by `vm cordon` for new sessions again")
+    uncordon = actions.add_parser("uncordon", help="take the mark of `vm cordon` back")
     uncordon.add_argument("vm_id")
     uncordon.set_defaults(handler=cmd_uncordon)
 

@@ -56,7 +56,6 @@ def desired(agent_program: str | None = "codex-app-server", with_program: bool =
         model_id_pref=None,
         agent_program=agent_program,
         program=program() if with_program else None,
-        vm_cpus=None,
     )
 
 

@@ -19,13 +19,13 @@ from agent_runner import admission as admission_module
 from agent_runner import vm_size
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink import cursor
-from agent_runner.vm import capacity, diskfit, lifecycle, records
+from agent_runner.vm import capacity, lifecycle, records
 from agent_runner.vm.capacity import Usage
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmSettings
 from agent_runner.vm.records import GoldenRef
 
-from .guests import GOLDEN, NOW, ORG, PREFIX, SETTINGS, WG_A, WG_B, WG_C, Harness
+from .guests import GOLDEN, NOW, ORG, PREFIX, SETTINGS, WG_A, WG_B, WG_C, Harness, hub_start
 
 GOLDEN_REF = GoldenRef(version=GOLDEN, lima_name=f"{PREFIX}golden-{GOLDEN}")
 TASK_OF_START = "0193000a-0000-7000-8000-0000000000f1"
@@ -35,9 +35,9 @@ def settings(**changes: Any) -> VmSettings:
     return VmSettings(**{**SETTINGS.__dict__, **changes})
 
 
-def ensure(org: str = ORG, wg: str = WG_A) -> Any:
+def ensure(wg: str = WG_A) -> Any:
     async def body(manager: VmManager) -> Any:
-        return await manager.ensure_vm(org, wg)
+        return await hub_start(manager, wg)
 
     return body
 
@@ -45,21 +45,24 @@ def ensure(org: str = ORG, wg: str = WG_A) -> Any:
 # -- ensure_vm order --------------------------------------------------------------------------------------------
 
 
-def test_pool_path_then_running_vm(harness: Harness) -> None:
+def test_a_new_vm_is_made_beside_the_warm_one_and_found_running_again(harness: Harness) -> None:
+    """The warm VM has an ID of the device's own, so no order of the hub names it: it stays in the pool."""
     harness.add_golden()
 
     async def body(manager: VmManager) -> Any:
         await manager.refill()
-        first = await manager.ensure_vm(ORG, WG_A)
-        again = await manager.ensure_vm(ORG, WG_A)
-        return first, again
+        [warm] = await records.live(manager.env.db, "pool")
+        first = await hub_start(manager, WG_A)
+        again = await hub_start(manager, WG_A)
+        return warm, first, again
 
-    first, again = harness.run(body)
-    assert first.id == again.id
+    warm, first, again = harness.run(body)
+    assert first.id == again.id != warm.id
     assert first.state == "running"
-    # One clone for the pool of 1; the second call found the running VM: no further clone or assignment.
-    assert [argv[0] for argv, _ in harness.fake.calls].count("clone") == 1
+    # one clone for the pool of 1 and one for the named VM; the second call found it running
+    assert [argv[0] for argv, _ in harness.fake.calls].count("clone") == 2
     assert harness.sql("SELECT last_session_at FROM runner.vm WHERE id = %s", (first.id,))[0]["last_session_at"]
+    assert {row["id"]: row["state"] for row in harness.live()} == {warm.id: "pool", first.id: "running"}
 
 
 def test_clone_path_when_the_pool_is_empty(harness: Harness) -> None:
@@ -69,19 +72,18 @@ def test_clone_path_when_the_pool_is_empty(harness: Harness) -> None:
     async def body(manager: VmManager) -> Any:
         await manager.wait_reconciled()
         before = len(harness.fake.calls)
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         calls = harness.fake.calls[before:]
         async with await manager.client(row) as client:
-            return row, await client.health(), manager._refill_wanted.is_set(), calls
+            return row, await client.health(), calls
 
-    row, health, woken, calls = harness.run(body)
+    row, health, calls = harness.run(body)
     assert (row.state, row.wg_id, row.org_id) == ("running", WG_A, ORG)
     assert (health.state, health.wg_id) == ("assigned", WG_A)
     clone = next(argv for argv, _ in harness.fake.calls if argv[0] == "clone")
     # A hot-path clone never carries the self-test.
     assert not any(".provision" in value for value in clone)
     assert [event["state"] for event in harness.events] == ["assigning", "running"]
-    assert woken is True
     # KOR-15: every lookup on the clone path names its instance; a full `limactl list --json` inspects every instance
     # of the device (0.17-0.20 s with 67 instances against 0.03 s by name).
     # The golden is read by its name too, before the clone (`pool.clone_disk_gib`: its real disk, never assumed).
@@ -96,7 +98,7 @@ def test_no_golden_yet_is_capacity_exhausted(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return caught.value.code, caught.value.name
 
     assert harness.run(body) == ("capacity_exhausted", "golden")
@@ -114,7 +116,7 @@ def test_clone_path_failure_marks_the_row_deleted(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return caught.value.code
 
     assert harness.run(body) == "vm_start_failed"
@@ -141,7 +143,7 @@ def test_clone_path_assignment_refused(harness: Harness) -> None:
 
         manager.provisioner.create = create  # type: ignore[method-assign]
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return caught.value.code
 
     assert harness.run(body) == "vm_start_failed"
@@ -157,7 +159,7 @@ def test_two_sessions_of_one_workgroup_get_one_vm(harness: Harness) -> None:
     harness.settings = settings(pool_size=0)
 
     async def body(manager: VmManager) -> Any:
-        return await asyncio.gather(*(manager.ensure_vm(ORG, WG_A) for _ in range(3)), manager.ensure_vm(ORG, WG_B))
+        return await asyncio.gather(*(hub_start(manager, WG_A) for _ in range(3)), hub_start(manager, WG_B))
 
     rows = harness.run(body)
     assert rows[0].id == rows[1].id == rows[2].id
@@ -189,7 +191,7 @@ def test_a_workgroup_may_have_several_live_vms(harness: Harness) -> None:
 
 def stop_vm_of(harness: Harness, wg: str = WG_A) -> Any:
     async def body(manager: VmManager) -> Any:
-        row = await manager.ensure_vm(ORG, wg)
+        row = await hub_start(manager, wg)
         return await manager.stop_vm(row.id)
 
     return harness.run(body)
@@ -202,7 +204,7 @@ def test_stopped_vm_is_restarted(harness: Harness) -> None:
     assert stopped.state == "stopped"
 
     async def body(manager: VmManager) -> Any:
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         async with await manager.client(row) as client:
             return row, await client.health()
 
@@ -224,7 +226,7 @@ def test_restart_assigns_again_when_the_guest_forgot(harness: Harness) -> None:
     shutil.rmtree(harness.fake.farm.homes[stopped.lima_name] / "state")  # type: ignore[union-attr]
 
     async def body(manager: VmManager) -> Any:
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         async with await manager.client(row) as client:
             return await client.health()
 
@@ -238,7 +240,7 @@ def test_restart_retries_start_once(harness: Harness) -> None:
     harness.fake.fail["start"] = (1, "", "FATA[0000] boom\n")
 
     async def body(manager: VmManager) -> Any:
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         return row, manager.env.start_failures
 
     row, failures = harness.run(body)
@@ -247,7 +249,7 @@ def test_restart_retries_start_once(harness: Harness) -> None:
 
 
 def test_restart_failure_leaves_the_vm_stopped(harness: Harness) -> None:
-    """The VM whose restart failed stays stopped and is set aside (HOT-34); here its replacement fails as well."""
+    """The VM whose restart failed stays stopped and is set aside (HOT-34); the hub learns that it did not start."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     stopped = stop_vm_of(harness)
@@ -260,10 +262,10 @@ def test_restart_failure_leaves_the_vm_stopped(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return caught.value.code, manager.reserved
 
-    assert harness.run(body) == ("vm_set_aside", 0)
+    assert harness.run(body) == ("vm_start_failed", 0)
     assert [(row["id"], row["state"]) for row in harness.live()] == [(stopped.id, "stopped")]
     assert ("vm.restart_failed", {"vm_id": stopped.id, "code": "lima_failed"}) in harness.logs
     assert harness.sql("SELECT vm_id, code FROM runner.vm_broken") == [{"vm_id": stopped.id, "code": "lima_failed"}]
@@ -279,17 +281,20 @@ def test_restart_of_an_unhealthy_guest_fails(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         manager._reconciled.set()
-        return await manager.ensure_vm(ORG, WG_A)
+        with pytest.raises(RunnerError) as caught:
+            await hub_start(manager, WG_A)
+        return caught.value.code
 
-    # the VM is set aside (HOT-34) and the session gets a new one
-    row = harness.run(body, reconcile=False)
-    assert row.id != stopped.id
-    assert {r["id"]: r["state"] for r in harness.live()} == {stopped.id: "stopped", row.id: "running"}
+    # the VM is set aside (HOT-34); the session gets no other one
+    assert harness.run(body, reconcile=False) == "vm_start_failed"
+    assert {r["id"]: r["state"] for r in harness.live()} == {stopped.id: "stopped"}
     assert ("vm.restart_failed", {"vm_id": stopped.id, "code": "vm_health_timeout"}) in harness.logs
     assert harness.sql("SELECT code FROM runner.vm_broken") == [{"code": "vm_health_timeout"}]
 
 
-def test_newer_golden_replaces_a_stopped_vm(harness: Harness) -> None:
+def test_a_newer_golden_leaves_a_named_stopped_vm_its_own(harness: Harness) -> None:
+    """The hub named the stopped VM: it is restarted as it is. Moving it to the newest golden is the switch's work
+    (`vm.golden_switch`), in a pass of its own."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     stopped = stop_vm_of(harness)
@@ -297,22 +302,8 @@ def test_newer_golden_replaces_a_stopped_vm(harness: Harness) -> None:
     harness.add_golden("g2", minute=5)
 
     row = harness.run(ensure())
-    assert row.id != stopped.id
-    assert row.golden_version == "g2"
-    assert {r["id"]: r["state"] for r in harness.vms()} == {stopped.id: "deleted", row.id: "running"}
-    assert ("vm.golden_replaced", {"vm_id": stopped.id, "golden_version": "g2"}) in harness.logs
-
-
-def golden_just_ready(harness: Harness) -> tuple[Any, Any]:
-    """Release 44 (2026-12-02 02:02 UTC): a new golden just became ready, the pool is empty, stopped VMs of two
-    workgroups still have the old golden."""
-    harness.add_golden()
-    harness.settings = settings(pool_size=0)
-    first = stop_vm_of(harness)
-    other = stop_vm_of(harness, wg=WG_B)
-    harness.sql("UPDATE runner.golden SET state = 'retired'")
-    harness.add_golden("g2", minute=5)
-    return first, other
+    assert (row.id, row.golden_version) == (stopped.id, GOLDEN)
+    assert {r["id"]: r["state"] for r in harness.vms()} == {stopped.id: "running"}
 
 
 def short_disk(manager: VmManager, short: int | None) -> list[float]:
@@ -326,78 +317,6 @@ def short_disk(manager: VmManager, short: int | None) -> list[float]:
     manager.env.disk_free_mib = lambda: 0 if short is None or len(slept) < short else None
     manager.env.sleep = sleep
     return slept
-
-
-def test_a_start_after_a_golden_build_waits_for_a_passing_refusal(harness: Harness) -> None:
-    """Release 44: in the 30 s after the golden build three starts were refused `capacity_exhausted` ("Devices fully
-    used") for a peak that passed on its own. The start replacing a stopped VM of the old golden checks again for up to
-    `SLOT_WAIT_S` while the refusal is one that passes (`PASSING`: the disk, the turn of another kind); it starts once
-    the room is there, and every refusal on the way names its numbers. The CPU is no such refusal any more: a session
-    the hub placed is never sent back for it (ADR-819 section 8)."""
-    first, other = golden_just_ready(harness)
-
-    async def body(manager: VmManager) -> Any:
-        slept = short_disk(manager, 3)
-        # what a start takes of the clone's disk of 60 GiB (ADR-2928), never the pool's size
-        need = diskfit.start_gib(vm_size.disk_gib(SETTINGS.cpus)) * 1024
-        return await manager.ensure_vm(ORG, WG_A), slept, need
-
-    row, slept, need = harness.run(body)
-    assert (row.golden_version, slept) == ("g2", [lifecycle.SLOT_WAIT_STEP_S] * 3)
-    states = {r["id"]: r["state"] for r in harness.vms()}
-    assert (states[first.id], states[other.id], states[row.id]) == ("deleted", "stopped", "running")
-    refused = [fields for name, fields in harness.logs if name == "vm.slot_refused"]
-    assert refused == [{"wg_id": WG_A, "reason": "disk", "disk_free_mib": 0, "need_mib": need}] * 3
-    assert [fields["waited_s"] for name, fields in harness.logs if name == "vm.slot_wait"] == [0, 2, 4]
-    failed = [fields["reason"] for name, fields in harness.logs if name == "vm.golden_replace_failed"]
-    assert failed == ["disk"] * 3  # each check is a new choice outside the lock; the stopped VM is never restarted
-    assert not [fields for name, fields in harness.logs if name == "vm.placement" and "code" in fields]  # no refusal
-    assert "cpu" not in lifecycle.PASSING
-
-
-def test_the_wait_for_a_passing_refusal_leaves_the_workgroup_lock_free(harness: Harness) -> None:
-    """Review of Release 44: a start waiting for a passing refusal must not hold its workgroup's lock - the
-    workgroup's resumes and starts on a VM with room would wait behind it for up to `SLOT_WAIT_S` each."""
-    golden_just_ready(harness)
-
-    async def body(manager: VmManager) -> Any:
-        locked: list[bool] = []
-
-        async def sleep(seconds: float) -> None:
-            locked.append(manager.lock(WG_A).locked())
-
-        manager.env.disk_free_mib = lambda: 0 if len(locked) < 2 else None
-        manager.env.sleep = sleep
-        row = await manager.ensure_vm(ORG, WG_A)
-        return row, locked
-
-    row, locked = harness.run(body)
-    assert (row.golden_version, locked) == ("g2", [False, False])
-
-
-def test_a_lasting_refusal_refuses_the_start_once_with_its_reason(harness: Harness) -> None:
-    """The disk stays too full past `SLOT_WAIT_S`: the replacement is refused with the reason, the restart of the
-    old golden is not tried against the same refusal (it needs the same slot), the stopped VM stays as it is, and the
-    placement names the reason (`detail=disk`)."""
-    first, _other = golden_just_ready(harness)
-
-    async def body(manager: VmManager) -> Any:
-        slept = short_disk(manager, None)
-        harness.fake.calls.clear()  # the starts of the setup are not the subject
-        with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A)
-        return caught.value, slept
-
-    error, slept = harness.run(body)
-    assert (error.code, error.name) == ("capacity_exhausted", "disk")
-    assert sum(slept) == lifecycle.SLOT_WAIT_S
-    assert ("vm.golden_replace_failed", {"vm_id": first.id, "code": "capacity_exhausted", "reason": "disk"}) in (
-        harness.logs
-    )
-    assert not [argv for argv, _ in harness.fake.calls if argv[0] == "start" and argv[-1] == first.lima_name]
-    placement = [fields for name, fields in harness.logs if name == "vm.placement"][-1]
-    assert (placement["reason"], placement["code"], placement["detail"]) == ("refused", "capacity_exhausted", "disk")
-    assert {r["id"]: r["golden_version"] for r in harness.vms() if r["state"] == "stopped"}[first.id] == GOLDEN
 
 
 def free_gib(manager: VmManager, gib: int) -> None:
@@ -419,9 +338,9 @@ def test_a_new_vm_whose_disk_the_device_cannot_hold_is_refused(harness: Harness)
         free_gib(manager, 20 + 16)
         manager.pool.disk_reserved = 1
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_B)
+            await hub_start(manager, WG_B)
         manager.pool.disk_reserved = 0
-        row = await manager.ensure_vm(ORG, WG_B)
+        row = await hub_start(manager, WG_B)
         return caught.value, row, await manager.pool.disk_room_mib(), manager.pool.disk_reserved
 
     error, row, room, reserved = harness.run(body)
@@ -443,9 +362,9 @@ def test_every_class_is_held_to_the_measured_disk(harness: Harness, vm_class: st
         short_disk(manager, 0)
         free_gib(manager, 1)
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_B)
+            await hub_start(manager, WG_B)
         manager.env.disk_free_mib = lambda: None  # not measured: the hub's judgement stands
-        return caught.value, await manager.ensure_vm(ORG, WG_B)
+        return caught.value, await hub_start(manager, WG_B)
 
     error, row = harness.run(body)
     assert (error.code, error.name) == ("capacity_exhausted", "disk")
@@ -481,7 +400,7 @@ def test_a_stopped_vm_of_an_old_guest_does_not_block_the_disk(harness: Harness) 
         short_disk(manager, 0)
         free_gib(manager, MINI_FREE_GIB)
         before = await manager.pool.disk_room_mib()
-        row = await manager.ensure_vm(ORG, WG_B)
+        row = await hub_start(manager, WG_B)
         return before, row, await manager.pool.disk_room_mib()
 
     before, row, after = harness.run(body)
@@ -632,8 +551,8 @@ def test_the_pool_fills_only_what_the_disk_holds(harness: Harness) -> None:
 
 
 def test_suspended_session_keeps_the_old_golden(harness: Harness) -> None:
-    """A stopped VM of an older golden whose session may not move (suspended without a checkpoint) stays for that
-    session: a new task gets a VM of the newest golden, the session's own preference restarts the old VM."""
+    """A stopped VM of an older golden stays for its suspended session while a new task gets a new VM of the newest
+    golden, and the order to resume the session restarts the old VM."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
     stopped = stop_vm_of(harness)
@@ -641,16 +560,12 @@ def test_suspended_session_keeps_the_old_golden(harness: Harness) -> None:
     harness.sql("UPDATE runner.golden SET state = 'retired'")
     harness.add_golden("g2", minute=5)
 
-    new_task = harness.run(ensure())
+    new_task = harness.run(lambda manager: hub_start(manager, WG_A, new=True))
     assert new_task.id != stopped.id
     assert new_task.golden_version == "g2"
     assert {r["id"]: r["state"] for r in harness.live()} == {stopped.id: "stopped", new_task.id: "running"}
-    assert [f["passed_over"] for n, f in harness.logs if n == "vm.placement"][-1] == f"{stopped.id}:golden"
 
-    async def resume(manager: VmManager) -> Any:
-        return await manager.ensure_vm(ORG, WG_A, prefer=[stopped.id])
-
-    row = harness.run(resume)
+    row = harness.run(lambda manager: hub_start(manager, WG_A, vm=stopped.id))
     assert row.id == stopped.id
     assert row.golden_version == GOLDEN
 
@@ -707,7 +622,7 @@ def test_work_vms_give_way_to_a_workgroup_vm(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         filled = await manager.refill()  # a warm VM is no reason to make work VMs give way
-        return filled, await manager.ensure_vm(ORG, WG_A)
+        return filled, await hub_start(manager, WG_A)
 
     filled, row = harness.run(body)
     assert filled == 0
@@ -728,11 +643,11 @@ def test_a_cloned_and_a_restarted_workgroup_vm_settle_under_their_id(harness: Ha
         async def alive() -> set[str]:
             return {row.id for row in await records.live(manager.env.db, *capacity.SLOT_STATES)}
 
-        cloned = await manager.ensure_vm(ORG, WG_A)
+        cloned = await hub_start(manager, WG_A)
         after_clone = settling(await alive())
         await manager.stop_vm(cloned.id)
         after_stop = settling(await alive())
-        restarted = await manager.ensure_vm(ORG, WG_A)
+        restarted = await hub_start(manager, WG_A)
         assert restarted.id == cloned.id
         after_restart = settling(await alive())
         return after_clone, after_stop, after_restart, cloned.memory_mib
@@ -754,7 +669,7 @@ def test_a_measured_host_reads_the_room_again_after_work_vms_gave_way(harness: H
 
     async def body(manager: VmManager) -> Any:
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return caught.value.code, caught.value.name
 
     assert harness.run(body) == ("capacity_exhausted", "memory")
@@ -798,7 +713,7 @@ def test_room_is_given_back_outside_the_devices_lock(harness: Harness, yielding:
             return await reclaim(need_mib)
 
         manager.env.reclaim = watched
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         return [row.state, seen, await admission.waiting(), manager.reserved, len(admission.starts)]
 
     # not under the device's lock, under the workgroup VMs' own `room_lock` (two never pick the same victim)
@@ -818,7 +733,7 @@ def test_a_cancelled_claim_gives_its_reservation_back(harness: Harness) -> None:
 
         manager.env.admission.started = cancelled  # type: ignore[method-assign,assignment]
         with pytest.raises(asyncio.CancelledError):
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return manager.reserved, manager.env.admission.starts
 
     # the boot core booked with the slot goes back with it (review 2 of c789f2e0)
@@ -840,7 +755,7 @@ def test_a_claim_cancelled_while_its_start_ends_the_hold_leaves_no_core_and_no_a
 
         admission.placed = cancelled  # type: ignore[method-assign,assignment]
         with pytest.raises(asyncio.CancelledError):
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return manager.reserved, admission.starts, len(admission.admitted) - admitted
 
     assert harness.run(body) == (0, [], 0)
@@ -868,15 +783,15 @@ def test_the_boot_core_counts_from_the_boot_also_after_a_long_give_back(harness:
             return await reclaim(need_mib)
 
         manager.env.reclaim = slow
-        await manager.ensure_vm(ORG, WG_A)
+        await hub_start(manager, WG_A)
         return [during, admission.starting(), len(admission.starts)]
 
     assert harness.run(body) == [[admission_module.START_CORES], admission_module.START_CORES, 1]
 
 
 def test_a_workgroup_vm_nothing_gives_way_for_is_refused_after_the_look_outside_the_lock(harness: Harness) -> None:
-    """Nothing idle gives room back (a busy work VM, no other workgroup): `capacity_exhausted` `memory`, and the session
-    keeps its place in the admission (a hold), as when the check refused it under the lock."""
+    """Nothing idle gives room back (a busy work VM, no other workgroup): `capacity_exhausted` `memory`, and the device
+    keeps no place for the session: the hub decides what follows."""
     harness.add_golden()
     harness.physical_mib = 32768 + 8400
     harness.settings = settings(pool_size=0)
@@ -888,10 +803,10 @@ def test_a_workgroup_vm_nothing_gives_way_for_is_refused_after_the_look_outside_
 
         manager.env.reclaim = busy
         with pytest.raises(RunnerError) as refused:
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return [refused.value.code, refused.value.name, await manager.env.admission.waiting(), manager.reserved]
 
-    assert harness.run(body) == ["capacity_exhausted", "memory", {"session": 1}, 0]  # the reservation is given back
+    assert harness.run(body) == ["capacity_exhausted", "memory", {}, 0]  # the reservation is given back
 
 
 def test_refused_task_returns_to_hub_without_a_device_hold(harness: Harness) -> None:
@@ -901,7 +816,7 @@ def test_refused_task_returns_to_hub_without_a_device_hold(harness: Harness) -> 
     async def body(manager: VmManager) -> None:
         slept = short_disk(manager, None)
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A, task_id=TASK_OF_START)
+            await hub_start(manager, WG_A, task_id=TASK_OF_START)
         assert caught.value.name == "disk"
         assert slept == []
         assert manager.env.admission.report()["entries"] == []
@@ -927,7 +842,7 @@ def test_a_busy_cpu_never_refuses_the_vm_of_a_session_the_hub_placed(harness: Ha
         manager.env.admission.cpu_load = load
         manager.env.admission.cpu_load_max = 0.85
         manager.env.admission.cpu_ok = never  # type: ignore[method-assign]
-        row = await manager.ensure_vm(ORG, WG_A, task_id=TASK_OF_START)
+        row = await hub_start(manager, WG_A, task_id=TASK_OF_START)
         return row.state, dict(await manager.env.admission.waiting())
 
     assert harness.run(body) == ("running", {})
@@ -949,8 +864,8 @@ def test_a_waiting_work_vm_with_fewer_active_keeps_its_room_from_a_new_session(h
     async def body(manager: VmManager) -> Any:
         async with manager.env.admission.waits(WORK, 8192):
             with pytest.raises(RunnerError) as caught:
-                await manager.ensure_vm(ORG, WG_B)
-        second = await manager.ensure_vm(ORG, WG_B)
+                await hub_start(manager, WG_B)
+        second = await hub_start(manager, WG_B)
         running = await records.get(manager.env.db, first.id)
         return (
             caught.value.name,
@@ -971,7 +886,7 @@ def test_capacity_exhausted(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_B)
+            await hub_start(manager, WG_B)
         return caught.value.code
 
     assert harness.run(body) == "capacity_exhausted"
@@ -990,7 +905,7 @@ def test_slots_taken_at_low_real_use_still_admit_a_workgroup_vm(harness: Harness
     harness.measured = 2 * 8400  # the four VMs really use the memory of two
 
     async def body(manager: VmManager) -> Any:
-        return await manager.ensure_vm(ORG, "01930002-0000-7000-8000-00000000000d")
+        return await hub_start(manager, "01930002-0000-7000-8000-00000000000d")
 
     row = harness.run(body)
     assert row.state == "running"
@@ -1009,7 +924,7 @@ def test_a_really_full_host_refuses_with_a_clear_code(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_B)
+            await hub_start(manager, WG_B)
         report = await manager.report()
         return caught.value.code, caught.value.name, report["memory_free_mib"]
 
@@ -1027,7 +942,7 @@ def test_lru_victim_whose_lock_is_held_is_skipped(harness: Harness) -> None:
     async def body(manager: VmManager) -> Any:
         async with manager.lock(WG_A):
             with pytest.raises(RunnerError) as caught:
-                await manager.ensure_vm(ORG, WG_B)
+                await hub_start(manager, WG_B)
         return caught.value.code
 
     assert harness.run(body) == "capacity_exhausted"
@@ -1049,7 +964,7 @@ def test_lru_victim_that_stopped_meanwhile(harness: Harness, monkeypatch: pytest
 
     async def body(manager: VmManager) -> Any:
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_B)
+            await hub_start(manager, WG_B)
         return caught.value.code
 
     assert harness.run(body) == "capacity_exhausted"
@@ -1331,9 +1246,9 @@ def test_reconcile(harness: Harness) -> None:
 
     async def setup(manager: VmManager) -> Any:
         await manager.refill()
-        a = await manager.ensure_vm(ORG, WG_A)
-        b = await manager.ensure_vm(ORG, WG_B)
-        c = await manager.ensure_vm(ORG, WG_C)
+        a = await hub_start(manager, WG_A)
+        b = await hub_start(manager, WG_B)
+        c = await hub_start(manager, WG_C)
         await manager.refill()
         return a, b, c
 
@@ -1397,7 +1312,7 @@ def test_ensure_vm_waits_for_the_reconciliation(harness: Harness) -> None:
     harness.settings = settings(pool_size=0)
 
     async def body(manager: VmManager) -> Any:
-        waiting = asyncio.ensure_future(manager.ensure_vm(ORG, WG_A))
+        waiting = asyncio.ensure_future(hub_start(manager, WG_A))
         await asyncio.sleep(0.05)
         early = waiting.done()
         await manager.reconcile()
@@ -1452,7 +1367,7 @@ def test_reconcile_wait_has_a_limit(harness: Harness, monkeypatch: pytest.Monkey
     async def body(manager: VmManager) -> Any:
         assert manager.reconciled is False
         with pytest.raises(RunnerError) as caught:
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return caught.value.code, caught.value.name
 
     assert harness.run(body, reconcile=False) == ("vm_start_failed", "reconcile")
@@ -1471,7 +1386,7 @@ def test_cancelled_clone_leaves_no_row_instance_or_token(harness: Harness) -> No
 
         manager.provisioner._provision = provision  # type: ignore[method-assign]
         with pytest.raises(asyncio.CancelledError):
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return manager.reserved
 
     assert harness.run(body) == 0
@@ -1504,7 +1419,7 @@ def test_clone_whose_row_vanished(harness: Harness, monkeypatch: pytest.MonkeyPa
 
         manager.provisioner.create = boom  # type: ignore[method-assign]
         with pytest.raises(RunnerError):
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
 
     harness.run(body)
     # The row could not be read back: nothing was deleted, the reconciliation of the next start removes it.
@@ -1519,15 +1434,16 @@ def test_restart_of_a_vanished_instance_frees_the_workgroup(harness: Harness) ->
 
     async def body(manager: VmManager) -> Any:
         manager._reconciled.set()
-        # HOT-38: the start does not fail; the choice goes on to a fresh VM in the same call
-        fresh = await manager.ensure_vm(ORG, WG_A)
-        return fresh, await manager.rebuild_pass()
+        # HOT-38: the hub learns that the VM it named is gone; no other one takes its place
+        with pytest.raises(RunnerError) as caught:
+            await hub_start(manager, WG_A, vm=stopped.id)
+        return (caught.value.code, caught.value.name), await manager.rebuild_pass()
 
-    fresh, rebuilt = harness.run(body, reconcile=False)
-    assert fresh.id != stopped.id
-    assert {row["id"]: row["state"] for row in harness.vms()}[stopped.id] == "deleted"
+    refused, rebuilt = harness.run(body, reconcile=False)
+    assert refused == ("vm_start_failed", "instance_missing")
+    assert {row["id"]: row["state"] for row in harness.vms()} == {stopped.id: "deleted"}
     assert harness.sql("SELECT vm_id FROM runner.vm_broken") == []  # gone, not set aside (HOT-34)
-    assert rebuilt == []  # the workgroup has a VM again: no second one
+    assert rebuilt == []  # no session of the lost VM waits to continue
     assert ("vm.rebuild_unneeded", {"vm_id": stopped.id}) in harness.logs
 
 
@@ -1544,10 +1460,12 @@ def test_restart_whose_row_changed_meanwhile(harness: Harness, monkeypatch: pyte
             await records.update(manager.env.db, row.id, state="deleted")
 
         manager._start_assigned = start  # type: ignore[method-assign]
-        return await manager.ensure_vm(ORG, WG_A)
+        with pytest.raises(RunnerError) as caught:
+            await hub_start(manager, WG_A)
+        return caught.value.code
 
-    # the row went away meanwhile: the request goes on with a new VM; the VM itself is not set aside (HOT-34)
-    assert harness.run(body).id != stopped.id
+    # the row went away meanwhile: no other VM takes its place, and the VM itself is not set aside (HOT-34)
+    assert harness.run(body) == "vm_start_failed"
     assert ("vm.restart_failed", {"vm_id": stopped.id, "code": "vm_state_changed"}) in harness.logs
     assert harness.sql("SELECT vm_id FROM runner.vm_broken") == []
 
@@ -1566,14 +1484,11 @@ def test_a_restart_refused_for_another_reason_is_no_set_aside(harness: Harness) 
             await records.update(manager.env.db, row.id, state="running")
 
         manager._start_assigned = start  # type: ignore[method-assign]
-        with pytest.raises(RunnerError) as preferred:
-            await manager.ensure_vm(ORG, WG_A, prefer=[stopped.id])
-        await records.update(manager.env.db, stopped.id, state="stopped")
-        with pytest.raises(RunnerError) as plain:
-            await manager.ensure_vm(ORG, WG_A)
-        return preferred.value.code, plain.value.code
+        with pytest.raises(RunnerError) as caught:
+            await hub_start(manager, WG_A, vm=stopped.id)
+        return caught.value.code
 
-    assert harness.run(body) == ("vm_start_failed", "vm_start_failed")
+    assert harness.run(body) == "vm_start_failed"
     assert harness.sql("SELECT vm_id FROM runner.vm_broken") == []
 
 
@@ -1644,7 +1559,7 @@ def test_tokens_never_appear_in_logs_or_events(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         await manager.refill()
-        return await manager.ensure_vm(ORG, WG_A)
+        return await hub_start(manager, WG_A)
 
     harness.run(body)
     tokens = [path.read_text(encoding="ascii") for path in harness.tokens_dir.glob("*.token")]
@@ -1669,7 +1584,7 @@ def test_a_hot_path_clone_takes_its_ram_once(harness: Harness) -> None:
 
         manager.provisioner._provision = provision  # type: ignore[method-assign]
         before = (await manager.capacity()).room_mib
-        await manager.ensure_vm(ORG, WG_A)
+        await hub_start(manager, WG_A)
         return before, during, (await manager.capacity()).room_mib, manager.reserved
 
     before, during, after, reserved = harness.run(body)
@@ -1703,9 +1618,7 @@ def test_two_clones_never_share_the_last_room(harness: Harness) -> None:
             return await original(in_flight)
 
         manager.env.capacity = capacity  # type: ignore[method-assign]
-        results = await asyncio.gather(
-            manager.ensure_vm(ORG, WG_B), manager.ensure_vm(ORG, WG_C), return_exceptions=True
-        )
+        results = await asyncio.gather(hub_start(manager, WG_B), hub_start(manager, WG_C), return_exceptions=True)
         codes = sorted(result.code if isinstance(result, RunnerError) else "ok" for result in results)
         return codes, manager.reserved, (await manager.capacity()).room_mib
 
@@ -1735,7 +1648,7 @@ def test_a_cold_clone_books_the_disk_it_really_gets(harness: Harness, golden_gib
 
     async def body(manager: VmManager) -> Any:
         await manager.wait_reconciled()
-        row = await manager.ensure_vm(ORG, WG_A, cpus=cpus)
+        row = await hub_start(manager, WG_A, cpus=cpus)
         return row, await records.disk_of(manager.env.db, row.id)
 
     row, disk = harness.run(body)
@@ -1764,7 +1677,7 @@ def test_a_shared_golden_cache_is_read_by_its_own_lookup_on_every_path(
 ) -> None:
     """Review 2 of #1858: a ready golden may be a shared cache outside the runner's prefix, which `Lima.get` refuses
     (`lima_foreign_instance`). The disk of its clones (`pool.clone_disk_gib`) is read with `Lima.shared`: the pool
-    fills, its purge keeps the warm VM, a session takes it, and a cold clone books the disk it really gets."""
+    fills, its purge keeps the warm VM, the golden switch takes it, and a cold clone books the disk it really gets."""
     golden = _shared_golden(harness, golden_gib)
     harness.settings = settings(pool_size=1)
 
@@ -1775,8 +1688,9 @@ def test_a_shared_golden_cache_is_read_by_its_own_lookup_on_every_path(
         assert ref is not None
         purged = await manager.pool.purge(ref)
         pooled = await records.live(manager.env.db, "pool")
-        taken = await manager.ensure_vm(ORG, WG_A)
-        cold = await manager.ensure_vm(ORG, WG_B, cpus=2)
+        taken = await manager.pool.take(ref, ORG, WG_A, SETTINGS.cpus)
+        assert taken is not None
+        cold = await hub_start(manager, WG_B, cpus=2)
         return added, purged, [row.id for row in pooled], taken, cold, await records.disk_of(manager.env.db, cold.id)
 
     added, purged, pooled, taken, cold, cold_disk = harness.run(body)
@@ -1798,7 +1712,7 @@ def test_the_vm_state_item_names_the_row_s_own_disk(harness: Harness) -> None:
 
     async def body(manager: VmManager) -> Any:
         await manager.wait_reconciled()
-        row = await manager.ensure_vm(ORG, WG_A, cpus=2)
+        row = await hub_start(manager, WG_A, cpus=2)
         return await records.disk_of(manager.env.db, row.id)
 
     disk = harness.run(body)

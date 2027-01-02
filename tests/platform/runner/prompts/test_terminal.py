@@ -18,6 +18,7 @@ from agent_runner.subagents import instructions
 from agent_runner.terminal import attached
 
 from ..reconcile.rig import Rig
+from ..sessions.kit import OTHER_VM, VM_MISSING
 from .kit import add_prompt, pull, run, setup
 
 AT = "2026-11-21T12:00:02.000Z"
@@ -276,9 +277,8 @@ def test_a_suspended_main_session_is_woken_for_a_terminal(rig: Rig, monkeypatch:
         child = await pk.add_session(3, state="suspended", depth=1)
         woken: list[str] = []
 
-        async def resume(session: Any, amend: Any = None, reason: Any = None, *, waits_for_room: bool = False) -> str:
+        async def resume(session: Any, amend: Any = None, reason: Any = None) -> str:
             assert reason == TERMINAL_WAKE  # the hub learns why it resumed
-            assert not waits_for_room
             woken.append(session.id)
             return RESUMED
 
@@ -290,6 +290,27 @@ def test_a_suspended_main_session_is_woken_for_a_terminal(rig: Rig, monkeypatch:
         monkeypatch.setattr(pause, "deferred", lambda _env, _session: True)
         assert await pk.deliverer.wake_session(suspended) is None  # the credit is used up: it stays paused
         assert woken == [suspended]
+
+    run(rig, body)
+
+
+def test_a_terminal_wakes_its_session_on_the_named_vm_and_no_other(rig: Rig) -> None:
+    """Rule E-110 at the wake for a person's terminal: the VM the hub names, and without one a refusal."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        pk.name_vm(sid, OTHER_VM)
+        assert await pk.deliverer.wake_session(sid) == RESUMED
+        assert pk.kit.vms.calls == [{"session_id": sid, "vm": OTHER_VM.id, "book": False}]
+        assert (await pk.session(sid)).vm_id == OTHER_VM.id
+        unnamed = await pk.add_session(2, state="suspended")
+        pk.name_vm(unnamed, None)
+        pk.kit.vms.calls.clear()
+        assert await pk.deliverer.wake_session(unnamed) == "vm_start_failed"
+        assert pk.kit.vms.calls == [{"session_id": unnamed, "vm": None, "book": False}]
+        assert (await pk.session(unnamed)).state == "failed"
+        assert (await pk.statuses())[-1]["details"] == VM_MISSING
 
     run(rig, body)
 

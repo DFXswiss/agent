@@ -17,15 +17,14 @@ from agent_runner.vm.extensions import Retire, RetireHook
 from agent_runner.vm.lifecycle import DEDICATED_GRACE_S, VmManager
 from agent_runner.vm.records import VmRow
 
-from .guests import NOW, ORG, WG_A, Harness
-from .test_broken import time_out_starts_of
+from .guests import NOW, ORG, WG_A, Harness, hub_start
 from .test_lifecycle import settings
 
 LATER = timedelta(seconds=DEDICATED_GRACE_S + 1)
 
 
-def start(harness: Harness, task: str, *, prefer: tuple[str, ...] = (), dedicated: bool = True) -> tuple[VmRow, str]:
-    """A new session of `task` placed like the session start does; returns its VM and the session."""
+def start(harness: Harness, task: str, *, new: bool = False, dedicated: bool = True) -> tuple[VmRow, str]:
+    """A new session of `task` as the hub orders it (`new`: on a new VM); returns its VM and the session."""
     session = str(uuid.uuid4())
     harness.sql(
         "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, created_at)"
@@ -34,8 +33,7 @@ def start(harness: Harness, task: str, *, prefer: tuple[str, ...] = (), dedicate
     )
 
     async def body(manager: VmManager) -> VmRow:
-        chosen = task if dedicated else None
-        return await manager.ensure_vm(ORG, WG_A, session_id=session, prefer=list(prefer), dedicated=chosen)
+        return await hub_start(manager, WG_A, session_id=session, new=new, dedicated=task if dedicated else None)
 
     return harness.run(body), session
 
@@ -59,19 +57,19 @@ def shared(harness: Harness) -> VmRow:
     """The workgroup's long-lived VM (the one the operational test ran on before)."""
     harness.add_golden(guest="0.12.0")
     harness.settings = settings(pool_size=0)
-    row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    row: VmRow = harness.run(lambda manager: hub_start(manager, WG_A))
     return row
 
 
 def test_two_test_tasks_in_a_row_run_in_two_fresh_vms_and_none_is_left(harness: Harness, shared: VmRow) -> None:
-    first, first_session = start(harness, str(uuid.uuid4()), prefer=(shared.id,))  # a member's choice is ignored
+    first, first_session = start(harness, str(uuid.uuid4()))
     assert first.id != shared.id
     assert first.golden_version == "g1"
     end(harness, first_session)  # the task is closed: the hub stops its session
     harness.now += LATER
     assert sweep(harness) == [first.id]
 
-    second, second_session = start(harness, str(uuid.uuid4()), prefer=(shared.id, first.id))
+    second, second_session = start(harness, str(uuid.uuid4()))
     assert second.id not in {shared.id, first.id}
     end(harness, second_session)
     harness.now += LATER
@@ -87,13 +85,20 @@ def test_two_test_tasks_in_a_row_run_in_two_fresh_vms_and_none_is_left(harness: 
 def test_no_other_session_shares_a_vm_of_a_test_task(harness: Harness, shared: VmRow) -> None:
     task = str(uuid.uuid4())
     own, _session = start(harness, task)
-    other, _ = start(harness, str(uuid.uuid4()), prefer=(own.id,))  # another test task: its own VM again
-    plain, _ = start(harness, str(uuid.uuid4()), prefer=(own.id,), dedicated=False)  # an ordinary session
+    other, _ = start(harness, str(uuid.uuid4()))  # another test task: its own VM again
+    plain, _ = start(harness, str(uuid.uuid4()), dedicated=False)  # an ordinary session
     assert len({own.id, other.id, shared.id}) == 3
-    assert plain.id == shared.id  # never a VM made for a task
-    child, _ = start(harness, task, prefer=(own.id,))  # a subagent of the task: the task's own VM (ADR-112)
+    assert plain.id == shared.id
+    child, _ = start(harness, task)  # a subagent of the task: the task's own VM (ADR-112)
     assert child.id == own.id
     assert harness.sql("SELECT dedicated_task_id::text AS t FROM runner.vm WHERE id = %s", (own.id,)) == [{"t": task}]
+
+    async def mixed(manager: VmManager) -> Any:
+        with pytest.raises(RunnerError) as caught:  # a faulty order that would mix the tasks (ADR-820 section 3)
+            await hub_start(manager, WG_A, vm=own.id, task_id=str(uuid.uuid4()))
+        return caught.value.name
+
+    assert harness.run(mixed) == "vm_foreign"
 
 
 def test_a_resume_takes_the_tasks_own_stopped_vm_and_a_vm_in_use_stays(harness: Harness, shared: VmRow) -> None:
@@ -105,7 +110,7 @@ def test_a_resume_takes_the_tasks_own_stopped_vm_and_a_vm_in_use_stays(harness: 
     assert sweep(harness) == []  # a paused session of the open task keeps it
 
     async def resume(manager: VmManager) -> VmRow:
-        return await manager.ensure_vm(ORG, WG_A, prefer=[own.id], dedicated=task)
+        return await hub_start(manager, WG_A, vm=own.id, dedicated=task)
 
     again: VmRow = harness.run(resume)
     assert (again.id, again.state) == (own.id, "running")
@@ -122,51 +127,6 @@ def test_a_resume_takes_the_tasks_own_stopped_vm_and_a_vm_in_use_stays(harness: 
 
     assert sweep(harness, Retire("ctx", [RetireHook("test.flush", flush, pending)])) == [own.id]
     assert flushed == [own.id]  # the final checkpoints of a running VM are taken first
-
-
-def _resume(harness: Harness, task: str, own: VmRow, *, reconcile: bool = True) -> VmRow:
-    async def body(manager: VmManager) -> VmRow:
-        manager._reconciled.set()  # without `reconcile`: the start's reconciliation ran before the instance went
-        return await manager.ensure_vm(ORG, WG_A, prefer=[own.id], dedicated=task)
-
-    row: VmRow = harness.run(body, reconcile=reconcile)
-    return row
-
-
-def test_the_tasks_own_vm_that_does_not_start_again_is_set_aside_for_a_fresh_one(
-    harness: Harness, shared: VmRow
-) -> None:
-    """HOT-34 for a test task: both attempts of the restart of its own stopped VM fail; the VM is set aside and the
-    resume gets a fresh VM made for the task."""
-    task = str(uuid.uuid4())
-    own, session = start(harness, task)
-    harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (session,))
-    harness.run(lambda manager: manager.stop_vm(own.id))
-    time_out_starts_of(harness, own.lima_name)
-    fresh = _resume(harness, task, own)
-    assert fresh.id not in {own.id, shared.id}
-    assert harness.sql("SELECT dedicated_task_id::text AS t FROM runner.vm WHERE id = %s", (fresh.id,)) == [{"t": task}]
-    aside = harness.run(lambda manager: manager.broken())
-    assert [(item.vm_id, item.code) for item in aside] == [(own.id, "lima_timeout")]
-    # the task is over: its fresh VM goes, the one set aside keeps its disk for the analysis
-    end(harness, session)
-    harness.now += LATER
-    assert sweep(harness) == [fresh.id]
-    assert [row["state"] for row in harness.vms() if row["id"] == own.id] == ["stopped"]
-
-
-def test_the_tasks_own_vm_whose_instance_is_gone_gives_way_to_a_fresh_one(harness: Harness, shared: VmRow) -> None:
-    """HOT-38 for a test task: the instance of its own stopped VM is gone; the row goes and the resume gets a fresh VM
-    made for the task."""
-    task = str(uuid.uuid4())
-    own, session = start(harness, task)
-    harness.sql("UPDATE runner.session SET state = 'suspended' WHERE id = %s", (session,))
-    harness.run(lambda manager: manager.stop_vm(own.id))
-    harness.fake.instances.pop(own.lima_name)  # moved aside by hand, after the start's reconciliation
-    fresh = _resume(harness, task, own, reconcile=False)
-    assert fresh.id not in {own.id, shared.id}
-    assert [row["state"] for row in harness.vms() if row["id"] == own.id] == ["deleted"]
-    assert ("vm.restart_failed", {"vm_id": own.id, "code": "lima_instance_missing"}) in harness.logs
 
 
 def test_a_failed_delete_is_tried_again_and_a_vm_used_again_meanwhile_stays(harness: Harness, shared: VmRow) -> None:
@@ -237,7 +197,14 @@ def test_the_golden_switch_and_the_minimum_leave_vms_of_test_tasks_to_their_task
     switched = harness.run(lambda manager: manager.golden_switch.run_pass())
     assert own.id not in switched  # never switched: it goes with its task
     assert own.id in [row["id"] for row in harness.live()]
-    # its guest is below the minimum now: the task's next session gets a current VM of its own instead
-    fresh, _ = start(harness, task, prefer=(own.id,))
+    # its guest is below the minimum now: no session starts there any more, the hub names a new VM of the task's own
+
+    async def refused(manager: VmManager) -> Any:
+        with pytest.raises(RunnerError) as caught:
+            await hub_start(manager, WG_A, vm=own.id, dedicated=task)
+        return caught.value.name
+
+    assert harness.run(refused) == "guest_unsupported"
+    fresh, _ = start(harness, task, new=True)
     assert fresh.id != own.id
     assert fresh.golden_version == "g2"

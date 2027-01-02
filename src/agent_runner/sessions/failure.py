@@ -11,6 +11,8 @@ task's chat, which the web and `task show` read:
 - `fields`: the JSON pointers the guest named for a request that failed its schema (`GuestRefused.pointers`), joined
   with spaces - field names of the runner's own request, never a value; the root pointer (the request itself, e.g. a
   missing field) is left out;
+- `decision_missing`, `vm_fault`, `capacity`: at the step `vm`, the decision the hub left out (`sessions.vm`), what the
+  device found wrong with the VM the hub named, or the resource it had no room in (`vm_details`);
 - `restored_from`: the checkpoint the request restored (`restore.object_id`), when it restored one;
 - `model_guest_change`: at the step `model`, the guest change the session's required model needs and the VM's golden
   lacks (`model_details`); a failure at that step never counts against a restored checkpoint (`model_step`);
@@ -28,6 +30,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_runner.guestlink.errors import GuestError, GuestRefused
+from agent_runner.vm import named
 
 TEXT_MAX = 256
 _PRINTABLE_RE = re.compile(r"[^ -~]")
@@ -66,19 +69,30 @@ CAPACITY_TEXT = {
     "disk": "disk space for its VM",
     "memory": "memory for its VM",
     "turn": "room for its VM while requests of another kind go first",
-    "workgroup_busy": "turn for its VM in time: other starts of the workgroup were ahead",
+    "golden": "image for its VM yet",
+}
+VM_TEXT = {
+    "instance_missing": "The VM the hub named is not on the device",
+    "vm_foreign": "The VM the hub named belongs to another workgroup or task",
+    "vm_moved": "The hub named another VM than the one that holds the conversation of this subagent",
+    "guest_unsupported": "The guest of the VM the hub named is older than this runner supports",
 }
 
 
 def vm_details(code: str, name: str | None) -> dict[str, object] | None:
-    """The `details` of a start refused at the step `vm` for lack of capacity (`capacity_exhausted` with the refused
-    resource `name`, `vm.lifecycle.VmManager._refuse`; 2026-12-15: a subagent refused for the disk ended as a bare
-    `failed`): `step` `vm`, `capacity` the resource and `cause`, one English sentence of both. None for any other
-    failure; where the session goes next is the hub's decision, not the device's: a main session gets its next attempt
-    (`agent_hub.sessions.retry`), a child session ends with this failure (a next attempt for it is the follow-up pull
-    request 1310)."""
+    """The `details` of a start or resume refused at the step `vm` (`vm.lifecycle.VmManager.ensure_vm`), each with
+    `cause`, one English sentence: for lack of capacity (`capacity_exhausted`) `capacity`, the refused resource `name`;
+    without a VM in the hub's order `decision_missing` `sessions.vm` (ADR-820 section 4, rule E-110); for a named VM
+    the device cannot use `vm_fault`, what it found. None without a name. Where the session goes next is the hub's
+    decision, not the device's."""
     if code != "capacity_exhausted":
-        return None
+        if name is None:
+            return None
+        if name == named.MISSING:
+            cause = f"The hub named no VM for this session (decision_missing {name})."
+            return {"step": "vm", "decision_missing": name, "cause": cause}
+        cause = f"{VM_TEXT.get(name, 'The VM the hub named could not be used')} ({code}, {name})."
+        return {"step": "vm", "vm_fault": _text(name), "cause": _text(cause)}
     resource = _text(name) if name else "unknown"
     text = CAPACITY_TEXT.get(resource, f"capacity for its VM ({resource})")
     cause = f"The device had no {text} (capacity_exhausted, {resource})."
@@ -125,7 +139,16 @@ def log_text(details: Mapping[str, object] | None) -> str:
     if not details:
         return ""
     parts = []
-    for key in ("step", "capacity", "guest_error", "guest_status", "fields", "restored_from"):
+    for key in (
+        "step",
+        "decision_missing",
+        "vm_fault",
+        "capacity",
+        "guest_error",
+        "guest_status",
+        "fields",
+        "restored_from",
+    ):
         value = details.get(key)
         if value is not None:
             parts.append(f"{key}={str(value).replace(' ', ',')}")

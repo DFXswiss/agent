@@ -36,7 +36,7 @@ from agent_runner.sessions import records
 from agent_runner.vm import records as vm_records
 
 from ..reconcile.rig import Rig
-from ..sessions.kit import OWNER, session_id
+from ..sessions.kit import OTHER_VM, OWNER, session_id
 from .kit import PKit, PromptGuest, add_prompt, pull, run, setup
 
 PAIRING = "01a22cdd-9c7d-7aaa-b550-0000000000c1"
@@ -201,6 +201,7 @@ async def _switched(env: Any) -> tuple[PKit, OrchestratorEnv, str]:
     assert await moves.step(orch) == ["saved"]
     assert await pk.deliverer.pause([sid]) == {sid: True}
     await vm_records.update(env.pool, old, state="deleted")
+    pk.name_vm(sid, OTHER_VM)
     assert isinstance(pk.guest, OrchestratorGuest)
     pk.guest.claimed = False
     return pk, orch, sid
@@ -257,6 +258,7 @@ def test_a_web_prompt_reaches_the_orchestrator_after_the_golden_switch(rig: Rig,
         assert await pk.deliverer.pause([sid]) == {sid: True}
         assert (await pk.session(sid)).state == "suspended"
         await vm_records.update(env.pool, old, state="deleted")
+        pk.name_vm(sid, OTHER_VM)
         if case == "older_hub":
             _entry(pk, sid, orchestrator_gate=None)
         await (_moved_and_held if case == "held" else _moved_and_reached)(env, pk, orch, sid, old)
@@ -276,6 +278,7 @@ def test_a_web_prompt_reaches_the_orchestrator_after_its_vm_was_made_anew(rig: R
         # the VM was stopped while the session was paused; its restart failed and it was set aside (HOT-34)
         await vm_records.update(env.pool, old, state="stopped")
         assert await vm_records.mark_broken(env.pool, old, "lima_timeout", orch.now())
+        pk.name_vm(sid, OTHER_VM)
         await _moved_and_held(env, pk, orch, sid, old)
         assert session_id(1) == sid
 

@@ -24,7 +24,7 @@ from agent_runner.vm.guest_hub import SessionLinks, code_of, states_of
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.pool import VmSettings
 
-from .guests import NOW, ORG, SETTINGS, WG_A, Harness
+from .guests import NOW, SETTINGS, WG_A, Harness, hub_start
 
 LINK = "0193000a-0000-7000-8000-0000000000a1"
 CODE = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8"
@@ -91,7 +91,7 @@ def running(harness: Harness) -> Any:
     harness.settings = VmSettings(**{**SETTINGS.__dict__, "pool_size": 0})
 
     async def body(manager: VmManager) -> Any:
-        return await manager.ensure_vm(ORG, WG_A)
+        return await hub_start(manager, WG_A)
 
     return harness.run(body)
 

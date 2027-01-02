@@ -10,7 +10,7 @@ and the clocks.
 from __future__ import annotations
 
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -26,7 +26,7 @@ from agent_runner.sessions.records import Outbox, time_text
 from agent_runner.store.pool import reader
 from agent_runner.sync.confirm import Confirmations
 from agent_runner.sync.outbox import deferred
-from agent_runner.vm.lifecycle import Bond
+from agent_runner.vm.named import NamedVm
 from agent_runner.vm.records import VmRow
 
 
@@ -38,16 +38,14 @@ class Vms(Protocol):
         org_id: str,
         wg_id: str,
         *,
-        session_id: str | None = None,
-        prefer: Sequence[str] = (),
-        dedicated: str | None = None,
-        bond: Bond | None = None,
-        avoid: Sequence[str] = (),
+        vm: NamedVm | None,
+        session_id: str,
         task_id: str | None = None,
-        program: str | None = None,
-        cpus: int | None = None,
-        size_named: bool = True,
+        dedicated: str | None = None,
+        book: bool = True,
     ) -> VmRow: ...
+
+    def arrived(self, session_id: str) -> None: ...
 
     async def client(self, row: VmRow) -> GuestClient: ...
 

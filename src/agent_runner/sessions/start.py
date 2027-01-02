@@ -4,10 +4,10 @@
 queue of starts and resumes (`sessions.gate`: no bound, HOT-42):
 
 0. local row `requested` (a session already known locally is never started twice);
-1. `vm_assigning`: `VmManager.ensure_vm` in the order of ADR-075 section 4 (the hub's `vm_id_pref`, then the VM
-   of the parent session for a subagent or of the `resume_from` session, then a running VM of the workgroup with
-   room -> a stopped one with room, or its golden replacement -> pool -> clone); the session row names its VM from
-   then on and every later transition carries it;
+1. `vm_assigning`: the VM the hub named for the session (`Desired.vm`, rule E-110), made or started when it does not
+   run (`VmManager.ensure_vm`); the session row names it from then on and every later transition carries it. An order
+   without a VM fails the start `vm_start_failed` with `decision_missing` `sessions.vm` in its details: the device never
+   takes one of its own choice, and it holds and repeats no start;
 2. `vm_ready`: guest health assigned to this workgroup; the journal task starts reading the VM;
    before step 4 creates the guest session the hub must have taken this transition (`sync.confirm`, ADR-2928): a
    session the hub ended meanwhile, because it goes on on another device, never starts here;
@@ -26,9 +26,10 @@ guest moves there only after the tools arrived and the TUI is up) and `working` 
 (`sessions/journal.py`). Every transition carries the
 device time. Failures end the session `failed` with the reason of `session-failure-reasons.json`:
 
-- VM could not be made ready (clone/start/restart): `vm_start_failed`; the workgroup's VM was set aside after a
-  failed restart and no replacement could be made (HOT-34): `vm_set_aside`;
-- no room and no idle VM to stop, or no ready golden yet (a device still building it): `capacity_exhausted`;
+- the named VM could not be made ready (clone, start, restart), is not on the device or is not the workgroup's, or the
+  order names none: `vm_start_failed`; it was set aside after a failed restart (HOT-34): `vm_set_aside`; each with the
+  fact in its details (`failure.vm_details`);
+- no room in memory or on the disk for it, or no ready golden yet (a device still building it): `capacity_exhausted`;
 - guest not reachable, not healthy or not assigned to the workgroup: `guest_unreachable`;
 - no model access for the owner's preference on this device (no usable credential of the owner, no platform key or
   an org device for the platform access): `model_access_unavailable`;
@@ -53,7 +54,7 @@ runs (the guest journal reported `failed`, the hub stopped it), the start stops 
 
 Budget measurement (`StartTimer`): the monotonic time of every step from the start of step 1, logged as fact lines
 (`runner.session start_step ...`) with the VM path and `over_budget=1` when a step exceeded its budget of 05 section
-6.1 (pool 0.1 s, restart and clone 6 s, model choice 0.05 s, sandbox 0.3 s, tools at the agent 2 s after
+6.1 (running 0.1 s, restart and clone 6 s, model choice 0.05 s, sandbox 0.3 s, tools at the agent 2 s after
 `agent_starting`, TUI up 2 s after that, prompt accepted 0.5 s after that). The total from step 1 to `working` is
 logged with the path.
 """
@@ -62,7 +63,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
@@ -84,7 +85,7 @@ from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
 from agent_runner.sessions import bootkey, failure, harness, lifetime, profiles, pull_repos, records
-from agent_runner.sessions.desired import Desired, program_fields, vm_choice, vm_program, vm_size_choice
+from agent_runner.sessions.desired import Desired, program_fields
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.extensions import InitialPrompt
@@ -93,11 +94,10 @@ from agent_runner.subagents import guest_features
 from agent_runner.subagents import limits as subagent_limits
 from agent_runner.sync.confirm import CONFIRMED
 from agent_runner.vm import records as vm_records
-from agent_runner.vm.lifecycle import Bond
 from agent_runner.vm.records import VmRow
 
 HEALTH_TIMEOUT_S = 5.0
-VM_BUDGET_S = {"running": 0.1, "pool": 0.1, "restart": 6.0, "clone": 6.0}
+VM_BUDGET_S = {"running": 0.1, "restart": 6.0, "clone": 6.0}
 STEP_BUDGET_S = {"model": 0.05, "sandbox": 0.3}
 TOOLS_BUDGET_S = 2.0
 TUI_BUDGET_S = 2.0
@@ -294,7 +294,7 @@ def _final(exc: StartFailed) -> StartFailed:
 
 
 FINAL_REASONS = frozenset({"skills_unavailable"})
-"""Start failures a start set up again on another VM cannot help (`Starter.restart` raises them): the organization's
+"""Start failures a start set up again cannot help (`Starter.restart` raises them): the organization's
 skill source needs an admin or the owner (ADR-433 section 5), and the hub does not retry it (ADR-371)."""
 
 
@@ -448,9 +448,9 @@ class Starter:
     async def take_up(self, session: records.LocalSession, desired: Desired) -> StartReport:
         """Go on with a start the stop of the daemon cut off before its agent was starting (PR 3021; a subagent whose
         request the pipeline takes up again, `subagents.controller`). Before `vm_ready` no guest knows the session: the
-        steps run as at a first start. From `vm_ready` on the guest of its VM may hold a half-made session, which it
-        never makes a second time: the start is set up again on another VM (`restart`), once the hub took its `vm_ready`
-        as at a first start (`_confirmed`)."""
+        steps run as at a first start. From `vm_ready` on the start is set up again (`restart`) on the VM the hub names
+        now, once the hub took its `vm_ready` as at a first start (`_confirmed`). That may be the same VM: its guest
+        answers a request it took already without making the session a second time, and refuses another one."""
         async with self.env.turn("start", session.id):
             try:
                 return await self._take_up(session, desired)
@@ -471,7 +471,7 @@ class Starter:
             if self.env.confirm is not None:
                 self.env.confirm.ask(sid)
             await self._confirmed(sid)
-            if not await self.restart(session, desired):
+            if not await self.restart(session, desired, same=True):
                 raise StartFailed("device_shutdown")
             await self._step(sid, "sandbox_ready")
             await self._step(sid, "agent_starting")
@@ -564,45 +564,34 @@ class Starter:
             await self._advance(sid, "stopped")
         raise Ended
 
-    async def restart(self, session: records.LocalSession, desired: Desired) -> bool:
-        """Set the start of `session` up again on another VM (HOT-42): its agent made no progress on its VM. The
-        session stays `agent_starting` (the hub's start states only go forward); a VM of the workgroup other than the
-        old one is booked for it (`avoid`) - from then on the journal of the old VM no longer speaks for it -, the
-        guest session on the old VM is stopped, and steps 2-4 run on the new VM - the access resolved anew is stored
-        before the guest session is created, as at a first start; the next transition from the journal names the new VM
-        and that access. A new subagent is set up again the same way: it has its own empty workspace and may run on
-        another VM than its parent (ADR-364 addendum 1; its request is completed by the subagent area as at its start).
-        False (logged `start_restart_failed`) when that is not possible: a session of a test workgroup (its VM is its
-        task's own), no other VM, or a failed step. A step that fails for a reason a new attempt cannot help
-        (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5; and every failure decided at the step
-        `model`, `failure.model_step`: a required model the new VM's golden does not know, or a decision of the hub the
-        model needs that it did not name, `decision_missing`) raises its `StartFailed`, so the caller ends the session
-        with that reason and its details instead of a retry; so does a claim of an access outside the permitted provider
-        families the hub did not answer (`access.CLAIM_UNANSWERED`, ADR-775 section 3), as `model_access_unavailable`
-        (`_final`)."""
+    async def restart(self, session: records.LocalSession, desired: Desired, *, same: bool = False) -> bool:
+        """Set the start of `session` up again on the VM the hub names for it now (HOT-42): its agent made no progress
+        on its VM. The session stays `agent_starting` (the hub's start states only go forward); the named VM is booked
+        for it - from then on the journal of the old VM no longer speaks for it -, the guest session on the old VM is
+        stopped, and steps 2-4 run on the named VM - the access resolved anew is stored before the guest session is
+        created, as at a first start; the next transition from the journal names the new VM and that access. A new
+        subagent is set up again the same way: it has its own empty workspace (its request is completed by the subagent
+        area as at its start).
+        False (logged `start_restart_failed`) when that is not possible: the hub still names the VM the start hung on -
+        the device takes no other one in its place, unless `same`: a start that was cut off (`take_up`) goes on there -,
+        or a failed step. A refusal of the named VM, also an order without one (`named_vm`), raises its `StartFailed`,
+        so the caller ends the session with that fact; so does a step that fails for a reason a new attempt cannot help
+        (`FINAL_REASONS`: the organization's skill source, ADR-433 section 5; a VM without the guest change the hub
+        named, `combination_unavailable`; and every failure decided at the step `model`, `failure.model_step`: a
+        required model the new VM's golden does not know, or a decision of the hub the model needs that it did not name,
+        `decision_missing`) and a claim of an access outside the permitted provider families the hub did not answer
+        (`access.CLAIM_UNANSWERED`, ADR-775 section 3), as `model_access_unavailable` (`_final`)."""
         env = self.env
         sid, old = session.id, session.vm_id
-        if old is None or desired.vm_dedicated or await self._dedicated(old):
-            env.line(f"start_restart_failed session_id={sid} code=not_movable")
+        if not same and desired.vm is not None and desired.vm.id == old:
+            env.line(f"start_restart_failed session_id={sid} code=vm_unchanged")
             return False
-        others = [row.id for row in await vm_records.of_workgroup(env.db, desired.wg_id) if row.id != old]
-        try:
-            row = await env.vms.ensure_vm(
-                desired.org_id,
-                desired.wg_id,
-                session_id=sid,
-                avoid=[old, *await self._lacking(desired, others)],
-                task_id=desired.task_id,
-                **vm_size_choice(desired),
-                **vm_program(desired),
-            )
-        except RunnerError as exc:
-            env.line(f"start_restart_failed session_id={sid} code={exc.code}")
-            return False
-        await stop_guest(env, sid, old)
-        # the boot key the guest of the old VM reported is not the one of the guest this start goes to (ADR-538
-        # section 3): none is known until the new guest's answer names one, also when this attempt fails before it
-        await self._set(sid, boot_key=None)
+        row = await self.named_vm(desired)
+        if row.id != old:
+            await stop_guest(env, sid, old)
+            # the boot key the guest of the old VM reported is not the one of the guest this start goes to (ADR-538
+            # section 3): none is known until the new guest's answer names one, also when this attempt fails before it
+            await self._set(sid, boot_key=None)
         try:
             with access.attempt(env.context, sid):  # the proposal lives only for this attempt, as in `_steps`
                 await self._restarted(row, desired)
@@ -610,7 +599,7 @@ class Starter:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
             if exc.reason == access.CLAIM_UNANSWERED:
                 raise _final(exc) from exc
-            if exc.reason in FINAL_REASONS or failure.model_step(exc.details):
+            if exc.reason in {*FINAL_REASONS, COMBINATION_UNAVAILABLE} or failure.model_step(exc.details):
                 raise
             return False
         except RunnerError as exc:
@@ -668,66 +657,43 @@ class Starter:
             # token file or instance directory gone: the VM cannot be reached
             raise StartFailed("guest_unreachable") from None
 
-    async def _dedicated(self, vm_id: str) -> bool:
-        """The VM was made for one task of a test workgroup (ADR-112): its sessions never move to a shared VM - also a
-        child the hub does not list yet, whose `Desired` names no `vm_dedicated` (review of ADR-364 addendum 1)."""
-        row = await vm_records.get(self.env.db, vm_id)
-        return row is not None and row.dedicated_task_id is not None
-
-    async def _origin_vm(self, desired: Desired) -> str | None:
-        """The VM of the session this one continues: the parent of a subagent, else the `resume_from` session."""
-        origin = desired.parent_session_id or desired.resume_from
-        if origin is None:
-            return None
-        async with self.env.transaction() as conn:
-            found = await records.get(conn, origin)
-        return None if found is None else found.vm_id
-
-    async def _ensure_vm(self, desired: Desired, timer: StartTimer) -> VmRow:
-        """The VM of the session (module docstring, step 1). When the hub names a guest change the session needs
-        (`Desired.guest_change`: the terminal of the second program for a window), the workgroup's VMs whose guest
-        lacks it are left out, and a VM made from a golden without it fails the start visibly
-        (`combination_unavailable`): a session that cannot be used never starts."""
-        env = self.env
-        before = {row.id: row.state for row in await vm_records.of_workgroup(env.db, desired.wg_id)}
-        avoid = await self._lacking(desired, before)
-        pool = {row.id for row in await vm_records.live(env.db, "pool")}
-        prefer = [vm for vm in (desired.vm_id_pref, await self._origin_vm(desired)) if vm is not None]
+    async def named_vm(self, desired: Desired, *, book: bool = True) -> VmRow:
+        """The VM the hub named for the session, running (`VmManager.ensure_vm`; a resume does not `book` it): this one
+        or a `StartFailed` with the fact, never another VM and no second try here."""
         try:
-            row = await env.vms.ensure_vm(
+            return await self.env.vms.ensure_vm(
                 desired.org_id,
                 desired.wg_id,
+                vm=desired.vm,
                 session_id=desired.session_id,
-                prefer=prefer,
-                avoid=avoid,
-                bond=Bond(desired.session_id, desired.task_id, desired.depth),
                 task_id=desired.task_id,
-                **vm_choice(desired),
+                dedicated=desired.task_id if desired.vm_dedicated else None,
+                book=book,
             )
         except RunnerError as exc:
             reason = exc.code if exc.code in VM_REASONS else "vm_start_failed"
             raise StartFailed(reason, failure.vm_details(reason, exc.name)) from None
-        except PoolTimeout:
+
+    async def _ensure_vm(self, desired: Desired, timer: StartTimer) -> VmRow:
+        """The VM of the session (module docstring, step 1). When the hub names a guest change the session needs
+        (`Desired.guest_change`: the terminal of the second program for a window), a named VM whose guest lacks it fails
+        the start visibly (`combination_unavailable`): a session that cannot be used never starts."""
+        env = self.env
+        before = None if desired.vm is None else await vm_records.get(env.db, desired.vm.id)
+        try:
+            row = await self.named_vm(desired)
+        except (StartFailed, PoolTimeout):
             raise  # a busy store: the start takes the steps up again (`STORE_ATTEMPTS`)
         except Exception as exc:
             env.line(f"vm_error session_id={desired.session_id} error={type(exc).__name__}")
             raise StartFailed("vm_start_failed") from None
         # steps taken up again after a busy store keep the path the first run found (review of HOT-42: its VM is
         # booked and running by then, which would read as `running`)
-        if timer.path is None and row.id in before:
-            timer.path = "running" if before[row.id] == "running" else "restart"
-        elif timer.path is None:
-            timer.path = "pool" if row.id in pool else "clone"
+        if timer.path is None:
+            timer.path = "clone" if before is None else "running" if before.state == "running" else "restart"
         self.observe(desired.session_id, "vm")
         await self._holds_change(desired, row.id)
         return row
-
-    async def _lacking(self, desired: Desired, vms: Iterable[str]) -> list[str]:
-        """The VMs among `vms` whose guest lacks the guest change the hub named for the session; none without one."""
-        change = desired.guest_change
-        if change is None:
-            return []
-        return [vm for vm in vms if not await guest_features.holds_change(self.env.db, vm, change)]
 
     async def _holds_change(self, desired: Desired, vm_id: str) -> None:
         """`StartFailed` when the guest of `vm_id` lacks the guest change the hub named for the session."""

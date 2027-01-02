@@ -109,7 +109,7 @@ class Scene:
         from agent_runner.prompts import session_state  # noqa: PLC0415
 
         self.journal_seq += 1
-        row = await self.pk.kit.vms.ensure_vm(ORG, WG2)
+        row = await self.pk.kit.vms.live(ORG, WG2)
         reader = VmJournal(self.pk.kit.session_env, row, handlers=HANDLERS, observers=session_state.OBSERVERS)
         record = JournalRecord(
             seq=self.journal_seq,

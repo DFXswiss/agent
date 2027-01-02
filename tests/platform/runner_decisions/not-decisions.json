@@ -493,9 +493,6 @@
     "agent_runner.selfcheck.check": {
       "JOIN_S": "transport"
     },
-    "agent_runner.sessions.desired": {
-      "vm_size_choice": "format"
-    },
     "agent_runner.sessions.lookahead": {
       "BACKOFF_S": "transport"
     },
@@ -628,7 +625,7 @@
       "READ_S": "transport"
     },
     "agent_runner.vm.lifecycle": {
-      "WG_WAIT_NOTED_S": "format"
+      "WAIT_NOTED_S": "format"
     },
     "agent_runner.vm.lima": {
       "DEFAULT_TIMEOUTS": "transport",

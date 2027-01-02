@@ -11,9 +11,9 @@ yet no VM could do better, and nothing changes (`Stand.enforced`). The guest ver
 record (`runner.vm.golden_version` -> `runner.golden.guest_version`); a VM whose golden the store does not know, or a
 version that does not read as `major.minor.patch`, counts as below the minimum (`guest_features.knows`).
 
-Consequences: `VmManager.ensure_vm` never starts or resumes a session on an unsupported VM (the session gets a current
-VM instead), and the switch to the newest golden may replace such a VM without the state its guest cannot export
-(`vm.golden_switch`, `GoldenSwitch.outgrown`).
+Consequences: `VmManager.ensure_vm` refuses to start or resume a session on an unsupported VM (`guest_unsupported`; the
+hub decides what follows), and the switch to the newest golden may replace such a VM without the state its guest cannot
+export (`vm.golden_switch`, `GoldenSwitch.outgrown`).
 
 **Figures** (`golden_uses`, read by `status` and `doctor` from the store and the Lima home without a `limactl` call):
 per golden version named by a golden row or by a VM that is not `deleted` - its guest version, state, number of VMs,

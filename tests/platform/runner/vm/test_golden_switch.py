@@ -22,7 +22,7 @@ from agent_runner.vm.golden_switch import judge, request_times, retry_delay, vm_
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.records import VmRow
 
-from .guests import GOLDEN, NOW, ORG, WG_A, WG_B, Harness
+from .guests import GOLDEN, NOW, ORG, WG_A, WG_B, Harness, hub_start
 from .test_lifecycle import settings, stop_vm_of
 
 
@@ -180,7 +180,7 @@ def test_a_stopped_vm_with_paused_checkpointed_sessions_moves_and_the_new_vm_exi
 def test_a_running_vm_is_stopped_with_its_final_checkpoints_first(harness: Harness) -> None:
     harness.add_golden()
     harness.settings = settings(pool_size=0)
-    row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    row: VmRow = harness.run(lambda manager: hub_start(manager, WG_A))
     harness.add_golden("g2", minute=5)
     paused = harness.session(row.id, WG_A, "suspended")
     hook = Checkpoints(harness)
@@ -195,7 +195,7 @@ def test_a_running_vm_is_stopped_with_its_final_checkpoints_first(harness: Harne
 def test_a_hold_found_after_the_final_checkpoints_leaves_the_vm_stopped_as_it_is(harness: Harness) -> None:
     harness.add_golden()
     harness.settings = settings(pool_size=0)
-    row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    row: VmRow = harness.run(lambda manager: hub_start(manager, WG_A))
     harness.add_golden("g2", minute=5)
     paused = harness.session(row.id, WG_A, "suspended")
     hook = Checkpoints(harness)
@@ -338,7 +338,7 @@ def test_no_other_workgroups_vm_is_stopped_for_a_refresh(harness: Harness) -> No
     harness.physical_mib = 32768 + 8400  # one slot
 
     async def other(manager: VmManager) -> None:
-        await manager.ensure_vm(ORG, WG_B)  # takes the only slot, idle at once
+        await hub_start(manager, WG_B)  # takes the only slot, idle at once
         harness.now += timedelta(hours=2)
 
     hook = Checkpoints(harness)
@@ -355,7 +355,7 @@ def test_no_free_slot_for_the_new_vm_is_capacity_and_deletes_nothing(harness: Ha
     harness.physical_mib = 32768 + 8400
 
     async def other(manager: VmManager) -> None:
-        await manager.ensure_vm(ORG, WG_B)
+        await hub_start(manager, WG_B)
         harness.now += timedelta(hours=2)
 
     assert run_pass(harness, Checkpoints(harness), before=other) == []
@@ -436,7 +436,7 @@ def test_a_vm_that_changed_meanwhile_and_a_stopping_daemon_are_left_alone(harnes
 def test_a_lima_failure_while_stopping_is_a_failed_switch(harness: Harness) -> None:
     harness.add_golden()
     harness.settings = settings(pool_size=0)
-    row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    row: VmRow = harness.run(lambda manager: hub_start(manager, WG_A))
     harness.add_golden("g2", minute=5)
     harness.session(row.id, WG_A, "suspended")
     harness.fake.fail["stop"] = (1, "", "stop failed\n")
@@ -470,21 +470,7 @@ def test_an_unexpected_refusal_of_a_refresh_or_a_clone_is_a_failed_switch(harnes
     ]
 
 
-# -- the start path (05-runner.md section 3.3 level 3) ------------------------------------------------------------
-
-
-def test_a_start_replaces_a_stopped_vm_whose_paused_sessions_are_checkpointed(harness: Harness) -> None:
-    old = outdated_stopped(harness)
-    harness.session(old.id, WG_A, "suspended")
-    hook = Checkpoints(harness)
-
-    async def body(manager: VmManager) -> VmRow:
-        manager.retire = hook.retire()
-        return await manager.ensure_vm(ORG, WG_A)
-
-    row = harness.run(body)
-    assert row.golden_version == "g2"
-    assert harness.sql("SELECT old_vm_id FROM runner.golden_switch") == [{"old_vm_id": old.id}]
+# -- a start on a VM the switch has not moved yet ------------------------------------------------------------------
 
 
 def test_a_start_restarts_a_stopped_vm_whose_checkpoint_is_incomplete(harness: Harness) -> None:
@@ -495,23 +481,9 @@ def test_a_start_restarts_a_stopped_vm_whose_checkpoint_is_incomplete(harness: H
 
     async def body(manager: VmManager) -> VmRow:
         manager.retire = hook.retire()
-        return await manager.ensure_vm(ORG, WG_A, prefer=[old.id])  # the start of its own session
+        return await hub_start(manager, WG_A, vm=old.id)  # the start of its own session
 
     assert harness.run(body).id == old.id
-
-
-def test_a_failed_clone_at_a_start_keeps_the_old_vm(harness: Harness) -> None:
-    old = outdated_stopped(harness)
-    failing_starts(harness)
-
-    async def body(manager: VmManager) -> None:
-        manager.retire = Checkpoints(harness).retire()
-        await manager.ensure_vm(ORG, WG_A)
-
-    with pytest.raises(RunnerError):
-        harness.run(body)  # the new VM does not start, then the old one (restarted instead) does not either
-    assert [item["id"] for item in harness.live()] == [old.id]
-    assert ("vm.golden_replace_failed", {"vm_id": old.id, "code": "vm_start_failed", "reason": "none"}) in harness.logs
 
 
 def test_a_failed_delete_reuses_the_recorded_successor(harness: Harness) -> None:
@@ -794,7 +766,7 @@ def test_a_vm_held_by_a_never_savable_session_stays_and_is_never_started_or_stop
     hot24_pass(harness, hook)
     assert "checkpoint_at" not in upgrades(harness, old.id)[-1]["holds"][0]
     # a running VM with such a session (a start of that session restarted it) is not stopped for the switch either
-    assert harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[old.id])).id == old.id
+    assert harness.run(lambda manager: hub_start(manager, WG_A, vm=old.id)).id == old.id
     assert hot24_pass(harness, hook) == []
     assert hook.flushed == []
     assert [item["state"] for item in harness.live()] == ["running"]
@@ -879,7 +851,7 @@ def test_refresh_attempts_survive_restarts_and_a_vm_that_ran_gets_fresh_ones(har
     assert attempts == [1, 2, 3]
     assert harness.sql("SELECT kind, count FROM runner.golden_switch_attempt") == [{"kind": "refresh", "count": 3}]
     # the VM ran for its sessions (a start of its session restarted it): fresh chances
-    assert harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[old.id])).id == old.id
+    assert harness.run(lambda manager: hub_start(manager, WG_A, vm=old.id)).id == old.id
     hot24_pass(harness, hook)  # stopped with its final checkpoints, still missing
     harness.now += timedelta(hours=2)
     hot24_pass(harness, hook)
@@ -893,7 +865,7 @@ def test_a_refresh_without_a_free_slot_counts_no_attempt(harness: Harness) -> No
     harness.physical_mib = 32768 + 8400  # one slot
 
     async def other(manager: VmManager) -> None:
-        await manager.ensure_vm(ORG, WG_B)  # takes the only slot
+        await hub_start(manager, WG_B)  # takes the only slot
 
     harness.run(other)
     hook = Checkpoints(harness)
@@ -912,28 +884,6 @@ def test_attempts_of_vms_that_are_gone_are_pruned(harness: Harness) -> None:
     harness.session(old.id, WG_A, "working")
     hot24_pass(harness, Checkpoints(harness))
     assert harness.sql("SELECT vm_id FROM runner.golden_switch_attempt") == [{"vm_id": old.id}]
-
-
-def test_a_start_replaces_a_requested_vm_whose_only_holds_the_request_covers(harness: Harness) -> None:
-    old = outdated_stopped(harness)
-    paused = harness.session(old.id, WG_A, "suspended")
-    hook = Checkpoints(harness)
-    hook.reasons[paused] = "checkpoint_impossible"
-    hot24_pass(harness, hook)  # reported
-
-    async def start(manager: VmManager) -> VmRow:
-        manager.retire = hook.retire()
-        switch = manager.golden_switch
-        switch.hub_reads_status = switch.hub_reads_impossible = True
-        held = await manager.ensure_vm(ORG, WG_A, prefer=[old.id])  # not requested: its session restarts the old VM
-        assert held.id == old.id
-        await manager._stop(held)
-        await switch.request([old.id], {old.id: NOW + timedelta(minutes=1)})
-        return await manager.ensure_vm(ORG, WG_A)
-
-    new = harness.run(start)
-    assert new.golden_version == "g2"
-    assert [item["id"] for item in harness.live()] == [new.id]
 
 
 def test_retire_fallbacks_take_the_first_answer() -> None:
@@ -1025,7 +975,7 @@ def outdated_running(harness: Harness) -> VmRow:
     """A running VM of WG_A on golden `g1` while `g2` is the newest ready golden."""
     harness.add_golden()
     harness.settings = settings(pool_size=0)
-    row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    row: VmRow = harness.run(lambda manager: hub_start(manager, WG_A))
     harness.add_golden("g2", minute=5)
     return row
 
@@ -1110,7 +1060,7 @@ def test_a_vm_below_the_minimum_moves_when_its_sessions_rest_and_their_context_i
 def test_a_vm_below_the_minimum_pauses_its_idle_sessions_first(harness: Harness) -> None:
     harness.add_golden(guest="0.2.0")
     harness.settings = settings(pool_size=0)
-    row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    row: VmRow = harness.run(lambda manager: hub_start(manager, WG_A))
     harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
     impossible = harness.session(row.id, WG_A, "suspended")
     idle = harness.session(row.id, WG_A, "idle")
@@ -1252,8 +1202,8 @@ def test_a_stopped_vm_held_by_resting_children_of_a_resting_parent_moves_and_the
         "stopped",
         "suspended",  # never ended: its next prompt resumes it
     )
-    # the parent's next prompt chooses the new VM (`prompts.resume` names its old VM first)
-    chosen: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[old.id]))
+    # the hub names the successor for the parent's next prompt (it read `switching` and the deletion)
+    chosen: VmRow = harness.run(lambda manager: hub_start(manager, WG_A, vm=new["id"]))
     assert chosen.id == new["id"]
 
 
@@ -1349,7 +1299,7 @@ def test_resting_children_are_not_ended_while_a_refresh_finds_no_slot(harness: H
     harness.physical_mib = 32768 + 8400  # one slot
 
     async def other(manager: VmManager) -> None:
-        await manager.ensure_vm(ORG, WG_B)  # takes the only slot
+        await hub_start(manager, WG_B)  # takes the only slot
 
     harness.run(other)
     hook = Checkpoints(harness)

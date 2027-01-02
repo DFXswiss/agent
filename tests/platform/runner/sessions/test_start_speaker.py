@@ -57,7 +57,7 @@ def test_an_older_guest_gets_the_start_again_without_the_line(rig: Rig) -> None:
         assert {key: value for key, value in second.items() if key != "initial_prompt"} == {
             key: value for key, value in first.items() if key != "initial_prompt"
         }
-        vm = (await found.vms.ensure_vm(ORG, WG)).id
+        vm = (await found.vms.live(ORG, WG)).id
         assert f"runner.prompts speaker_unsupported vm_id={vm} session_id={session_id()} channel=start" in found.lines
         alerts = [item for item in await found.of_kind("audit") if item["action"] == "runner.alert"]
         assert alerts == [

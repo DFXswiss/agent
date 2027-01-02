@@ -17,12 +17,13 @@ from agent_runner.profiles import session_request as profiles_request
 from agent_runner.prompts import resume, wake
 from agent_runner.prompts.deliver import TYPED_RETRY_S
 from agent_runner.prompts.resume import RESTART_LINE, Resumer, desired_of
-from agent_runner.sessions.desired import Program, vm_choice
+from agent_runner.sessions.desired import Program
 from agent_runner.sessions.extensions import RequestAmender
+from agent_runner.vm.named import NamedVm
 
 from ..held import no_frame_kept
 from ..reconcile.rig import Rig
-from ..sessions.kit import TASK, desired, session_id, wire
+from ..sessions.kit import OTHER_VM, TASK, VM_MISSING, desired, session_id, wire
 from .kit import CLAUDE_ID, MODEL, PromptGuest, add_prompt, pull, run, setup
 
 AT = "2026-11-21T12:00:02.000Z"
@@ -134,8 +135,9 @@ def test_a_follow_up_prompt_resumes_a_suspended_session_with_resume(rig: Rig) ->
         assert (request["task_id"], request["parent_session_id"], request["depth"]) == (TASK, None, 0)
         assert "initial_prompt" not in request
         assert pk.guest.texts() == ["Und jetzt?"]
-        # the session's own VM is asked for first (ADR-075 section 6)
-        assert pk.kit.vms.calls[-1]["prefer"] == [(await pk.session(sid)).vm_id]
+        # the VM the hub names, here the session's own; its row keeps its VM until the guest took the request
+        assert pk.kit.vms.calls == [{"session_id": sid, "vm": (await pk.session(sid)).vm_id, "book": False}]
+        assert pk.kit.vms.arrivals == [sid]
         assert ("resuming", None) in await pk.kit.transitions(sid)
         # the guest's journal: the resumed start, then the acceptance
         for state in ("sandbox_ready", "agent_starting", "prompt_delivering"):
@@ -241,8 +243,8 @@ def test_resume_failure_reasons(rig: Rig) -> None:
         assert await Resumer(pk.kit.session_env).resume(await pk.session(sid2)) == "vm_start_failed"
 
     async def other_vm(env: Any) -> None:
-        # the session's VM is gone: it moves to the workgroup's VM and - without a checkpoint - takes the reported
-        # emergency path instead of failing `vm_start_failed` (KOR-33)
+        # the session's VM is gone and the hub names the workgroup's: it moves there and - without a checkpoint -
+        # takes the reported emergency path instead of failing `vm_start_failed` (KOR-33)
         pk = await setup(env)
         sid = await pk.add_session(state="suspended", vm_id="vm-0000ffff")
         assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == "resumed"
@@ -252,8 +254,7 @@ def test_resume_failure_reasons(rig: Rig) -> None:
         assert request["harness"]["context_markdown"].endswith(RESTART_LINE.format(task_id=TASK))
         fallback = [item for item in await env.audits() if item["action"] == "session.context_fallback"]
         assert [item["detail"] for item in fallback] == [{"reason": "context_missing"}]
-        # its VM row is gone (the session names none any more): the choice of the workgroup applies (ADR-075)
-        assert pk.kit.vms.calls[-1] == {"session_id": None, "prefer": []}
+        assert pk.kit.vms.calls == [{"session_id": sid, "vm": (await pk.vm()).id, "book": False}]
 
     async def unreachable_vm(env: Any) -> None:
         pk = await setup(env)
@@ -274,7 +275,7 @@ def test_resume_failure_reasons(rig: Rig) -> None:
 
 @pytest.mark.parametrize(("kind", "outcome"), [("refused", "vm_start_failed"), ("unexpected", "agent_start_failed")])
 def test_a_resume_without_a_vm_leaves_no_failure_behind(rig: Rig, kind: str, outcome: str) -> None:
-    """The failure of the VM's choice waits in the frame for the session's move to `resuming`: kept there, it would hold
+    """The failure of the named VM waits in the frame for the session's move to `resuming`: kept there, it would hold
     the session's desired entry until a garbage collection."""
 
     async def body(env: Any) -> None:
@@ -316,38 +317,83 @@ def test_a_resume_whose_order_is_refused_answers_retry_and_never_waits(rig: Rig)
     run(rig, body)
 
 
-def test_a_resume_tied_to_its_vm_without_room_waits(rig: Rig) -> None:
-    """ADR-364 addendum 1, point 7: its own VM has no room and the session may not leave it (`vm_full`): it waits, as
-    often as it takes - never counted as an attempt, never failed - before any transition: the session stays
-    `suspended` and nothing reaches the hub, so it does not count as working on the VM and the hub's watchdog of
-    undelivered prompts keeps bounding the wait (second review: a `resuming`/`suspended` flip per attempt reset it)."""
+def test_a_resume_takes_the_vm_the_hub_named_and_no_other(rig: Rig) -> None:
+    """Rule E-110: the named VM also when the session's own one runs; without a named VM the resume is refused with the
+    decision the hub left out, although that VM runs."""
 
     async def body(env: Any) -> None:
         pk = await setup(env)
         sid = await pk.add_session(state="suspended")
-        before = await pk.kit.transitions(sid)
-        pk.kit.vms.error = RunnerError("vm_full", "task_active")
-        resumer = Resumer(pk.kit.session_env)
-        for _ in range(resume.MAX_ATTEMPTS + 1):
-            assert await resumer.resume(await pk.session(sid)) == "retry"
-        assert (await pk.session(sid)).state == "suspended"
-        assert await pk.kit.transitions(sid) == before
+        own = (await pk.session(sid)).vm_id
+        pk.name_vm(sid, OTHER_VM)
+        assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == "resumed"
+        assert pk.kit.vms.calls == [{"session_id": sid, "vm": OTHER_VM.id, "book": False}]
+        assert (await pk.session(sid)).vm_id == OTHER_VM.id != own
+        unnamed = await pk.add_session(2, state="suspended")
+        pk.name_vm(unnamed, None)
+        pk.kit.vms.calls.clear()
+        created = pk.guest.names().count("create_session")
+        assert await Resumer(pk.kit.session_env).resume(await pk.session(unnamed)) == "vm_start_failed"
+        assert pk.kit.vms.calls == [{"session_id": unnamed, "vm": None, "book": False}]
+        assert pk.guest.names().count("create_session") == created
+        assert (await pk.kit.transitions(unnamed))[-1] == ("failed", "vm_start_failed")
+        assert (await pk.statuses())[-1]["details"] == VM_MISSING
+
+    run(rig, body)
+
+
+def test_a_resumed_child_is_never_moved_and_takes_no_other_vm(rig: Rig) -> None:
+    """Its conversation exists only on its own VM: an order for another one fails it, before any VM is made."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended", depth=1)
+        pk.name_vm(sid, OTHER_VM)
+        assert await Resumer(pk.kit.session_env).resume(await pk.session(sid)) == "vm_start_failed"
+        assert pk.kit.vms.calls == []
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("waking", [False, True])
+def test_a_resume_without_room_fails_at_once_and_is_not_held_on_the_device(rig: Rig, waking: bool) -> None:
+    """Rule E-110: whether and where the session goes on is the hub's decision. One attempt, one failure with the
+    refused resource; no wait, no count, nothing tried again - also for a wake without a prompt."""
+
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        sid = await pk.add_session(state="suspended")
+        pk.kit.vms.error = RunnerError("capacity_exhausted", "memory")
+        resumer = pk.deliverer.resumer
+        if waking:
+            assert await wake.wake_vm(pk.deliverer, sid) is None
+        else:
+            assert await resumer.resume(await pk.session(sid)) == "capacity_exhausted"
+        assert len(pk.kit.vms.calls) == 1
+        assert (await pk.session(sid)).state == "failed"
+        assert (await pk.kit.transitions(sid))[-1] == ("failed", "capacity_exhausted")
+        assert (await pk.statuses())[-1]["details"]["capacity"] == "memory"
         assert sid not in resumer.attempts
-        assert any(f"resume_deferred session_id={sid} reason=vm_full" in line for line in pk.lines)
-        assert not [name for name, _ in pk.guest.calls if name == "create_session"]
-        assert sid in resumer.waiting  # the cause a child's instruction names (`subagents.turns`)
-        pk.kit.vms.error = None  # room again: the next attempt resumes it
-        assert await resumer.resume(await pk.session(sid)) == "resumed"
-        assert sid not in resumer.waiting
-        # stopped before its resume began: no VM is chosen (none restarted or cloned for it)
+        assert not [line for line in pk.lines if "resume_deferred" in line or "resume_retry" in line]
+        pk.kit.vms.error = None
+        await pk.deliverer.run_once()
+        assert len(pk.kit.vms.calls) == 1
+
+    run(rig, body)
+
+
+def test_a_session_that_ends_before_or_while_its_vm_is_made_ready_gets_no_guest_session(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        pk = await setup(env)
+        resumer = Resumer(pk.kit.session_env)
+        # stopped before its resume began: no VM is started or made for it
         gone = await pk.add_session(2, state="suspended")
         session = await pk.session(gone)
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.session SET state = 'stopping' WHERE id = %s", (gone,))
-        calls = len(pk.kit.vms.calls)
         assert await resumer.resume(session) == "ended"
-        assert len(pk.kit.vms.calls) == calls
-        # stopped while its VM was chosen: no guest session is started
+        assert pk.kit.vms.calls == []
+        # stopped while its VM was made ready: no guest session is started
         late = await pk.add_session(3, state="suspended")
         ensure = pk.kit.vms.ensure_vm
 
@@ -358,46 +404,7 @@ def test_a_resume_tied_to_its_vm_without_room_waits(rig: Rig) -> None:
 
         pk.kit.vms.ensure_vm = stopped_meanwhile  # type: ignore[method-assign]
         assert await resumer.resume(await pk.session(late)) == "ended"
-        assert not [name for name, _ in pk.guest.calls if name == "create_session"][1:]
-
-    run(rig, body)
-
-
-def test_a_wake_that_waits_for_room_leaves_the_session_suspended(rig: Rig) -> None:
-    """The device has no room for the stopped VM of a suspended session (`capacity_exhausted`). Nothing of the hub
-    follows a wake for a finished subagent, so the failure would end the task (2026-12-28): the session stays
-    `suspended` without any transition, and a later wake resumes it. A wake the hub goes on from elsewhere (a monitor
-    run) and a resume for a prompt still fail, so that the hub places them on another device."""
-
-    async def body(env: Any) -> None:
-        pk = await setup(env)
-        sid = await pk.add_session(state="suspended")
-        # all of them before the first failure: the kit asks for the VM of a session it adds as well
-        broken = await pk.session(await pk.add_session(2, state="suspended"))
-        left = await pk.session(await pk.add_session(3, state="resuming"))
-        monitored = await pk.add_session(4, state="suspended")
-        prompted = await pk.add_session(5, state="suspended")
-        before = await pk.kit.transitions(sid)
-        pk.kit.vms.error = RunnerError("capacity_exhausted", "memory")
-        resumer = pk.deliverer.resumer
-        for _ in range(resume.MAX_ATTEMPTS + 1):
-            assert await wake.wake_vm(pk.deliverer, sid, waits_for_room=True) is None
-        assert (await pk.session(sid)).state == "suspended"
-        assert await pk.kit.transitions(sid) == before
-        assert (sid in resumer.attempts, sid in resumer.waiting) == (False, False)
-        assert any(f"resume_deferred session_id={sid} reason=capacity_exhausted" in line for line in pk.lines)
         assert "create_session" not in pk.guest.names()
-        pk.kit.vms.error = None  # room again: the next wake resumes it
-        assert await wake.wake_vm(pk.deliverer, sid, waits_for_room=True) is not None
-        assert (await pk.session(sid)).state == "resuming"
-        # another failure of the VM's choice still ends the session, and so does no room for one left `resuming`
-        pk.kit.vms.error = RunnerError("lima_failed", "x")
-        assert await resumer.wake(broken, waits_for_room=True) == "vm_start_failed"
-        pk.kit.vms.error = RunnerError("capacity_exhausted", "memory")
-        assert await resumer.wake(left, waits_for_room=True) == "capacity_exhausted"
-        assert await wake.wake_vm(pk.deliverer, monitored) is None
-        assert await resumer.resume(await pk.session(prompted)) == "capacity_exhausted"
-        assert [(await pk.session(item)).state for item in (monitored, prompted)] == ["failed", "failed"]
 
     run(rig, body)
 
@@ -499,28 +506,19 @@ def test_the_desired_entry_gives_the_owner_preferences_of_a_resume(rig: Rig) -> 
     run(rig, body)
 
 
-def test_a_resumed_child_the_hub_does_not_list_takes_the_size_the_hub_named(rig: Rig) -> None:
-    """ADR-1085 (Review 1 of #1226): a child the device state does not list yet takes the size of a new VM its
-    registration answer named (`child_vm_cpus`, `orders.remembered_cpus`), else the `vm_cpus` of the listed sessions of
-    its workgroup; without either it gets no new VM of a guessed size (`size_named` False, `resume._named_cpus`)."""
+def test_a_resumed_child_the_hub_does_not_list_takes_the_vm_the_hub_named(rig: Rig) -> None:
+    """Rule E-110: a child the device state does not list yet takes the VM its registration answer named (`child_vm`,
+    `orders.remembered_vm`); the VM of another listed session of its workgroup never stands in for it."""
 
     async def body(env: Any) -> None:
         pk = await setup(env)
         sid = await pk.add_session(state="suspended")
         session = await pk.session(sid)
         senv = pk.kit.session_env
-        senv.desired = {"sessions": []}
-        unnamed = desired_of(senv, session)
-        assert unnamed.vm_cpus is None
-        assert vm_choice(unnamed) == {"size_named": False}
-        # another session of its workgroup is listed: the hub's size of the workgroup's VMs
-        senv.desired = {"sessions": [wire(desired(2, vm_cpus=12))]}
-        assert desired_of(senv, session).vm_cpus == 12
-        # the registration answer named the child's size: it comes first
-        orders.remember_cpus(senv.context, sid, 8)
-        assert vm_choice(desired_of(senv, session)) == {"cpus": 8}
-        senv.desired = {"sessions": []}
-        assert desired_of(senv, session).vm_cpus == 8
+        senv.desired = {"sessions": [wire(desired(2, vm=OTHER_VM))]}
+        assert desired_of(senv, session).vm is None
+        orders.remember_vm(senv.context, sid, NamedVm("vm-0000000c"))
+        assert desired_of(senv, session).vm == NamedVm("vm-0000000c")
         # and so does its agent program, with the program's model (`child_program`, ADR-1027); none: the first one
         assert desired_of(senv, session).agent_program is None
         decided = Program("second-model", (("second-model", 272_000),), (), ())
@@ -588,8 +586,8 @@ async def withdrawn_while_created(
     env: Any, monkeypatch: pytest.MonkeyPatch, *, moved: bool
 ) -> tuple[Any, str, str, list[tuple[int, str]]]:
     """A resume whose session's access is withdrawn (`gateways.withdraw`, as the purge of a deleted login makes it)
-    while the guest answers its `POST /v1/sessions`; `moved`: the session's VM runs full (`FakeVms.full`), so the
-    resume creates the guest session on a new VM. Returns the kit, the session, its VM before the resume and the VM of
+    while the guest answers its `POST /v1/sessions`; `moved`: the hub names another VM for the session, so the resume
+    creates the guest session there. Returns the kit, the session, its VM before the resume and the VM of
     every guest client in order with the number of guest calls made before it (`vm_of`): every VM of the kit answers
     with the same fake guest."""
     pk = await setup(env)
@@ -597,7 +595,7 @@ async def withdrawn_while_created(
     old = (await pk.session(sid)).vm_id
     assert old is not None
     if moved:
-        pk.kit.vms.full.add(old)
+        pk.name_vm(sid, OTHER_VM)
     reached: list[tuple[int, str]] = []
     client = pk.kit.vms.client
 
@@ -732,7 +730,7 @@ def test_a_withdrawal_waiting_behind_a_moved_resume_reaches_the_vm_the_session_i
         snapshot = await pk.session(sid)
         old = snapshot.vm_id
         assert old is not None
-        pk.kit.vms.full.add(old)  # the resume moves to a new VM
+        pk.name_vm(sid, OTHER_VM)  # the resume moves to a new VM
         reached: list[tuple[int, str]] = []
         client = pk.kit.vms.client
 
@@ -811,7 +809,7 @@ def test_after_a_device_restart_the_waiting_prompt_of_a_working_session_is_deliv
         await pk.deliverer.run_once()
         request = next(value for name, value in pk.guest.calls if name == "create_session")
         assert (request["session_id"], request["resume_claude_session_id"]) == (sid, CLAUDE_ID)
-        assert pk.kit.vms.calls[-1]["prefer"] == [row.id]  # its own VM, started again
+        assert pk.kit.vms.calls[-1]["vm"] == row.id  # its own VM, started again
         assert pk.guest.texts() == ["Weiter nach dem Stromausfall"] * 2
         await pk.journal(sid, state="prompt_accepted", prompt_id=event_id, at=AT)
         assert (await pk.row(event_id)).state == "accepted"

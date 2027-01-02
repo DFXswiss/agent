@@ -35,6 +35,8 @@ from agent_guest.schema import SchemaSet
 from agent_runner.crypto.event import verify_event
 from agent_runner.encoding import b64u_decode, b64u_encode
 
+from ..named_vms import without_named
+
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 SCHEMAS = SchemaSet(CONTRACTS)
 WINDOW = 120
@@ -239,7 +241,7 @@ class FakeHub:
             return self.outbox(body)
         if (method, target) == ("GET", "/v1/device/state"):
             state = self.device_state or self.active_state()
-            self.check("api/device-state.response.json", state)
+            self.check("api/device-state.response.json", without_named(state))
             return 200, state
         return 404, {"error": "not_found"}
 

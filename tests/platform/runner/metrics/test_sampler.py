@@ -31,7 +31,7 @@ from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import LimaError
 from agent_runner.vm.records import VmRow
 
-from ..vm.guests import NOW, ORG, WG_A, WG_B, Harness
+from ..vm.guests import NOW, ORG, WG_A, WG_B, Harness, hub_start
 from .conftest import GUEST_FIXTURES, FakeRun, fixture, tools
 
 REPO = Path(__file__).parents[4]
@@ -178,9 +178,9 @@ def test_sample_writes_the_textfile_and_the_outbox(harness: Harness, tmp_path: P
     textfile_dir.mkdir()
 
     async def body(manager: VmManager) -> tuple[Any, Any, Any, list[dict[str, Any]], Any]:
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         install_guest(harness, row, guest_session(WORKING), guest_session(CHILD, "idle"), guest_session(FOREIGN))
-        stopped_row = await manager.ensure_vm(ORG, WG_B)
+        stopped_row = await hub_start(manager, WG_B)
         await manager.env.set_state(stopped_row, "stopped")
         harness.sql("INSERT INTO runner.vm_cordon (vm_id, cordoned_at) VALUES (%s, now())", (stopped_row.id,))
         add_session(harness, WORKING, row.id, "working")
@@ -249,7 +249,7 @@ def test_a_vm_set_aside_is_sampled_broken_and_gone_vms_are_forgotten(harness: Ha
     harness.add_golden()
 
     async def body(manager: VmManager) -> tuple[Any, list[dict[str, Any]], str, dict[str, Any]]:
-        row = await manager.ensure_vm(ORG, WG_B)
+        row = await hub_start(manager, WG_B)
         await manager.env.set_state(row, "stopped")
 
         async def broken() -> list[Any]:
@@ -275,7 +275,7 @@ def test_sampling_goes_on_without_hub_textfile_or_lima(harness: Harness, tmp_pat
     readonly.chmod(0o500)
 
     async def body(manager: VmManager) -> tuple[Any, Any, list[dict[str, Any]], str]:
-        row = await manager.ensure_vm(ORG, WG_A)
+        row = await hub_start(manager, WG_A)
         add_session(harness, WORKING, row.id, "working")
         # the guest's /proc is missing: its collector answers 503 on every host (a default collector would read the
         # real /proc of a Linux host and answer)
@@ -316,7 +316,7 @@ def test_not_enrolled_device_writes_only_the_textfile(harness: Harness, tmp_path
     harness.add_golden()
 
     async def body(manager: VmManager) -> tuple[Any, Any]:
-        await manager.ensure_vm(ORG, WG_A)
+        await hub_start(manager, WG_A)
         ctx = context_for(harness, manager, tmp_path, enrolled=False)
         snap = await Sampler(ctx, tools(FakeRun({})), wall=lambda: WALL).tick()
         return snap, await outbox_items(manager.env.db)
@@ -331,7 +331,7 @@ def test_outbox_failure_is_logged(harness: Harness, tmp_path: Path) -> None:
     harness.add_golden()
 
     async def body(manager: VmManager) -> str:
-        await manager.ensure_vm(ORG, WG_A)
+        await hub_start(manager, WG_A)
         ctx = context_for(harness, manager, None)
         runtime = getattr(ctx, ATTRIBUTE)
         setattr(ctx, ATTRIBUTE, replace(runtime, storage_key=b"short"))

@@ -15,9 +15,11 @@ from agent_runner.model import orders
 from agent_runner.operations import register
 from agent_runner.sessions import records as session_records
 from agent_runner.subagents import controller
+from agent_runner.vm.named import NamedVm
 
+from ..named_vms import vm_wire
 from ..reconcile.rig import Env, Rig
-from ..sessions.kit import session_id
+from ..sessions.kit import OTHER_VM, WG, named_for, session_id
 from .kit import ok, run, setup
 
 PROGRAM_ANSWER = (
@@ -154,14 +156,14 @@ def test_the_answer_names_the_model_the_childs_order_was_decided_for(rig: Rig) -
 
     async def body(env: Env) -> None:
         took: list[Any] = []
-        sizes: list[int | None] = []
+        vms: list[NamedVm | None] = []
         programs: list[Any] = []
         held: dict[str, Any] = {}
 
         async def start(_ctx: Any) -> dict[str, Any]:
             context = held["context"]
             took.append((orders.remembered(context, CHILD), orders.remembered_model(context, CHILD)))
-            sizes.append(orders.remembered_cpus(context, CHILD))
+            vms.append(orders.remembered_vm(context, CHILD))
             programs.append(orders.remembered_program(context, CHILD))
             return {}
 
@@ -190,14 +192,15 @@ def test_the_answer_names_the_model_the_childs_order_was_decided_for(rig: Rig) -
         # answer names both as for every child, and this device keeps neither (`pipeline._decide`)
         await request("d", child_access=ORDER, child_model=MODEL, child_elsewhere=True)
         assert took.pop() == (None, None)
-        # ADR-1085: the size of the child's new VM (`child_vm_cpus`) is kept for its start here, like its order, and
-        # dropped with the operation; a child placed on another device takes its size from that device's state
-        assert sizes == [None, None, None, None]
-        await request("e", child_access=ORDER, child_vm_cpus=8)
-        assert (took.pop(), sizes.pop()) == ((orders.parse(ORDER), None), 8)
-        assert orders.remembered_cpus(context, CHILD) is None
-        await request("f", child_access=ORDER, child_vm_cpus=8, child_elsewhere=True)
-        assert (took.pop(), sizes.pop()) == ((None, None), None)
+        # rule E-110: the child's VM (`child_vm`) is kept for its start here, like its order, and dropped with the
+        # operation; a child placed on another device takes its VM from that device's state
+        assert vms == [named_for(WG), named_for(WG), named_for(WG), None]
+        await request("e", child_access=ORDER, child_vm=vm_wire(OTHER_VM), child_vm_cpus=8)
+        assert (took.pop(), vms.pop()) == ((orders.parse(ORDER), None), OTHER_VM)
+        assert orders.remembered_vm(context, CHILD) is None
+        # an answer that names none leaves none, also with the former size of a hub before rule E-110
+        await request("f", child_access=ORDER, child_vm=None, child_vm_cpus=8)
+        assert (took.pop(), vms.pop()) == ((orders.parse(ORDER), None), None)
         # ADR-1027: the child's agent program (`child_program`) the same way; an answer names none for a child elsewhere
         assert set(programs) == {None}
         named = json.loads(PROGRAM_ANSWER.read_text(encoding="utf-8"))["child_program"]

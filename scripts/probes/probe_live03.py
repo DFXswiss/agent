@@ -51,7 +51,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from probehost import ORG, Watcher, credential, emit, runner_vms, session_request, uuid7
+from probehost import ORG, Watcher, credential, emit, new_vm, runner_vms, session_request, uuid7
 from probelib.live03 import (
     AccessToken,
     TokenError,
@@ -167,7 +167,7 @@ async def live_run(args: argparse.Namespace, token: str) -> dict[str, Any]:
     out: dict[str, Any] = {"model": MODEL, "upstream": UPSTREAM}
     async with runner_vms(args.golden, args.prefix, pool_size=0) as runner:
         wg = uuid7()
-        row = await runner.manager.ensure_vm(ORG, wg)
+        row = await runner.manager.ensure_vm(ORG, wg, vm=new_vm(runner), session_id=uuid7())
         sid = uuid7()
         try:
             async with await runner.manager.client(row) as client, await runner.manager.client(row) as follower:

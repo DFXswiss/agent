@@ -230,6 +230,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - why: the hub should name the VM (or "new VM of size X") as an instruction; the device creates or starts exactly that and reports when it cannot.
 - adr538: none
 - risk: high
+- since #5920 (2027-01-02, rule E-110, ADR-5880): closed. `Starter.named_vm` takes the VM of the order; an order without one is refused `decision_missing sessions.vm`.
 
 ### SE-09  A stalled agent start is set up again on another VM, then reported as `capacity_exhausted`
 - where: `src/agent_runner/startguard/reconcile.py` `agent_start_timeout`, `_start_again`, `_reason`; `src/agent_runner/sessions/start.py` `Starter.restart` (317-354)
@@ -245,6 +246,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - why: the device should report "no progress since T" (a measurement); the hub decides whether and where the start is repeated.
 - adr538: none
 - risk: high
+- since #5920 (2027-01-02, rule E-110, ADR-5880): the choice of another VM is removed: the start is set up again on the VM the hub names now, and ends when that is the same one (`vm_unchanged`). `_reason` is removed: a subagent ends `capacity_exhausted` like a main session, and the hub decides on its next attempt. When a start counts as stalled, and that it is set up again once, is still decided here.
 
 ### SE-10  Model access, model and credential are resolved on the device at start
 - where: `src/agent_runner/sessions/start.py` `Starter._model` (431-437); wiring in `src/agent_runner/sessions/service.py` `build_env` (410-447)
@@ -601,6 +603,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - why: where a session continues is placement; the hub should order "resume on VM x" or move the task, and the device should report "no room" instead of waiting on its own.
 - adr538: none
 - risk: high
+- since #5920 (2027-01-02, rule E-110, ADR-5880): closed. The resume takes the VM the hub names or fails with the fact; nothing waits for room.
 
 ### SE-36  How often a resume is tried before the session fails
 - where: `src/agent_runner/prompts/resume.py` `Resumer._resume_once` (258-277), `_store_busy` (209)
@@ -640,6 +643,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - why: the hub knows the task's history; it should say "continue from session L with checkpoint C" or "start fresh", and the device should carry that out (the restore itself is in the contexts area, other group).
 - adr538: none
 - risk: medium
+- since #5920 (2027-01-02, rule E-110, ADR-5880): the VM is the hub's; the rest of the item is unchanged.
 
 ### SE-39  Opening a terminal wakes a suspended session
 - where: `src/agent_runner/terminal/requests.py` `ready`, `wake`, `_attach` (145-187, 410); `src/agent_runner/prompts/deliver.py` `wake_session` (972)
@@ -653,6 +657,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - why: a resume is placement like any other; the hub should order it when it accepts the terminal request (it knows the session and the person's right), and the device then attaches.
 - adr538: none
 - risk: low
+- since #5920 (2027-01-02, rule E-110, ADR-5880): the wake takes the VM the hub names; that a window wakes the session, and for how long, is unchanged.
 
 ### SE-40  Formal checks and target checks of every operation run on the device
 - where: `src/agent_runner/operations/pipeline.py` `Pipeline._check` (500-540); `src/agent_runner/operations/checks.py` `check`, `effective`, `TYPES` (236-729); `src/agent_runner/operations/rules.py`; `src/agent_runner/subagents/target_checks.py`
@@ -831,6 +836,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
   This belongs to pull request #819.
 - adr538: none
 - risk: high
+- since #5920 (2027-01-02, rule E-110, ADR-5880): closed for the VM: `child_vm` names it. The device of a child is the hub's already (ADR-1284).
 
 ### SE-53  Model access and model of a subagent
 - where: `src/agent_runner/subagents/controller.py` `child_desired` (200-230), `model_refusal` (233-242)

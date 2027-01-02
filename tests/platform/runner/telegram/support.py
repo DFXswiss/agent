@@ -872,18 +872,16 @@ class Deliverer:
         return session_id in self.waiting
 
     async def resume(self, session: Any, amend: Any = None, reason: str | None = None) -> str:
-        """As `prompts.resume.Resumer.resume`: a `retry` counts an attempt, except a wait for room (outcome
-        `vm_full`, answered `retry` and not counted); `resumed` and a failure reason clear the count; `ended` (the
-        session ended or is stopping) leaves it, as the real one does. The `resuming` state it leaves keeps `reason` as
-        the session's `resume_reason`, which the real journal rule reads (`Rig.agent_ready`)."""
+        """As `prompts.resume.Resumer.resume`: a `retry` counts an attempt; `resumed` and a failure reason clear the
+        count; `ended` (the session ended or is stopping) leaves it, as the real one does. The `resuming` state it
+        leaves keeps `reason` as the session's `resume_reason`, which the real journal rule reads
+        (`Rig.agent_ready`)."""
         assert amend is None
         self.resumed.append(session.id)
         self.reasons.append(reason)
         if self.resumed_state is not None:
             async with self.rig.env.pool.connection() as conn:
                 await records.update(conn, session.id, state=self.resumed_state, resume_reason=reason)
-        if self.outcome == resume_module.VM_FULL:
-            return resume_module.RETRY
         if self.outcome == resume_module.RETRY:
             self.attempts[session.id] = self.attempts.get(session.id, 0) + 1
         elif self.outcome != resume_module.ENDED:

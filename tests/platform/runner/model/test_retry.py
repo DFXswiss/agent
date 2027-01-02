@@ -858,10 +858,9 @@ def test_a_resume_that_waits_for_the_hubs_next_order_is_tried_again(store_dsn: s
     run(store_dsn, body)
 
 
-def test_a_continuation_whose_device_has_no_room_stays_due(store_dsn: str) -> None:
-    """The VM of the suspended session finds no room (`capacity_exhausted`), and nothing of the hub follows this wake:
-    the session stays `suspended` and the retry due. Red before: the session failed, and its turn was never
-    continued."""
+def test_a_continuation_whose_device_has_no_room_is_reported_and_not_held(store_dsn: str) -> None:
+    """The device has no room for the named VM (`capacity_exhausted`): the session fails with that fact and no later run
+    tries it again here (rule E-110); where it goes on is the hub's decision."""
 
     async def body(found: FKit) -> None:
         sid = await started(found, state_="suspended")
@@ -870,11 +869,12 @@ def test_a_continuation_whose_device_has_no_room_stays_due(store_dsn: str) -> No
         found.set_desired(state(listed(1, on_platform(2))))
         found.kit.vms.error = RunnerError("capacity_exhausted", "memory")
         await retry.run_once(found.deliverer)
-        assert (await found.stored(sid)).state == "suspended"
-        assert await row(found, sid) == ("rate_limit", 0, at(T0 + FIRST), None)  # still due
+        assert (await found.stored(sid)).state == "failed"
+        assert (await found.kit.transitions(sid))[-1] == ("failed", "capacity_exhausted")
+        calls = len(found.kit.vms.calls)
         found.kit.vms.error = None  # room again
         await retry.run_once(found.deliverer)
-        assert found.guest.texts() == [retry.CONTINUATION]
+        assert (found.guest.texts(), len(found.kit.vms.calls)) == ([], calls)
 
     run(store_dsn, body)
 

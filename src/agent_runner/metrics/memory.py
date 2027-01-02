@@ -22,8 +22,8 @@ process, so the runner reads the same three files through `limactl shell` (`agen
 - `tight` ("knapp"): available below twice the reserve, or any `some` pressure in the last 60 s;
 - `ok` ("genug Reserve"): otherwise.
 
-The reserve is the RAM a VM always keeps free: `reserve_mib` of `MemTotal` inside the VM, the same value the
-placement (`vm.room`) keeps free when it decides whether one more task fits (05-runner.md section 3.3.1; HOT-50). A VM
+The reserve is the RAM a VM always keeps free: `reserve_mib` of `MemTotal` inside the VM, the same value the hub's
+placement keeps free when it decides whether one more task fits (05-runner.md section 3.3.1; HOT-50). A VM
 is never planned into that reserve, so falling below it means its tasks grew after they were placed. The rule lives
 here, without imports of the runner, because the guest answer's parser (`parsers`) builds `VmMemory` and the agent
 tool reads that parser too.
@@ -70,7 +70,7 @@ class VmMemory:
     psi_full_avg60: float | None = None
     oom_kills: int | None = None
     swap_used_bytes: int | None = None
-    """`SwapTotal - SwapFree` (the swap limit of the placement, `vm.room.SWAP_USED_MIB`); None: not reported."""
+    """`SwapTotal - SwapFree` (the hub's placement reads it); None: not reported."""
 
 
 @dataclass(frozen=True)
@@ -148,8 +148,8 @@ def parse_proc(text: str) -> VmMemory | None:
 
 
 def reserve_mib(total_mib: int) -> int:
-    """The reserve of a VM of `total_mib`: `VM_FREE_FRACTION` of its RAM, rounded up. A new task is placed only while
-    this stays free (`vm.room.judge`), and the memory light is `full` below it."""
+    """The reserve of a VM of `total_mib`: `VM_FREE_FRACTION` of its RAM, rounded up. The hub places a new
+    task only while this stays free, and the memory light is `full` below it."""
     return -(-total_mib * round(VM_FREE_FRACTION * 1000) // 1000)
 
 

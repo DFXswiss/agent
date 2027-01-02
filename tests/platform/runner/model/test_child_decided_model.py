@@ -21,7 +21,7 @@ from agent_runner.model.orders import Order
 from agent_runner.sessions.start import Starter
 from agent_runner.subagents.controller import child_desired
 
-from ..sessions.kit import session_id
+from ..sessions.kit import WG, named_for, session_id
 from .kit import Env, Kit, credentials, model_kit, store_record, subscription_body
 from .test_access import run, start
 
@@ -48,7 +48,7 @@ def test_a_child_starts_on_the_model_the_hub_decided_not_on_the_requested_one(st
         found = await model_kit(env)
         parent = await parent_of(found)
         decided = orders.ChildModel(BASE, True)
-        child = child_desired(parent, session_id(2), PREFERRED, OWN, decided, vm_cpus=4)
+        child = child_desired(parent, session_id(2), PREFERRED, OWN, decided, vm=named_for(WG))
         assert (child.model_id_pref, child.model_required) == (BASE, True)
         report = await Starter(found.session_env).start(child)
         assert report.started, found.lines
@@ -76,14 +76,14 @@ def test_only_an_older_hubs_answer_leaves_the_requested_model_to_count(store_dsn
         store_record(env, "claude_subscription", subscription_body())
         found = await model_kit(env)
         parent = await parent_of(found)
-        older = child_desired(parent, session_id(2), PREFERRED, OWN, None, vm_cpus=4)
+        older = child_desired(parent, session_id(2), PREFERRED, OWN, None, vm=named_for(WG))
         assert (older.model_id_pref, older.model_required) == (PREFERRED, True)
         report = await Starter(found.session_env).start(older)
         assert (report.started, report.reason) == (False, "model_access_unavailable")
         refused = [{"session_id": session_id(2), "seq": 1, "reason": "model_not_served"}]
         assert await found.of_kind("access_refused") == refused
         for n, asked in ((3, PREFERRED), (4, None)):
-            child = child_desired(parent, session_id(n), asked, OWN, orders.ChildModel(None, False), vm_cpus=4)
+            child = child_desired(parent, session_id(n), asked, OWN, orders.ChildModel(None, False), vm=named_for(WG))
             assert (child.model_id_pref, child.model_required) == (None, False)
             assert (await Starter(found.session_env).start(child)).started, found.lines
         assert await found.of_kind("access_refused") == refused
@@ -97,13 +97,13 @@ def test_a_request_equal_to_the_decided_model_and_one_without_a_model_start_as_b
         store_record(env, "claude_subscription", subscription_body())
         found = await model_kit(env)
         parent = await parent_of(found)
-        same = child_desired(parent, session_id(2), BASE, OWN, orders.ChildModel(BASE, True), vm_cpus=4)
+        same = child_desired(parent, session_id(2), BASE, OWN, orders.ChildModel(BASE, True), vm=named_for(WG))
         assert (same.model_id_pref, same.model_required) == (BASE, True)
         # no model of its own: the model the hub decided (here the task's, required), as before
-        plain = child_desired(parent, session_id(3), None, OWN, orders.ChildModel(BASE, True), vm_cpus=4)
+        plain = child_desired(parent, session_id(3), None, OWN, orders.ChildModel(BASE, True), vm=named_for(WG))
         assert (plain.model_id_pref, plain.model_required) == (BASE, True)
         # neither a request nor a decided model: the parent's model as a preference, as before
-        bare = child_desired(parent, session_id(4), None, OWN, None, vm_cpus=4)
+        bare = child_desired(parent, session_id(4), None, OWN, None, vm=named_for(WG))
         assert (bare.model_id_pref, bare.model_required) == (parent.model_id, False)
         for child in (same, plain):
             assert (await Starter(found.session_env).start(child)).started, found.lines

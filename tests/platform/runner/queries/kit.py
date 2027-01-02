@@ -352,7 +352,7 @@ class RKit:
         depth: int = 0,
         parent: str | None = None,
     ) -> str:
-        row = await self.skit.ops.kit.vms.ensure_vm(ORG, wg)
+        row = await self.skit.ops.kit.vms.live(ORG, wg)
         sid = f"01930005-0000-7000-8000-{n:012d}"
         async with self.env.pool.connection() as conn, conn.transaction():
             await session_records.insert(

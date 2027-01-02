@@ -8,8 +8,8 @@ It creates an own PostgreSQL cluster in a temporary directory, registers the giv
 `cache-golden-*`) as the ready golden and then, with real `limactl` and the real guest of the golden:
 
 1. fills the warm pool (clone, start with token parameter, health, sandbox self-test) and times each fill;
-2. assigns pool VMs `--runs` times (`ensure_vm` on the pool path; the pool is refilled outside the timing);
-3. creates VMs on the clone path `--runs` times (`ensure_vm` with an empty pool: clone + start + health + assign)
+2. assigns pool VMs `--runs` times (`Pool.take`, as the golden switch does; the pool is refilled outside the timing);
+3. creates VMs on the clone path `--runs` times (`ensure_vm` of a new VM: clone + start + health + assign)
    and times clone + start until the guest health says `unassigned` separately;
 4. stops and restarts a workgroup VM (`ensure_vm` on the restart path), stops it on idle, deletes it;
 5. checks that the startup reconciliation deletes an unknown pool clone.
@@ -37,6 +37,7 @@ from agent_runner.store.pool import open_pool
 from agent_runner.vm import lima
 from agent_runner.vm.capacity import physical_memory_mib
 from agent_runner.vm.lifecycle import VmManager
+from agent_runner.vm.named import NamedVm, NewVm
 from agent_runner.vm.pool import VmEnv, VmSettings
 from agent_runner.vm.records import GoldenRef, TokenStore, VmRow
 
@@ -61,6 +62,12 @@ def summary(name: str, values: list[float]) -> None:
              median=round(statistics.median(values), 3), max=round(max(values), 3))  # fmt: skip
 
 
+async def named(manager: VmManager, wg_id: str, create: NewVm | None, vm_id: str | None = None) -> VmRow:
+    """`ensure_vm` as the hub orders it: a new VM of this size, or the existing one."""
+    vm = NamedVm(vm_id or f"vm-{uuid.uuid4().hex[:8]}", create)
+    return await manager.ensure_vm(ORG, wg_id, vm=vm, session_id=uuid7())
+
+
 async def pool_runs(manager: VmManager, golden: GoldenRef, runs: int) -> tuple[list[float], list[float]]:
     fills, assigns = [], []
     for run in range(runs):
@@ -69,7 +76,8 @@ async def pool_runs(manager: VmManager, golden: GoldenRef, runs: int) -> tuple[l
         fills.append(time.monotonic() - start)
         wg = uuid7()
         start = time.monotonic()
-        row = await manager.ensure_vm(ORG, wg)
+        row = await manager.pool.take(golden, ORG, wg)
+        assert row is not None
         assigns.append(time.monotonic() - start)
         emit("measure", path="pool_assign", run=run + 1, seconds=round(assigns[-1], 3), fill=round(fills[-1], 3))
         async with await manager.client(row) as client:
@@ -96,7 +104,7 @@ async def clone_runs(manager: VmManager, runs: int) -> tuple[list[float], list[f
             assert row.wg_id is not None
             await manager.delete_workgroup(row.wg_id)
         start = time.monotonic()
-        row = await manager.ensure_vm(ORG, uuid7())
+        row = await named(manager, uuid7(), NewVm(4, 8192, 60))
         clones.append(time.monotonic() - start)
         emit("measure", path="clone", run=run + 1, seconds=round(clones[-1], 3),
              clone_start_health=round(provisions[-1], 3))  # fmt: skip
@@ -111,7 +119,7 @@ async def lifecycle_checks(manager: VmManager, row: VmRow, golden_name: str) -> 
     for run in range(3):
         await manager.stop_vm(row.id)
         start = time.monotonic()
-        again = await manager.ensure_vm(ORG, row.wg_id)
+        again = await named(manager, row.wg_id, None, row.id)
         restarts.append(time.monotonic() - start)
         emit("measure", path="restart", run=run + 1, seconds=round(restarts[-1], 3), same=again.id == row.id)
     env.settings = VmSettings(**{**env.settings.__dict__, "vm_idle_seconds": 1})

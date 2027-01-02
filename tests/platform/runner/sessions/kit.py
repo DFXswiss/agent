@@ -3,10 +3,12 @@
 - `FakeGuest` answers the control calls the session area makes (health, sessions, credential, control, journal
   long poll, ack) and records them; `emit(...)` appends journal records like the guest's control process does.
   Failures are injected per operation (`fail`).
-- `FakeVms` stands in for `VmManager`: `ensure_vm` takes the first preferred live VM of the workgroup, else reuses
-  its first `runner.vm` row, else inserts one (golden `g1`, Claude Code 2.1.330), books it for the session, records
-  the call (`calls`) or raises the configured `RunnerError`; like the manager it never takes a VM set aside after a
-  failed restart (`runner.vm_broken`, HOT-34).
+- `FakeVms` stands in for `VmManager`: `ensure_vm` takes exactly the VM the order names (rule E-110) - its `runner.vm`
+  row, else a new one under the ordered ID (golden `g1`, Claude Code 2.1.330) -, books it for the session, records the
+  call (`calls`) or raises the configured `RunnerError`; like the manager it refuses an order without a VM, a VM that
+  is gone, another workgroup's and one set aside after a failed restart (`runner.vm_broken`, HOT-34). `live` is the
+  workgroup's VM for a test that writes its rows itself.
+- `named_for` is the VM the kit's hub names for every session of a workgroup, unless a test names another one.
 - `Kit` (from `kit(env)`) runs the RUN-03 reconcile steps 1-3 once against the rig's hub, so the verified logs and
   the workgroup and org keys of org `a` are in the store, and builds a `SessionEnv` with the rig's real sync runtime
   (outbox, sealer, pusher against the contract-checking fake hub).
@@ -16,7 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from types import TracebackType
@@ -42,9 +44,10 @@ from agent_runner.sessions.extensions import InitialPrompt
 from agent_runner.sessions.records import LocalSession
 from agent_runner.sync.outbox import open_plain as opened
 from agent_runner.vm import records as vm_records
-from agent_runner.vm.lifecycle import Bond
+from agent_runner.vm.named import MISSING, NamedVm
 from agent_runner.vm.records import VmRow
 
+from ..named_vms import SIZE, vm_wire
 from ..reconcile.rig import DEVICE, Env, pid, scope_key
 
 KEY = "test-platform-key-SECRETMARKER-0123456789abcdef"
@@ -88,6 +91,21 @@ def deciding(state: Mapping[str, Any] | None = None) -> dict[str, Any]:
     return {"subscriptions": dict(DECIDING), "contexts": dict(EXCLUDING), **(state or {})}
 
 
+def named_for(wg_id: str) -> NamedVm:
+    """The VM the kit's hub names for the sessions of a workgroup: one of its own, made when the device lacks it."""
+    return NamedVm("vm-00000001" if wg_id == WG else "vm-00000002", SIZE)
+
+
+OTHER_VM = NamedVm("vm-0000000b", SIZE)
+"""Another new VM the hub names for a session of the default workgroup."""
+VM_MISSING = {
+    "step": "vm",
+    "decision_missing": "sessions.vm",
+    "cause": "The hub named no VM for this session (decision_missing sessions.vm).",
+}
+"""What a session refused without a named VM tells the hub and its chat."""
+
+
 def desired(n: int = 1, **overrides: Any) -> Desired:
     fields: dict[str, Any] = {
         "session_id": session_id(n),
@@ -100,9 +118,9 @@ def desired(n: int = 1, **overrides: Any) -> Desired:
         "owner_id": OWNER,
         "model_access_pref": "auto",
         "model_id_pref": None,
-        "vm_cpus": 4,  # the workgroup's `session_vm_cpus` the hub sends (`agent_runner.vm_size`)
     }
     fields.update(overrides)
+    fields.setdefault("vm", named_for(fields["wg_id"]))  # the hub's decision (rule E-110); `vm=None`: it named none
     # the order the hub of the kit sends for the session, unless the test names one (or none: `access=None`)
     fields.setdefault("access", OWN_ORDERS.get(fields["model_access_pref"], PLATFORM))
     return Desired(**fields)
@@ -136,8 +154,11 @@ def wire(item: Desired) -> dict[str, Any]:
         for key, value in item.__dict__.items()
         if (key != "model_required" or value)
         and (key not in ("resume_from", "access", "agent_program", "guest_change") or value is not None)
-        and key not in ("bound_family", "bound_model_id", "program")
+        and key not in ("bound_family", "bound_model_id", "program", "vm")
     }
+    found["vm_cpus"] = 4  # what the hub still sends for older runners
+    if item.vm is not None:
+        found["vm"] = vm_wire(item.vm)
     if item.access is not None:
         found["access"] = order_wire(item.access)
     if item.program is not None:
@@ -260,72 +281,70 @@ class FakeVms:
     touched: list[str] = field(default_factory=list)
     on_ensure: Callable[[], None] | None = None
     calls: list[dict[str, Any]] = field(default_factory=list)
-    bonds: list[Bond | None] = field(default_factory=list)
-    full: set[str] = field(default_factory=set)
-    """Preferred VMs without room that a main session or a new subagent leaves (HOT-48, ADR-075 addendum 9; the full
-    rule is `vm.lifecycle`'s, tested in `tests/platform/runner/vm/test_preferred_room.py` and
-    `test_subagent_placement.py`)."""
     tasks: list[str | None] = field(default_factory=list)
-    """The task each placement named for the VM start queue (VM-QUEUE)."""
-    cpus: list[int | None] = field(default_factory=list)
-    """The cores of a new VM each placement named (the hub's `vm_cpus`, `agent_runner.vm_size`)."""
-    named: list[bool] = field(default_factory=list)
-    """Whether each placement had a size the hub named (`size_named`; the fake chooses as before either way)."""
+    """The task each order named for the VM start queue (VM-QUEUE)."""
+    arrivals: list[str] = field(default_factory=list)
+    """The sessions whose resume ended (`arrived`)."""
 
     async def ensure_vm(
         self,
         org_id: str,
         wg_id: str,
         *,
-        session_id: str | None = None,
-        prefer: Sequence[str] = (),
-        dedicated: str | None = None,
-        bond: Bond | None = None,
-        avoid: Sequence[str] = (),
+        vm: NamedVm | None,
+        session_id: str,
         task_id: str | None = None,
-        cpus: int | None = None,
-        size_named: bool = True,
-        program: str | None = None,
+        dedicated: str | None = None,
+        book: bool = True,
     ) -> VmRow:
-        self.bonds.append(bond)
-        self.named.append(size_named)
-        self.tasks.append(task_id)
-        self.cpus.append(cpus)
-        if bond is not None and (bond.depth == 0 or bond.new_child):
-            prefer = [vm_id for vm_id in prefer if vm_id not in self.full]
-        call: dict[str, Any] = {"session_id": session_id, "prefer": list(prefer)}
+        call: dict[str, Any] = {"session_id": session_id, "vm": None if vm is None else vm.id}
         if dedicated is not None:
             call["dedicated"] = dedicated  # a session of a test workgroup (ADR-112)
-        if avoid:
-            call["avoid"] = list(avoid)  # the VM a start just failed on (HOT-42)
+        if not book:
+            call["book"] = False  # a resume: the session row keeps its VM until the guest took the request
         self.calls.append(call)
+        self.tasks.append(task_id)
         if self.on_ensure is not None:
             self.on_ensure()
         if self.error is not None:
             raise self.error
-        row = await self._choose(org_id, wg_id, prefer, avoid)
-        if session_id is not None:
+        if vm is None:
+            raise RunnerError("vm_start_failed", MISSING)
+        row = await vm_records.get(self.db, vm.id)
+        if (row is None and vm.create is None) or (row is not None and row.state == "deleted"):
+            raise RunnerError("vm_start_failed", "instance_missing")
+        if row is None:
+            row = await self._insert(org_id, wg_id, vm.id)
+        elif row.wg_id != wg_id:
+            raise RunnerError("vm_start_failed", "vm_foreign")
+        elif await vm_records.is_broken(self.db, row.id):
+            raise RunnerError("vm_set_aside", "named")
+        row = await vm_records.update(self.db, row.id, state="running")
+        if book:
             await vm_records.assign_session(self.db, session_id, row.id)
         return row
 
-    async def _choose(self, org_id: str, wg_id: str, prefer: Sequence[str], avoid: Sequence[str] = ()) -> VmRow:
-        aside = {item.vm_id for item in await vm_records.broken(self.db)} | set(avoid)
-        rows = [row for row in await vm_records.of_workgroup(self.db, wg_id) if row.id not in aside]
-        preferred = [row for vm_id in prefer for row in rows if row.id == vm_id]
-        rows = [row for row in rows if row.id not in self.full]
-        if preferred or rows:
-            return await vm_records.update(self.db, (preferred or rows)[0].id, state="running")
+    def arrived(self, session_id: str) -> None:
+        self.arrivals.append(session_id)
+
+    async def live(self, org_id: str = ORG, wg_id: str = WG) -> VmRow:
+        """The workgroup's VM, running: its first row, else the one the kit's hub names."""
+        rows = await vm_records.of_workgroup(self.db, wg_id)
+        if rows:
+            return await vm_records.update(self.db, rows[0].id, state="running")
+        return await self._insert(org_id, wg_id, named_for(wg_id).id)
+
+    async def _insert(self, org_id: str, wg_id: str, vm_id: str) -> VmRow:
         self.created += 1
-        vm_id = f"vm-{self.created:08x}"
         return await vm_records.insert(
             self.db,
             vm_id=vm_id,
-            lima_name=f"wp-test-arp-{self.created:08x}",
+            lima_name=f"wp-test-arp-{vm_id.removeprefix('vm-')}",
             golden_version=GOLDEN,
             state="running",
             token_sha256="0" * 64,
-            cpus=4,
-            memory_mib=8192,
+            cpus=SIZE.cpus,
+            memory_mib=SIZE.memory_mib,
             created_at=NOW,
             org_id=org_id,
             wg_id=wg_id,

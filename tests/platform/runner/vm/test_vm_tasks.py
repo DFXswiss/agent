@@ -29,7 +29,7 @@ from agent_runner.vm.pool import VmEnv
 from agent_runner.vm.records import TokenStore
 from tests.platform.runner import decided
 
-from .guests import GOLDEN, ORG, PREFIX, WG_A, Harness
+from .guests import GOLDEN, PREFIX, WG_A, Harness, hub_start
 
 
 def test_tasks_are_registered() -> None:
@@ -286,7 +286,7 @@ def test_uninstall_deletes_own_instances(harness: Harness) -> None:
 
     async def setup(manager: VmManager) -> Any:
         await manager.refill()
-        return await manager.ensure_vm(ORG, WG_A)
+        return await hub_start(manager, WG_A)
 
     harness.run(setup)
     harness.fake.add(f"{PREFIX}arp-0000abcd")
@@ -296,7 +296,7 @@ def test_uninstall_deletes_own_instances(harness: Harness) -> None:
     deleted = uninstall.delete_instances(ctx, wrapper=Lima(harness.fake, prefix=PREFIX))
     assert f"{PREFIX}golden-{GOLDEN}" in deleted
     assert f"{PREFIX}arp-0000abcd" in deleted
-    assert len(deleted) == 3
+    assert len(deleted) == 4  # the golden, the pool VM, the VM made for a session and the unknown one
     assert sorted(harness.fake.instances) == ["cache-golden-0123456789ab", f"{PREFIX}something-else"]
     # Without a store only the unknown pool clones are recognised.
     harness.fake.add(f"{PREFIX}arp-0000abce")
@@ -349,7 +349,7 @@ def test_token_store(tmp_path: Path) -> None:
 
 def test_default_sink_log_and_unreachable_handler(harness: Harness) -> None:
     harness.add_golden()
-    row = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    row = harness.run(lambda manager: hub_start(manager, WG_A))
 
     async def body(manager: VmManager) -> Any:
         env = manager.env
@@ -402,7 +402,7 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             )  # fmt: skip
             ctx.identity = None
             manager = tasks.manager_for(ctx)
-            # the hub's switch `warm_vm_pool` on (ADR-1824): the warm VM this test hands to its session
+            # the hub's switch `warm_vm_pool` on (ADR-1824): the warm VM's states are logged before the enrolment
             manager.env.lima, manager.env.warm_pool = Lima(harness.fake, prefix=PREFIX), lambda: True
             manager.env.physical_mib = lambda: 32768 + 4 * 8400
 
@@ -412,15 +412,16 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
             async def all_idle() -> admission.CpuSample:  # nor its busy cores (the admission measures them, Release 44)
                 return admission.CpuSample(64.0, 64, "top")
 
-            manager.env.admission.cpu_load = idle
-            manager.env.admission.cpu_sample = all_idle
+            manager.env.admission.cpu_load, manager.env.admission.cpu_sample = idle, all_idle
             disk_free = manager.env.disk_free_mib
             manager.env.disk_free_mib = lambda: None if disk_free() is None else 1_000_000
             await manager.reconcile()
             await manager.refill()
+            manager.env.warm_pool = lambda: False
+            await manager.refill()  # it goes again: the figures below are the session VM's alone
             unenrolled = ctx.log.getvalue()
             vars(ctx)[ATTRIBUTE] = SyncRuntime(client=None, pusher=pusher, ws=ws, storage_key=key, wall=lambda: 0.0)  # type: ignore[arg-type]
-            row = await manager.ensure_vm(ORG, WG_A)
+            row = await hub_start(manager, WG_A)
             async with db.connection() as conn:
                 cursor = await conn.execute(
                     "SELECT origin_seq, item_kind, body_ct FROM runner.outbox ORDER BY origin_seq"
@@ -446,8 +447,7 @@ def test_vm_state_goes_to_the_outbox_and_the_heartbeat(harness: Harness, fake_cl
     assert measured == [32768 + 4 * 8400]
     assert "runner.vm.state body=" in unenrolled
     assert [item["state"] for item in items] == ["assigning", "running"]
-    assert items[-1]["vm_id"] == row.id
-    assert items[-1]["wg_id"] == WG_A
+    assert (items[-1]["vm_id"], items[-1]["wg_id"]) == (row.id, WG_A)
     assert notified == (2, 2)  # pushed and the heartbeat brought forward per state change
     assert capacity == {"vm_memory_budget_mib": capacity["vm_memory_budget_mib"], "vm_memory_used_mib": 8400,
                         "pool_ready": 0, "vm_pool_cpus": 4, "cpus": os.cpu_count(),

@@ -18,7 +18,7 @@ from agent_runner.errors import RunnerError
 from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.records import GoldenRef
 
-from .guests import GOLDEN, ORG, PREFIX, WG_A, Harness
+from .guests import GOLDEN, PREFIX, WG_A, Harness, hub_start
 
 GOLDEN_REF = GoldenRef(version=GOLDEN, lima_name=f"{PREFIX}golden-{GOLDEN}")
 HOLD_S = 10.0
@@ -93,7 +93,7 @@ def test_cancelled_hot_path_clone_deletes_instance_and_row(harness: Harness) -> 
     gate = Gate(harness, "start")
 
     async def body(manager: VmManager) -> Any:
-        ensure = asyncio.ensure_future(manager.ensure_vm(ORG, WG_A))
+        ensure = asyncio.ensure_future(hub_start(manager, WG_A))
         await gate.wait_entered()
         ensure.cancel()
         threading.Timer(0.05, gate.release).start()
@@ -137,7 +137,7 @@ def test_second_cancellation_of_a_hot_path_clone_never_deletes_beside_the_start(
     gate = Gate(harness, "start")
 
     async def body(manager: VmManager) -> Any:
-        ensure = asyncio.ensure_future(manager.ensure_vm(ORG, WG_A))
+        ensure = asyncio.ensure_future(hub_start(manager, WG_A))
         await gate.wait_entered()
         ensure.cancel()
         await asyncio.sleep(0.05)
@@ -220,7 +220,7 @@ def test_hot_path_refuses_to_clone_while_stopping(harness: Harness) -> None:
     async def body(manager: VmManager) -> Any:
         manager.env.stopping = lambda: True
         with pytest.raises(RunnerError) as failed:
-            await manager.ensure_vm(ORG, WG_A)
+            await hub_start(manager, WG_A)
         return failed.value.code
 
     assert harness.run(body) == "vm_start_failed"

@@ -95,8 +95,6 @@ ENDING = FINAL | {"stopping"}
 NOT_CHILD = texts.NOT_CHILD
 ENDED = texts.ENDED
 UNREACHABLE = "The computer of the subagent cannot be reached now."
-NO_ROOM = "The computer of the subagent has no free memory right now; try again later."
-"""A suspended child whose VM has no room for its resume (`vm_full`, ADR-364 addendum 1): it waits there."""
 REFUSED = texts.REFUSED
 """`NOT_CHILD`, `ENDED` and `REFUSED` live in `texts`, shared with a child placed on another device (`remote`, which
 cannot import this module: this module imports it)."""
@@ -308,12 +306,10 @@ class Turns:
             if order is not None and order.kind is None and order.until is not None:
                 return None  # the order waits and names no access (ADR-4686): a resume now would end the child
             async with self.lock(TASK_LOCK + child.task_id):
-                # without room on its VM the resume waits (`retry`, ADR-364 addendum 1): the instruction is retryable
                 outcome = await self.resumer.resume(child, self.c.resume_request)
             self._resumed(child_id, outcome)
             if outcome == RETRY:
-                message = NO_ROOM if child.id in self.resumer.waiting else UNREACHABLE
-                raise OperationFailed("upstream_error", retryable=True, message=message)
+                raise OperationFailed("upstream_error", retryable=True, message=UNREACHABLE)
             if outcome != RESUMED:
                 raise OperationFailed("not_found", message=ENDED)
             async with store_session(self.env.db) as conn:
@@ -766,9 +762,7 @@ class Turns:
         ]
         await self.resumer.rest(unneeded)
 
-    async def wake_child(
-        self, child_id: str, reason: str = TERMINAL_WAKE, *, waits_for_room: bool = False
-    ) -> str | None:
+    async def wake_child(self, child_id: str, reason: str = TERMINAL_WAKE) -> str | None:
         """Resume a suspended child for a person's terminal without an instruction (KONZEPT E-56, change of 2026-12-04;
         `terminal.requests.wake`), or with `PLATFORM_WAKE` for the continuation of its refused turn (`model.retry`,
         which leaves one that is `resuming` already to that resume), as the hand-over of its next instruction would:
@@ -789,9 +783,7 @@ class Turns:
             if reason == PLATFORM_WAKE and child.state != "suspended":
                 return None
             async with self.lock(TASK_LOCK + child.task_id):
-                outcome = await self.resumer.wake(
-                    child, self.c.resume_request, reason=reason, waits_for_room=waits_for_room
-                )
+                outcome = await self.resumer.wake(child, self.c.resume_request, reason=reason)
             self._resumed(child_id, outcome)
         self.c.line(f"woken child_session_id={child_id} outcome={outcome}")
         self.c.wake()

@@ -40,6 +40,7 @@ from agent_runner.store.pool import open_pool
 from agent_runner.sync.outbox import open_item
 from agent_runner.sync.runtime import SyncOptions, SyncRuntime, runtime
 
+from ..named_vms import without_named
 from ..sync.fakehub import FakeHub, utc_ms
 
 Json = dict[str, Any]
@@ -271,7 +272,7 @@ class PlatformHub(FakeHub):
                 }
                 for org in listed
             ]
-        self.check("api/device-state.response.json", answer)
+        self.check("api/device-state.response.json", without_named(answer))
         return 200, answer
 
     def pull(self, query: dict[str, list[str]]) -> tuple[int, dict[str, Any]]:

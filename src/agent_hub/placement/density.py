@@ -4,9 +4,9 @@ section 3.3.3).
 The hub decides it (rule E-76, ADR-820: a device decides nothing) and names it in the device state as
 `session_vm_order`: per workgroup of the device, `order` - the running VMs of a package with a target in the order the
 runner takes them for a new session - and `withheld`, which is always empty: a new session goes into a running VM of its
-program first, whenever one really has room (ADR-3028), and the field stays for the runners that read it. The runner
-carries it out and keeps every gate it has: it measures each VM before it takes it (`agent_runner.vm.room`), and a VM
-the hub names no order for keeps its place after the named ones, by ID.
+program first, whenever one really has room (ADR-3028), and the field stays for the runners that read it. A
+runner that announces `vm.named` takes the one VM the hub names for a session and reads no order; an older one measures
+each VM before it takes it, and a VM the hub names no order for keeps its place after the named ones, by ID.
 
 The inputs are what the hub stores already, read for the whole device in one statement (`STATEMENT`): the running VMs
 of the device (`hub.vm`), their occupying sessions (`hub.session` through the index `session_vm_occupying`) and the
@@ -61,7 +61,7 @@ FRESH_SECONDS = STALE_SECONDS
 fresh as well - no window of its own."""
 RESERVE_MIB = 2048
 RESERVE_FRACTION = 0.25
-"""The placement's reserve, as the runner's room check keeps it (`agent_runner.vm.room.reserve_bytes`): the floor of
+"""The placement's reserve, as the room check of a runner older than `vm.named` keeps it: the floor of
 every judgement here (`VmFacts.floor_mib`), whatever reserve a sample names."""
 PRESSURE_SOME = 0.1
 """`some avg60` of the VM's memory pressure (percent) above which it is crowded, as the runner's room check refuses."""

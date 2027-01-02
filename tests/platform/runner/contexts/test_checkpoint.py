@@ -49,7 +49,8 @@ async def observe(ck: CKit, sid: str, **body: Any) -> None:
     ck.pk.seq += 1
     record = JournalRecord(seq=ck.pk.seq, ts=AT, session_id=sid, kind="session.state", body=dict(body))
     observers = [*prompt_state.OBSERVERS, *OBSERVERS]
-    await VmJournal(ck.pk.kit.session_env, await ck.pk.vm(), handlers=HANDLERS, observers=observers).handle([record])
+    row = await ck.pk.vm_of(sid)
+    await VmJournal(ck.pk.kit.session_env, row, handlers=HANDLERS, observers=observers).handle([record])
 
 
 async def due_rows(ck: CKit) -> list[store.DueSession]:
