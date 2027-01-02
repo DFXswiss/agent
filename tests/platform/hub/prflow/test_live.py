@@ -43,6 +43,8 @@ ORG = UUID("01930000-0000-7000-8000-000000000004")
 OTHER_ORG = UUID("01930000-0000-7000-8000-000000000005")
 RESTING_ORG = UUID("01930000-0000-7000-8000-000000000006")
 """Two more organizations: each organization's own writer decides where the hub writes for it."""
+ALLOWED_AT = datetime.fromisoformat("2026-12-31T10:00:00+00:00")
+"""The times of a build of the kept facts (`live._kept_runs`)."""
 Pool = ConnectionPool[psycopg.Connection[Any]]
 
 
@@ -183,6 +185,43 @@ def test_a_recovery_needs_facts_that_prove_what_it_was_planned_on() -> None:
     further = {"records": "true", "reason": plan.TIME_LIMIT, plan.PROVEN: at.isoformat()}
     assert [proves(until, further) for until in (None, at - second, at)] == [False, False, True]
     assert proves(None, {"records": "true"}, "ci_dispatch")
+
+
+@pytest.mark.parametrize("known", [True, False], ids=["after the start before it", "without one"])
+def test_a_further_second_start_needs_facts_that_prove_the_whole_wait(
+    monkeypatch: pytest.MonkeyPatch, known: bool
+) -> None:
+    """Whatever time the intent names: until `plan.CI_WAIT_SECONDS` after the start before it, and until the time of its
+    record where no start before it is found. No other start asks for it."""
+    at, second = datetime.fromisoformat("2026-12-31T10:00:00+00:00"), timedelta(seconds=1)
+    recorded = at + timedelta(minutes=12)
+    needed = at + timedelta(seconds=plan.CI_WAIT_SECONDS) if known else recorded
+    done = SimpleNamespace(restarted_at=at if known else None)
+    monkeypatch.setattr(store, "read_done", lambda *_args, **_named: done)
+    pull: Any = None
+
+    def waited(until: datetime | None, **detail: str) -> bool:
+        row = (ORG, ORG, 7, HEAD, "ci_recover", "k", {"records": "true", **detail}, recorded)
+        return live._waited_out(None, pull, row, dataclasses.replace(ALLOWING, proven_at=until))
+
+    named = {"reason": plan.TIME_LIMIT, plan.PROVEN: (at + timedelta(minutes=2)).isoformat()}
+    assert [waited(until, **named) for until in (None, needed - second, needed)] == [False, False, True]
+    assert waited(None, reason=plan.TIME_LIMIT)
+    assert waited(None, **{plan.NO_RUN: "true", plan.PROVEN: at.isoformat()})
+
+
+@pytest.mark.parametrize("further", [False, True], ids=["the second start", "the further one"])
+@pytest.mark.parametrize(
+    "kept",
+    [None, (None, ALLOWED_AT, ALLOWED_AT), (["passed"], ALLOWED_AT, ALLOWED_AT), ("passed", ALLOWED_AT, ALLOWED_AT)],
+    ids=["no facts", "null", "a list", "a text"],
+)
+def test_without_kept_details_a_second_start_leaves_no_workflow_out(
+    kept: tuple[Any, ...] | None, further: bool
+) -> None:
+    """No facts of the head, or ones whose details are null or no mapping, name no workflow that passed, runs or had its
+    second run."""
+    assert live._kept_going(kept, further=further) == ()
 
 
 @pytest.mark.parametrize("kind", ["ci_dispatch", "ci_recover", "ci_rerun", "ci_approve"])

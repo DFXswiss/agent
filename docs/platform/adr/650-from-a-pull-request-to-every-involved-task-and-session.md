@@ -273,6 +273,9 @@ requests outside them on or off (`contexts.store.pull_of_branch`):
   `pull_of_branch` judges by develop's rule unchanged (`_spans`, `_pulls`, `_joined`, `_judged`, `_fits`); what this
   addendum changes there is how the rows are read: the bounded reads of a number below, in statements of at most
   `store._BATCH` pairs, and one snapshot of the store per push or rebase (`store.snapshot`).
+  Since #5626 equal times have one order.
+  Pull requests of one number that began at the same moment follow each other by what identifies them, then by their last proof, then by their facts: first those known by a creation or an adoption alone, then those an observation names with an ID, last those known by their branch alone (`store._known_by`).
+  In the same place the lower number comes first, then the one that began first.
   Outside `pull_of_branch` it changes the comparison of IDs for a session's own creations (`OWN_CREATION`,
   `settle_own_adoptions`) and `store.read_before`, which tell the new #1 of a repository made anew from the old #1.
 - The bound of the reads of a number with more than `store.ENOUGH` closings, reads and merge preparations (Review 2 of

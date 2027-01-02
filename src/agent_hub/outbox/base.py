@@ -219,6 +219,9 @@ class PushContext:
     tasks: dict[UUID, UUID] = field(default_factory=dict)
     """The task of each session of the pushing device that a transition of the part names, by session
     (`agent_hub.outbox.handlers_session.prepare`): a session never changes its task."""
+    step_tasks: dict[str, UUID] = field(default_factory=dict)
+    """The task of each operation the part reports a step of behind a session transition, by operation
+    (`agent_hub.outbox.handlers_operation.tasks_of`): an operation never changes its task."""
     owed: dict[UUID, Owed] = field(default_factory=dict)
     """The tasks the applied transitions of the part left to be derived (`agent_hub.outbox.process`, rule 3b)."""
     spent: bool = False
