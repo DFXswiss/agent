@@ -89,6 +89,17 @@ def test_a_hub_without_the_route_shows_no_placeholder(tool: Tool, hub: HubFake, 
     assert removed.KIND not in {event["kind"] for event in document["events"]}
 
 
+def test_the_task_says_up_to_when_its_tool_records_are_gone(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-3022: `task show` and `task follow` pass on the hub's time, null from an older hub."""
+    _org, wg, _device = assign_device(tool, hub, account)
+    task = new_task(tool, wg)
+    for given in (None, "2026-11-07T12:00:00.000Z"):
+        if given is not None:
+            hub.tasks[task]["contents_expired_before"] = given
+        assert tool.run("task", "show", "--task", task)[1]["contents_expired_before"] == given
+        assert tool.run("task", "follow", "--task", task, "--wait", "0")[1]["contents_expired_before"] == given
+
+
 def test_task_show_puts_each_placeholder_where_its_event_stood(tool: Tool, hub: HubFake, account: User) -> None:
     task, session, gaps = scene(tool, hub, account)
     first = gaps[0]

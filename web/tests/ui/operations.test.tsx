@@ -3,9 +3,10 @@
 // (transitions, decrypted parameters and result); "Renamed by session" on the task page; the Children tab.
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
+import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
-import { type OperationRow, putOperations } from '../../src/core/store/slices/operations';
+import { type OperationRow, putExpiredBefore, putOperations } from '../../src/core/store/slices/operations';
 import { setLog } from '../../src/core/store/slices/orgs';
 import { putSession, putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
@@ -557,6 +558,21 @@ describe('issue and pull request operations', () => {
   });
 });
 
+describe('the line of a conversation older than its tool records (ADR-3022)', () => {
+  it('stands below the chat with the time the hub names, without any operation, and not without one', async () => {
+    const { t } = await page('?tab=chat');
+    expect(screen.queryByTestId('chat.expired')).toBeNull();
+    act(() => putExpiredBefore(t.store, TASK, null));
+    expect(screen.queryByTestId('chat.expired')).toBeNull();
+    // the page stands open while the hub removes the records: the live frame alone brings the line
+    const removed = [{ id: TASK, parts: ['tool'], at: '2026-11-07T12:00:00.000Z' }];
+    act(() => applyFrame(t.store, 'contents_removed', { org_id: t.org, wg_id: t.wg, removed }, 0, frameHandlers()));
+    const line = await screen.findByTestId('chat.expired');
+    expect(line).toHaveTextContent('no longer stored');
+    expect(line).toHaveTextContent('2026');
+  });
+});
+
 describe('operation card loading', () => {
   it('stays without a row when the task operations cannot be loaded', async () => {
     const { t } = await page('?tab=chat', (w) =>
@@ -694,6 +710,37 @@ describe('Operations tab', () => {
       ]),
     );
     expect(within(detail).getByTestId('operations.detail.params')).toHaveTextContent('signature_invalid');
+  });
+
+  it('says that a missing part is no longer stored, by the hub and never for another part (ADR-3022)', async () => {
+    const { t } = await page(`?tab=operations&op=${OP}`, (w) => {
+      const old = row(w, { type: 'dfx.debug', state: 'succeeded', expired_contents: null });
+      w.client.on(`GET /v1/tasks/${TASK}/operations`, () => ({ operations: [old], next_before: null }));
+      w.client.on(`GET /v1/operations/${OP}`, () => ({ operation: old, transitions: [] }));
+      w.client.on(`GET /v1/scopes/${w.wg}/events`, () => ({ events: [], next_after: null }));
+    });
+    const tell = (part: string) =>
+      act(() => {
+        const removed = [{ id: OP, parts: [part], at: '2026-11-07T12:00:00.000Z' }];
+        applyFrame(t.store, 'contents_removed', { org_id: t.org, wg_id: t.wg, removed }, 0, frameHandlers());
+      });
+    const detail = await screen.findByTestId('operations.detail');
+    await waitFor(() => expect(within(detail).getByTestId('operations.detail.params')).toBeVisible());
+    expect(within(detail).queryByTestId('operation.expired')).toBeNull();
+    // the page stands open while the hub removes them: the live frame alone brings the sentence
+    tell('result');
+    const note = await within(detail).findByTestId('operation.expired');
+    expect(note).toHaveTextContent('The result is no longer stored');
+    expect(note).toHaveTextContent('2026');
+    tell('params');
+    expect(within(detail).getByTestId('operation.expired')).toHaveTextContent(
+      'Parameters and result are no longer stored',
+    );
+    // what is still there is shown, whatever the hub says of it
+    act(() => putEvents(t.store, t.wg, [event(t, 'operation.result', prResult())]));
+    expect(within(detail).getByTestId('operation.expired')).toHaveTextContent('The parameters are no longer stored');
+    act(() => putEvents(t.store, t.wg, [event(t, 'operation.params', prParams())]));
+    expect(within(detail).queryByTestId('operation.expired')).toBeNull();
   });
 
   it('loads an opened operation that is not in the pages', async () => {

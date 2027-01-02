@@ -1,0 +1,19 @@
+{
+  "columns": [
+    ["id", "uuid"],
+    ["org_id", "uuid"],
+    ["wg_id", "uuid"],
+    ["parts", "ARRAY"],
+    ["at", "timestamp with time zone"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT"],
+  "notes": {
+    "columns": [
+      "what the retention of the events removed of an operation, a task or a session (ADR-3022, migration 20270101210000_event_retention_rules)"
+    ],
+    "writer": [
+      "only hub.prune_events_onward writes it"
+    ]
+  }
+}

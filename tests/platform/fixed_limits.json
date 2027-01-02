@@ -5107,6 +5107,7 @@
    "/$defs/notification_detail/anyOf/34/properties/causes/maxItems": "answer",
    "/$defs/one_subscription/properties/limits/maxItems": "page",
    "/$defs/one_subscription/properties/use/properties/orgs/maxItems": "open",
+   "/$defs/operation_row/properties/expired_contents/anyOf/0/properties/parts/maxItems": "answer",
    "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer",
    "/$defs/orchestration_lead/properties/target/oneOf/1/properties/number/maximum": "integer",
    "/$defs/orchestration_passes/properties/events/maximum": "page",
@@ -7634,6 +7635,8 @@
    "/$defs/run_ended/properties/seconds/maximum": "integer"
   },
   "contracts/ws/sse/objects.json": {
+   "/$defs/data_contents_removed/properties/removed/items/properties/parts/maxItems": "answer",
+   "/$defs/data_contents_removed/properties/removed/maxItems": "answer",
    "/$defs/data_metrics/properties/samples/maxItems": "answer",
    "/$defs/data_pr_watch/properties/epoch/maximum": "integer"
   },

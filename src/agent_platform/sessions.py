@@ -176,9 +176,9 @@ def runtime_seconds(row: dict[str, Any], now: float) -> int | None:
     return max(0, math.floor(now - since))
 
 
-SHOWN = ("session", "transitions", "usage", "vm", "children", "undelivered_control")
-"""The fields of `GET /v1/sessions/{id}` that `session show` passes on (an older hub sends no `undelivered_control`:
-null)."""
+SHOWN = ("session", "transitions", "usage", "vm", "children", "undelivered_control", "contents_expired_before")
+"""The fields of `GET /v1/sessions/{id}` that `session show` passes on (an older hub sends neither of the last two:
+null). `contents_expired_before`: the tool, hook and read records from before it are no longer stored (ADR-3022)."""
 
 
 FAMILY_TEXT = {

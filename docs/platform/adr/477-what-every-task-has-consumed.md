@@ -70,6 +70,7 @@ Nothing summed a task, and nothing survived the retention.
   `hub.metric_sample_removed` instead of deleting them ([ADR-111](111-bounded-hub-storage.md) §7).
   Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`, ADR-111 addendum B): a
   sample its bucket's rollup took in is deleted without a copy; only the others move into the archive.
+  Since [ADR-3022](3022-what-the-hub-stops-keeping.md) point 9 none is copied any more.
   The first pass
   after the update folds every rollup still kept (up to 90 days back); older history is gone and stays not measured.
   Amended 2026-12-25 (#2752): a pass folds about 25,000 rollups at most (`rollup.FOLD_BATCH`), the oldest first, and

@@ -54,6 +54,7 @@ SPEC_SSE_FRAMES = (
     " attention_orgs"  # contracts/changes/LISTS-ELSEWHERE.md: the numbers of the person's organizations changed
     " device_waiting"  # contracts/changes/DEVICE-OPERATIONS-WAITING.md: the waiting operations of a device changed
     " org_models"  # contracts/changes/ADR-5092-stored-model-list.md: the stored model list of a person changed
+    " contents_removed"  # contracts/changes/ADR-3022-expired-contents.md: the retention removed contents
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (

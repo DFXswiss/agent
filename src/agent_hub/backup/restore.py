@@ -45,7 +45,8 @@ section 5.6) in a single transaction, and only into an empty, migrated database.
    key, stored hashes, the org's head), every event (canonical header, the extracted columns, the author's
    signature E4, `scope_seq` gapless per scope up to `scope_head` but for the terminal events `event_pruned`
    accounts for, `verify_events`; `event_pruned` also accounts for the browser events and the stored event contents
-   of before 2026-12-14 the cleanup classes removed, ADR-111 addendum 2026-12-15 on event contents), the whole audit
+   of before 2026-12-14 the cleanup classes removed, ADR-111 addendum 2026-12-15 on event contents, and for the
+   events the retention of ADR-3022 removed), the whole audit
    chain from `seq` 1 (from the signed anchor on without a gap and before it as the anchor sealed it, when the hub
    removed the legacy read rows, ADR-063 §6) and every checkpoint (signature by the hub key, hash of its audit row
    unless the anchor's removal took that row);

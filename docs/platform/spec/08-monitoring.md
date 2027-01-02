@@ -813,6 +813,7 @@ The mirror process writes the statements of its own jobs with the label `process
   Amended 2026-12-14 (the owner's decision B, migration `20261214164822_narrow_archives`): a raw sample its bucket's
   rollup took in (it counts and was received by `metric_rollup.received_through`) is deleted without a copy; only the
   others move into `metric_sample_removed`.
+  Amended 2027-01-01 (migration `20270101210200_metric_sample_archive_ends`, [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)): no raw sample is copied any more.
 - The same pass sums the 5-minute rollups of devices, sessions and work VMs into two-hour buckets, `metric_rollup_2h`
   (`02-data-model.md` §2.8, migration `20261214200254_metric_rollup_2h`), which the long ranges of §6.3 read.
   In the transaction of the rollups it recomputes every two-hour bucket a sample received since its cursor touches (`rollup.COARSE_FILL`).

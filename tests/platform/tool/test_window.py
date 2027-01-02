@@ -1294,6 +1294,21 @@ def test_log_shows_the_text_log_from_its_beginning_and_live(
     assert "And a test." in mac.text()
 
 
+def test_log_says_up_to_when_the_tool_records_are_gone(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """ADR-3022: once above the log, with the hub's time; nothing for a task that began later."""
+    _other, _bob, _org, wg = reader(tool, hub, tmp_path)
+    task = new_task(tool, wg, "Old work")
+    line = "== Records of tools and reads from before 2026-11-07T12:00:00.000Z are no longer stored."
+    mac = Mac(tmp_path)
+    window.window_log(signed_in(tool), mac.make(), task, rounds=1)
+    assert "no longer stored" not in mac.text()
+    hub.tasks[task]["contents_expired_before"] = "2026-11-07T12:00:00.000Z"
+    mac = Mac(tmp_path)
+    window.window_log(signed_in(tool), mac.make(), task, rounds=2)
+    assert mac.text().count(line) == 1
+    assert mac.text().index(line) < mac.text().index("Old work")
+
+
 def test_log_names_other_people_and_what_it_cannot_open(
     tool: Tool, hub: HubFake, account: User, tmp_path: Path
 ) -> None:

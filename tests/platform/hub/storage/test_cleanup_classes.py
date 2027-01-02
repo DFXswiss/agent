@@ -810,6 +810,7 @@ def test_samples_count_live_rollups_when_the_rollup_archive_is_missing(
         assert left == {unrolled}
 
 
+@pytest.mark.usefixtures("sample_copies")
 @pytest.mark.parametrize("archived", [False, True])
 def test_a_rollup_built_after_the_prune_does_not_take_the_sample_in(
     archived: bool, store: Store, migrated_db: HubDatabase, owner_pool: Pool
@@ -845,6 +846,7 @@ def test_a_rollup_built_after_the_prune_does_not_take_the_sample_in(
         }
 
 
+@pytest.mark.usefixtures("sample_copies")
 def test_a_sample_that_does_not_count_builds_no_rollup_that_takes_an_archived_sample_in(
     store: Store, owner_pool: Pool
 ) -> None:

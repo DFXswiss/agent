@@ -53,11 +53,13 @@ CLEANED = (
     "request_nonce_removed",
     "outbox_receipt_removed",
     "metric_sample_removed",
+    "audit_read_wait",
     "row_history",
     "context_chunk_removed",
     "audit",
 )
-"""The keep tables the cleanup classes remove from (`agent_hub.storage.classes`) and `audit`, from which
+"""The keep tables the cleanup classes remove from (`agent_hub.storage.classes`), `audit_read_wait`, whose chained rows
+the job `storage.audit_wait_retention` removes, and `audit`, from which
 `agent-hub audit prune-reads` removes the legacy read rows once (ADR-063 addendum of 2026-12-15): only with `--table`,
 never in a default run - `context_chunk_removed` can hold tens of GB, `row_history` every kept update and `audit` every
 action of the hub, and the copy holds the hub's writes into them for the time (for `audit` every request that writes a

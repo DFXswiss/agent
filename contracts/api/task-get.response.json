@@ -113,6 +113,17 @@
     "reader": {
       "$ref": "objects.json#/$defs/task_reader",
       "description": "what the answer holds for the caller alone (ADR-906; contracts/changes/WM-01.md); absent while the hub's feature work_management is off and from an older hub"
+    },
+    "contents_expired_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "up to this time the tool, hook and read records of the task's sessions are no longer stored (ADR-3022 points 3 and 7): the time of its newest removed tool record, stored with the removal; null while none was removed; absent from an older hub"
     }
   },
   "required": [

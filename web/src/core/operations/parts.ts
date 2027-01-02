@@ -115,6 +115,15 @@ export function operationParts(
   };
 }
 
+/** The contents of an operation that are missing because the hub's retention removed them, with the time it did; null
+ *  when nothing is missing for that reason (ADR-3022 point 7). */
+export function goneParts(view: OperationParts): { readonly at: string; readonly which: string } | null {
+  const gone = view.row?.expired_contents ?? null;
+  const parts = gone?.parts.filter((part) => view[part].status === 'missing') ?? [];
+  if (gone === null || parts.length === 0) return null;
+  return { at: gone.removed_at, which: parts.length === 2 ? 'both' : parts[0]! };
+}
+
 /** A memoized selector of the parts of `operation` in workgroup `wg`. */
 export function selectOperationParts(wg: string, operation: string): (state: StoreState) => OperationParts {
   let last: { scope: unknown; row: unknown; parts: OperationParts } | null = null;

@@ -8,6 +8,9 @@
   `operation.params` and `operation.result` events (`params_event_id`, `result_event_id`); parameters, results and
   pull-request data exist only inside those encrypted events.
 
+Each row says with `expired_contents` which of its two events the retention removed and when, as the removal stored it
+(ADR-3022 point 7, `agent_hub.storage.expired`), so a reader that finds none can say why.
+
 The caller checked `task:read` on the operation's workgroup.
 """
 
@@ -21,6 +24,7 @@ import psycopg
 from agent_hub.device.tasks import decode_cursor, encode_cursor
 from agent_hub.outbox.handlers_operation import ROW_COLUMNS, ROW_FIELDS
 from agent_hub.sessions.rows import as_json
+from agent_hub.storage import expired
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
@@ -32,8 +36,17 @@ _CREATED = ROW_FIELDS.index("created_at")
 TRANSITION_FIELDS = ("seq", "state", "error_code", "at", "by_id")
 
 
-def _row(row: tuple[Any, ...]) -> dict[str, Any]:
-    return {name: as_json(value) for name, value in zip(ROW_FIELDS, row, strict=True)}
+def _rows(connection: Connection, found: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
+    gone = expired.expired_contents(connection, [row[0] for row in found])
+    return [
+        {
+            **{name: as_json(value) for name, value in zip(ROW_FIELDS, row, strict=True)},
+            "expired_contents": {name: as_json(value) for name, value in gone[row[0]].items()}
+            if row[0] in gone
+            else None,
+        }
+        for row in found
+    ]
 
 
 def list_operations(connection: Connection, task: UUID, *, before: str | None, limit: int) -> dict[str, Any]:
@@ -55,7 +68,7 @@ def list_operations(connection: Connection, task: UUID, *, before: str | None, l
         f"SELECT count(*) FROM (SELECT 1 FROM hub.operation WHERE task_id = %s LIMIT {TOTAL_MAX}) counted", (task,)
     ).fetchone()
     return {
-        "operations": [_row(row) for row in page],
+        "operations": _rows(connection, page),
         "next_before": encode_cursor(page[-1][_CREATED], page[-1][0]) if len(found) > limit else None,
         "total": int(cast(tuple[int], counted)[0]),
     }
@@ -73,7 +86,7 @@ def get_operation(connection: Connection, operation: UUID) -> dict[str, Any]:
         (operation, TRANSITIONS_MAX),
     ).fetchall()
     return {
-        "operation": _row(row),
+        "operation": _rows(connection, [row])[0],
         "transitions": [
             {name: as_json(value) for name, value in zip(TRANSITION_FIELDS, item, strict=True)} for item in transitions
         ],

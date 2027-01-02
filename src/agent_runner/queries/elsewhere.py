@@ -4,9 +4,10 @@ for the end of a step, whichever session and device asked for it, and it ends a 
 - `answer(...)`: an operation of the session's own task as the hub registered it. Its result is the signed
   `operation.result` event of the device that ran it (`results.registered_outcome`), in the form the hub stores
   (`contentfree.answer`: content left out is marked). An end the hub set itself has no such event: it is answered with
-  the hub's error code. `expired` is answered `failed`, as this device answers its own (`pipeline`). A duplicate did
-  nothing and has no result of its own, now or later: it is refused with that reason (`DUPLICATE`), since the hub's
-  answer does not name its original.
+  the hub's error code. A failure whose event is named but cannot be read, or is no longer stored (ADR-3022), is
+  answered with that code as well and says that its details are missing (`NO_DETAILS`). `expired` is answered `failed`,
+  as this device answers its own (`pipeline`). A duplicate did nothing and has no result of its own, now or later: it
+  is refused with that reason (`DUPLICATE`), since the hub's answer does not name its original.
 - `ended(...)`: the same for an operation this device still holds as running, None while the hub does not know its end
   either or cannot be asked. The hub alone knows when it ends an operation, so it is asked every time and this device
   keeps no bound of its own (ADR-820). What the hub decided at the registration (a duplicate, a refusal) reaches this
@@ -29,7 +30,13 @@ UNREPORTED = (
     " you ask for it again."
 )
 UNREADABLE = ReadRefused(
-    "unavailable", "The operation ended on another device, and its result cannot be read here. Try again later."
+    "unavailable",
+    "The operation ended on another device, and its result cannot be read here: either it has not arrived yet, or it is"
+    " a read older than 14 days, whose result the platform no longer keeps.",
+)
+NO_DETAILS = (
+    "The operation ended on another device, and the details of its error cannot be read here: either they have not"
+    " arrived yet, or it is a read older than 14 days, whose details the platform no longer keeps."
 )
 DUPLICATE = ReadRefused(
     "not_found",
@@ -64,6 +71,8 @@ async def answer(call: QueryCall, wg_id: str, operation_id: str) -> tuple[dict[s
         error = {"code": found.error_code}
         if found.state == "expired":
             error["message"] = UNREPORTED
+        elif found.result_event_id is not None:
+            error["message"] = NO_DETAILS
     status = found.state if found.state in ("rejected", "denied") else "failed"
     refused = status != "failed"
     return {"operation_id": operation_id, "status": status, "error": clean_error(error, refused=refused)}, found.type

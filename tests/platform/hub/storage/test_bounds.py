@@ -43,7 +43,7 @@ def test_each_archive_names_how_its_rows_go() -> None:
     them (`agent_hub.storage.classes`) and the one emptying of six archives by `20261215011719_empty_six_archives`,
     which does not touch the object archives."""
     assert set(bounds._ARCHIVE_REMOVAL) == set(ARCHIVED)
-    assert set(bounds._ARCHIVE_CLASS) == set(NOT_ARCHIVED)
+    assert set(bounds._ARCHIVE_ENDED) == set(NOT_ARCHIVED)
     emptied = "once by 20261215011719_empty_six_archives"
     expected = {
         "context_object_removed": ["never removed"],
@@ -54,7 +54,7 @@ def test_each_archive_names_how_its_rows_go() -> None:
             "checkpoint-oversized-archive and log-archive",
             emptied,
         ],
-        "metric_sample_removed": ["the classes sample-archive and sample-unrolled-expired (#1127)", emptied],
+        "metric_sample_removed": ["no new rows", emptied, "once by 20270101210200_metric_sample_archive_ends"],
         "attachment_chunk_removed": [f"removed only {emptied}; no class removes them"],
         "metric_rollup_removed": [f"removed only {emptied}; no class removes them"],
         "outbox_receipt_removed": ["no new rows", "the class receipt-archive", emptied],

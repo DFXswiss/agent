@@ -126,6 +126,8 @@ describe('operations slice', () => {
       { ...row(t), retryable: 'no' },
       { ...row(t), attempt: 1.5 },
       { ...row(t), created_at: null },
+      { ...row(t), expired_contents: { removed_at: 14, parts: [] } },
+      { ...row(t), expired_contents: { removed_at: '2027-01-08T02:00:00.000Z', parts: ['tool'] } },
     ]) {
       expect(isOperationRow(bad)).toBe(false);
     }
@@ -135,6 +137,44 @@ describe('operations slice', () => {
     expect([b, a, c].sort(newestFirst).map((r) => r.operation_id)).toEqual(['a', 'c', 'b']);
     expect(newestFirst(b, b)).toBe(0);
     expect(FINAL_STATES.has('duplicate')).toBe(true);
+  });
+
+  it('takes what the retention removed from the live frame, and no later answer takes it back (ADR-3022)', async () => {
+    const t = await taskWorld();
+    const at = '2027-01-08T02:00:00.000Z';
+    const later = '2027-01-08T02:01:00.000Z';
+    const tell = (removed: unknown) =>
+      applyFrame(t.store, 'contents_removed', { org_id: t.org, wg_id: t.wg, removed }, 0, frameHandlers());
+    const operations = () => t.store.getState().operations;
+    putOperations(t.store, [row(t, { state: 'succeeded', expired_contents: null })]);
+    tell([
+      { id: OP, parts: ['result'], at },
+      { id: TASK, parts: ['tool'], at },
+      { id: 'an operation no page holds', parts: ['params'], at },
+    ]);
+    expect(operations().rows[OP]!.expired_contents).toEqual({ removed_at: at, parts: ['result'] });
+    expect(operations().expiredBefore).toEqual({ [TASK]: at });
+    expect(Object.keys(operations().rows)).toEqual([OP]);
+    // an answer from before the removal, and a live `operation` frame, which never names it
+    putOperations(t.store, [row(t, { state: 'succeeded', expired_contents: null }), row(t, { state: 'succeeded' })]);
+    expect(operations().rows[OP]!.expired_contents).toEqual({ removed_at: at, parts: ['result'] });
+    tell([{ id: OP, parts: ['params'], at: later }]);
+    tell([{ id: OP, parts: ['result'], at }]);
+    expect(operations().rows[OP]!.expired_contents).toEqual({ removed_at: later, parts: ['params', 'result'] });
+    // what is malformed changes nothing
+    const before = operations();
+    applyFrame(t.store, 'contents_removed', null, 0, frameHandlers());
+    for (const bad of [
+      null,
+      [null],
+      [{ id: 1, parts: ['tool'], at: later }],
+      [{ id: TASK, parts: 'tool', at: later }],
+      [{ id: TASK, parts: ['tool'], at: 'soon' }],
+      [{ id: OP, parts: ['result'], at: 'soon' }],
+      [{ id: OP, parts: ['other'], at: later }],
+    ])
+      tell(bad);
+    expect(operations()).toBe(before);
   });
 
   it('keeps transitions sorted and unique', async () => {
@@ -272,7 +312,7 @@ describe('rounds and sign-out', () => {
       return { operations: [row(t)], next_before: 'x' };
     });
     await loadOperations(t.context, TASK);
-    expect(t.store.getState().operations).toEqual({ rows: {}, transitions: {}, round: 0 });
+    expect(t.store.getState().operations).toEqual({ rows: {}, transitions: {}, round: 0, expiredBefore: {} });
     t.client.on(`GET /v1/operations/${OP}`, () => {
       t.store.reset();
       return { operation: row(t), transitions: [] };

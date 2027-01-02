@@ -18,6 +18,7 @@ import {
   operationLink,
   ResultAddress,
   resultLink,
+  useGoneText,
   useOperationView,
   useTypeLabel,
 } from '../../chat-items/operation/Card';
@@ -180,6 +181,7 @@ export function ClaudeOperation({
   const typeLabel = useTypeLabel();
   const view = useOperationView(wg, task, operation);
   const all = resultLink(useTaskPages(org, task), view.id);
+  const gone = useGoneText(view);
   return (
     <div data-testid="operation.card" data-operation={view.id} data-type={view.type} data-state={view.state}>
       <Bullet color={operationColor(view.state)}>
@@ -238,6 +240,11 @@ export function ClaudeOperation({
       {view.result.status === 'unverifiable' && (
         <Branch first={false} color={CLAUDE.inactive} testId="operation.result.unverifiable">
           {t('operations.result.unverifiable', { code: view.result.code })}
+        </Branch>
+      )}
+      {gone !== null && (
+        <Branch first={false} color={CLAUDE.inactive} testId="operation.expired">
+          {gone.text}
         </Branch>
       )}
     </div>

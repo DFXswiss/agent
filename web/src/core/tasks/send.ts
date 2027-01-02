@@ -52,6 +52,7 @@ import { attentionRow, putAttention } from '../store/slices/attention';
 import { findEvents } from '../store/slices/events';
 import { attempt } from '../store/slices/followups';
 import { orgEntry, setLog } from '../store/slices/orgs';
+import { putExpiredBefore } from '../store/slices/operations';
 import { putTaskTotals, putTaskUsage } from '../store/slices/usage';
 import {
   isSessionRow,
@@ -614,6 +615,8 @@ export async function loadTask(context: TasksContext, task: string): Promise<Tas
   // a malformed record, or one of another task, is ignored (never half-applied)
   const attention = attentionRow(body.attention);
   if (attention?.task_id === body.task.task_id) putAttention(context.store, body.task.org_id, attention);
+  // the time before which the records of its sessions are gone (ADR-3022; an older hub names none)
+  putExpiredBefore(context.store, body.task.task_id, body.contents_expired_before);
   putTaskUsage(context.store, body.task.task_id, body.sessions);
   // the task totals of the chat's usage strip, computed by the hub (a malformed or absent object stores nothing)
   putTaskTotals(context.store, body.task.task_id, body.usage);

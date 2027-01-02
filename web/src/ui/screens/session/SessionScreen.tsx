@@ -51,6 +51,7 @@ import { PAGE_TITLE } from '../../calm/Page';
 import { Timeline } from '../../task-tabs/chat/Timeline';
 import { useChatPaging } from '../../task-tabs/chat/useChatPaging';
 import { ChatComposer } from '../../task-tabs/chat/ChatComposer';
+import { ExpiredNote } from '../../task-tabs/chat/ExpiredNote';
 import { useOrgView } from '../tasks/hooks';
 import { activeTab, Tabs } from '../task/Tabs';
 
@@ -149,6 +150,7 @@ function SessionChat({ entry }: { readonly entry: SessionEntry }) {
         newestFirst
         empty={t('session.chat.empty')}
       />
+      <ExpiredNote of={session} />
     </>
   );
 }

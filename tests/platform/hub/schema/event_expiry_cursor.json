@@ -1,0 +1,18 @@
+{
+  "columns": [
+    ["id", "smallint"],
+    ["received_at", "timestamp with time zone"],
+    ["scope_id", "uuid"],
+    ["scope_seq", "bigint"]
+  ],
+  "primary_key": ["id"],
+  "writer": ["SELECT"],
+  "notes": {
+    "columns": [
+      "how far the retention looked at the events (ADR-3022, migration 20270101210000_event_retention_rules)"
+    ],
+    "writer": [
+      "one row the migration seeds; only hub.prune_events_onward moves it"
+    ]
+  }
+}

@@ -32,6 +32,7 @@ import {
   LabelRow,
   ListingNotes,
   resultLink,
+  useGoneText,
   useTypeLabel,
 } from '../../chat-items/operation/Card';
 import { useStore } from '../../hooks/useStore';
@@ -105,6 +106,7 @@ export function ResultPage({
   const checked = taskOf === row.task_id ? refused : 'header_invalid';
   const failure = read.done ? checked : read.code;
   const { listing, issue } = view;
+  const gone = useGoneText(view);
   const entries = listing?.entries ?? NONE;
   const comments = issue?.comments ?? NONE;
   // the entry whose labels the address asks for: a listed one, or the issue that was read
@@ -138,7 +140,7 @@ export function ResultPage({
         />
       ) : (
         <p className="text-sm text-gray-600" data-testid="task.result.page.empty">
-          {t(read.done ? 'operations.result.empty' : 'operations.detail.loading')}
+          {!read.done ? t('operations.detail.loading') : (gone?.text ?? t('operations.result.empty'))}
         </p>
       ),
   } as const;

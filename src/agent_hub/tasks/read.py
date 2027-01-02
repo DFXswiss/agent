@@ -32,15 +32,18 @@
   the task by itself, and `main_stop`, the class of the refusal when the last turn of the task's main session was
   refused by the model provider (`stop_facts`, each null without one), and `usage`, the task totals of the chat's usage
   strip
-  (`agent_hub.consumption.totals.usage_totals`, over every session of the task). `urgency_hold(task)` is the open hold
-  of the task's main session by the urgency rule (ADR-1148 section 7 point 2), which the route adds while the switch
-  `urgency_quota_pause` is on.
+  (`agent_hub.consumption.totals.usage_totals`, over every session of the task), and `contents_expired_before`, the
+  time up to which the tool, hook and read records of its sessions are no longer stored
+  (`agent_hub.storage.expired.expired_before`, null while no tool record of it was removed). `urgency_hold(task)` is
+  the open hold of the task's main session by the urgency rule (ADR-1148 section 7 point 2), which the route adds
+  while the switch `urgency_quota_pause` is on.
 - `get_session(session)`: the session row, its newest 1000 transitions, usage, VM, the IDs of its first 1000
   children (oldest first), `undelivered_control`, a stop or interrupt the hub accepted that has not taken effect in
   time, with its reason (`agent_hub.sessions.controls.undelivered`; null without one), `device_online`, whether the
   session's device is online now (`agent_hub.stream.presence.is_online`, null without a device), and `subscriptions`,
   the subscriptions that served it (`agent_hub.subscriptions.sessions`, ADR-103 section 5) with `decision`,
-  why it runs on its model access (`agent_hub.models.explain`, ADR-818 section 8).
+  why it runs on its model access (`agent_hub.models.explain`, ADR-818 section 8), and `contents_expired_before` as
+  for the task.
 
 Rows hold metadata only; the title and every content stay in events.
 """
@@ -80,6 +83,7 @@ from agent_hub.log.platform import PlatformState
 from agent_hub.models import explain
 from agent_hub.sessions import controls, rows
 from agent_hub.sessions.derive import main_stop_sql, retry_until_sql
+from agent_hub.storage import expired
 from agent_hub.stream import presence
 from agent_hub.subscriptions import sessions as served
 from agent_hub.tasks import kept, query, query_fields
@@ -789,8 +793,9 @@ def get_task(connection: Connection, task: UUID, now: datetime) -> dict[str, Any
     ids = [UUID(session["session_id"]) for session in sessions]
     usage = rows.usage_jsons(connection, ids) if ids else {}
     transitions = rows.session_transitions_of(connection, ids, TASK_TRANSITIONS) if ids else {}
+    row = rows.task_json(connection, task) or {}
     return {
-        "task": rows.task_json(connection, task),
+        "task": row,
         "sessions": [
             {"session": session, "usage": usage.get(session_id), "transitions": transitions[session_id]}
             for session_id, session in zip(ids, sessions, strict=True)
@@ -800,6 +805,7 @@ def get_task(connection: Connection, task: UUID, now: datetime) -> dict[str, Any
         "model_switch": model_switch(connection, task),
         **stop_facts(connection, task, now),
         "usage": usage_totals(connection, task),
+        "contents_expired_before": rows.as_json(expired.expired_before(connection, task)),
     }
 
 
@@ -831,6 +837,7 @@ def get_session(
         "usage": usage,
         "vm": rows.vm_json(connection, session["vm_id"]),
         "children": [str(row[0]) for row in children],
+        "contents_expired_before": rows.as_json(expired.expired_before(connection, session_id)),
         "undelivered_control": controls.undelivered(connection, session, now, window),
         "device_online": None if device is None else presence.is_online(connection, device, now, window),
         "subscriptions": {

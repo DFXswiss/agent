@@ -7,7 +7,7 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
-- Summary: Work VMs write no events, the archive of removed context chunks keeps 72 hours, the hook and read records of a session stay 14 days, two indexes nobody reads go, and the pulls of a device in one window are one audit row.
+- Summary: Work VMs write no events, the archive of removed context chunks keeps 72 hours, the hook, read and tool records of a session and the contents of read operations stay 14 days, two indexes nobody reads go, and the pulls of a device in one window are one audit row.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -63,17 +63,52 @@ It also amends [ADR-080](080-test-runs-as-operations.md), [ADR-325](325-dedicate
    `GET /v1/device/pull` leaves every parameter but `task` out of the read key.
    The audit row never named the others, so a device that asked with another `kinds`, `limit`, `ref` or `heads` wrote rows that said the same.
    The first read of a window and the number of its repeats stay recorded.
+7. **The tool records of a session and the contents of read operations stay 14 days** (amendment of 2027-01-01, valid once the owner released its pull request).
+   Migration `20270101210000_event_retention_rules`.
+   - `session.tool` follows the rule of point 3.
+     A session shows its conversation and its files for good, its tool calls for 14 days.
+   - Of the `operation.params` and `operation.result` events only those go that a list names, 14 days after their operation ended and both together.
+     Everything else stays, also the contents of every operation type added later.
+     The operation itself stays, with its type, state, error code and every step with its time.
+   - Both events go of the reads `github.bundle`, `github.checkout`, `github.get_checks`, `github.get_issue`, `github.get_job_logs`, `github.get_pull_request`, `github.list_commits`, `github.list_identities`, `github.list_issues`,
+     `github.list_pull_requests`, `github.list_repositories`, `github.list_reviews`, `github.merge_base`, `pull.note_list` and `task.todo_list`.
+     What they read stands at its source: in GitHub, or in the to-dos and notes themselves.
+   - Only the result goes of `dfx.debug` and `loki.query`: who asked what of production stays.
+   - A type comes on the list only after every reader of its parameters and results in the hub, the runner, the web client and the scripts was read and does without them after 14 days.
+     The list stands in `hub.operation_event_deletable` and `agent_hub.storage.expired.CONTENTS`; a test names the types a third time and fails when a type beside them loses an event.
+   - The stored `workvm.run` events stay: the consumption of a task reads its figures from them, and they lead to the log of a job.
+   - A page says what is gone, by the record the removal stores in the same statement (`hub.contents_removed`), never by what is missing or by the clock of the request.
+     An operation names its contents that were removed and when (`expired_contents`).
+     A task and a session name the time of their newest removed tool record (`contents_expired_before`), null while none was removed; the chat, the page of a session, the support page, `agent-platform` and its window of a cloud task show it.
+     After each commit of a removal the job sends the live frame `contents_removed`, so an open page says it at once ([E-105](../KONZEPT.md#e-105)).
+     The export of an organization carries the record.
+   - The job `storage.event_retention` removes them like those of point 3, through `hub.prune_events_onward`.
+     It looks at the events in the order they were stored, an hour after their 14 days, and keeps its place in `hub.event_expiry_cursor`, so it looks at a kept event once.
+     With the result of an operation it removes the parameters as well, which lie further back when the operation ran for long, in one statement or neither of them.
+     An operation that ended more than an hour after its last event was stored keeps its contents for good: one without a result that ran longer than an hour its parameters, one whose end was stored more than an hour after its result both.
+     The rule in the database says so, so it holds for the backlog as well as for every later day.
+     It reads the index `event_received`, which exists since the first migration: no index is built for the rule.
+8. **A read row that has its place in the audit chain leaves the waiting table once it is a day older than the row chained last** (amendment of 2027-01-01).
+   `hub.audit_read_wait` held a second copy of each such row for ever; `hub.audit` is the record.
+   The day runs to the time of the row chained last, because a waiting repeat row names its first row by its ID there.
+   A row that still waits is never removed (migration `20270101210100_audit_read_wait_retention`, job `storage.audit_wait_retention`).
+9. **A removed raw sample leaves no copy** (amendment of 2027-01-01).
+   `hub.metric_sample_removed` took the samples no rollup had summed up, and only the export of an organization read them.
+   The migration `20270101210200_metric_sample_archive_ends` ends the copies and empties the archive once.
+   The raw samples stay 7 hours, the 5-minute rollups 90 days and the two-hour rollups for ever.
 
 ## Consequences
 
 - A checkpoint removed by mistake can be taken from the archive for 72 hours, after that only from a backup.
   Take the chunks out before the restored hub starts: its job removes again what is older than 72 hours.
-- A session shows no hook records older than 14 days, in the normal chat no refusals either; its conversation, tool calls and files stay.
+- A session shows no hook records older than 14 days, in the normal chat no refusals either, and no tool calls older than that (point 7); its conversation and files stay.
 - The commands of work VMs stored before are found in the chat of their session and, marked as ending with the release, in the consumption of the task.
 - A person sees no more the exit code, the time and the size of the output of a command in a work VM.
-  The session's tool call (`session.tool`) still names its program, because sessions stay logged.
+  The session's tool call (`session.tool`) still names its program, for the 14 days of point 7.
 - The first pass after the release starts on the backlog: at most 200 chunks per ten minutes and 2,000 events per minute, so both are at their bound after about a day.
   The archive holds 72 hours only while no more than 28,800 chunks a day enter it, the most the job removes; more than that waits longer.
+- Since the amendment of 2027-01-01 the cards of tool calls and reads older than 14 days leave the chat, and the page of such an operation shows neither parameters nor result; both pages say so.
+- The first passes after that release look at up to 4,000 events a minute, so the backlog takes days; what they remove comes back only from a backup taken before.
 - The files shrink only with `agent-hub storage-reclaim` ([runbook](../runbooks/hub-storage.md) section 4); a dump holds the live rows alone and shrinks at once.
 
 ## Rejected

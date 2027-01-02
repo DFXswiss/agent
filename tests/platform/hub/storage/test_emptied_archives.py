@@ -40,6 +40,9 @@ NARROW = "20261214164822_narrow_archives"
 LIVE = ("context_chunk", "attachment_chunk", "outbox_receipt", "metric_sample", "metric_rollup", "request_nonce")
 ARCHIVES = tuple(f"{table}_removed" for table in LIVE)
 OBJECT_ARCHIVES = ("context_object_removed", "attachment_object_removed")
+ENDED_BY = "20270101210200_metric_sample_archive_ends"
+"""Ends the copies of the raw samples later (ADR-3022, `test_sample_archive_ends.py`): the tests here run the chain
+without it."""
 Connection = psycopg.Connection[Any]
 
 
@@ -53,8 +56,9 @@ def has_narrow() -> bool:
 
 
 def directory(target: Path, *, leave_out: set[str]) -> Path:
-    """The package migrations in `target` without `leave_out` and without every migration that requires one of them."""
-    out = set(leave_out)
+    """The package migrations in `target` without `leave_out` and without every migration that requires one of them;
+    `ENDED_BY` is always left out."""
+    out = {ENDED_BY, *leave_out}
     while more := {item.stem for item in load_migrations() if out & set(item.requires)} - out:
         out |= more
     target.mkdir()
@@ -62,6 +66,12 @@ def directory(target: Path, *, leave_out: set[str]) -> Path:
         if path.stem not in out:
             shutil.copy(path, target / path.name)
     return target
+
+
+def chain(tmp_path: Path) -> Path:
+    """Every package migration but `ENDED_BY`, whose state this module describes."""
+    target = tmp_path / "chain"
+    return target if target.exists() else directory(target, leave_out=set())
 
 
 def named(rows: list[tuple[Any, ...]], db: HubDatabase) -> list[tuple[Any, ...]]:
@@ -258,8 +268,8 @@ def test_production_loses_the_archive_rows_and_keeps_everything_else(
         found_live = live(owner, hub_db)
         old = archive_files(owner)
     assert bytes_on_disk(hub_db, old) > 64 * 1024
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    count = len(load_migrations(chain(tmp_path)))
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (f"applied {count}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         after = every_table(owner)
         assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
@@ -279,7 +289,7 @@ def test_production_loses_the_archive_rows_and_keeps_everything_else(
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         copies = bool([row for row in live(owner, hub_db)["triggers"] if row[0] == "request_nonce"])
         assert counts(owner, ("request_nonce_removed",)) == {"request_nonce_removed": 1 if copies else 0}
-    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (f"unchanged {count}", 0)
 
 
 def test_dev_and_stg_with_empty_archives_are_not_touched(
@@ -289,8 +299,8 @@ def test_dev_and_stg_with_empty_archives_are_not_touched(
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         before = every_table(owner)
         assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    count = len(load_migrations(chain(tmp_path)))
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (f"applied {count}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         after = every_table(owner)
         assert {name: after[name] for name in before if name != "schema_version"} == {
@@ -307,22 +317,30 @@ def test_dev_and_stg_lose_the_rows_taken_since_the_restore(
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert counts(owner, OBJECT_ARCHIVES) == dict.fromkeys(OBJECT_ARCHIVES, 1)
         found_live = live(owner, hub_db)
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    count = len(load_migrations(chain(tmp_path)))
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (f"applied {count}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
         assert counts(owner, OBJECT_ARCHIVES) == dict.fromkeys(OBJECT_ARCHIVES, 1)
         assert tables(owner, hub_db) == reference["tables"]
         assert live(owner, hub_db) == found_live
         assert_guarded(owner)
-    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (f"unchanged {count}", 0)
 
 
 def test_a_fresh_database_has_the_catalog_of_before(migrated_db: HubDatabase, reference: dict[str, Any]) -> None:
     with migrated_db.connect(migrated_db.owner_role, autocommit=True) as owner:
         assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
         assert tables(owner, migrated_db) == reference["tables"]
-        assert live(owner, migrated_db) == reference["live"]
+        # the copies of the raw samples ended later
+        found = live(owner, migrated_db)
+        ended = {
+            name: [row for row in rows if "metric_sample_removed" in row] for name, rows in reference["live"].items()
+        }
+        assert all(ended.values())
+        assert found == {
+            name: [row for row in rows if row not in ended[name]] for name, rows in reference["live"].items()
+        }
 
 
 def test_a_failed_run_keeps_every_archive_row(hub_db: HubDatabase, tmp_path: Path) -> None:
@@ -375,7 +393,7 @@ def test_an_append_only_trigger_not_enabled_always_fails_the_migration(
             )
         )
         before = counts(owner, (*ARCHIVES, *OBJECT_ARCHIVES))
-    assert run_migrate(hub_db.migrate_env()) == ("failed migrate", 1)
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == ("failed migrate", 1)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert counts(owner, (*ARCHIVES, *OBJECT_ARCHIVES)) == before
         assert not applied(owner)
@@ -401,8 +419,8 @@ def test_the_truncate_trigger_of_an_archive_it_empties_is_enabled_always_whateve
         owner.execute(
             sql.SQL("ALTER TABLE hub.context_chunk_removed {} TRIGGER context_chunk_removed_no_truncate").format(state)
         )
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    count = len(load_migrations(chain(tmp_path)))
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (f"applied {count}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert applied(owner)
         assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
@@ -422,7 +440,7 @@ def test_a_missing_truncate_trigger_of_an_archive_with_rows_fails_the_migration(
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         owner.execute("DROP TRIGGER context_chunk_removed_no_truncate ON hub.context_chunk_removed")
         before = counts(owner, ARCHIVES)
-    assert run_migrate(hub_db.migrate_env()) == ("failed migrate", 1)
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == ("failed migrate", 1)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert counts(owner, ARCHIVES) == before
         assert not applied(owner)
@@ -433,8 +451,8 @@ def test_a_missing_archive_is_left_out(hub_db: HubDatabase, tmp_path: Path) -> N
     production(hub_db, tmp_path, pending=set())
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         owner.execute("DROP TABLE hub.request_nonce_removed")
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    count = len(load_migrations(chain(tmp_path)))
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (f"applied {count}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         present = tuple(table for table in ARCHIVES if table != "request_nonce_removed")
         assert counts(owner, present) == dict.fromkeys(present, 0)
@@ -473,8 +491,8 @@ def test_the_emptying_keeps_the_identity_of_each_archive(hub_db: HubDatabase, tm
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         before = identities(owner)
         last = {table: highest(owner, table) for table in ARCHIVES}
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    count = len(load_migrations(chain(tmp_path)))
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (f"applied {count}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)
         assert identities(owner) == before
@@ -491,8 +509,8 @@ def test_a_missing_append_only_trigger_is_not_detected(hub_db: HubDatabase, tmp_
     trigger = f"{table}_no_change"
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         owner.execute(sql.SQL("DROP TRIGGER {} ON {}").format(sql.Identifier(trigger), sql.Identifier("hub", table)))
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)
+    count = len(load_migrations(chain(tmp_path)))
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (f"applied {count}", 0)
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert applied(owner)
         assert counts(owner, ARCHIVES) == dict.fromkeys(ARCHIVES, 0)

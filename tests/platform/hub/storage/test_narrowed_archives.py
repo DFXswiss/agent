@@ -52,6 +52,7 @@ from agent_hub.storage.history import (
     KEEP_TABLES,
     NARROWED_BY,
     NOT_ARCHIVED,
+    SAMPLES_ENDED_BY,
 )
 from tests.platform.hub.backup.support import fresh_database
 from tests.platform.hub.conftest import HubDatabase
@@ -66,7 +67,12 @@ EMPTIED_BY = "20261215011719_empty_six_archives"
 BULK = ("context_chunk", "attachment_chunk", "outbox_receipt", "metric_sample", "metric_rollup", "request_nonce")
 """The six live tables whose archives the drop removed and the restore created again."""
 ARCHIVES = (*(f"{table}_removed" for table in BULK), "context_object_removed", "attachment_object_removed")
+ENDED_BY = "20270101210200_metric_sample_archive_ends"
+"""Ends the copies of the raw samples later (ADR-3022, `test_sample_archive_ends.py`): the tests here run the chain
+without it."""
 Connection = psycopg.Connection[Any]
+DECISION_B = ("outbox_receipt", "request_nonce")
+"""The live tables whose copies this migration ends."""
 LIVE_LOCKED = {"context_chunk", "outbox_receipt", "request_nonce", "metric_rollup"}
 """The live tables whose catalog the migration changes on a database with the full-copy triggers."""
 
@@ -115,7 +121,7 @@ NARROWED: dict[str, Any] = {
         "metric_rollup.metric_rollup_removed": False,
         "metric_sample.metric_sample_removed": False,
     },
-    "functions": sorted(f"{table}_removed" for table in BULK if table not in NOT_ARCHIVED),
+    "functions": sorted(f"{table}_removed" for table in BULK if table not in DECISION_B),
     "tables": sorted(f"{table}_removed" for table in BULK),
 }
 """The catalog after the migration: receipts and nonces have no trigger and no function any more, their archives stay;
@@ -171,13 +177,22 @@ def observed(owner: Connection, database: HubDatabase) -> tuple[set[str], set[st
 
 
 def directory(target: Path, *, leave_out: set[str]) -> Path:
-    """The package migrations in `target` without `leave_out` and without every migration that requires one of them."""
-    out = set(leave_out) | {item.stem for item in load_migrations() if set(leave_out) & set(item.requires)}
+    """The package migrations in `target` without `leave_out` and without every migration that requires one of them,
+    itself or through another one; `ENDED_BY` is always left out."""
+    out = {ENDED_BY} | leave_out
+    while more := {item.stem for item in load_migrations() if out & set(item.requires)} - out:
+        out |= more
     target.mkdir(parents=True)
     for path in sorted(MIGRATIONS.glob("*.sql")):
         if path.stem not in out:
             shutil.copy(path, target / path.name)
     return target
+
+
+def chain(tmp_path: Path) -> Path:
+    """Every package migration but `ENDED_BY`, whose state this module describes."""
+    target = tmp_path / "chain"
+    return target if target.exists() else directory(target, leave_out=set())
 
 
 def production(hub_db: HubDatabase, tmp_path: Path) -> None:
@@ -213,13 +228,15 @@ def test_the_classes_of_decision_b() -> None:
     assert set(ARCHIVED_WHEN) <= set(ARCHIVED)
     assert set(NOT_ARCHIVED) | set(ARCHIVED) >= set(BULK)
     assert {f"{table}_removed" for table in NOT_ARCHIVED} <= set(KEEP_TABLES)
+    assert set(NOT_ARCHIVED) == {*DECISION_B, "metric_sample"}
     for table in NOT_ARCHIVED:
         assert EXEMPT[table][0] == "not-archived", table
-        assert NARROWED_BY in EXEMPT[table][1], table
+        assert (NARROWED_BY if table in DECISION_B else ENDED_BY) in EXEMPT[table][1], table
+    assert SAMPLES_ENDED_BY == ENDED_BY
     assert "dfx_key_state" in EXEMPT["outbox_receipt"][1]
-    assert "did not run" in ARCHIVED_WHEN["metric_sample"]
 
 
+@pytest.mark.usefixtures("sample_copies")
 def test_the_trigger_copies_the_python_it_mirrors(owner: Connection) -> None:
     """The trigger's literals are those of `agent_hub.monitoring.rollup`: the samples that count and the bucket, and the
     pass writes what the trigger compares with."""
@@ -265,7 +282,10 @@ def test_a_production_release_narrows_the_archives_it_leaves(hub_db: HubDatabase
     assert locked == LIVE_LOCKED | {"context_object_removed", "metric_rollup_removed", "schema_version"}, locked
     assert scanned <= {"context_object_removed", "schema_version"}, scanned
     assert changed == set()
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (
+        f"applied {len(load_migrations(chain(tmp_path)))}",
+        0,
+    )
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert catalog(owner) == NARROWED
         after = sources(owner)
@@ -283,7 +303,10 @@ def test_a_production_release_narrows_the_archives_it_leaves(hub_db: HubDatabase
         assert {k: v for k, v in sources(owner).items() if k not in later} == {
             k: v for k, v in after.items() if k not in later
         }
-    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {len(load_migrations())}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (
+        f"unchanged {len(load_migrations(chain(tmp_path)))}",
+        0,
+    )
 
 
 def test_a_late_narrowing_keeps_what_the_archives_took_since_the_emptying(hub_db: HubDatabase, tmp_path: Path) -> None:
@@ -308,8 +331,11 @@ def test_a_late_narrowing_keeps_what_the_archives_took_since_the_emptying(hub_db
     assert all(refilled[f"{table}_removed"] >= 1 for table in BULK), refilled
     assert guard
     assert {row[2] for row in guard} == {"A"}, guard  # enabled always
-    count = len(load_migrations())
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {count}", 0)  # this migration alone, late
+    count = len(load_migrations(chain(tmp_path)))
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (
+        f"applied {count}",
+        0,
+    )  # this migration alone, late
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         version = migration(NARROWED_BY).version
         applied = owner.execute("SELECT count(*) FROM hub.schema_version WHERE version = %s", (version,)).fetchone()
@@ -325,17 +351,20 @@ def test_a_late_narrowing_keeps_what_the_archives_took_since_the_emptying(hub_db
         writer.execute("DELETE FROM hub.request_nonce")  # no copy any more
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert counts(owner) == refilled
-    assert run_migrate(hub_db.migrate_env()) == (f"unchanged {count}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (f"unchanged {count}", 0)
 
 
 def test_one_run_of_the_whole_chain_narrows_the_archives_it_leaves(hub_db: HubDatabase, tmp_path: Path) -> None:
     """The automatic production release: one `agent-hub migrate` with the drop, the restore and this migration pending
     ends narrowed, with the archive rows of `after_the_release`."""
     production(hub_db, tmp_path)
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (
+        f"applied {len(load_migrations(chain(tmp_path)))}",
+        0,
+    )
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert catalog(owner) == NARROWED
-        assert counts(owner) == after_the_release(load_migrations())
+        assert counts(owner) == after_the_release(load_migrations(chain(tmp_path)))
         assert recorded_drop(owner) == [("drop_unneeded_archives",)]
 
 
@@ -344,10 +373,13 @@ def test_a_drop_recorded_by_hand_ends_narrowed(hub_db: HubDatabase, tmp_path: Pa
     and ends narrowed; its archive rows are what `EMPTIED_BY` leaves, and without it every row stays."""
     production(hub_db, tmp_path)
     operator_step(hub_db)
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (
+        f"applied {len(load_migrations(chain(tmp_path)))}",
+        0,
+    )
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert catalog(owner) == NARROWED
-        assert counts(owner) == after_the_release(load_migrations())
+        assert counts(owner) == after_the_release(load_migrations(chain(tmp_path)))
         assert recorded_drop(owner) == [("drop_unneeded_archives",)]
     without = directory(tmp_path / "without_emptying", leave_out={EMPTIED_BY})
     with fresh_database() as other:
@@ -377,7 +409,10 @@ def test_both_orders_with_the_emptying_end_in_the_same_state(hub_db: HubDatabase
     state."""
     assert migration(NARROWED_BY).version < migration(EMPTIED_BY).version
     production(hub_db, tmp_path / "one_run")
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (
+        f"applied {len(load_migrations(chain(tmp_path)))}",
+        0,
+    )
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         one_run = state(owner)
         one_run_tables = emptied.tables(owner, hub_db)
@@ -388,14 +423,17 @@ def test_both_orders_with_the_emptying_end_in_the_same_state(hub_db: HubDatabase
         assert EMPTIED_BY in {path.stem for path in first.glob("*.sql")}
         assert run_migrate(late.migrate_env(), directory=first)[1] == 0
         with late.connect(late.owner_role, autocommit=True) as owner:
-            assert counts(owner) == after_the_release(load_migrations())  # emptied before this migration
-        assert run_migrate(late.migrate_env()) == (f"applied {len(load_migrations())}", 0)  # this migration alone
+            assert counts(owner) == after_the_release(load_migrations(chain(tmp_path)))  # emptied before this migration
+        assert run_migrate(late.migrate_env(), directory=chain(tmp_path)) == (
+            f"applied {len(load_migrations(chain(tmp_path)))}",
+            0,
+        )  # this migration alone
         with late.connect(late.owner_role, autocommit=True) as owner:
             assert state(owner) == one_run
             assert emptied.tables(owner, late) == one_run_tables
             assert emptied.live(owner, late) == one_run_live
     assert one_run["catalog"] == NARROWED
-    assert one_run["counts"] == after_the_release(load_migrations())
+    assert one_run["counts"] == after_the_release(load_migrations(chain(tmp_path)))
 
 
 def test_a_database_that_ran_the_drop_ends_narrowed_with_empty_archives(hub_db: HubDatabase, tmp_path: Path) -> None:
@@ -404,7 +442,10 @@ def test_a_database_that_ran_the_drop_ends_narrowed_with_empty_archives(hub_db: 
     production(hub_db, tmp_path)
     dropped = directory(tmp_path / "dropped", leave_out={ARCHIVES_RESTORED_BY, NARROWED_BY})
     assert run_migrate(hub_db.migrate_env(), directory=dropped)[1] == 0
-    assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path)) == (
+        f"applied {len(load_migrations(chain(tmp_path)))}",
+        0,
+    )
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert catalog(owner) == NARROWED
         found = counts(owner)
@@ -415,6 +456,7 @@ def test_a_database_that_ran_the_drop_ends_narrowed_with_empty_archives(hub_db: 
     }
 
 
+@pytest.mark.usefixtures("sample_copies")
 def test_the_whole_chain_ends_narrowed(owner: Connection, migrated_db: HubDatabase) -> None:
     """DEV, STG and a fresh database: drop, restore, then this migration."""
     assert catalog(owner) == NARROWED
@@ -456,7 +498,7 @@ def test_the_runner_applies_a_late_restore_so_the_migration_refuses_to_run_befor
             "INSERT INTO hub.schema_version (version, name, checksum, applied_at) VALUES (%s, %s, %s, now())",
             (narrow.version, narrow.name, narrow.checksum),
         )
-    assert run_migrate(hub_db.migrate_env())[1] == 0
+    assert run_migrate(hub_db.migrate_env(), directory=chain(tmp_path))[1] == 0
     with hub_db.connect(hub_db.owner_role, autocommit=True) as owner:
         assert set(catalog(owner)["triggers"]) == {f"{table}.{table}_removed" for table in BULK}
 
@@ -669,6 +711,7 @@ def archived_samples(store: Store) -> set[str]:
     return {row[0] for row in store.rows("SELECT entity_id FROM hub.metric_sample_removed")}
 
 
+@pytest.mark.usefixtures("sample_copies")
 def test_only_a_sample_no_rollup_took_in_is_archived(store: Store) -> None:
     bucket = store.now().replace(minute=0, second=0, microsecond=0) - timedelta(hours=8)
     taken, through = bucket + timedelta(seconds=30), bucket + timedelta(minutes=10)
@@ -700,6 +743,7 @@ def test_only_a_sample_no_rollup_took_in_is_archived(store: Store) -> None:
     ]
 
 
+@pytest.mark.usefixtures("sample_copies")
 def test_the_pass_takes_in_up_to_its_newest_receipt(store: Store) -> None:
     """`received_through` is the newest `received_at` of the samples the pass took in (`max`, not the first): both
     samples of the bucket count as taken in, so the sample trigger copies neither."""
@@ -717,6 +761,7 @@ def test_the_pass_takes_in_up_to_its_newest_receipt(store: Store) -> None:
     assert store.count("metric_sample_removed") == 0
 
 
+@pytest.mark.usefixtures("sample_copies")
 def test_only_the_rollup_of_the_samples_own_bucket_takes_it_in(store: Store) -> None:
     """Review 1 of d863f013 (`r.ts = <bucket>`): the rollup of an earlier bucket of the same entity, whose
     `received_through` is after the sample's `received_at`, does not take in a sample of a bucket without a rollup."""
@@ -735,6 +780,7 @@ def test_only_the_rollup_of_the_samples_own_bucket_takes_it_in(store: Store) -> 
     assert archived_samples(store) == {"earlier-only"}
 
 
+@pytest.mark.usefixtures("sample_copies")
 def test_a_recompute_raises_what_the_rollup_took_in(store: Store) -> None:
     """Review 1 of d863f013 (`ON CONFLICT ... received_through = EXCLUDED.received_through`): a second pass over a
     bucket that can still be updated takes in a sample that arrived after the first pass and raises `received_through`
@@ -762,6 +808,7 @@ def database_clock(store: Store) -> datetime:
     return found
 
 
+@pytest.mark.usefixtures("sample_copies")
 def test_a_sample_committed_after_the_pass_that_read_a_newer_one_is_archived(store: Store) -> None:
     """Review 1 of d863f013: `received_at` is the start of the inserting transaction, not its commit. Sample S starts
     before S2 but commits after the pass that took in S2; that was the last recompute of the bucket, so the next pass
@@ -791,6 +838,7 @@ def test_a_sample_committed_after_the_pass_that_read_a_newer_one_is_archived(sto
     assert s_received in {row[0] for row in store.rows("SELECT received_at FROM hub.metric_sample_removed")}
 
 
+@pytest.mark.usefixtures("sample_copies")
 def test_a_later_rollup_of_the_bucket_does_not_make_an_archived_sample_taken_in(store: Store) -> None:
     """Review 1 of 19c61ecb: a bucket can have two rollups over its life. Late sample S is copied (rollup X did not take
     it in); X is pruned after 90 days; sample S' of the same bucket arrives and the pass builds rollup X' from S' alone,
@@ -825,6 +873,7 @@ def test_a_later_rollup_of_the_bucket_does_not_make_an_archived_sample_taken_in(
     assert store.rows(query + folded(LIVE_ROLLUPS), two_lives) == []
 
 
+@pytest.mark.usefixtures("sample_copies")
 def test_a_sample_a_stalled_pass_never_took_in_is_archived(store: Store) -> None:
     """The case of Review 1: the pass stalls, a sample arrives 5 h 30 after its bucket's start, the next pass runs 7 h
     30 after it - the bucket's rollup is final and keeps it out (`ON CONFLICT ... WHERE ts >= complete`)."""

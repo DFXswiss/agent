@@ -47,6 +47,7 @@
   "chat.loading": "Chat wird geladen …",
   "chat.failed": "Der Chat konnte nicht geladen werden: {reason}",
   "chat.reload": "Erneut versuchen",
+  "chat.expired": "Einträge von Werkzeugen und Lesezugriffen von vor {time} sind nicht mehr gespeichert. Das Gespräch ist vollständig.",
   "chat.empty": "Noch keine Nachrichten.",
   "chat.unverifiable": "Nicht prüfbarer Eintrag ({code})",
   "chat.removed": "Eintrag entfernt (Aufräumen 2026-12)",

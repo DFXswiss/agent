@@ -9,11 +9,16 @@ of a pruned scope is tested with signed events (`tests/platform/hub/backup`).
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+import psycopg
+
+from agent_hub.db import migrate
 from tests.platform.hub.conftest import HubHarness, uuid7
 from tests.platform.hub.monitoring.support import insert_sample
 from tests.platform.hub.orgs.support import new_id
@@ -22,6 +27,21 @@ ORG = UUID("01930037-0000-7000-8000-000000000001")
 WG = UUID("01930037-0000-7000-8000-000000000002")
 OWNER = UUID("01930037-0000-7000-8000-000000000003")
 DEVICE = UUID("01930037-0000-7000-8000-000000000004")
+
+
+def copy_removed_samples(owner: psycopg.Connection[Any]) -> None:
+    """The copies of removed raw samples as they were before `20270101210200_metric_sample_archive_ends` ended them: the
+    function of `20261219200000_disk_series` and the trigger of `20261210092541_removed_archives`. The cleanup classes
+    still judge the rows archived then."""
+    path = Path(migrate.__file__).with_name("migrations") / "20261219200000_disk_series.sql"
+    text = path.read_text(encoding="utf-8")
+    found = re.search(r"CREATE OR REPLACE FUNCTION hub\.metric_sample_removed\(\).*?\n\$\$;", text, re.S)
+    assert found is not None
+    owner.execute(found.group(0))
+    owner.execute(
+        "CREATE TRIGGER metric_sample_removed AFTER DELETE ON hub.metric_sample"
+        " FOR EACH ROW EXECUTE FUNCTION hub.metric_sample_removed()"
+    )
 
 
 @dataclass
@@ -89,6 +109,7 @@ class Store:
         covered: bool = True,
         received_at: datetime | None = None,
         task: UUID | None = None,
+        ref: str = "",
     ) -> int:
         """One stored event of the scope (its `scope_seq`), of `task` when given, with the scope head moved and, when
         `covered`, the audit job's cover with it."""
@@ -98,7 +119,7 @@ class Store:
         self.execute(
             "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, session_id, author_id,"
             " author_kind, kind, ref, epoch, ts, lh, header_text, ct, sig, size, received_at)"
-            " VALUES (%s, %s, %s, 'wg', %s, %s, %s, %s, %s, 'device', %s, '', 1, %s, 0, '{}', %s, %s, %s, %s)",
+            " VALUES (%s, %s, %s, 'wg', %s, %s, %s, %s, %s, 'device', %s, %s, 1, %s, 0, '{}', %s, %s, %s, %s)",
             scope,
             seq,
             UUID(new_id()),
@@ -108,6 +129,7 @@ class Store:
             session,
             DEVICE,
             kind,
+            ref,
             now,
             bytes(size),
             bytes(64),

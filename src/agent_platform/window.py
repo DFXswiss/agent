@@ -1074,6 +1074,10 @@ def window_log(account: Account, local: Local, task: str, rounds: int | None = N
     return {"task_id": task, "url": log.url, "rounds": count, "next_after": log.after}
 
 
+EXPIRED = "== Records of tools and reads from before {time} are no longer stored. The conversation is complete.\n"
+"""Said once, above the log of a task that reaches back further than they are kept (ADR-3022)."""
+
+
 @dataclass
 class Log:
     """The text log of one task as the window reads it: the position read so far, the line said last and the view."""
@@ -1108,6 +1112,9 @@ class Log:
             return
         self.view = view
         self.url = found["url"]
+        before = found["contents_expired_before"]
+        if self.after == 0 and isinstance(before, str):
+            self.local.say(EXPIRED.format(time=clean(before)))
         for event in found["events"]:
             self.local.say(render(view, event))
         self.after = found["next_after"]

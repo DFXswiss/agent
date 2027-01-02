@@ -16,9 +16,13 @@
 // results are shown as such with their code, never as content.
 import { createContext, useContext, useEffect, useMemo } from 'react';
 import { Link } from 'react-router-dom';
+import { exactTime } from '../../../core/calm/time';
 import { LINK_REL } from '../../../core/chat/links';
 import { runFailed, type TestRunResult } from '../../../core/chat/testrun';
+import { parseTime } from '../../../core/encoding/time';
+import { localTimeZone } from '../../../core/i18n';
 import { ensureOperations, loadOperation } from '../../../core/operations/load';
+import { goneParts } from '../../../core/operations/parts';
 import {
   type Fact,
   ISSUE_VALUES,
@@ -395,6 +399,16 @@ export function TestRunLine({
   );
 }
 
+/** The sentence about the contents of an operation the hub's retention removed, with the time it did (ADR-3022 point 7);
+ *  null when none is missing for that reason. */
+export function useGoneText(view: OperationView): { readonly which: string; readonly text: string } | null {
+  const { t, locale } = useI18n();
+  const gone = goneParts(view);
+  if (gone === null) return null;
+  const time = exactTime(parseTime(gone.at), { locale, timeZone: localTimeZone() });
+  return { which: gone.which, text: t(`operations.expired.${gone.which}`, { time }) };
+}
+
 export function CardBody({
   view,
   org,
@@ -417,6 +431,7 @@ export function CardBody({
   // management is on and the store holds its row (ADR-906 section 2; WM-06); the subject as before otherwise
   const subject = useKeyedText(capturedTask(view), view.subject ?? '');
   const all = resultLink(useTaskPages(org, task), view.id);
+  const gone = useGoneText(view);
   return (
     <div
       className="flex flex-col gap-1"
@@ -481,6 +496,11 @@ export function CardBody({
       {view.result.status === 'unverifiable' && (
         <p className="text-sm text-gray-500" data-testid="operation.result.unverifiable">
           {t('operations.result.unverifiable', { code: view.result.code })}
+        </p>
+      )}
+      {gone !== null && (
+        <p className="text-sm text-gray-500" data-testid="operation.expired" data-parts={gone.which}>
+          {gone.text}
         </p>
       )}
     </div>

@@ -10,6 +10,7 @@ Addendum 2026-12-15 (event contents): the stored event contents of before 2026-1
 hand, each with a placeholder.
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the bound of the runner's log (`LOG_MAX_MIB`) is the hub's `log_max_mib` and the checkpoint interval (`CONTEXT_INTERVAL_SECONDS`) the hub's `context.interval_s`, sent in the device state's `decisions`.
 Amended by [ADR-3022](3022-what-the-hub-stops-keeping.md) (2026-12-26): the archive of removed context chunks keeps 72 hours, and `session.hook` and `platform.read` stay 14 days.
+Since its amendment of 2027-01-01 tool records and the contents of the read operations it names stay 14 days too, and the archive of raw samples ends.
 Corrected 2026-12-27 (pull request #3401): the token files of the operator are no subscriptions any more ([ADR-538](538-a-runner-is-only-hardware.md) section 5a), so they add no readings and no samples.
 Amended by [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)) for the target design: the local files of a session are stored centrally, each once, outside the hub database; what git holds is kept as a reference, and git data lies in the Git mirror.
 Section 1 describes the built state until steps 8, 9 and 10 of ADR-5898 are merged.
@@ -155,7 +156,8 @@ The owner's rule of 1 December: *what is a copy, derivable or only passing throu
 The
 `session.terminal` events are the screen bytes of a session.
 What the session did is kept already, in a form a person
-reads: the conversation (`session.output`), the facts of every tool call (`session.tool`, no result text) and the file
+reads: the conversation (`session.output`), the facts of every tool call (`session.tool`, no result text; for 14 days since
+[ADR-3022](3022-what-the-hub-stops-keeping.md)) and the file
 changes as path, operation, size and digest (`session.file`), both since the owner's decision of 2026-12-12.
 The
 recording is a second copy of the same work - 3.4 million events and 3.9 GB of the 6.4 GB event

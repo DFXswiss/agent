@@ -47,6 +47,7 @@
   "chat.loading": "Loading the chat…",
   "chat.failed": "The chat could not be loaded: {reason}",
   "chat.reload": "Try again",
+  "chat.expired": "Records of tools and reads from before {time} are no longer stored. The conversation is complete.",
   "chat.empty": "No messages yet.",
   "chat.unverifiable": "Unverifiable item ({code})",
   "chat.removed": "Entry removed (cleanup 2026-12)",
