@@ -491,6 +491,17 @@ newer than it, so the proof holds `owners.CHAIN_MAX` heads, the most that proves
 newest row of each head."""
 
 
+DECIDED = f"""
+INSERT INTO hub.core_pull_decision (repo_id, number, org_id, head_sha, assessed_sha, verdict, blockers, rule_version,
+  assessed_at, facts_built_at, source_changed_at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha, p.head_sha, CASE WHEN p.number %% 4 = 0 THEN 'merge' ELSE 'wait' END,
+  CASE WHEN p.number %% 4 = 0 THEN ARRAY[]::text[] ELSE ARRAY['ci_pending', 'review1_missing'] END, '{engine.VERSION}',
+  %(now)s, %(now)s, p.changed_at
+FROM hub.core_pull p WHERE p.org_id = %(org)s
+"""
+"""The stored decision of every pull request, which `SEED` leaves to the route's own test: the replay reads these."""
+
+
 def replayed(hub: Any, now: Any, case: str, measured: dict[str, list[float]]) -> None:
     """A page of the replay of the decisions (`evaluation.replay.DECISIONS`), full in every call and the first call
     measured like the others: `mergerules.FACT` of each row walks the rules of its repository, which the repositories
@@ -761,6 +772,8 @@ def test_the_statements_of_the_merge_owners_are_measured(
 
         measured["owners.put, an end rolled back"] = every_call(saved)
         heads_of(owner, connection, org=org_id, scene_=scene_, one=one, now=now, measured=measured)
+    owner.execute(DECIDED, {"org": org, "now": now})
+    quiet(migrated_db, "hub.core_pull_decision")
     replayed(hub, now, "without a rule", measured)  # before `candidates` gives every repository one
     candidates(owner, hub, now, org, database=migrated_db, measured=measured)
     sites(owner, hub, now, org, one, database=migrated_db, measured=measured)
