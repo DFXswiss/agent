@@ -444,50 +444,68 @@ function maskSecrets(value, forms) {
 const SEPARATOR_RE = /[.,:;/()+_-]/; // what a field puts between the characters of a number or a date
 const DOT_RE = /[\u2022\u25cf\u2219*]/; // what a field shows in place of a character
 
-// the characters of `string` without case, the accents of letters and the kinds of quotes and dashes; an accent that
-// stands alone is a character of its own
-function characters(string) {
-  const letters = string.trim().normalize('NFKC').normalize('NFD');
+const STROKES = { '\u00d8': 'O', '\u0141': 'L', '\u0110': 'D', '\u0126': 'H', '\u0166': 'T', '\u00c6': 'AE', '\u0152': 'OE' };
+
+// what the characters of `string` are compared by: without case, the accents and strokes of letters and the kinds of
+// quotes and dashes; an accent that stands alone is a character of its own. One character as typed may give several
+function compared(string) {
+  const letters = string.normalize('NFKC').normalize('NFD');
   const plain = letters.replace(/([\p{Script=Latin}\p{Script=Greek}])\p{M}+/gu, '$1');
   const quotes = plain.replace(/[\u2018\u2019\u201b]/g, "'").replace(/[\u201c-\u201f]/g, '"');
-  return Array.from(quotes.replace(/[\u2010-\u2015\u2212]/g, '-').toUpperCase());
+  const upper = quotes.replace(/[\u2010-\u2015\u2212]/g, '-').toUpperCase();
+  return Array.from(upper.replace(/[\u00d8\u0141\u0110\u0126\u0166\u00c6\u0152]/g, (letter) => STROKES[letter]));
 }
 
-// the places of `chars` between its first and its last character that is no separator and no space
-function between(chars) {
-  const plain = chars.map((char) => !SEPARATOR_RE.test(char) && !/\s/.test(char));
-  const [from, to] = [plain.indexOf(true), plain.lastIndexOf(true)];
-  return new Set([...chars.keys()].filter((at) => at > from && at < to && !plain[at]));
+// the characters of `string` as typed, each with what it is and whether it stands between others
+function typedOnes(string) {
+  const ones = Array.from(new Intl.Segmenter('en', { granularity: 'grapheme' }).segment(string), ({ segment }) => {
+    const forms = compared(segment);
+    const gap = forms.length === 1 && SEPARATOR_RE.test(forms[0]) ? 'separator' : 'other';
+    return { forms, length: segment.length, kind: /^\s+$/.test(segment) ? 'space' : gap };
+  });
+  const [from, to] = [ones.findIndex((one) => one.kind === 'other'), ones.findLastIndex((one) => one.kind === 'other')];
+  return ones.map((one, at) => ({ ...one, inner: one.kind !== 'other' && at > from && at < to }));
 }
 
 // whether every character of `value` is in `held` as often, in any order. Spaces may be gone; a separator between others
-// may be another one or a space while there are as many; a dot stands for one character. What the field adds makes up for
-// nothing else
+// may be another one or a space while there are as many; a dot stands for one character as typed, a space too unless the
+// field shows its gaps. What the field adds makes up for nothing else
 function holdsEach(held, value) {
-  const [has, asked] = [characters(held), characters(value)];
   const left = new Map();
-  for (const char of has) left.set(char, (left.get(char) || 0) + 1);
-  const inner = between(asked);
-  let [lost, replaced] = [0, 0];
-  for (const [at, char] of asked.entries()) {
-    const count = left.get(char) || 0;
-    if (count > 0) left.set(char, count - 1);
-    else if (!inner.has(at)) lost += 1;
-    else if (!/\s/.test(char)) replaced += 1;
+  for (const form of compared(held)) left.set(form, (left.get(form) || 0) + 1);
+  const ones = typedOnes(value);
+  let [lost, separators, spaces, edge] = [0, 0, 0, 0]; // what is missing, in characters as typed
+  for (const one of ones) {
+    const needed = new Map();
+    for (const form of one.forms) needed.set(form, (needed.get(form) || 0) + 1);
+    if ([...needed].every(([form, count]) => (left.get(form) || 0) >= count)) {
+      for (const [form, count] of needed) left.set(form, left.get(form) - count);
+    } else if (one.kind === 'space') {
+      if (one.inner) spaces += one.length;
+      else edge += one.length;
+    } else if (one.inner) separators += one.length;
+    else lost += one.length;
   }
+  if (lost + separators === 0) return true;
   let dots = 0;
-  for (const [char, count] of left) if (DOT_RE.test(char)) dots += count;
-  return lost + replaced <= dots || (lost <= dots && between(has).size >= inner.size);
+  for (const [form, count] of left) if (DOT_RE.test(form)) dots += count;
+  if (lost + separators + spaces + edge <= dots) return true;
+  const gaps = (list) => list.filter((one) => one.inner).length;
+  return lost + edge <= dots && gaps(typedOnes(held)) >= gaps(ones);
 }
 
 // whether `held` is the whole of `value` in another writing (13-work-vm.md section 13.4a)
 function holdsAll(held, value) {
-  // a phone number in its international form: what stands before the number makes up for none of its digits
-  const number = /^[\s(]*\+?[\d\s./()-]*\d\s*$/.test(value) && /[1-9]/.test(value);
-  if (number && /^\s*(\+|00)[\d\s./()-]*$/.test(held)) {
-    const digits = (string) => string.replace(/\D/g, '').replace(/^0+/, '');
-    if (digits(held).endsWith(digits(value))) return true;
-    if (!value.trim().startsWith('+')) return false;
+  // a phone number: what stands before it in its international form makes up for none of its digits; a code that begins
+  // with three zeros is none
+  const digits = (string) => string.replace(/^(\s*(?:\+|00)[\d\s]*)\(0\)/, '$1').replace(/\D/g, '');
+  const number = /^[\s(]*\+?[\d\s./()-]*\d\s*$/.test(value) && /[1-9]/.test(value) && !digits(value).startsWith('000');
+  if (number && /^[\d\s./()+-]+$/.test(held)) {
+    if (/\(\d+\)/.test(value) && digits(held) === digits(value)) return true;
+    if (/^\s*(\+|00)/.test(held)) {
+      if (digits(held).replace(/^0+/, '').endsWith(digits(value).replace(/^0+/, ''))) return true;
+      if (!value.trim().startsWith('+')) return false;
+    }
   }
   if (holdsEach(held, value)) return true;
   // a field for an e-mail address writes its domain in ASCII
