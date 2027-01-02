@@ -59,7 +59,7 @@ def result(kind: str, colour: str, state: str = "ok", *, seconds: float = 180, a
 
 def of_source(*results: dict[str, Any], kind: str = "hub_env", interval: int | None = None) -> Item:
     source = {"id": "a", "kind": kind, "name": "hub-env-a", "interval_seconds": interval, "items": list(results)}
-    return sources.source_item(source)
+    return sources.source_item(source, FIXED_NOW)
 
 
 def test_the_worst_result_decides_the_line_of_a_source() -> None:
@@ -89,6 +89,16 @@ def test_a_green_source_is_as_old_as_its_oldest_result_and_ends_with_the_first()
     # the log access counts for 15 minutes, so with 10 of them left it was measured 5 minutes ago at the latest
     assert found.measured_at == FIXED_NOW - timedelta(minutes=5)
     assert found.stale_at == FIXED_NOW + timedelta(minutes=3)
+
+
+def test_a_result_from_before_the_clock_was_set_back_keeps_a_source_from_being_green() -> None:
+    """It arrived at a time that is now in the future, and a fresh result beside it does not hide that."""
+    fresh, future = result("hub", GREEN), result("backup", GREEN, seconds=7200, ahead=3600)
+    found = of_source(fresh, future)
+    assert (*shown(found), found.value) == ("ok", GREY, {"result": "backup"})
+    assert shown(of_source(future)) == ("ok", GREY)
+    near = result("hub", GREEN, seconds=180.5, ahead=0.5)  # no more than two clocks differ
+    assert shown(of_source(near)) == ("ok", GREEN)
 
 
 def test_a_reporter_whose_clock_is_ahead_never_ends_the_pass() -> None:

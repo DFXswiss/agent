@@ -59,6 +59,20 @@ export function listLoading(store: Store, key: string, keep = false): void {
   });
 }
 
+/** A read of the list was ended before its answer, because nobody needs it any more (`core/pulls/links.ts` `ended`):
+ *  while the list still says that it is being read, it is as it was before that read began (`before`; undefined for a
+ *  list nobody had asked for), so no list stays "loading" for a read that never answers. */
+export function listStopped(store: Store, key: string, before: LinkList | undefined): void {
+  store.update('pulls', (state) => {
+    const list = state.lists[key];
+    if (list === undefined || list.status !== 'loading') return state;
+    if (before === undefined) {
+      return { ...state, lists: Object.fromEntries(Object.entries(state.lists).filter(([name]) => name !== key)) };
+    }
+    return { ...state, lists: { ...state.lists, [key]: { ...list, status: before.status, code: before.code } } };
+  });
+}
+
 export function listFailed(store: Store, key: string, code: string): void {
   store.update('pulls', (state) => ({
     ...state,
