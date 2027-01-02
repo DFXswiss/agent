@@ -24,7 +24,7 @@ WG = "0196a1b2-0000-7000-8000-000000000001"
 TASK = "0196a1b2-0000-7000-8000-000000000002"
 ACTOR = "0196a1b2-0000-7000-8000-000000000003"
 TAG = b64u_encode(fixed("prnotice/tag"))
-BASE, HEAD = "1" * 40, "2" * 64
+HEAD = "2" * 64
 TEXT = "main no longer merges into the branch feature of pull request #7 (octo/repo) without conflicts. ✓"
 
 
@@ -33,7 +33,7 @@ def build_vectors() -> dict[str, Any]:
     nonces, negative cases."""
     workgroup_key = fixed("prnotice/workgroup-key")
     k_conflict, k_notice = prnotice.conflict_mac_key(workgroup_key), prnotice.notice_key(workgroup_key)
-    conflict = prnotice.conflict_key(k_conflict, base_sha=BASE, head_sha=HEAD, tag=TAG)
+    conflict = prnotice.conflict_key(k_conflict, head_sha=HEAD, tag=TAG)
     valid = []
     for name, actor in (("with a person", ACTOR), ("for nobody", None)):
         nonce = fixed(f"prnotice/nonce/{name}", aead.NONCE_BYTES)
@@ -54,7 +54,6 @@ def build_vectors() -> dict[str, Any]:
     ]
     return {
         "about": "Runner-only conflict notices (agent_runner.crypto.prnotice, 04-crypto.md section 4.11b, ADR-608).",
-        "base_sha": BASE,
         "conflict_key": conflict,
         "head_sha": HEAD,
         "invalid": invalid,
@@ -88,10 +87,7 @@ def test_the_keys_and_the_conflict_key_match_the_vectors() -> None:
     assert b64u_encode(prnotice.notice_key(workgroup_key)) == found["k_notice"]
     assert found["k_conflict"] != found["k_notice"]  # one key per purpose
     tag = found["link"]["tag"]
-    assert (
-        prnotice.conflict_key(k_conflict, base_sha=found["base_sha"], head_sha=found["head_sha"], tag=tag)
-        == (found["conflict_key"])
-    )
+    assert prnotice.conflict_key(k_conflict, head_sha=found["head_sha"], tag=tag) == found["conflict_key"]
 
 
 @pytest.mark.parametrize("case", vectors()["valid"], ids=lambda case: case["name"])

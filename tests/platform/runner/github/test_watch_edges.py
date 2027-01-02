@@ -250,8 +250,8 @@ def test_a_session_without_a_person_of_its_own_is_told_once(
         await watch.run_once(deliverer)
         assert len(files.prompts) == 1  # told once
         acted.clear()
-        # a new conflict state (a new base tip); the hub relays a notice of the older state with the person sealed in
-        advance(github, "main", {"docs/later.md": "later\n"})
+        # a new conflict (a new head); the hub relays a notice of the older one with the person sealed in
+        advance(github, "feature", {"docs/later.md": "later\n"})
         [link] = (await watch.assignment(deliverer) or ([], []))[0]
         hub.notices = [sealed_notice(link, conflict=KEY, text="Old.")]
         hub.notices[0]["sealed"] = prnotice.seal_notice(
@@ -297,12 +297,11 @@ def test_a_notice_its_agent_never_took_goes_to_the_hub_when_the_session_ends(
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 
 
-def test_a_working_session_gets_no_second_notice_of_the_same_files_for_a_new_tip(
+def test_a_working_session_gets_no_second_notice_for_a_new_tip_nor_for_a_new_head(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Defect 1 of review 1 round 7: each notice asks a working session to end its turn; a new base tip with the same
-    conflicting files while it holds (or took) the notice of them hands no second one - it may be fixing them -, and
-    the new tip's conflict is told once the session is idle."""
+    """Each notice asks a working session to end its turn: while it holds the notice or works on the conflict, neither a
+    new base tip nor a new head hands a second one; the new head is told once the session is idle, the new tip never."""
     github = start_github(world=world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -315,28 +314,29 @@ def test_a_working_session_gets_no_second_notice_of_the_same_files_for_a_new_tip
         await assign(r, hub, sid, state_name="working")
         await watch.run_once(deliverer)
         assert len(files.prompts) == 1
-        advance(github, "main", {"docs/later.md": "later\n"})  # a new tip, the same conflicting file
+        for name in ("later", "latest"):  # the guest holds the notice, then the agent took it
+            advance(github, "main", {f"docs/{name}.md": "x\n"})  # a new tip, the same head
+            await watch.run_once(deliverer)
+            assert len(files.prompts) == 1
+            assert [row[2] for row in await rows(r)] == [True]
+            await taken(r)
+        advance(github, "feature", {"docs/more.md": "more\n"})  # a new head that still conflicts
         await watch.run_once(deliverer)
-        assert len(files.prompts) == 1
-        assert [row[2] for row in await rows(r)] == [True, False]  # the new tip's row is untold
+        assert (hub.reports[-1]["reason"], len(files.prompts)) == ("in_turn", 1)
         await state(r, sid, "idle")
-        await watch.run_once(deliverer)  # idle: the new tip's conflict is told
+        await watch.run_once(deliverer)  # idle: the new head's conflict is told
         assert len(files.prompts) == 2
-        # the notices it knows were of another head (it acted since - say it fixed them and they came back): a new tip
-        # with the same files in a turn is told at once (defect 2 of review 1 round 8)
-        await state(r, sid, "working")
+        # an older runner wrote one row per base tip: of several of this head a told one is the conflict, never told anew
         async with r.ok.env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.branch_keeper SET head_sha = %s", ("f" * 40,))
-        advance(github, "main", {"docs/latest.md": "latest\n"})
+            await conn.execute("UPDATE runner.branch_keeper SET head_sha = %s", (github_ref(github, "feature"),))
+            await conn.execute(
+                "INSERT INTO runner.branch_keeper (session_id, repo, number, base_sha, head_sha, outcome, conflicts)"
+                " VALUES (%s, %s, 1, %s, %s, 'conflict', '[]')",
+                (sid, REPO.lower(), "e" * 40, github_ref(github, "feature")),
+            )
+        await taken(r)
         await watch.run_once(deliverer)
-        assert len(files.prompts) == 3
-        # a row marked done without a notice (an older runner's keeper dropped an untold conflict of an older tip) is no
-        # notice the session knows: the next tip with the same files in a turn is told (defect 3 of review 1 round 10)
-        async with r.ok.env.pool.connection() as conn:
-            await conn.execute("DELETE FROM runner.platform_prompt WHERE session_id = %s", (sid,))
-        advance(github, "main", {"docs/newest.md": "newest\n"})
-        await watch.run_once(deliverer)
-        assert len(files.prompts) == 4
+        assert (hub.reports[-1]["told_session_id"], len(files.prompts)) == (sid, 2)
 
     run10(store_dsn, github, tmp_path, body, guest=files, extra=SIGNED)
 

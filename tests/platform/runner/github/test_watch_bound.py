@@ -59,11 +59,11 @@ def test_the_watch_tells_every_session_and_says_why_not(
         await watch.run_once(deliverer)
         assert hub.reports[-1]["told_session_id"] == sid
         assert "reason" not in hub.reports[-1]
-        # in its turn, a session that took this conflict is not asked to end it for each new base tip: `in_turn`
+        # in its turn, a session that took this conflict is not asked to end it for a new head: `in_turn`
         await state(r, sid, "working")
         hub.items[0]["session_state"] = "working"
-        advance(github, "main", {"docs/other.md": "y\n"})
-        await confirmed(deliverer, hub)
+        advance(github, "feature", {"docs/other.md": "y\n"})
+        await watch.run_once(deliverer)
         assert (hub.reports[-1]["state"], hub.reports[-1].get("reason"), len(files.prompts)) == (
             "conflict",
             "in_turn",

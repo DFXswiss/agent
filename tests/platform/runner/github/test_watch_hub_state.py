@@ -242,10 +242,7 @@ def test_a_conflict_of_the_hubs_state_is_told_without_any_read(
         assert (report["state"], report["told_session_id"], "text" in report) == ("conflict", None, False)
         assert opened == []
         expected = prnotice.conflict_key(
-            prnotice.conflict_mac_key(await wg_key(r)),
-            base_sha=tip,
-            head_sha=repo(github).branch("feature"),
-            tag=tag,
+            prnotice.conflict_mac_key(await wg_key(r)), head_sha=repo(github).branch("feature"), tag=tag
         )
         assert report["conflict_key"] == expected
         _actor, _conflict, text = prnotice.open_notice(
@@ -450,7 +447,8 @@ def test_which_links_are_covered_named_and_read_at_github() -> None:
 
 
 class Env:
-    """A session environment of the functions of step 2: a context, a log, no database (every read is replaced)."""
+    """A session environment of the functions of step 2: a context, a log, a database that only takes the end of a
+    conflict's rows on a clean read (`watch._clean`; every read is replaced)."""
 
     def __init__(self) -> None:
         self.context = SimpleNamespace()
@@ -461,8 +459,11 @@ class Env:
         self.lines.append(text)
 
     @asynccontextmanager
-    async def transaction(self) -> AsyncIterator[None]:
-        yield None
+    async def transaction(self) -> AsyncIterator[Any]:
+        async def execute(sql: str, _params: Any) -> None:
+            assert sql in (watch.ROW_LOCK, watch.SETTLE_ROWS)
+
+        yield SimpleNamespace(execute=execute)
 
 
 @dataclass

@@ -452,6 +452,8 @@ TABLES = {
         "created_at",
         "notified_at",
         "findings",
+        # 20270102091500_conflict_order_prompt: the hub's order that told the row's conflict
+        "order_prompt_id",
     ],
     # 0059_moved_target (ADR-497): the last turn end of a session checked for a moved target branch as its reason;
     # 0062_moved_target_turn_start: the start of the turn that check read, confirmed by a second check
