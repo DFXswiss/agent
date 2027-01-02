@@ -1491,6 +1491,25 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the marks of the totals a change moved, removed by the job workgroups.list_totals with its count; the"
             " changes are in their own tables (20261229204500_list_totals)",
         ),
+        "attention_org_total": (
+            "3c",
+            "the open tasks of each person per organization and situation, counted from task_attention, org_member and"
+            " wg_access by the job attention.organizations (20270102011540_attention_org_total)",
+        ),
+        "attention_org_due": (
+            "3c",
+            "the marks of the numbers a change moved, removed by the job attention.organizations with its count; the"
+            " changes are in their own tables (20270102011540_attention_org_total)",
+        ),
+        "pr_task_part": (
+            "3c",
+            "the tasks that took part in a pull request with their newest time, written by the triggers of"
+            " pr_involvement and pr_link from the two (20270102011538_pr_task_part)",
+        ),
+        "pr_part_total": (
+            "3c",
+            "the number of these tasks per pull request, written by the same triggers (20270102011538_pr_task_part)",
+        ),
         "release_total": (
             "3c",
             "the totals of the reviews and of the grants of each release per person, counted from org_member,"

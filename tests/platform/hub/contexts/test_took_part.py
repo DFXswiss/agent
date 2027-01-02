@@ -4,14 +4,18 @@ the parameters as before."""
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
+from importlib.resources import files
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.contexts import took_part
 from agent_hub.crypto.encoding import format_time
+from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_involvement import (  # the fixtures by name, as pytest finds them here
     EMPTY,
@@ -245,19 +249,136 @@ def test_the_sessions_of_a_task_are_bounded_and_hold_the_acting_one(ops: Ops) ->
     assert found["sessions_truncated"] is True
 
 
-def test_more_tasks_than_the_hub_counts_give_no_number(
+def test_only_several_places_with_more_tasks_than_are_merged_give_no_number(
     ops: Ops,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """KONZEPT E-101: the number of one place is stored, however large it is; that of several is the exception. Red on
+    the state before, which counted the tasks of one place too and gave up behind the bound."""
     monkeypatch.setattr(took_part, "PARTS_MAX", 3)
-    for minute in range(3):
+    tasks = []
+    for minute in range(5):
         task, session = ops.session()
+        tasks.append(task)
         rows_of(ops, task, session, minutes=[minute])
-    assert get(ops, limit="2")["total"] == 3
-    task, session = ops.session()
-    rows_of(ops, task, session, minutes=[9])
-    page = get(ops, limit="2")
+    wg = ops.scene.wg
+    for page in (get(ops, limit="20"), across(ops, at(wg), at(wg, epoch=2), limit="20")):
+        assert (listed(page), page["total"]) == (tasks[::-1], 5)
+    rows_of(ops, *ops.session(), minutes=[9], epoch=2)
+    page = across(ops, at(wg), at(wg, epoch=2), limit="2")
     assert (page["total"], len(page["tasks"])) == (None, 2)
+    assert get(ops, limit="2")["total"] == 5
+
+
+KEPT = "SELECT wg_id, epoch, tag, task_id, at FROM hub.pr_task_part ORDER BY 1, 2, 3, 4"
+TOTALS = "SELECT wg_id, epoch, tag, tasks FROM hub.pr_part_total ORDER BY 1, 2, 3"
+SOURCES = (
+    "(SELECT wg_id, epoch, tag, task_id, at FROM hub.pr_involvement"
+    " UNION ALL SELECT wg_id, epoch, tag, task_id, created_at FROM hub.pr_link) s"
+)
+
+
+def stored(ops: Ops) -> tuple[list[Any], list[Any]]:  # noqa: F811
+    """The stored parts and numbers, which are at every time what a count over the sources finds."""
+    parts, totals = ops.desk.rows(KEPT), ops.desk.rows(TOTALS)
+    assert parts == ops.desk.rows(
+        f"SELECT wg_id, epoch, tag, task_id, max(at) FROM {SOURCES} GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4"
+    )
+    assert totals == ops.desk.rows(
+        f"SELECT wg_id, epoch, tag, count(DISTINCT task_id) FROM {SOURCES} GROUP BY 1, 2, 3 ORDER BY 1, 2, 3"
+    )
+    return parts, totals
+
+
+def link(ops: Ops, task: str, *, minute: int, tag: str = TAG) -> None:  # noqa: F811
+    ops.desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at) VALUES (%s, 1, %s, %s, %s, %s)",
+        *(ops.scene.wg, tag, task, ops.scene.writer.id, ops.hub.clock() + timedelta(minutes=minute)),
+    )
+
+
+def test_every_change_of_the_rows_and_links_keeps_the_stored_parts(
+    ops: Ops,  # noqa: F811
+    migrated_db: HubDatabase,
+) -> None:
+    """Insert, change and removal of both sources, a task with a row and a link, and a place that loses its last one."""
+    (first, session), (second, other) = ops.session(), ops.session()
+    assert stored(ops) == ([], [])
+    rows_of(ops, first, session, minutes=[1, 5, 3])
+    rows_of(ops, second, other, minutes=[2])
+    link(ops, first, minute=9)
+    assert [row[3] for row in stored(ops)[1]] == [2]
+    assert listed(get(ops, limit="10")) == [first, second]
+    with migrated_db.admin() as admin:
+        for statement, number in (
+            ("UPDATE hub.pr_link SET created_at = created_at - interval '1 hour'", [2]),
+            ("UPDATE hub.pr_involvement SET at = at + interval '1 hour' WHERE task_id = %(second)s", [2]),
+            ("UPDATE hub.pr_link SET task_id = %(second)s", [2]),
+            ("DELETE FROM hub.pr_involvement WHERE task_id = %(second)s", [2]),
+            ("UPDATE hub.pr_link SET epoch = 2", [1, 1]),
+            ("DELETE FROM hub.pr_link", [1]),
+            ("UPDATE hub.pr_involvement SET role = 'read'", [1]),
+            ("DELETE FROM hub.pr_involvement", []),
+        ):
+            admin.execute(statement, {"second": second})
+            assert ([row[3] for row in stored(ops)[1]], statement) == (number, statement)
+        # a change that is rolled back leaves nothing, and neither does a row that came and went in one transaction
+        with admin.transaction(force_rollback=True):
+            admin.execute(
+                "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)"
+                " VALUES (%s, 1, %s, %s, %s, now())",
+                (ops.scene.wg, TAG, first, ops.scene.writer.id),
+            )
+        with admin.transaction():
+            admin.execute(
+                "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at)"
+                " VALUES (%s, 1, %s, %s, %s, now())",
+                (ops.scene.wg, TAG, first, ops.scene.writer.id),
+            )
+            admin.execute("DELETE FROM hub.pr_link")
+    assert stored(ops) == ([], [])
+
+
+def test_two_commits_for_one_place_at_once_count_both(ops: Ops, migrated_db: HubDatabase) -> None:  # noqa: F811
+    """The second commit waits for the first one and sees what it stored, the first two tasks of a place included."""
+    (first, _), (second, _) = ops.session(), ops.session()
+    insert = (
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, linked_by, created_at) VALUES (%s, 1, %s, %s, %s, now())"
+    )
+    row = (
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, user_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 1, %s, %s, %s, 'asked', %s, now(), now())"
+    )
+    wg, person = ops.scene.wg, ops.scene.writer.id
+    with (
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as one,
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as two,
+        ThreadPoolExecutor(max_workers=1) as threads,
+    ):
+        with one.transaction():
+            one.execute(insert, (wg, TAG, first, person))
+            one.execute("SET CONSTRAINTS ALL IMMEDIATE")
+            waiting = threads.submit(two.execute, row, (new_id(), wg, TAG, second, person, BODY))
+            with pytest.raises(TimeoutError):
+                waiting.result(0.3)
+        waiting.result(10)
+    assert [item[3] for item in stored(ops)[1]] == [2]
+
+
+def test_the_migration_stores_the_rows_there_are(ops: Ops, owner: psycopg.Connection[Any]) -> None:  # noqa: F811
+    (first, session), (second, _) = ops.session(), ops.session()
+    rows_of(ops, first, session, minutes=[1, 5])
+    rows_of(ops, first, session, minutes=[7], epoch=2)
+    link(ops, second, minute=3)
+    kept = stored(ops)
+    owner.execute("DROP FUNCTION hub.pr_task_part_keep() CASCADE")
+    owner.execute("DROP TABLE hub.pr_task_part, hub.pr_part_total")
+    [(writer,)] = ops.desk.rows("SELECT current_user")
+    text = files("agent_hub.db").joinpath("migrations", "20270102011538_pr_task_part.sql").read_text(encoding="utf-8")
+    with owner.transaction():
+        owner.execute(text.replace("{writer}", f'"{writer}"'))
+    assert stored(ops) == kept
+    assert len(kept[0]) == 3
 
 
 @pytest.mark.parametrize(

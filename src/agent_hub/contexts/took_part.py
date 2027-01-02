@@ -11,15 +11,16 @@ epochs is one entry and counts once, which no sum of the answers of single tags 
   task that takes part again between two pages moves to the front: it is missing on the later pages until the list is
   read again. Every other task keeps its place. `sort=oldest` is the same order the other way round
   (contracts/changes/LISTS-TOOK-PART-SORT.md): there such a task moves to the end, so it stands once more on a later
-  page. Both orders come from the parts read for the total, so neither needs an index or a statement of its own, and
-  both hold the tasks of these parts, not only those of a page: of the whole list up to `PARTS_MAX` parts, and past
-  them of the parts that were read, the case in which `total` is null.
-  The hub has no order by title or person: it knows both only sealed.
-- **Total:** the tasks of all named places, whatever the page. The parts (a task under one place) are read by one
-  probe of `pr_involvement_part (wg_id, epoch, tag, task_id, at)` each, so neither the number of rows a task has nor
-  the size of the table counts, and at most `PARTS_MAX` of them. With more, `total` is null, never a number, and the
-  list holds the tasks of the parts that were read; the tasks a link names are always among them, for the links are
-  read apart and count toward no part.
+  page. The hub has no order by title or person: it knows both only sealed.
+- **Stored** (KONZEPT E-101, migration `20270102011538_pr_task_part`): `hub.pr_task_part` holds each task of a place
+  with that time, `hub.pr_part_total` the number of them, both kept by the triggers of the rows and the links at the
+  commit of every change. Of one place, or when only one of the named places has tasks, a page is a range of the index
+  `pr_task_part_order` in either direction, and `total` the stored number, however large it is.
+- **Several places with tasks** are the documented exception to E-101 (KONZEPT part D): only the request says which tags
+  are one pull request, which the hub must not learn (04-crypto.md section 4.11), so no stored number could count a task
+  under two of them once. The stored parts of these places are merged while the request is answered, in their stored
+  order and at most `PARTS_MAX` of them. With more, `total` is null, never a number, and the list holds the tasks of the
+  parts that were read, the first ones of its order.
 - **Page:** `involved` holds rows of the page's tasks only, oldest first: of each task at most `ROWS_MAX`, those that
   changed or judged the pull request before the mere reads (`read`), newest first, chosen from its `ROWS_READ` newest
   under each place; `truncated` says that rows of these tasks are missing. `sessions` are the `SESSIONS_MAX` oldest of
@@ -49,7 +50,7 @@ from uuid import UUID
 import psycopg
 
 from agent_hub.contexts import involvement
-from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import UUID7_RE
 from agent_hub.errors import HubError
 from agent_hub.events import paging
@@ -67,16 +68,29 @@ REVIEWS_READ = 1000
 MADE_MAX = 10
 
 _OF_PLACE = "i.wg_id = p.wg_id AND i.epoch = p.epoch AND i.tag = p.tag"
+_TOTALS = (
+    "SELECT i.wg_id, i.epoch, i.tag, i.tasks FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
+    f" JOIN hub.pr_part_total i ON {_OF_PLACE}"
+)
+"""The named places that have tasks, each with their stored number."""
+_PAGE = (
+    "SELECT i.at, i.task_id FROM hub.pr_task_part i WHERE i.wg_id = %s AND i.epoch = %s AND i.tag = %s{behind}"
+    " ORDER BY i.at {way}, i.task_id {way} LIMIT %s"
+)
+"""The stored order of one place from the cursor on (`pr_task_part_order`, read in either direction)."""
 _PARTS = (
     "SELECT p.wg_id, p.epoch, p.tag, s.task_id, s.at"
     " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag) CROSS JOIN LATERAL ("
-    "WITH RECURSIVE part AS ("
-    f"(SELECT i.task_id, i.at FROM hub.pr_involvement i WHERE {_OF_PLACE} ORDER BY i.task_id DESC, i.at DESC LIMIT 1)"
-    " UNION ALL SELECT n.task_id, n.at FROM part CROSS JOIN LATERAL (SELECT i.task_id, i.at FROM hub.pr_involvement i"
-    f" WHERE {_OF_PLACE} AND i.task_id < part.task_id ORDER BY i.task_id DESC, i.at DESC LIMIT 1) n)"
-    " SELECT task_id, at FROM part) s LIMIT %s"
+    f"SELECT i.task_id, i.at FROM hub.pr_task_part i WHERE {_OF_PLACE}"
+    " ORDER BY i.at {way}, i.task_id {way} LIMIT %s) s ORDER BY s.at {way}, s.task_id {way} LIMIT %s"
 )
-"""Every task of every named place with the time of its newest row, one probe of the index each (module docstring)."""
+"""The first stored parts of several places together (module docstring, "Several places with tasks")."""
+_OF_TASKS = (
+    "SELECT i.wg_id, i.epoch, i.tag, i.task_id"
+    " FROM unnest(%s::uuid[], %s::integer[], %s::text[]) AS p(wg_id, epoch, tag)"
+    f" JOIN hub.pr_task_part i ON {_OF_PLACE} AND i.task_id = ANY(%s::uuid[])"
+)
+"""The places each task of the page took part under, also where that part is not among the merged ones."""
 _ROWS = (
     "WITH candidate AS (SELECT p.wg_id, p.epoch, p.tag, p.task_id, n.id, n.role, n.at"
     " FROM unnest(%s::uuid[], %s::integer[], %s::text[], %s::uuid[]) AS p(wg_id, epoch, tag, task_id)"
@@ -124,8 +138,9 @@ _MADE = (
 @dataclass(frozen=True)
 class Page:
     """One page: the answer of each place that has a link or a task of the page, the page's tasks in their order, the
-    cursor of the next page, the total (None: more than `PARTS_MAX` parts, not counted), the time of the first review of
-    the pull request (None: no review) and the rows that made it (None: not asked for), each with its place."""
+    cursor of the next page, the total (None: more than `PARTS_MAX` parts of several places, not counted), the time of
+    the first review of the pull request (None: no review) and the rows that made it (None: not asked for), each with
+    its place."""
 
     answers: dict[Place, dict[str, Any]]
     tasks: list[UUID]
@@ -203,20 +218,41 @@ def _sessions(
     return found
 
 
-def _order(
-    links: Mapping[Place, dict[str, Any]], parts: Sequence[tuple[Any, ...]], oldest: bool
-) -> tuple[list[tuple[datetime, UUID]], dict[UUID, list[Place]]]:
-    """Every task with the time it last took part, newest first or with `oldest` the other way round, and the places
-    each has rows under."""
+def _listed(
+    connection: Connection, named: list[Place], page: paging.Window, oldest: bool
+) -> tuple[list[tuple[datetime, UUID]], bool, int | None, dict[UUID, list[Place]]]:
+    """The tasks of the page, each with the time it last took part, whether more follow, the total and the places each
+    took part under (module docstring, "Stored" and "Several places with tasks")."""
+    totals = {
+        (row[0], int(row[1]), str(row[2])): int(row[3])
+        for row in connection.execute(_TOTALS, involvement.columns(named)).fetchall()
+    }
+    way = "ASC" if oldest else "DESC"
+    if len(totals) <= 1:
+        for place, stored in totals.items():
+            behind = "" if page.before is None else f" AND (i.at, i.task_id) {'>' if oldest else '<'} (%s, %s)"
+            query = _PAGE.format(behind=behind, way=way)
+            rows = connection.execute(query, (*place, *(page.before or ()), page.limit + 1)).fetchall()
+            tasks, more = paging.cut([(row[0], row[1]) for row in rows], page.limit)
+            return tasks, more, stored, {task: [place] for _at, task in tasks}
+        return [], False, 0, {}
+    parts = connection.execute(
+        _PARTS.format(way=way), (*involvement.columns(list(totals)), PARTS_MAX, PARTS_MAX)
+    ).fetchall()
     last: dict[UUID, datetime] = {}
+    for _wg, _epoch, _tag, task, at in parts:
+        last[task] = max(at, last.get(task, at))
+    order = sorted(((at, task) for task, at in last.items()), reverse=not oldest)
+    total = len(order) if sum(totals.values()) <= PARTS_MAX else None
+    if page.before is not None:
+        cursor = page.before
+        order = [entry for entry in order if (entry > cursor if oldest else entry < cursor)]
+    tasks, more = paging.cut(order, page.limit)
     places: dict[UUID, list[Place]] = {}
-    for wg, epoch, tag, task, at in parts:
-        last[task] = max(at, last.get(task, at))
-        places.setdefault(task, []).append((wg, epoch, tag))
-    for link in links.values():
-        task, at = UUID(link["task_id"]), parse_time(link["created_at"])
-        last[task] = max(at, last.get(task, at))
-    return sorted(((at, task) for task, at in last.items()), reverse=not oldest), places
+    asked = (*involvement.columns(list(totals)), [task for _at, task in tasks])
+    for wg, epoch, tag, task in connection.execute(_OF_TASKS, asked).fetchall() if tasks else []:
+        places.setdefault(task, []).append((wg, int(epoch), str(tag)))
+    return tasks, more, total, places
 
 
 def _rows(
@@ -293,12 +329,7 @@ def read(
     if not named:
         return Page({}, [], None, 0, None, [] if made else None)
     links = involvement.links(connection, named, now=now, online_seconds=online_seconds)
-    parts = connection.execute(_PARTS, (*involvement.columns(named), PARTS_MAX + 1)).fetchall()
-    order, places = _order(links, parts[:PARTS_MAX], oldest)
-    total = None if len(parts) > PARTS_MAX else len(order)
-    last = page.before
-    behind = order if last is None else [entry for entry in order if (entry > last if oldest else entry < last)]
-    listed, more = paging.cut(behind, page.limit)
+    listed, more, total, places = _listed(connection, named, page, oldest)
     tasks = [task for _at, task in listed]
     rows, short = _rows(connection, [(place, task) for task in tasks for place in places.get(task, [])])
     numbers, first_review = _reviews(connection, named)

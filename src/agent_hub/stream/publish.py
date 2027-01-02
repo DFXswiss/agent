@@ -48,6 +48,7 @@ BROWSER_FRAMES = frozenset(
         "metrics",
         "community",
         "attention",
+        "attention_orgs",
         "repo_overview",
         "pulls",
         "pr_watch",

@@ -320,6 +320,12 @@
   "src/agent_hub/attachments/store.py": {
    "MAX_OBJECT_CT_BYTES": "size"
   },
+  "src/agent_hub/attention/organizations.py": {
+   "DONE_MAX": "time",
+   "MARKS_MAX": "page",
+   "ORGS_MAX": "page",
+   "PAGE_MAX": "page"
+  },
   "src/agent_hub/attention/read.py": {
    "LIST_MAX": "page",
    "TOTAL_MAX": "page"

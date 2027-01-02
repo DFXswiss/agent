@@ -274,12 +274,13 @@ def test_a_broken_listener_reconnects_and_reports_the_gap(
         return psycopg.connect(**kwargs)
 
     with running_bus(migrated_db, recorder, connect=connect) as bus:
-        first, woken = bus.listener_pid, wakes(bus_module.TOTALS_JOB)
+        jobs = (bus_module.TOTALS_JOB, bus_module.ORGANIZATIONS_JOB)
+        first, woken = bus.listener_pid, [wakes(job) for job in jobs]
         with migrated_db.admin() as admin:
             admin.execute("SELECT pg_terminate_backend(%s)", (first,))
         assert recorder.next() == ("gap", None)
-        # the job the database wakes looks again: the wake of a commit may be among what was lost
-        assert wait_for(lambda: wakes(bus_module.TOTALS_JOB) == woken + 1)
+        # the jobs the database wakes look again: the wake of a commit may be among what was lost
+        assert wait_for(lambda: [wakes(job) for job in jobs] == [count + 1 for count in woken])
         assert wait_for(lambda: bus.listener_pid not in (None, first))
         item = Published(Audience("org", ORG), "log", {})
         bus.send(encode("other", item))

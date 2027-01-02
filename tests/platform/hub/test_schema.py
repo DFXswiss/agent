@@ -391,6 +391,12 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("list_total_mark_member",),
             # which totals of the releases a change moves (KONZEPT E-101, migration 20270101203000_release_total)
             ("release_total_mark",),
+            # which numbers of the organizations of a person a change moves (KONZEPT E-101, migration
+            # 20270102011540_attention_org_total)
+            ("attention_org_mark",),
+            # the tasks that took part in a pull request and their number (KONZEPT E-101, migration
+            # 20270102011538_pr_task_part)
+            ("pr_task_part_keep",),
             # the revision of a freeze, moved by every change (ADR-2363 point 5, migration
             # 20261223215905_merge_freeze_revision)
             ("merge_freeze_revision",),
@@ -896,6 +902,8 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "vm_upgrade_shown",  # migration 20261229181000_vm_upgrade_shown
         "list_total_mark",  # migration 20261229204500_list_totals
         "list_total_mark_member",
+        "attention_org_mark",  # migration 20270102011540_attention_org_total
+        "pr_task_part_keep",  # migration 20270102011538_pr_task_part
         "release_total_mark",  # migration 20270101203000_release_total
         "release_gesture_kept",  # migration 20261230080000_release_gesture
         "release_gesture_r",
