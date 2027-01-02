@@ -85,8 +85,9 @@ Until #2550 is on the base branch, `conditions()` finds neither `agent_hub.autom
 direct call once #2550 is merged.
 
 Statements (none while GitHub is called; ADR-1191): `UNCHECKED` per read of a row, with `HELD`, `BARE`, `ROW`
-and `HOLD` only where it holds the row, and with `PREVIOUS` and `CHECKED` only where it ends that hold;
-and `OWN_BRANCH_HELD` where it does neither, with `ROW` and `JUDGED` for a row it finds;
+and `HOLD` only where it holds the row, and with `HELD` and `CHECKED` only where it ends that hold;
+and `OWN_BRANCH_HELD` where it does neither, with `HELD`, itself again, `ROW` and `JUDGED` for a row it finds, which the
+job `records.outside_follow` sends for a row that was locked then;
 `FINISHED_LATER` per 20 rows and pass of the job `records.outside_follow`, with those of a new hold or `CHECKED` per row
 it finds, and `HELD`, `APPEARED`, `UNCHECKED` and `CHECKED`, or `CHECK_TOLD`, per row a delivery named a check of;
 `BUILD_DUE` per pass of the reader, `PREVIOUS` and `KEEP` per row and, for a build, `HELD`,
@@ -328,11 +329,13 @@ it failed or could not tell, so `APPEARED` has nothing to write. The change make
 OWN_BRANCH_HELD: LiteralString = (
     "SELECT org_id, repo, number, hold FROM hub.pull_record_pull WHERE id = %s AND hold = 'held:no_checks'"
     " AND merge_facts = '{}'::jsonb AND merge_by = 'person' AND facts @> '{\"own_branch\": true}'::jsonb"
-    " FOR NO KEY UPDATE"
 )
 """A row whose hold `no_checks` stays with a person although the newest read tells that its head is a branch of the
 repository itself (`outside_read.OWN_BRANCH`), by its primary key: the hold may have been judged on a read that took it
-for a fork's (`_judged_own`). Only for such a row it waits for a transaction that holds it."""
+for a fork's (`_judged_own`). It locks nothing: asked before the row is held (`HELD`), and again after."""
+OWN: outside_checks.Told[UUID] = outside_checks.Told()
+"""Such rows another transaction held when the reader came to them, which the job `records.outside_follow` judges once
+they are free (`own_branches`), in the hub process alone: nothing in the row says that its judgement is due."""
 PREVIOUS: LiteralString = "SELECT merge_head, merge_failure FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
 """The head and the outcome of the build `KEEP` replaces, by the row's primary key, held to the end of the transaction:
 read after GitHub answered, so a hold the job kept meanwhile is known."""
@@ -786,42 +789,67 @@ def _hold(connection: Any, row: Any, reason: str, now: datetime, before: str | N
 def unchecked(context: Any, row_id: Any) -> None:
     """After a read of the row `row_id` (`outside_read.read_due`): hold a head that lacks nothing but a check, or take
     that hold back (`UNCHECKED`), without a call of GitHub and without a build. Nothing under the switches of `sweep`; a
-    failure is logged and left to the next read. While another transaction holds the row, a new hold is left to the job
-    `records.outside_follow` (`finished_later`), and the end of one waits for the row (`_checked`)."""
+    failure is logged and left to the next read. It waits for no row another transaction holds, so it holds up no later
+    read (ADR-4525 section 2): the job `records.outside_follow` is woken and looks again until the row is free, for the
+    hold and its end in the row itself (`finished_later`), for its own branch by the ID in `OWN` (`own_branches`)."""
     if not outside_read.acting_in(context) or not merge_inputs.enabled(context.config.features):
         return
     try:
         with transaction(context.pool) as connection:  # most reads change nothing, so they take no audit lock
-            found = connection.execute(UNCHECKED, (row_id,)).fetchone()
-        if found == ("end",):
-            found = (_checked(context, row_id),)
-        elif found == (None,):
-            _judged_own(context, row_id)
+            row = connection.execute(UNCHECKED, (row_id,)).fetchone()
+        found = "gone" if row is None else row[0]
+        if found == "end":
+            found = _checked(context, row_id)
     except Exception:  # one row's failure never stops the reads
         LOG.exception("records.outside_merge unchecked row=%s failed", row_id)
         return
-    if found == ("hold",) and _unchecked(context, row_id) == "locked":
+    if found == "hold":
+        found = _unchecked(context, row_id)
+    elif found is None and _judged_own(context, row_id) == "locked":
+        OWN.add([row_id])
+        found = "locked"
+    if found == "locked":
         outside_hold.wake()
 
 
-def _judged_own(context: Any, row_id: Any) -> None:
+def _judged_own(context: Any, row_id: Any, *, follow: bool = True) -> str | None:
     """Judge again who can merge a head held `no_checks` once the read tells its own branch (`OWN_BRANCH_HELD`), and
-    write and announce it only where the answer changed. The reason stays, so nothing is audited, and it waits for a row
-    another transaction holds without the audit lock, as `_checked` does: no wake would bring that row back."""
-    with outside_hold.announced(context.pool) as connection:
-        row = connection.execute(OWN_BRANCH_HELD, (row_id,)).fetchone()
-        found = None if row is None else merger_at(connection, row[0], str(row[1]), int(row[2]), str(row[3]))
-        if found is not None and found[1] == "hub":
-            connection.execute(JUDGED, {"id": row_id, "who": found[1], "person": found[2]})
+    write and announce it only where the answer changed (`follow` as of `outside_hold.announced`). The reason stays, so
+    nothing is audited and nobody waits for the audit lock. `locked` while another transaction holds such a row and
+    `failed` after a failure, which is logged, as of `_unchecked`; else None."""
+    try:
+        with outside_hold.announced(context.pool, follow=follow) as connection:
+            if connection.execute(OWN_BRANCH_HELD, (row_id,)).fetchone() is None:  # most rows, without a lock
+                return None
+            if connection.execute(HELD, (row_id,)).fetchone() is None:
+                return "locked"
+            row = connection.execute(OWN_BRANCH_HELD, (row_id,)).fetchone()  # as the last transaction left the row
+            found = None if row is None else merger_at(connection, row[0], str(row[1]), int(row[2]), str(row[3]))
+            if found is not None and found[1] == "hub":
+                connection.execute(JUDGED, {"id": row_id, "who": found[1], "person": found[2]})
+        return None
+    except Exception:
+        LOG.exception("records.outside_merge own branch of row=%s failed", row_id)
+        return "failed"
+
+
+def own_branches(context: Any) -> Finished:
+    """Judge the rows of `OWN` again, which another transaction held when a read told their own branch. One that is
+    still held or whose write failed stays for the next pass."""
+    outcomes = {row_id: _judged_own(context, row_id, follow=False) for row_id in OWN.take()}
+    found = _finished([], outcomes)
+    OWN.add(found.locked | found.failed)
+    return found
 
 
 def _checked(context: Any, row_id: Any) -> Any:
     """End the hold `no_checks` of the row and announce it, unless `UNCHECKED` says something else once the row is
-    free, which it answers. It waits for the row (`PREVIOUS`) without the audit lock, since the end is not audited: so
-    it holds nobody up, and the page loses the hold right after the other transaction (KONZEPT E-105)."""
+    held, which it answers; `locked` while another transaction holds the row. The end is not audited, so nobody waits
+    for the audit lock."""
     with outside_hold.announced(context.pool) as connection:
-        connection.execute(PREVIOUS, (row_id,))
-        row = connection.execute(UNCHECKED, (row_id,)).fetchone()  # as the other transaction left the row
+        if connection.execute(HELD, (row_id,)).fetchone() is None:
+            return "locked"
+        row = connection.execute(UNCHECKED, (row_id,)).fetchone()  # as the last transaction left the row
         found = None if row is None else row[0]
         if found == "end":
             connection.execute(CHECKED, (row_id,))
@@ -853,7 +881,7 @@ def _unchecked(context: Any, row_id: Any, *, follow: bool = True) -> str | None:
 
 
 class Finished(NamedTuple):
-    """What one `finished_later` or `appeared` did."""
+    """What one `finished_later`, `appeared` or `own_branches` did."""
 
     written: list[UUID]
     """The rows written that changed after their last read."""
@@ -1138,11 +1166,12 @@ def follow(context: Any) -> int:
     org = UUID(str(scope.org_id))
     checks = appeared(context)
     finished = finished_later(context, org)
+    own = own_branches(context)
     again = judge_again(context.pool, org)
     done = outside_follow.settle(context.pool, org)
-    locked = finished.locked | checks.locked
+    locked = finished.locked | checks.locked | own.locked
     left = done.left or bool(locked)
-    failed = finished.failed | checks.failed
+    failed = finished.failed | checks.failed | own.failed
     if timed:
         late = [*finished.written, *done.ended, *done.followed]
         WATCH.late, WATCH.ended = [row for row in late if row not in WATCH.excused], monotonic()
