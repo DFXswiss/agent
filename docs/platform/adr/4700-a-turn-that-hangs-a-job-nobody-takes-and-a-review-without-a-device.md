@@ -157,13 +157,20 @@ This amendment is step 2 of the rule that an agent ends with its job, which pull
    The runner tells the parent the end of a turn on the device, and the hub gets no receipt of that.
    What the hub knows is the ping it writes itself when that path failed ([ADR-4685](4685-the-end-or-the-loss-of-a-step-wakes-its-task-once.md)): while such a ping is undelivered, the subagent stays.
    Otherwise the 15 minutes since the end of the turn stand for the delivery, as they did in point 5.
-5. **A subagent that may save work stays for now.**
-   The hub has no report of what the workspace of a subagent holds, so it cannot know that a subagent that may commit and push left nothing unsaved.
-   Until that is decided with the rule of #5806, the job ends only a subagent whose rights profile allows no operation of the class `write`; one that may write, and one without a profile, end as before.
+5. **There is no difference between kinds of subagents.**
+   A subagent that may commit and push, one that only reads and one without a rights profile end by the same conditions.
 6. **The texts of the sessions** say that a subagent is ended once its job is done and that a further job goes to a new one, which gets everything it needs in its instruction (the topic `subagents`, the entry of `subagent.instruct`, the review jobs, the refusal `not_found`).
+   They tell a subagent that work it did not commit and push is gone with it (the rule core for a subagent, the topic `subagents`, the refusal `not_found`).
+   The findings of a review go to a new subagent (the topic `orchestrator-session`): a review takes longer than the bound, so the one that wrote the change has ended by then as a rule.
 
 Consequences:
 
+- Unsaved work of a subagent ends with it.
+  The agent itself saves its work, by committing and pushing it before its turn ends, because the hub stores no copies of code ([E-67](../KONZEPT.md#e-67)).
+- Two flows instruct a subagent again, and the conditions above keep it for them:
+  - The answer to a question a subagent ended its turn with: the end of that turn wakes its parent at once, and the instruction keeps the subagent when it comes within the 15 minutes.
+  - The word that a branch moved after a merge ([ADR-1088](1088-the-hub-orders-the-fix-of-a-conflict-as-priority-1.md)) goes to a subagent that still works on the branch, so its turn runs; the tests after a merge go to the subagent that has just pushed it, within the 15 minutes after its turn.
+  - An instruction that comes later is refused with `not_found`, which names the new subagent as the way on.
 - One migration with six partial indexes, built concurrently (`20270102122142_finished_subagents`); no table and no column changes.
 - `state_reason` of a session row may be `job_done` while the session is `stopping` (contracts/changes/PR-5811.md).
 - The answer of an ended subagent is read from the outbox of its device as for every stopped one, which keeps it for about an hour after the hub acknowledged it; keeping it longer is a later step of #5806.

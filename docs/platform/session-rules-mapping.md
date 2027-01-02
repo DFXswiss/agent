@@ -1176,3 +1176,4 @@ The amendment PR-5811 of [ADR-4700](adr/4700-a-turn-that-hangs-a-job-nobody-take
 | topic `subagents` | it keeps its conversation: give the next step with `subagent.instruct` | topic `subagents` | replaced: one job per subagent, a further job goes to a new one that gets everything in its `prompt` |
 | topic `subagents` | the hub may end a review subagent from 15 minutes after its verdict on | topic `subagents` | replaced: the hub may end every subagent from 15 minutes after the end of its turn on, once nothing of it is open |
 | operation `subagent.instruct` | it keeps its conversation | operation `subagent.instruct` | replaced: it reaches a subagent only while that lives, and `not_found` says it ended |
+| topic `orchestrator-session` | the findings of a review go back to the executing subagent | topic `orchestrator-session` | replaced: they go to a new subagent, because the one that wrote the change has ended by then |

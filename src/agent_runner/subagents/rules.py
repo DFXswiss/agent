@@ -44,8 +44,8 @@ def harness_line(parent_session_id: str, task_id: str, *, current: bool = True) 
     return (
         f"- You are a subagent session of session `{inline(parent_session_id)}` for task `{inline(task_id)}`; answer"
         " each instruction of your main agent with your last message of that turn; you are ended once your job is"
-        " done, so save your work before a turn ends; you may request further subagents only via"
-        " `subagent.request`."
+        " done, and work you did not commit and push is gone with you, so commit and push before a turn ends; you may"
+        " request further subagents only via `subagent.request`."
     )
 
 

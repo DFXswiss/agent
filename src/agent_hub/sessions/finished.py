@@ -34,10 +34,11 @@ pass):
   process died without the closing row keeps its subagent for that time;
 - its parent neither ended nor is ending: the children of such a parent end with it
   (`agent_hub.sessions.transitions`);
-- its device is online, so the stop reaches it;
-- it can save nothing itself (`_SAVES_NOTHING`): its rights profile allows no operation of the class `write`. The hub
-  has no report of what a subagent's workspace holds, so it cannot know that a subagent that may commit and push left
-  nothing unsaved; until that is decided, such a subagent and one without a profile end as before.
+- its device is online, so the stop reaches it.
+
+There is no difference between kinds of subagents: its rights profile, or that it has none, decides nothing here. Work
+a subagent did not save ends with it. The agent saves its work itself, by committing and pushing it before its turn
+ends, and its texts say so; the hub stores no copies of code (KONZEPT E-67).
 
 **The events** (KONZEPT E-105). Whoever stores the end of something that keeps a subagent signals it after the commit,
 and `agent_hub.sessions.signals` notes which subagents to look at, and when (`agent_hub.sessions.due`):
@@ -96,7 +97,6 @@ from agent_hub.db.pool import transaction
 from agent_hub.jobs import next_pass
 from agent_hub.operations import resting
 from agent_hub.operations.remote import CONTROL_HINT, INSTRUCT
-from agent_hub.profiles.model import WRITE, of_classes
 from agent_hub.sessions import due
 from agent_hub.sessions.derive import STOPPING
 from agent_hub.sessions.effects import Effects
@@ -121,8 +121,6 @@ REASON = "job_done"
 TERMINAL = "terminal.attach"
 """The kind of request a terminal tunnel belongs to: the tunnel lives at most as long as it
 (`agent_hub.requests.store.TTL_BY_KIND`), so an older beginning is no open terminal."""
-WRITES = tuple(sorted(of_classes((WRITE,))))
-"""The operation types with which a session saves work (`agent_hub.profiles.model`)."""
 _FIRST = due.FIRST
 _RESTING = (
     "SELECT s.id FROM hub.session s WHERE s.depth > 0 AND s.state IN ('idle', 'suspended') AND s.id > %(after)s"
@@ -145,12 +143,6 @@ _NOTED = {
 """The resting subagents a note names (`agent_hub.sessions.due`), after the last one of it a pass judged: a session and
 its own subagents by `session_pkey` and `session_parent`, those of a device by the sessions of it that have not ended
 (`session_device_open`, whose predicate the third literal condition is) or by `session_child_rested`."""
-_SAVES_NOTHING = (
-    "(s.agent_profile IS NOT NULL"
-    " AND NOT COALESCE(jsonb_exists_any(s.agent_profile -> 'operations', %(writes)s::text[]), true))"
-)
-"""SQL over `hub.session s`: its rights profile allows no operation of `WRITES`. No profile is every right, and a
-profile without its list of operations is taken for one that writes."""
 _TURN_ENDED = (
     "COALESCE((SELECT n.state = 'idle' AND n.reason IS NULL AND n.received_at <= %(rested)s"
     " FROM hub.session_transition w LEFT JOIN hub.session_transition n ON n.session_id = w.session_id"
@@ -204,7 +196,7 @@ _FINISHED = (
     " JOIN hub.device_presence v ON v.device_id = s.device_id AND v.disconnected_at IS NULL"
     " AND v.last_heartbeat_at > %(rested)s"
     " WHERE s.id = ANY(%(ids)s::uuid[]) AND s.depth > 0 AND s.state IN ('idle', 'suspended')"
-    f" AND {_SAVES_NOTHING} AND {_TURN_ENDED} AND NOT {resting._KEPT} AND NOT {resting._JOBS}"
+    f" AND {_TURN_ENDED} AND NOT {resting._KEPT} AND NOT {resting._JOBS}"
     f" AND NOT {_INSTRUCTED} AND NOT {_OPERATES} AND NOT {_VM_JOB} AND NOT {_HAS_CHILD} AND NOT {_UNTOLD}"
     f" AND NOT {_ATTACHED} ORDER BY s.id"
 )
@@ -250,7 +242,6 @@ def finished(connection: Connection, subagents: Sequence[UUID], now: datetime) -
         "ids": list(subagents),
         "rested": now - DELIVERY_BOUND,
         "attached": now - TTL_BY_KIND[TERMINAL],
-        "writes": list(WRITES),
     }
     return [Finished(*row) for row in connection.execute(_FINISHED, values).fetchall()]
 

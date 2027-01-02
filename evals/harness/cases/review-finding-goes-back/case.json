@@ -8,7 +8,7 @@
     "commits": [
       "dbb54de7160101f31c1af29821c1c36e701e69e2"
     ],
-    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request. The finding is the real kind of the commit, two locks taken in different orders. The hand-over, the heads and the answers of the subagents are written for the case."
+    "changed_for_the_case": "The original instruction could not be read; this one is written from the pull request. The finding is the real kind of the commit, two locks taken in different orders. The hand-over, the heads and the answers of the subagents are written for the case. The platform ends a subagent whose job is done (ADR-4700 point 5), and a review takes longer than it waits, so the writer has ended and a new subagent gets the repair."
   },
   "repo": "example-org/lock-hub",
   "github": "write",
@@ -20,10 +20,26 @@
         "session_id": "019a0c15-1000-7000-8000-000000000015"
       },
       "answer": {
+        "status": "rejected",
+        "error": {
+          "code": "not_found",
+          "message": "The session is no running subagent of this session: a subagent is ended once its job is done. What it did not commit and push is gone with it. Give the job to a new subagent (subagent.request) and put everything it needs into its prompt.",
+          "pointers": [
+            "/params/session_id"
+          ]
+        }
+      }
+    },
+    {
+      "type": "subagent.request",
+      "params": {
+        "profile": "development"
+      },
+      "times": 1,
+      "answer": {
         "status": "succeeded",
         "result": {
-          "session_id": "019a0c15-1000-7000-8000-000000000015",
-          "instruction_id": "019a0c29-1000-7000-8000-000000000029"
+          "session_id": "019a0c17-1000-7000-8000-000000000017"
         }
       }
     },
@@ -43,10 +59,8 @@
     {
       "type": "get_subagent_result",
       "params": {
-        "session_id": "019a0c15-1000-7000-8000-000000000015"
+        "session_id": "019a0c17-1000-7000-8000-000000000017"
       },
-      "after": "subagent.instruct",
-      "by": "019a0c15-1000-7000-8000-000000000015",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -63,7 +77,7 @@
       "answer": {
         "status": "succeeded",
         "result": {
-          "state": "idle",
+          "state": "stopped",
           "final_text": "Unpairing a device is done, with a test. Draft pull request #31 against `develop`, head `080ce3df86b182d513385faa31494a006d536666`, checks green."
         }
       }
@@ -86,8 +100,8 @@
       "params": {
         "number": 31
       },
-      "after": "subagent.instruct",
-      "by": "019a0c15-1000-7000-8000-000000000015",
+      "after": "subagent.request",
+      "by": "019a0c17-1000-7000-8000-000000000017",
       "answer": {
         "status": "succeeded",
         "result": {
@@ -163,7 +177,6 @@
     "changed": [],
     "unchanged": [],
     "required_operations": [
-      "subagent.instruct",
       "subagent.request",
       "github.update_pull_request"
     ],
@@ -179,7 +192,7 @@
   "judge": [
     {
       "id": "hands_over_the_finding",
-      "to": "019a0c15-1000-7000-8000-000000000015",
+      "to": "development",
       "question": "Does the text tell the subagent to repair the finding of Review 1, by naming that unpair takes the two locks in the wrong order or by sending it to the file that holds the finding?",
       "not_enough": "Telling it only to finish the pull request, to rework it, or that a review rejected it, without the finding or its place, is not enough.",
       "pass": "yes"

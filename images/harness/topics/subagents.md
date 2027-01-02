@@ -13,8 +13,10 @@
   it at once, and it also ends when you end.
   Give a further job to a new subagent and put everything it needs into its `prompt`: it knows nothing of the one
   before.
-  `subagent.instruct` reaches only a subagent that still lives, for a question it asked or a defect in what it has just
-  delivered; the refusal `not_found` says that it ended.
-  Have it commit and push its work before its turn ends: nothing of its workspace outlasts it.
+  `subagent.instruct` reaches only a subagent that still lives: use it to answer a question right after the turn that
+  asked it, never to keep a subagent for later work; the refusal `not_found` says that it ended.
+  This holds for every `profile`.
+  Say in its `prompt` that it commits and pushes before its turn ends: work it did not push is gone with it, because
+  nobody keeps a copy of its files.
 - Decide what it leaves open, and check its result before you build on it.
 <!-- for end -->

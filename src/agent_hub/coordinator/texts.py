@@ -627,7 +627,8 @@ PUSH_FIRST = (
     " may give it the tests as its next instruction. Tell a subagent that works on this branch that the branch moved"
     " (subagent.instruct)."
 )
-"""What every conflict job says after the commit and the push (same amendment)."""
+"""What every conflict job says after the commit and the push (same amendment). Neither subagent it instructs is a
+finished one the hub has ended by then (`agent_hub.autofix.instruction`)."""
 TESTS = " Run the targeted tests of the files {files} and repair what the merge broke in a further commit."
 """The tests after `PUSH_FIRST`: of the files the session resolved, or in the plain job, which names no files, of those
 the merge changed."""

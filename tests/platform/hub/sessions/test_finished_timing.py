@@ -19,7 +19,6 @@ The rows are written by the database's superuser with `session_replication_role 
 
 from __future__ import annotations
 
-import json
 import time
 from collections.abc import Callable
 from functools import partial
@@ -67,7 +66,6 @@ SCANNED = (
     "Seq Scan on workvm_assignment",
 )
 """What the plans never hold: a scan of a table that grows with the hub's history."""
-PROFILE = json.dumps({"name": "review", "operations": [], "reads": "all"})
 
 _TASKS = (
     "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number,"
@@ -87,10 +85,10 @@ _MAIN_TURNS = (
 )
 _CHILDREN = (
     "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
-    " created_at, active_at, agent_path, agent_profile)"
+    " created_at, active_at, agent_path)"
     " SELECT md5('child-' || n || '-' || k)::uuid, md5('task-' || n)::uuid, %(org)s, %(wg)s, %(owner)s, %(device)s,"
     " md5('main-' || n)::uuid, 1, CASE WHEN k = 1 THEN 'idle' ELSE 'stopped' END, %(now)s - interval '1 day',"
-    " %(now)s - interval '30 minutes', k::text, %(profile)s::jsonb"
+    " %(now)s - interval '30 minutes', k::text"
     " FROM generate_series(1, %(mains)s) AS n CROSS JOIN generate_series(1, %(children)s) AS k"
 )
 """The first subagent of each main session rests with its job done; the others ended."""
@@ -162,7 +160,6 @@ def _seed(database: HubDatabase) -> None:
         "pings": PINGS,
         "audits": AUDITS,
         "tunnel_every": TUNNEL_EVERY,
-        "profile": PROFILE,
     }
     with database.admin(autocommit=False) as admin, admin.transaction():
         admin.execute("SET LOCAL session_replication_role = replica")
@@ -228,7 +225,6 @@ def test_the_reads_of_the_end_of_finished_subagents_at_volume(hub_pool: Pool, se
             "ids": batch,
             "rested": now - DELIVERY_BOUND,
             "attached": now - TTL_BY_KIND[finished.TERMINAL],
-            "writes": list(finished.WRITES),
         }
         plan = _plan(connection, finished._FINISHED, judged)
         assert not [scan for scan in SCANNED if scan in plan], plan

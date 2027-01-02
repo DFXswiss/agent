@@ -6,7 +6,10 @@ imports nothing, so `remote` reuses them without importing `turns`, which import
 
 from __future__ import annotations
 
-NEXT = "Give the job to a new subagent (subagent.request) and put everything it needs into its prompt."
+NEXT = (
+    "What it did not commit and push is gone with it. Give the job to a new subagent (subagent.request) and put"
+    " everything it needs into its prompt."
+)
 """What a parent does instead of instructing a subagent that ended: a subagent is ended once its job is done (the hub's
 job `sessions.end_finished`, 05 section 13), and a new one knows nothing of it."""
 NOT_CHILD = f"The session is no running subagent of this session: a subagent is ended once its job is done. {NEXT}"

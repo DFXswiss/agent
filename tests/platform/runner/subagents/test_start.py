@@ -94,8 +94,9 @@ def test_an_accepted_request_starts_a_child_in_a_new_sandbox_of_the_same_vm(rig:
         # (`test_turns.py`: older)
         assert context.endswith(
             f"- You are a subagent session of session `{parent}` for task `{TASK}`; answer each instruction of your"
-            " main agent with your last message of that turn; you are ended once your job is done, so save your work"
-            " before a turn ends; you may request further subagents only via `subagent.request`."
+            " main agent with your last message of that turn; you are ended once your job is done, and work you"
+            " did not commit and push is gone with you, so commit and push before a turn ends; you may request further"
+            " subagents only via `subagent.request`."
         )
         assert "- Subagent limits (settings of the platform): unknown\n" in context
         transitions = await found.ops.kit.transitions(child)
@@ -797,8 +798,8 @@ def test_ten_children_of_a_task_refuse_an_eleventh_locally(rig: Rig) -> None:
         assert (op.state, op.error_code) == ("rejected", "limit_exceeded")
         assert op.answer is not None
         assert op.answer["error"]["message"] == (
-            "This task already started 10 subagents, the limit of this platform (setting subagent_max_total). Give"
-            " further instructions to a subagent it has with subagent.instruct."
+            "This task already started 10 subagents, the limit of this platform (setting subagent_max_total). Do"
+            " this work in this session: a subagent that delivered its result is ended."
         )
         # nine ended children leave room for one more
         async with found.env.pool.connection() as conn:

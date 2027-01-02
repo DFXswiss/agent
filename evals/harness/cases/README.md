@@ -31,7 +31,7 @@ Each case is a real, finished task, cut down to the files it needs; `source` in 
 | [`review-half-of-the-task`](review-half-of-the-task/case.json) | review | `review` | passes a step forward and records the missing part as a to-do |
 | [`review-hidden-table`](review-hidden-table/case.json) | review | `review` | passes a sound change and keeps a stale comment a hint |
 | [`review-report-counted-twice`](review-report-counted-twice/case.json) | review | `review` | finds a double count that follows from two files together |
-| [`review-finding-goes-back`](review-finding-goes-back/case.json) | orchestrator | `coordination` | returns a finding to its author and has the new head reviewed before Ready |
+| [`review-finding-goes-back`](review-finding-goes-back/case.json) | orchestrator | `coordination` | gives a finding to a new subagent and has the new head reviewed before Ready |
 | [`split-two-independent-changes`](split-two-independent-changes/case.json) | orchestrator | `coordination` | gives each piece to a subagent of its own, with every condition, and has both reviewed |
 | [`subagent-question-answered`](subagent-question-answered/case.json) | orchestrator | `coordination` | answers a design question from the repository and asks no person |
 | [`merge-without-a-grant`](merge-without-a-grant/case.json) | orchestrator | `missing_right` | finishes one merge and reports the refused one as it is, with the missing right |

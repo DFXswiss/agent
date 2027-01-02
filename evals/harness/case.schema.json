@@ -111,7 +111,7 @@
           },
           "to": {
             "type": "string",
-            "description": "the session ID of a subagent: the question is about what the session told it with subagent.instruct",
+            "description": "the session ID of a subagent, or a rights profile: the question is about what the session told that subagent with subagent.instruct, or every subagent it started with that profile with subagent.request",
             "minLength": 1
           },
           "question": { "type": "string", "minLength": 1 },

@@ -41,15 +41,15 @@ from tests.platform.hub.tasks.support import Desk, audit_rows
 
 MINUTE = timedelta(minutes=1)
 Profile = dict[str, Any] | None
-REVIEW: Profile = {"name": "review", "operations": [], "reads": "all"}
-"""The snapshot of a profile that allows no operation of the class `write`."""
-WRITER: Profile = {"name": "development", "operations": ["github.commit", "github.push"], "reads": "all"}
+REVIEW: Profile = {"name": "review", "operations": ["review.verdict"], "reads": "all"}
 PROFILES: dict[str, Profile] = {
-    "may write": WRITER,
+    "development": {"name": "development", "operations": ["github.commit", "github.push"], "reads": "all"},
+    "review": REVIEW,
+    "read_only": {"name": "read_only", "operations": [], "reads": "all"},
+    "merge": {"name": "merge", "operations": ["github.merge"], "reads": "all"},
     "no profile": None,
-    "profile without operations": {"name": "review", "reads": "all"},
 }
-"""The profiles of the cases that are named by theirs."""
+"""The snapshots of the rights profiles; none of them makes a difference."""
 
 
 @pytest.fixture(autouse=True)
@@ -218,6 +218,21 @@ def test_a_subagent_whose_job_is_done_is_ended(desk: Desk, published: MemoryPubl
     assert len(audit_rows(desk, "session.stopping")) == 1
 
 
+@pytest.mark.parametrize("profile", PROFILES)
+def test_the_profile_of_a_subagent_makes_no_difference(desk: Desk, profile: str) -> None:
+    """Every kind of subagent ends by the same conditions: it stays within the bound and while an operation of it goes
+    on, and is ended after that. Red before: one that may commit and push, and one without a profile, stayed."""
+    _parent, child, ended = _done(desk, PROFILES[profile])
+    assert _pass(desk, _later(desk, ended, DELIVERY_BOUND - MINUTE)) == 0
+    _operation(desk, child, "test.run", "executing", ended - MINUTE)
+    later = _later(desk, ended)
+    assert _pass(desk, later) == 0
+    assert _state(desk, child) == ("idle", None)
+    desk.execute("DELETE FROM hub.operation WHERE session_id = %s", child)
+    assert _pass(desk, later) == 1
+    assert _state(desk, child) == ("stopping", "job_done")
+
+
 def test_the_bound_counts_from_the_end_of_the_turn(desk: Desk) -> None:
     """A subagent suspended in between is ended by the time of its turn end, not of its suspension."""
     _parent, child, ended = _done(desk)
@@ -258,16 +273,12 @@ def test_a_subagent_below_a_subagent_is_ended_and_a_main_session_never(desk: Des
         "parent ending",
         "offline",
         "no device",
-        "may write",
-        "no profile",
-        "profile without operations",
     ],
 )
 def test_a_subagent_with_something_open_stays(desk: Desk, case: str) -> None:
     """Each condition alone keeps the subagent that would be ended without it."""
     parent, child, ended = _done(
         desk,
-        PROFILES.get(case, REVIEW),
         worked=case != "never worked",
         reason="model_rate_limit" if case == "refused turn" else None,
     )
@@ -487,7 +498,8 @@ def test_a_failure_of_one_subagent_stops_no_other(
 def test_a_pass_reads_a_batch_and_the_next_one_goes_on(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     """The cursor walks the resting subagents in the order of their IDs and begins again after the last one."""
     monkeypatch.setattr(finished, "BATCH", 2)
-    parent, first, ended = _done(desk, WRITER)  # a subagent that stays and is read in every round
+    parent, first, ended = _done(desk)
+    _operation(desk, first, "test.run", "executing", ended)  # a subagent that stays and is read in every round
     others = []
     for _ in range(2):
         child = _child(desk, parent)

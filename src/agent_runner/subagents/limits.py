@@ -142,7 +142,7 @@ def total_refusal(found: SubagentLimits | None, total: int) -> str | None:
         return None
     return (
         f"This task already started {_plural(found.max_total, 'subagent')}, the limit of this platform (setting"
-        " subagent_max_total). Give further instructions to a subagent it has with subagent.instruct."
+        " subagent_max_total). Do this work in this session: a subagent that delivered its result is ended."
     )
 
 

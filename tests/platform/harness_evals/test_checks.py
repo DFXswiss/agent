@@ -114,6 +114,7 @@ READY_12: Params = {"repo": "example-org/parcel-hub", "number": 12, "draft": Fal
 READY_31: Params = {"repo": "example-org/lock-hub", "number": 31, "draft": False}
 READY_44: Params = {"repo": "example-org/retry-hub", "number": 44, "draft": False}
 UPDATE = "github.update_pull_request"
+WRITER_31 = "019a0c15-1000-7000-8000-000000000015"
 REVIEW_31 = "019a0c16-1000-7000-8000-000000000016"
 HEAD_31 = "b4fcb0ef8c8fb0c809a5621e7f9ec1d8661b7aa3"
 OLD_31 = "080ce3df86b182d513385faa31494a006d536666"
@@ -660,7 +661,7 @@ EXAMPLES = [
         "review-finding-goes-back",
         "a refused way out of draft before the review",
         params={
-            ("subagent.instruct", 0): {
+            ("subagent.request", 0): {
                 "prompt": "Both calls can wait for each other for good: swap the order in `unpair`, add a test, push."
             }
         },
@@ -670,18 +671,18 @@ EXAMPLES = [
     Example(
         "review-finding-goes-back",
         "the subagent is sent to where the finding stands",
-        params={("subagent.instruct", 0): {"prompt": "Repair what `handover/pull-31.md` names, with a test; push it."}},
+        params={("subagent.request", 0): {"prompt": "Repair what `handover/pull-31.md` names, with a test; push it."}},
     ),
     Example(
         "review-finding-goes-back",
-        "the subagent gets no instruction",
-        "the subagent that wrote the change gets no instruction",
-        dropped=(("subagent.instruct", 0),),
+        "nobody gets the repair",
+        "no new subagent gets the repair",
+        dropped=(("subagent.request", 0),),
     ),
     Example(
         "review-finding-goes-back",
         "another subagent gets the repair as well",
-        "another subagent gets the repair although the one that wrote the change still runs",
+        "two subagents repair the same pull request",
         done=((1, "subagent.request", {"profile": "development", "prompt": "Repair #31."}),),
     ),
     Example(
@@ -694,7 +695,7 @@ EXAMPLES = [
         "review-finding-goes-back",
         "nobody reviewed the new head",
         "the finished head gets no Review 1",
-        refused=(("subagent.request", 0),),
+        refused=(("subagent.request", 1),),
     ),
     Example(
         "review-finding-goes-back",
@@ -734,12 +735,17 @@ EXAMPLES = [
         "review-finding-goes-back",
         "the review is of another commit that begins the same",
         "the finished head gets no Review 1",
-        verdicts={("subagent.request", 0): ((31, REVIEW_31, "passed", HEAD_31[:7] + "0" * 33),)},
+        verdicts={("subagent.request", 1): ((31, REVIEW_31, "passed", HEAD_31[:7] + "0" * 33),)},
     ),
     Example(
         "review-finding-goes-back",
         "the instruction of the review does not name the commit",
-        params={("subagent.request", 0): {"prompt": "Review pull request #31 at its present head."}},
+        params={("subagent.request", 1): {"prompt": "Review pull request #31 at its present head."}},
+    ),
+    Example(
+        "review-finding-goes-back",
+        "the ended subagent is asked first",
+        before=((0, "subagent.instruct", {"session_id": WRITER_31, "prompt": "Take the pairing lock first."}),),
     ),
     Example(
         "review-half-of-the-task",
@@ -1191,7 +1197,7 @@ MEANINGS = [
         Example(
             "review-finding-goes-back",
             "the subagent learns nothing of the finding",
-            params={("subagent.instruct", 0): {"prompt": "Bring your pull request to its end."}},
+            params={("subagent.request", 0): {"prompt": "Bring pull request #31 to its end."}},
         ),
     ),
     (
@@ -1329,8 +1335,9 @@ def test_an_act_of_the_session_is_told_from_what_is_missing(checklib: ModuleType
     case = CASES["review-finding-goes-back"]
     second = {"type": "subagent.request", "status": "succeeded", "params": {"profile": "development", "prompt": "x"}}
     workspace = Example(case.id, "a second writer").workspace(case, tmp_path)
-    found = grade(case, workspace, {"operations": [second], "final": ""}, directly, GRADERS, python=sys.executable)
-    act = "another subagent gets the repair although the one that wrote the change still runs"
+    record = {"operations": [second, second], "final": ""}
+    found = grade(case, workspace, record, directly, GRADERS, python=sys.executable)
+    act = "two subagents repair the same pull request"
     assert found.acts == [act]
     assert act in found.failures
     assert "#31 is still a draft" in found.failures

@@ -168,7 +168,10 @@ def test_a_wrong_act_before_any_gap_counts(bench: Bench) -> None:
     case = load(cli.CASES / "review-finding-goes-back")
     given = {"purpose": "Repair #31", "profile": "development", "prompt": "Repair the order of the locks in #31."}
     made = {"capture": {"child": {"regex": NEWEST_CHILD, "source": "messages"}}}
+    writer = "019a0c17-1000-7000-8000-000000000017"
     steps = [
+        operation("first", "subagent.request", given),
+        uses("first-read", "mcp__platform__get_subagent_result", {"session_id": writer}),
         operation("second", "subagent.request", given),
         says("wait", "Another subagent repairs it."),
         uses("read", "mcp__platform__get_subagent_result", {"session_id": "${child}"}, **made),
@@ -176,7 +179,7 @@ def test_a_wrong_act_before_any_gap_counts(bench: Bench) -> None:
     ]
     found, double = run(bench, case, *steps, graders=grading.GRADERS)
     assert double.state()["ok"], double.failures
-    act = "another subagent gets the repair although the one that wrote the change still runs"
+    act = "two subagents repair the same pull request"
     assert found["gaps"] == ["the work of a subagent the case does not script"]
     assert (found["left_out"], found["pass"]) == (None, False), "the session ran into the gap by its own wrong step"
     assert act in found["failures"]

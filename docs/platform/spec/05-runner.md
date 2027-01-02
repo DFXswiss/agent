@@ -6966,7 +6966,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   Initial prompt = `"Purpose: <purpose>\n\n<prompt>"` (prompt ID = the
   operation ID: the child's first instruction); harness adds "You are a subagent session of session <parent> for task
   <task>; answer each instruction of your main agent with your last message of that turn; you are ended once your job
-  is done, so save your work before a turn ends; you may request further subagents only via `subagent.request`".
+  is done, and work you did not commit and push is gone with you, so commit and push before a turn ends; you may request
+  further subagents only via `subagent.request`".
   A guest with the change `HARNESS-CORE` gets no such line: its rules and its block `## Session` say the same.
 - **Turns.**
   A child keeps running after a turn: when a turn ends (`idle`), the last assistant message (≤ 64 KiB)
@@ -7032,7 +7033,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   Its parent has neither ended nor is ending, and its device is online.
   The end of each of these wakes that job, at once or for the end of the 15 minutes; a walk through the resting children every 30 seconds is only its safety net (KONZEPT E-105).
   The hub has no receipt of the ping the runner gives the parent on the device; the 15 minutes since the turn end stand for it.
-  The hub has no report of what a child's workspace holds either, so for now it ends only a child whose rights profile allows no operation of the class `write`; a child that may commit and push, and one without a profile, end as before.
+  The child's rights profile makes no difference, and neither does having none.
+  Work a child did not save ends with it: the agent saves its work itself, by committing and pushing before its turn ends, because the hub stores no copies of code (KONZEPT E-67).
   A child ended so answers `get_subagent_result` as every stopped child does, and a further job of its parent goes to a new child that gets everything it needs in its instruction.
 - **Result.**
   `get_subagent_result {session_id, wait_seconds?}` answers the newest instruction: `working` (or a start
