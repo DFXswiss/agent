@@ -92,22 +92,27 @@ Answer handling:
   body's), when no more than `SERIES_S` lie between the start of each push and the answer to the next: no hub is
   restored in that time, so both are about the same state of it. Else the runner goes on asking, until `PATIENCE`
   answers in a row agreed, each request following the answer before within `SERIES_S` and none failing. A hub that is
-  away for longer meets one of them, which then fails, or is held and answered late: so the first answer that comes
-  more than `SERIES_S` after the one before starts the count anew (`_held`). Later ones count, or a hub that always
-  needs so long would be asked without end; only when such a hub is restored in just the last of these requests may a
-  late push make the runner give a charged item another number. Three
+  away for longer meets one of them, which then fails, or is held and answered late: so an answer that comes more than
+  `SERIES_S` after the one before starts the count anew (`_held`). Once one request alone took that long, later ones
+  count, or a hub that always needs so long would be asked without end; only when such a hub is restored in just the
+  last of these requests may a late push make the runner give a charged item another number. Where requests keep
+  failing in between, `PATIENCE` is never reached: after `TRIES` answers about the item three in a row are enough, and
+  after twice as many without a decision the conflict is fatal (`unsettled`), so the asking always ends. Three
   conflicts: the hub has a foreign item there, and the conflict is one like any other; the hub's position, which the
-  repair needs, must come as soon after the last of them, or after `PATIENCE` answers as above, of which it is then the
-  last (`position_late`: the runner asks on). A conflict between
+  repair needs, must come as soon after the last of them, or after as many answers in a row as above, of which it is
+  then the last (`position_late`: the runner asks on). A conflict between
   two `replayed`: the receipt is there, so the hub has the body that was `replayed`. Nothing follows (`_taken`), since
   nobody knows which of the others it has when that is the first measurement. Three `replayed`: the receipt is gone and
-  nothing was compared (`_unproven`). When the combined item met a conflict (`_met`), alone or as one of several, and
-  was written less than `RECEIPT_S` ago, it cannot be the one the receipt belonged to, since the hub keeps one twice as
-  long: the conflict was a foreign item's, and is one like any other. For an older one nothing proves either, and this
-  is fatal (`unproven`), so nothing is left out or charged twice unseen. When it met none, only its receipt is
-  gone, as after any hour without a connection: it
+  nothing was compared (`_unproven`). When the combined item met a conflict (`_met`), alone or as one of several, this
+  is fatal (`unproven`): the hub may have charged it or its first measurement, or have a foreign item there, and the
+  age of the item tells none of these apart, since the hub's clock may have been set forward for a while. So an item
+  never gets another number for a receipt that is missing, and nothing is left out or charged twice unseen. When it met
+  none, only its receipt is gone, as after any hour without a connection: it
   counts as acknowledged, whatever its age. That holds also when its first measurement met one, which mostly is the
   combined item of a late push; a foreign item there cannot be told from it any more, and the item then stays uncharged.
+- The commit that divides an item after `replayed` for its first measurement also ends the question about it. When only
+  the confirmation of that commit is lost, the store says whether it happened (`_answered_asked`): the item goes on as a
+  divided one, or is asked for again.
 - The receipt may also go between a conflict of several items and the next push. So the store keeps the last number of
   such a push (`outbox.NARROWED`) until the conflict is settled: up to it also a later process sends single items and
   asks for a combined one younger than `RECEIPT_S` that is answered `replayed` by a hub beyond it. An older one may have
@@ -117,7 +122,9 @@ Answer handling:
 - The number of the item that is asked for is stored (`outbox.ASKED`) with whether it met a conflict, so a later process
   asks for it as well, from the beginning. When that write fails, or the one of a conflict of several items, it goes
   with the next batch, before anything else is sent (`_questions`). It holds while the item is the first one
-  after `pushed_origin_seq`; a restored hub that no longer has the item and a fatal condition end it.
+  after `pushed_origin_seq`; a restored hub that no longer has the item and a fatal condition end it. When the process
+  ends before that next batch and the receipt goes too, no later process knows of the conflict, and the item stays
+  uncharged.
 - When a power cut takes the commit that wrote the other measurements after some item behind them was pushed, the
   position lies beyond the item as if the hub had the combined one. Which of the others the hub has cannot be proved, so
   nothing follows: those not pushed before stay uncharged, and none is charged twice. The log line
@@ -218,8 +225,8 @@ LOSS_LIMIT = MAX_ITEMS
 """The most items a power cut may have taken from the store for a conflict to be repaired (HOT-25): the commits of the
 last moments, not the hours of an old backup."""
 RECEIPT_S = 1800.0
-"""The hub keeps the receipt of an item for an hour. Half of it is the age up to which an item without one was surely
-never taken by the hub; the other half allows for a clock that was set meanwhile (`_unproven`)."""
+"""The hub keeps the receipt of an item for an hour. Up to half of it an item without one is asked for while a conflict
+of several items is narrowed (`_suspected`): an older one may have lost its receipt long before that conflict."""
 FIRST = "first"
 """The question whether the hub has the first measurement of a combined item under its number."""
 COMBINED = "combined"
@@ -229,6 +236,9 @@ PATIENCE = 12
 """After so many agreeing answers in a row, without a failed request or a pause above `SERIES_S`, the time the answers
 take no longer counts, so a hub that needs more than half of `SERIES_S` for each does not hold the outbox back for
 good. The first answer that took longer than `SERIES_S` starts the count anew (`_held`)."""
+TRIES = 24
+"""After so many answers about one item, three that agree in a row are enough instead of `PATIENCE`: requests keep
+failing in between. After twice as many without a decision the conflict is fatal."""
 UNPROVEN = "unproven"
 """The log's word for an item that met no conflict and whose receipt is gone (`_taken`)."""
 DIFFERS = "conflict"
@@ -361,7 +371,9 @@ class Pusher:
         self._begun = 0.0
         # how many answers in a row agreed, without a failed request or a pause in between (`PATIENCE`)
         self._row = 0
-        # when the last answer about it came, also the one with the hub's position, and whether one took too long
+        # how many answers this process got to the question, whatever lay between them (`TRIES`)
+        self._given = 0
+        # when the last answer about it came, also the one with the hub's position, and whether a request took too long
         self._came = 0.0
         self._slow = False
         # whether the combined item itself met a conflict, or is suspected after one of several items
@@ -662,7 +674,8 @@ class Pusher:
         """Ask which body of a combined item the hub has under its number (module docstring), after its `answer` to this
         one. The number is stored, so a later process asks as well: the hub may have deleted the receipt by then. This
         one knows it before, so it asks also when the store fails."""
-        self._asked, self._question, self._answers, self._row, self._slow = origin_seq, body, [], 0, False
+        self._asked, self._question, self._answers = origin_seq, body, []
+        self._row, self._given, self._slow = 0, 0, False
         await self._remember(origin_seq, met)
         return await self._weigh(pushed, origin_seq, answer)
 
@@ -690,7 +703,8 @@ class Pusher:
         settle it, else the other body is asked for."""
         paused = bool(self._answers) and self._begun - self._came > SERIES_S
         # a pause of the runner says nothing about how long the hub needs
-        anew = self._held(self._came if self._answers and not paused else self._begun) or paused
+        anew = self._held(self._came if self._answers and not paused else self._begun, self._begun) or paused
+        self._given += 1
         if answer == DIFFERS and self._question == COMBINED and self._met != outbox.MET:
             await self._remember(origin_seq, outbox.MET)
         self._answers = [*self._answers[-2:], (self._begun, self._came, answer)]
@@ -699,21 +713,28 @@ class Pusher:
         near = all(later[1] - one[0] <= SERIES_S for one, later in pairwise(self._answers))
         agree = len(given) == 3 and given[0] == answer
         self._row = 1 if anew or (len(given) == 3 and not agree) else self._row + 1
-        if agree and (near or self._row >= PATIENCE):
+        if agree and (near or self._settled()):
             if given[1] == answer:
-                return await (self._repair if answer == DIFFERS else self._unproven)(pushed, origin_seq)
+                return await (self._repair(pushed, origin_seq) if answer == DIFFERS else self._unproven(origin_seq))
             if answer == MAYBE:
                 return self._taken(origin_seq, body)
+        if self._given >= 2 * TRIES:
+            raise await self._stop("unsettled")
         self.line(f"runtime_asked origin_seq={origin_seq} question={self._question}")
         return PushOutcome(more=True)
 
-    def _held(self, before: float) -> bool:
-        """Note that an answer came now, the one before it at `before`, and tell whether it is the first of this item
-        that took longer than `SERIES_S`: its request may have been held while the hub was restored. Once one did,
-        this is how the hub answers, and the next ones count (`PATIENCE`)."""
+    def _settled(self) -> bool:
+        """Whether enough answers in a row agreed, however long each took (`PATIENCE`, `TRIES`)."""
+        return self._row >= (PATIENCE if self._given < TRIES else 3)
+
+    def _held(self, before: float, sent: float) -> bool:
+        """Note that an answer came now to a request of `sent`, the answer before it at `before`, and tell whether that
+        is longer than `SERIES_S`: the request may have been held while the hub was restored. Once a request alone took
+        that long, this is how the hub answers, and the next ones count (`PATIENCE`); a pause of the runner before the
+        request says nothing about the hub."""
         self._came = self.elapsed()
-        late = self._came - before > SERIES_S
-        first, self._slow = late and not self._slow, self._slow or late
+        first = self._came - before > SERIES_S and not self._slow
+        self._slow = self._slow or self._came - sent > SERIES_S
         return first
 
     def _failed(self) -> None:
@@ -734,7 +755,10 @@ class Pusher:
             return await self._weigh(pushed, number, MAYBE)
         if self._question == COMBINED:
             return None  # the hub has the combined item
+        # should only the confirmation of the next commit get lost, the store says whether the item is still asked for
+        self._asked, self._asked_read = None, False
         await self._divide_stored(number - 1, number)  # what the lost commit had written
+        self._asked_read = True
         return number, True
 
     async def _suspected(self, pushed: int, batch: _Batch, position: int) -> PushOutcome | None:
@@ -770,17 +794,19 @@ class Pusher:
         self.line(f"runtime_taken origin_seq={origin_seq} as={body}")
         return PushOutcome(sent=1, acked_through=origin_seq, more=True)
 
-    async def _unproven(self, pushed: int, origin_seq: int) -> PushOutcome:
+    async def _unproven(self, origin_seq: int) -> PushOutcome:
         """The hub deleted the receipt of the item before it said which one it is (module docstring)."""
         if self._met == outbox.UNMET:
             return self._taken(origin_seq, UNPROVEN)
-        if await self._young(origin_seq):
-            return await self._repair(pushed, origin_seq)
-        self.line("conflict_fatal reason=unproven")
-        raise await self._fail(CONFLICT)
+        raise await self._stop(UNPROVEN)
+
+    async def _stop(self, reason: str) -> SyncFatal:
+        """A conflict nothing settles: the outbox stops for an operator."""
+        self.line(f"conflict_fatal reason={reason}")
+        return await self._fail(CONFLICT)
 
     async def _young(self, origin_seq: int) -> bool:
-        """Whether the hub, had it taken the item, would surely still have its receipt (`RECEIPT_S`)."""
+        """Whether the hub, had it taken the item, should still have its receipt (`RECEIPT_S`)."""
         async with self.pool.connection() as conn:
             return await outbox.written_within(conn, origin_seq, RECEIPT_S)
 
@@ -859,15 +885,15 @@ class Pusher:
 
     async def _repair(self, pushed: int, first: int) -> PushOutcome:
         """The hub has a foreign item under the number `first`: repaired when it is a lost tail, else fatal."""
-        self.probe = False
+        self.probe, sent = False, self.elapsed()
         try:
             reason, hub_last = await self._conflict_reason(pushed, first)
         except (HubTransportError, HubRefusal):
             self._failed()
             raise
-        if self._held(self._came):
+        if self._held(self._came, sent):
             self._row = 0
-        late = self._came - self._begun > SERIES_S and self._row < PATIENCE
+        late = self._came - self._begun > SERIES_S and not self._settled()
         if self._asked is not None and late:
             # the hub may have been restored since its last answer, and may have taken the item from a late push
             self.line(f"position_late origin_seq={first}")
@@ -885,8 +911,7 @@ class Pusher:
                 raise await self._fail(CORRUPT)
             reason = "not_contiguous" if lost is None else None
         if reason is not None:
-            self.line(f"conflict_fatal reason={reason}")
-            raise await self._fail(CONFLICT)
+            raise await self._stop(reason)
         self.conflict_repairable = False
         self._asked = self._narrowed = None
         self.reseal.clear()  # numbers moved: a pending reseal named an item that has another number now
