@@ -16,7 +16,7 @@ changed a shown hold, since a hidden one does not follow (`announced`).
 from __future__ import annotations
 
 import threading
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from time import monotonic
 from typing import Any, LiteralString
@@ -65,13 +65,16 @@ def first_wake() -> float | None:
 
 
 @contextmanager
-def announced(pool: Any, *, follow: bool = True) -> Iterator[Any]:
+def announced(pool: Any, *, follow: bool = True, committed: Callable[[], None] | None = None) -> Iterator[Any]:
     """A transaction of its own whose changes of a hold are announced after its commit; nothing after a rollback. The
     holds follow right after it (`wake`): a hold that was hidden, as of a pull request closed meanwhile, did not follow
-    its links and persons until now. `follow` false is for the job that lets them follow itself."""
+    its links and persons until now. `follow` false is for the job that lets them follow itself. `committed` is called
+    between the commit and the frames, so an error of these is not taken for one of the transaction."""
     with transaction(pool) as connection:
         yield connection
         orgs = moved(connection)
+    if committed is not None:
+        committed()
     frames.send(orgs)
     if orgs and follow:
         wake()

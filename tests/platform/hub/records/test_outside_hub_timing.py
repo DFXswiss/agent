@@ -976,6 +976,27 @@ def _admitted(ops: Ops, owner: psycopg.Connection[Any], task: str, took: dict[st
                 found, ms = _timed(partial(connection.execute, outside_follow.ADMIT, {"org": ops.desk.org}))
                 assert len(found.fetchall()) == rows
             took.setdefault(f"holds for a role end, {case}", []).append(ms)
+    owner.execute("UPDATE hub.pull_record_pull SET by_person = true WHERE hold IS NOT NULL")
+    for _round in range(ROUNDS):
+        _named_rows(ops, took)
+
+
+def _named_rows(ops: Ops, took: dict[str, list[float]]) -> None:
+    """The second part of an event for as many rows as the first one may write (`FOLLOW_NAMED`, `END_NAMED`), taken
+    back after it."""
+    held = "SELECT id FROM hub.pull_record_pull WHERE merge_failure = 'held:not_admin' AND hold IS NOT NULL LIMIT %s"
+    most = 2 * requests.RELEASE_ROWS
+    with ops.hub.pool.connection() as connection, connection.transaction(force_rollback=True):
+        rows = [row[0] for row in connection.execute(held, (most,)).fetchall()]
+        named = {"org": ops.desk.org, "rows": rows}
+        found, ms = _timed(partial(connection.execute, outside_follow.FOLLOW_NAMED, named))
+        assert found.rowcount == most
+        took.setdefault("who can merge follows the ended holds", []).append(ms)
+        named["rows"] = rows[: outside_follow.FOLLOW_ROWS]
+        for statement, ended in zip(outside_follow.END_NAMED, (0, outside_follow.FOLLOW_ROWS), strict=True):
+            found, ms = _timed(partial(connection.execute, statement, named))
+            assert found.rowcount == ended
+            took.setdefault("holds end with who can merge", []).append(ms)
 
 
 def _one_unnamed(owner: psycopg.Connection[Any]) -> tuple[Any, ...]:

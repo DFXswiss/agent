@@ -225,7 +225,8 @@ def test_the_links_of_a_settings_pull_request_are_found_beside_many_links_of_its
         (scene.wg, rows[0][2], MANY_LINKS),
     )
     quiet(migrated_db, *SEEDED)
-    for some in (rows[:1], rows):
+    # the ten settings first and no call left out: the slow call of Review 2 of #5255 (818 ms) was the first one of ten
+    for some in (rows, rows[:1]):
         asked = {"wg": scene.wg, "epochs": [int(row[0]) for row in some], "tags": [str(row[1]) for row in some]}
         found: list[int] = []
 
@@ -234,14 +235,15 @@ def test_the_links_of_a_settings_pull_request_are_found_beside_many_links_of_its
                 connection.execute(NO_JIT)
                 found.append(len(connection.execute(linkstates._PEERS, asked, prepare=False).fetchall()))
 
-        durations = timed(peers)
-        print(f"ms max/p99/median the links of {len(some)} settings", [round(each, 1) for each in figures(durations)])
+        durations = timed(peers, warm=0)
+        slowest = [round(each, 1) for each in figures(durations)]
+        print(f"ms first/max/p99/median the links of {len(some)} settings", round(durations[0] * 1000, 1), slowest)
         assert min(found) >= len(some)
         assert max(durations) < BOUND_SECONDS
 
 
-def timed(call: Any) -> list[float]:
-    for _ in range(WARM):
+def timed(call: Any, warm: int = WARM) -> list[float]:
+    for _ in range(warm):
         call()
     durations = []
     for _ in range(CALLS):
@@ -249,6 +251,25 @@ def timed(call: Any) -> list[float]:
         call()
         durations.append(time.perf_counter() - started)
     return durations
+
+
+def switched(checkpoints: Checkpoints, owner: psycopg.Connection[Any], opened: int) -> list[float]:
+    """The links a switch of auto-merge stores itself (`linkstates._going_sql`), with the person of each open link as
+    the hub's job stores it: the trigger `pr_link_state_new` made the rows without one."""
+    scene = checkpoints.scene
+    owner.execute(
+        "UPDATE hub.pr_link_state s SET person_id = %s FROM hub.pr_link l WHERE l.wg_id = %s AND l.outcome IS NULL"
+        " AND s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag",
+        (scene.writer.id, scene.wg),
+    )
+    going = {"wg": scene.wg, "most": linkstates.SWITCHED}
+    with checkpoints.outbox.desk.hub.pool.connection() as connection:
+
+        def read() -> int:
+            return len(connection.execute(linkstates._going_sql(), going, prepare=False).fetchall())
+
+        assert read() == opened
+        return timed(read)
 
 
 @pytest.mark.timing
@@ -281,7 +302,7 @@ def test_holding_an_off_for_the_pull_request_stays_below_the_maximum(
         )
     ]
     numbers = [int(row[0]) for row in desk.rows("SELECT DISTINCT number FROM hub.core_pull_task LIMIT 20")]
-    measured: dict[str, list[float]] = {}
+    measured = {"the links a switch stores": switched(checkpoints, owner, opened)}
     with desk.hub.pool.connection() as connection:
         batch = every_open[: linkstates.BATCH]
         of_open = {

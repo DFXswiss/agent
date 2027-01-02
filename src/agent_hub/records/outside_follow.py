@@ -27,8 +27,7 @@ from `agent_hub.merging.requests`, and both writers above load it when they run.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from collections.abc import Callable, Iterable, Sequence
 from typing import Any, LiteralString, NamedTuple
 from uuid import UUID
 
@@ -62,6 +61,26 @@ ADMIT: LiteralString = (
 """End the hold `held:not_admin` of the organization's rows whose person is an admin or a merge owner now, as
 `requests.RELEASE` ends `held:opt_out`: the role was the whole reason, and a build that is still fresh is judged by the
 next pass of `records.outside_merge`. One range of `pull_record_pull_not_admin`."""
+_NAMED: LiteralString = " AND p.id = ANY(%(rows)s)"
+FOLLOW_NAMED: LiteralString = (
+    requests.OFFS
+    + ", other AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE "
+    + _OTHER
+    + _NAMED
+    + " ORDER BY p.id FOR NO KEY UPDATE OF p SKIP LOCKED)"
+    " UPDATE hub.pull_record_pull u SET by_person = NOT u.by_person FROM other WHERE u.id = other.id"
+)
+"""`FOLLOW` of the named rows alone, without its limit: the rows whose hold this transaction has just ended."""
+END_NAMED: tuple[LiteralString, ...] = (
+    requests.OFFS
+    + ", free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE "
+    + requests.RELEASED
+    + _NAMED
+    + requests.ENDS,
+    "WITH free AS MATERIALIZED (SELECT p.id FROM hub.pull_record_pull p WHERE " + _ADMITTED + _NAMED + requests.ENDS,
+)
+"""`requests.RELEASE` and `ADMIT` of the named rows alone: the at most `FOLLOW_ROWS` rows this transaction's `FOLLOW`
+has just written."""
 UNJUDGED: LiteralString = (
     "p.org_id = %(org)s AND p.hold IS NOT NULL"
     " AND (CASE WHEN p.hold IN ('held:ready_refused', 'held:light_refused') THEN p.refused_by ELSE p.merge_by END)"
@@ -97,17 +116,18 @@ class Settled(NamedTuple):
     """The rows that still have to follow (`LEFT`)."""
 
 
-Written = Callable[[Iterable[UUID]], None]
-"""Names the rows a transaction has written, called in it right before its commit."""
-Change = Callable[[], AbstractContextManager[Written]]
-"""Opens around a transaction of its own and gives its `Written`; an error that leaves it says that nothing of it was
-kept."""
+class Change:
+    """One transaction that writes rows; this one is of a caller that does not ask which."""
 
+    done = False
+    """Whether it was committed: an error after that, as of its frames, takes nothing back."""
 
-@contextmanager
-def unnamed() -> Iterator[Written]:
-    """The `Change` of a caller that does not ask which rows were written."""
-    yield lambda _rows: None
+    def written(self, rows: Iterable[UUID]) -> None:
+        """The rows the transaction has written, named in it right before its commit."""
+
+    def committed(self) -> None:
+        """The transaction was committed (`outside_hold.announced`)."""
+        self.done = True
 
 
 def follow(connection: Any, org: UUID | None) -> list[UUID]:
@@ -123,20 +143,27 @@ def still(pool: Any, org: UUID) -> frozenset[UUID]:
         return frozenset(row[0] for row in connection.execute(LEFT, {"org": org}).fetchall())
 
 
-def settle(pool: Any, org: UUID, change: Change = unnamed) -> Settled:
+def _ended(connection: Any, statements: Sequence[LiteralString], params: dict[str, Any]) -> list[list[UUID]]:
+    return [[row[0] for row in connection.execute(each, params).fetchall()] for each in statements]
+
+
+def settle(pool: Any, org: UUID, change: Callable[[], Change] = Change) -> Settled:
     """End the holds of `org` whose reason is gone and let who can merge the others follow, each transaction announced
-    after its commit, until one leaves nothing beyond its limits. Each names its rows to `change`, a row whose hold
-    ended and whose `by_person` was written again in the same one once."""
+    after its commit, until one leaves nothing beyond its limits. Each names its rows to a `change` of its own, a row
+    whose hold ended and whose `by_person` was written again once: one event asks for both, so one transaction writes
+    both, also where the limit of either leaves the row to the next one (`FOLLOW_NAMED`, `END_NAMED`)."""
     ended: list[UUID] = []
     while True:
-        with change() as written, outside_hold.announced(pool, follow=False) as connection:
-            released = [
-                [row[0] for row in connection.execute(statement, {"org": org}).fetchall()]
-                for statement in (requests.RELEASE, ADMIT)
-            ]
-            other = follow(connection, org)
+        one = change()
+        with outside_hold.announced(pool, follow=False, committed=one.committed) as connection:
+            released = _ended(connection, (requests.RELEASE, ADMIT), {"org": org})
             over = [row for rows in released for row in rows]
-            written(dict.fromkeys([*over, *other]))
+            if over:
+                connection.execute(FOLLOW_NAMED, {"org": org, "rows": over})
+            other = follow(connection, org)
+            if other:
+                over += [row for rows in _ended(connection, END_NAMED, {"org": org, "rows": other}) for row in rows]
+            one.written(dict.fromkeys([*over, *other]))
         ended += over
         if all(len(rows) < requests.RELEASE_ROWS for rows in released) and len(other) < FOLLOW_ROWS:
             break

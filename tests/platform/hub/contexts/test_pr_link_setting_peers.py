@@ -17,6 +17,7 @@ import pytest
 
 from agent_hub.contexts import linkstates
 from agent_hub.contexts.linkstates import LinkStates
+from agent_hub.merging import requests as merge_requests
 from agent_hub.pulls import handoff
 from agent_hub.stream import publish
 from tests.platform.hub.contexts.support import Checkpoints, error, job_context, link_pass, tied
@@ -179,6 +180,31 @@ def test_the_pass_asks_for_the_links_of_that_pull_request_alone(
     assert linkstates.SETTINGS.take() == {}
 
 
+def test_the_links_are_found_by_the_pull_request_the_setting_row_keeps(
+    checkpoints: Checkpoints,
+    ops: Ops,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 1 of #5255: `NEWEST_ROWS` newer involvement rows without a task link hide the one that ties the link, and
+    the ended links of its pull request kept an `off` a person had taken back."""
+    scene = _scene(checkpoints, ops, "involved")
+    monkeypatch.setattr(linkstates, "WALK", 1)
+    _put(checkpoints, scene.own, "off")
+    link_pass(checkpoints)
+    assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "off")
+    checkpoints.outbox.desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, i.wg_id, i.epoch, i.tag, i.task_id,"
+        " i.session_id, 'read', i.sealed, i.at + make_interval(secs => n), i.created_at FROM hub.pr_involvement i,"
+        " generate_series(1, %s) n WHERE i.tag = %s",
+        merge_requests.NEWEST_ROWS + 1,
+        scene.own,
+    )
+    _put(checkpoints, scene.own, "inherit")
+    link_pass(checkpoints)
+    assert _answered(checkpoints, scene) == dict.fromkeys(scene.peers, "inherit")
+
+
 def test_a_run_without_the_lock_comes_again_soon_while_a_setting_waits(
     checkpoints: Checkpoints,
     ops: Ops,  # noqa: F811
@@ -284,6 +310,47 @@ def test_a_change_the_hub_made_is_looked_at_soon_after_another_process_had_the_l
         job(context)
         assert asked == [missed]  # nothing waits any more
         holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
+
+
+def test_a_report_that_only_moved_a_link_shows_its_setting_soon_after_another_process_had_the_lock(
+    checkpoints: Checkpoints,
+    ops: Ops,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Review 2 of #5658: the watch row of a link names another pull request since, whose `off` the link shows from then
+    on. The report renamed no reason and names no link (`routes.post_pr_watch`), so nothing else asks for the run."""
+    for name, value in (("MARKED", linkstates.Asked()), ("TELL", linkstates.Tell())):
+        monkeypatch.setattr(linkstates, name, value)
+    for name in ("MOVED", "UNNAMED"):
+        monkeypatch.setattr(linkstates, name, threading.Event())
+    desk, wg = checkpoints.outbox.desk, str(ops.scene.wg)
+    own, peer = sorted(tag(number) for number in (1, 2))
+    tasks = {link: ops.scene.new_task() for link in (own, peer)}
+    for link, task in tasks.items():
+        _link(desk, wg, task, link)
+    repo, _pull = tied(checkpoints, own)
+    _tie(desk, str(ops.scene.org), wg, tasks[peer], peer, repo=repo, how="watched")
+    watched = "UPDATE hub.pr_link_watch SET number = %s WHERE tag = %s"
+    desk.execute(watched, 2, peer)
+    scene, job, context = Scene(wg, wg, own, {wg: peer}, own), LinkStates(), job_context(checkpoints)
+    job(context)
+    _put(checkpoints, own, "off")
+    job(context)
+    assert _answered(checkpoints, scene) == {wg: "inherit"}
+    asked: list[tuple[str, float]] = []
+    monkeypatch.setattr(linkstates, "next_pass", lambda name, seconds: asked.append((name, seconds)))
+    with checkpoints.outbox.hub.pool.connection() as holder:
+        holder.execute("SELECT pg_advisory_lock(%s)", (linkstates.LOCK_KEY,))
+        desk.execute(watched, 1, peer)
+        linkstates.wake_to_tell(set(), None)
+        waiting = [each.waiting() for each in (linkstates.SETTINGS, linkstates.ASKED, linkstates.MARKED)]
+        assert (waiting, linkstates.TELL.waiting()) == ([set()] * 3, False)
+        job(context)
+        assert asked == [(linkstates.JOB, linkstates.MISSED[0])]
+        assert _answered(checkpoints, scene) == {wg: "inherit"}
+        holder.execute("SELECT pg_advisory_unlock(%s)", (linkstates.LOCK_KEY,))
+    job(context)  # the run it asked for, without another event
+    assert _answered(checkpoints, scene) == {wg: "off"}
 
 
 def test_links_a_failed_statement_did_not_find_are_left_to_the_next_pass(

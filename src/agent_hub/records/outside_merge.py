@@ -94,7 +94,8 @@ it finds, and `HELD`, `APPEARED`, `UNCHECKED` and `CHECKED`, or `CHECK_TOLD`, pe
 `REQUESTED` of an asked head, `outside.LISTED`, `ROW` and `HOLD`; `CANDIDATES`, `HELD`, `outside.LISTED`,
 `ROW`, the statements of `requests.enqueue_automatic`, and `ASKED` or `HOLD` per pass of the job;
 `AGAIN` with `ROW` and `JUDGED` per row it finds, `requests.RELEASE`, `outside_follow.ADMIT`, `outside_follow.FOLLOW`
-and `outside_follow.LEFT` per pass of the job `records.outside_follow`; and `ROW` with the workgroup's criteria per
+and `outside_follow.LEFT` per pass of the job `records.outside_follow`, with `outside_follow.FOLLOW_NAMED` after a hold
+it ended and `outside_follow.END_NAMED` after a row `FOLLOW` wrote; and `ROW` with the workgroup's criteria per
 assessment of the executor.
 """
 
@@ -103,8 +104,7 @@ from __future__ import annotations
 import dataclasses
 import importlib
 import logging
-from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import Callable, Iterable, Mapping
 from datetime import datetime, timedelta
 from time import monotonic
 from typing import Any, LiteralString, NamedTuple
@@ -858,14 +858,16 @@ def _checked(context: Any, row_id: Any) -> Any:
 
 
 def _unchecked(
-    context: Any, row_id: Any, *, follow: bool = True, change: outside_follow.Change = outside_follow.unnamed
+    context: Any, row_id: Any, *, follow: bool = True, change: outside_follow.Change | None = None
 ) -> str | None:
     """What `UNCHECKED` says of the row, written and announced (`follow` as of `outside_hold.announced`) and named to
     `change`: `hold`, `end`, None when it says nothing any more, `locked` while another transaction holds the row -
     nobody waits for it with the audit lock -, `failed` after a failure, which is logged and never stops the other
-    rows."""
+    rows. A failure after the commit, as of the frames, is logged alone: the row was written."""
+    change = change or outside_follow.Change()
+    found: Any = None
     try:
-        with change() as written, outside_hold.announced(context.pool, follow=follow) as connection:
+        with outside_hold.announced(context.pool, follow=follow, committed=change.committed) as connection:
             wait_audit_lock(connection)  # before the row (`_one`)
             before = connection.execute(HELD, (row_id,)).fetchone()
             if before is None:
@@ -878,13 +880,13 @@ def _unchecked(
                 connection.execute(BARE, {"id": row_id, "now": now})
                 row = connection.execute(HELD, (row_id,)).fetchone()
                 _hold(connection, row, NO_CHECKS, now, before[9] if before[7] == before[5] else None)
-            if found is None:
-                return None
-            written([row_id])
-            return str(found)
+            if found is not None:
+                change.written([row_id])
     except Exception:
         LOG.exception("records.outside_merge unchecked row=%s failed", row_id)
-        return "failed"
+        if not change.done:
+            return "failed"
+    return None if found is None else str(found)
 
 
 class Finished(NamedTuple):
@@ -908,7 +910,7 @@ def finished_later(context: Any, org: UUID, finds: _Finds) -> Finished:
         with transaction(context.pool) as connection:
             rows = connection.execute(FINISHED_LATER, {"org": org, "after": after, "limit": LIMIT}).fetchall()
         for row_id, later in rows:
-            change = finds.change if later else outside_follow.unnamed
+            change = finds.change() if later else None
             outcome = outcomes[row_id] = _unchecked(context, row_id, follow=False, change=change)
             if later and outcome in ("locked", "failed"):
                 finds.unwritten([row_id])
@@ -1171,25 +1173,21 @@ class _Finds:
         LOG.warning(SEEN, row)
         WATCH.late.append((row, monotonic()))
 
-    @contextmanager
-    def change(self) -> Iterator[outside_follow.Written]:
-        """One transaction that writes rows (`outside_follow.Change`). When it fails, its rows are named already, so
-        the next write of each is of the same change."""
-        rows: list[UUID] = []
-        kept = False
+    def change(self) -> outside_follow.Change:
+        """One transaction that writes rows."""
+        return _Change(self)
 
-        def written(found: Iterable[UUID]) -> None:
-            if self.timed:
-                for row in found:
-                    rows.append(row)
-                    self._find(row)
-
-        try:
-            yield written
-            kept = True
-        finally:
-            if not kept:
-                self.opened.update(rows)
+    def writing(self, rows: Iterable[UUID]) -> set[UUID]:
+        """Name the rows a transaction is about to commit: they are accounted for and not written yet, so after a
+        failure the next write of each is of the same change. Gives those the commit takes off `opened` again."""
+        if not self.timed:
+            return set()
+        found = list(rows)
+        for row in found:
+            self._find(row)
+        new = set(found) - self.opened
+        self.opened |= new
+        return new
 
     def unwritten(self, rows: Iterable[UUID]) -> None:
         """Rows that still have to follow, each once."""
@@ -1210,6 +1208,21 @@ class _Finds:
                 WATCH.excused = frozenset(self.excused | self.opened)
         else:
             WATCH.excused = left & WATCH.excused.union(found) if self.timed else left
+
+
+class _Change(outside_follow.Change):
+    """One transaction of a pass that writes rows, which it names to the `finds` of that pass."""
+
+    def __init__(self, finds: _Finds) -> None:
+        self._finds = finds
+        self._rows: set[UUID] = set()
+
+    def written(self, rows: Iterable[UUID]) -> None:
+        self._rows = self._finds.writing(rows)
+
+    def committed(self) -> None:
+        super().committed()
+        self._finds.opened -= self._rows
 
 
 def _lost(now: float, wake: float | None) -> None:
