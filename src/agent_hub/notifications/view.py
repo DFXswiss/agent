@@ -37,7 +37,8 @@ show the hub's values and split nothing themselves.
 The kinds of work management (ADR-906 section 9) are not in this table: each is an entry of the registry
 `agent_hub.notifications.kinds` (`<area>/notification_kinds.py:KINDS`), which names the split of its `ref`; a row of
 such a kind names its task and opens it (`task`), or its entry names the target (`target`: `branch.red` and
-`branch.green`, ADR-4979; `branch.expiring`, ADR-2852). The first four are those of `agent_hub.watchers.notification_kinds`.
+`branch.green`, ADR-4979; `branch.expiring`, ADR-2852). The first four are those of
+`agent_hub.watchers.notification_kinds`.
 
 `detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub); that of
 `branch.red`, `branch.green` and `branch.expiring` is then not answered either (`reference`). `target` is

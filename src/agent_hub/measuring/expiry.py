@@ -1,5 +1,5 @@
-"""The warning before a row of develop is too old and nobody renews it (ADR-2852, "The warning before a row is too old"):
-the job `measuring.renew` tells the admins of the organization once it has started what it could
+"""The warning before a row of develop is too old and nobody renews it (ADR-2852, "The warning before a row is too
+old"): the job `measuring.renew` tells the admins of the organization once it has started what it could
 (`agent_hub.measuring.renewal`), so that develop never turns red by time alone without a word before.
 
 - **When**: a row that is in order (`renewal.due_rows`) is too old within the warning time and no renewal is under way
@@ -47,7 +47,10 @@ _ADMINS = (
     "SELECT principal_id FROM hub.org_member WHERE org_id = %s AND kind = 'user' AND role = 'admin'"
     " AND removed_seq IS NULL ORDER BY principal_id"
 )
-_NEWEST = "SELECT ref FROM hub.notification WHERE kind = %s AND starts_with(ref, %s) ORDER BY created_at DESC, id DESC LIMIT 1"
+_NEWEST = (
+    "SELECT ref FROM hub.notification WHERE kind = %s AND starts_with(ref, %s)"
+    " ORDER BY created_at DESC, id DESC LIMIT 1"
+)
 """The newest notice of a repository, whose ID begins the reference; by the index of the kinds."""
 
 
@@ -61,18 +64,26 @@ def _run(connection: store.Connection, run_id: UUID | None) -> tuple[bool, bool,
 
 
 def _unable(
-    connection: store.Connection, org_id: UUID, repo: plan.Listed, due_at: datetime, soon: datetime
-) -> str | None:
-    """Why the hub starts no run for a row that is due; None for lists it has not read while the row is due for less
-    than `plan.LISTS_WITHIN`, as after every push."""
+    connection: store.Connection, org_id: UUID, repo: plan.Listed, *, soon: datetime, now: datetime
+) -> tuple[str, datetime]:
+    """Why the hub starts no run of the repository now, and up to when a row has to be too old for that to count: none
+    while the night is about to renew every row, and for lists the hub has not read `plan.LISTS_WITHIN` less than
+    `soon`, as it reads them again after every push. Asked once per pass, however many rows are due."""
+    if renewal.night_to_start(connection, repo.id, now):
+        return kinds.NOT_STARTED, now
     if repo.running is not None:
-        return kinds.RUN_UNDER_WAY
+        return kinds.RUN_UNDER_WAY, soon
     unheld = plan.unheld(connection, org_id, repo)
+    if unheld is None:
+        return kinds.NOT_STARTED, soon
     if unheld == plan.LISTS_REFUSED:
-        return kinds.LISTS_REFUSED
-    if unheld is not None:
-        return kinds.LISTS_NOT_READ if due_at <= soon - plan.LISTS_WITHIN else None
-    return kinds.NOT_STARTED
+        return kinds.LISTS_REFUSED, soon
+    return kinds.LISTS_NOT_READ, soon - plan.LISTS_WITHIN
+
+
+def _between(tried: renewal.Tried | None, now: datetime) -> bool:
+    """Whether the row waits for its next try, which begins within the hour."""
+    return tried is not None and tried.ended_at is not None and tried.ended_at > now - renewal.RETRY
 
 
 def _reasons(
@@ -92,7 +103,12 @@ def _reasons(
     unplaced = renewal.unplaced_rows(connection, repo.running, now)
     lead = timedelta(hours=settings.RENEW_HOURS) if setting is None else setting.lead
     counted = renewal.tried(connection, org_id, repo.id, lead, now)
-    night_begins = setting is not None and renewal.night_to_start(connection, repo.id, now)
+    # without a setting nothing starts at all, so nothing else has to be asked
+    unable, until = (
+        (kinds.NO_TASK, max(due.values(), default=now))
+        if setting is None
+        else _unable(connection, org_id, repo, soon=soon, now=now)
+    )
     found: dict[publish.Entry, str] = {}
     for row, due_at in due.items():
         tried = counted.get(row)
@@ -103,14 +119,10 @@ def _reasons(
             why = None if held[row] is None else kinds.TO_MERGE
         elif listing or row in moving:
             why = kinds.STANDS_STILL if stands else None
-        elif setting is None:
-            why = kinds.NO_TASK
-        elif tried is not None and tried.spent:
+        elif setting is not None and tried is not None and tried.spent:
             why = kinds.STOPPED if tried.state == rules.STOPPED else kinds.TRIES_SPENT
-        elif night_begins or renewal.left_to_night(due_at, now) or due_at > soon:
-            why = None
-        elif tried is None or tried.ended_at is None or tried.ended_at <= now - renewal.RETRY:
-            why = _unable(connection, org_id, repo, due_at, soon)
+        elif due_at <= until and (setting is None or not _between(tried, now)):
+            why = unable
         if why is not None:
             found[row] = why
     return found

@@ -1,6 +1,6 @@
-"""The warning before a row of develop is too old and nobody renews it (ADR-2852, "The warning before a row is too old"):
-the admins hear of it in time, also in an organization without a setting, once per episode and with the reason, and of
-no row whose renewal is under way."""
+"""The warning before a row of develop is too old and nobody renews it (ADR-2852, "The warning before a row is too
+old"): the admins hear of it in time, also in an organization without a setting, once per episode and with the reason,
+and of no row whose renewal is under way."""
 
 from __future__ import annotations
 
@@ -16,10 +16,10 @@ import pytest
 
 from agent_hub.measuring import expiry, jobs, night, renewal, rules
 from agent_hub.pulls import owner
-from agent_hub.stream import publish as publish_frames
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.measuring.support import Heard
 from tests.platform.hub.measuring.test_lost_timing import _JOBS, _ROWS, _RUNS, JOBS, NIGHTS, ROWS
 from tests.platform.hub.measuring.test_night import begun
 from tests.platform.hub.measuring.test_renewal import (
@@ -36,13 +36,13 @@ from tests.platform.hub.measuring.test_renewal import (
     fail,
     finish,
     renewed,
-    sent,
 )
 from tests.platform.hub.measuring.test_routes import CORE, REFUSED, row, seed, stop
+from tests.platform.hub.measuring.test_standstill import frames
 from tests.platform.hub.pulls.routes.support import Seed
 from tests.platform.hub.quiet import quiet
 
-__all__ = ["core", "seed", "sent"]
+__all__ = ["core", "frames", "seed"]
 SOON = RED - owner.SOON
 """When the admins are to hear of the row."""
 UNSET = "UPDATE hub.measuring_setting SET org_id = gen_random_uuid()"
@@ -74,9 +74,7 @@ def reasons(desk: Desk) -> list[list[str]]:
     return [notice[3] for notice in notices(desk)]
 
 
-def test_the_admins_hear_in_time_of_a_row_without_a_setting(
-    desk: Desk, seed: Seed, core: str, sent: publish_frames.MemoryPublisher
-) -> None:
+def test_the_admins_hear_in_time_of_a_row_without_a_setting(desk: Desk, seed: Seed, core: str, frames: Heard) -> None:
     seed.run(UNSET, {})
     assert renewed(desk, SOON) == 0
     assert warned(desk, SOON - timedelta(seconds=1)) == 0
@@ -84,8 +82,8 @@ def test_the_admins_hear_in_time_of_a_row_without_a_setting(
     assert notices(desk) == [(CORE, 1, "2026-12-31T00:20:48.000Z", ["no_task"])]
     people = desk.fleet.rows("SELECT recipient_id::text FROM hub.notification WHERE kind = 'branch.expiring'")
     assert people == [(desk.scene.admin.id,)]
-    frames = [item for item in sent.items() if item.frame == "notification"]
-    assert [(str(item.audience.id), item.data["kind"]) for item in frames] == [(desk.scene.admin.id, "branch.expiring")]
+    sent = [item for item in frames.items() if item.frame == "notification"]
+    assert [(str(item.audience.id), item.data["kind"]) for item in sent] == [(desk.scene.admin.id, "branch.expiring")]
 
 
 def test_an_episode_is_told_once_and_ends_with_the_renewal(desk: Desk, seed: Seed, core: str) -> None:
@@ -157,13 +155,12 @@ def test_a_row_an_open_pull_request_repairs_is_no_reason(desk: Desk, seed: Seed,
 
 
 def test_the_tries_are_used_up(desk: Desk, seed: Seed, core: str) -> None:
-    now = RED - DAY
-    for _try in range(renewal.TRIES):
+    now = NOON
+    for tries in range(1, renewal.TRIES + 1):
         assert renewed(desk, now) == 1
         fail(seed, now + HOUR)
+        assert warned(desk, now + 1.5 * HOUR) == (1 if tries == renewal.TRIES else 0)
         now += 2 * HOUR
-    assert warned(desk, SOON - MINUTE) == 0
-    assert warned(desk, SOON) == 1
     assert reasons(desk) == [["tries_spent"]]
 
 
@@ -180,9 +177,9 @@ def stands(_desk: Desk, seed: Seed) -> None:
 def other(_desk: Desk, seed: Seed) -> None:
     """The run under way renews another row."""
     seed.run("UPDATE hub.measuring_row SET entry = 'long'", {})
-    seed.run("DELETE FROM hub.core_list_row WHERE entry = 'long'", {})
 
 
+@pytest.mark.usefixtures("core")
 @pytest.mark.parametrize(
     ("change", "after", "reason"),
     [
@@ -193,7 +190,7 @@ def other(_desk: Desk, seed: Seed) -> None:
     ],
 )
 def test_a_run_that_renews_nothing_is_a_reason(
-    desk: Desk, seed: Seed, core: str, change: Callable[[Desk, Seed], None] | None, after: timedelta, reason: str
+    desk: Desk, seed: Seed, change: Callable[[Desk, Seed], None] | None, after: timedelta, reason: str
 ) -> None:
     assert renewed(desk) == 1
     if change is not None:

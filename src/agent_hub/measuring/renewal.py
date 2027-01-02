@@ -9,7 +9,7 @@
 - The run is one like that of the night: the same start, plan, placement, bounds and pull request, only with fewer rows.
   It has neither a night nor a person, which is how the hub knows it (`measuring_run_cause`).
 - Nothing starts for a row that is renewed already: while a run of the repository is under way, while the night's run is
-  still to start within its window, for a row the coming night renews in time (`left_to_night`), for one whose fresh
+  still to start within its window, for a row the coming night renews in time (`_left_to_night`), for one whose fresh
   result stands in an open pull request of a measuring run or in one merged a moment ago (`publish.carried`), and for
   one that names an open pull request as its repair (`hub.entry_repair`).
 - A row gets `TRIES` runs per expiry at most, `RETRY` apart. The hub counts them from the runs it keeps: those of this
@@ -392,7 +392,7 @@ def _next_night(now: datetime) -> datetime:
     return datetime.combine(day, time(night.FROM), night.ZONE).astimezone(UTC)
 
 
-def left_to_night(due_at: datetime, now: datetime) -> bool:
+def _left_to_night(due_at: datetime, now: datetime) -> bool:
     """Whether the coming night renews the row in time, however long its run takes (`NIGHT_NEEDS`)."""
     return due_at >= _next_night(now) + NIGHT_NEEDS
 
@@ -411,7 +411,7 @@ def _rows(
 ) -> set[publish.Entry]:
     """The rows a run is to renew now, none while no row is within the lead time (module docstring)."""
     found = due_rows(connection, repo_id, now + lead + TOGETHER, now, repaired=False)
-    due = {row: due_at for row, due_at in found.items() if not left_to_night(due_at, now)}
+    due = {row: due_at for row, due_at in found.items() if not _left_to_night(due_at, now)}
     if all(due_at > now + lead for due_at in due.values()):
         return set()
     renewed = set(

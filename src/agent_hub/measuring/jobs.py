@@ -43,8 +43,8 @@ def night(context: Any) -> int:
 
 
 def renew(context: Any) -> int:
-    """The job `measuring.renew`; the number of runs it started. It warns last, of what these starts left, and also after
-    a failure of them."""
+    """The job `measuring.renew`; the number of runs it started. It warns last, of what these starts left, and also
+    after a failure of them."""
     try:
         return renew_waiting(context)
     finally:
