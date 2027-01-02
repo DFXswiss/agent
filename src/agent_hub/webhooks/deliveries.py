@@ -215,31 +215,44 @@ def installation_account(payload: Mapping[str, Any]) -> str | None:
 RIGHT, NAME = "right", "name"
 """What an installation delivery says changed (`installation_tells`): the right an installation has in its repositories,
 or which repositories, by their names, it reaches."""
-_INSTALLATION_ACTIONS: Mapping[tuple[str, str | None], tuple[str, ...]] = {
-    ("installation", "created"): (RIGHT, NAME),
-    ("installation", "deleted"): (RIGHT, NAME),
-    ("installation", "suspend"): (RIGHT, NAME),
-    ("installation", "unsuspend"): (RIGHT, NAME),
-    ("installation", "new_permissions_accepted"): (RIGHT,),
-    ("installation_target", "renamed"): (NAME,),
+GAINED, LOST = "gained", "lost"
+"""Which way it changed: a repository or a right came, or went."""
+_INSTALLATION_ACTIONS: Mapping[tuple[str, str | None], tuple[tuple[str, str], ...]] = {
+    ("installation", "created"): ((RIGHT, GAINED), (NAME, GAINED)),
+    ("installation", "deleted"): ((RIGHT, LOST), (NAME, LOST)),
+    ("installation", "suspend"): ((RIGHT, LOST), (NAME, LOST)),
+    ("installation", "unsuspend"): ((RIGHT, GAINED), (NAME, GAINED)),
+    ("installation", "new_permissions_accepted"): ((RIGHT, GAINED),),
+    ("installation_target", "renamed"): ((NAME, GAINED),),
 }
 """What a delivery says of every repository of its installation's account."""
+_LISTED_ACTIONS: Mapping[str | None, tuple[str, str]] = {
+    "added": ("repositories_added", GAINED),
+    "removed": ("repositories_removed", LOST),
+}
+"""The list an action of `installation_repositories` names, and which way its repositories changed."""
 
 
-def installation_tells(event: str, payload: Mapping[str, Any]) -> frozenset[tuple[str, str]]:
-    """The changes a delivery of `INSTALLATION_EVENTS` tells of, each as what changed (`RIGHT`, `NAME`) and of whom, in
-    lower case: an account, for all its repositories, or one repository `owner/name`, which
-    `installation_repositories` lists as added or removed. A renamed account is told by both its names. Nothing for an
-    action the hub does not know: a change is rather logged as untold than taken for told (`linked.UNTOLD`)."""
+def installation_tells(event: str, payload: Mapping[str, Any]) -> tuple[tuple[str, str, str], ...]:
+    """The changes a delivery of `INSTALLATION_EVENTS` tells of, each as what changed (`RIGHT`, `NAME`), which way
+    (`GAINED`, `LOST`) and of whom, in lower case: an account, for all its repositories, or one repository `owner/name`,
+    which `installation_repositories` lists. A renamed account lost its repositories by the old name and gained them by
+    the new one. Nothing for an action the hub does not know, of whichever event: a change is rather logged as untold
+    than taken for told (`linked.UNTOLD`)."""
+    action = action_of(payload)
     if event == "installation_repositories":
-        items = [item for key in ("repositories_added", "repositories_removed") for item in _items(payload.get(key))]
-        return frozenset((NAME, name) for item in items if (name := repo_of({"repository": item})) is not None)
-    found = _obj(_obj(payload.get("changes")).get("login")).get("from")
-    accounts = {installation_account(payload)}
-    if isinstance(found, str) and _OWNER_RE.fullmatch(found.lower()):
-        accounts.add(found.lower())
-    kinds = _INSTALLATION_ACTIONS.get((event, action_of(payload)), ())
-    return frozenset((kind, account) for kind in kinds for account in accounts if account is not None)
+        if action not in _LISTED_ACTIONS:
+            return ()
+        key, way = _LISTED_ACTIONS[action]
+        names = (repo_of({"repository": item}) for item in _items(payload.get(key)))
+        return tuple((NAME, way, name) for name in names if name is not None)
+    ways = _INSTALLATION_ACTIONS.get((event, action), ())
+    account = installation_account(payload)
+    told = [] if account is None else [(what, way, account) for what, way in ways]
+    before = _obj(_obj(payload.get("changes")).get("login")).get("from")
+    if ways and event == "installation_target" and isinstance(before, str) and _OWNER_RE.fullmatch(before.lower()):
+        told.insert(0, (NAME, LOST, before.lower()))
+    return tuple(told)
 
 
 def _items(value: object) -> list[Any]:

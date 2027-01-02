@@ -1217,9 +1217,10 @@ def cause_frames(connection: Connection, effects: Effects, links: Sequence[Link]
 # --- the job ---------------------------------------------------------------------------------------------------------
 
 
-Change = tuple[str, str]
-"""What changed (`deliveries.RIGHT`, `deliveries.NAME`) and of whom: a repository `owner/name`, or, as a delivery tells
-it, also an account for all its repositories (`deliveries.installation_tells`)."""
+Change = tuple[str, str, str]
+"""What changed (`deliveries.RIGHT`, `deliveries.NAME`), which way (`deliveries.GAINED`, `deliveries.LOST`) and of whom:
+a repository `owner/name`, or, as a delivery tells it, also an account for all its repositories
+(`deliveries.installation_tells`)."""
 
 
 @dataclass
@@ -1236,8 +1237,9 @@ class _State:
     untold: frozenset[Change] = frozenset()
     """The changes the newest pass found without a delivery that told of them: judged when the next one begins
     (`_keep`)."""
-    owed: frozenset[Change] = frozenset()
-    """What deliveries told of since the last complete answer: the next one, whoever asks, is measured by it."""
+    owed: tuple[Change, ...] = ()
+    """What deliveries told of since the last complete answer, in the order they came and without those that already
+    answered for a change of it: the next one, whoever asks, is measured by it."""
     loop: asyncio.AbstractEventLoop = field(default_factory=asyncio.new_event_loop)
 
 
@@ -1250,15 +1252,15 @@ class Told:
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._told: frozenset[Change] | None = None
+        self._told: tuple[Change, ...] | None = None
 
-    def tell(self, changes: frozenset[Change] = frozenset()) -> None:
+    def tell(self, changes: tuple[Change, ...] = ()) -> None:
         with self._lock:
-            self._told = changes | (self._told or frozenset())
+            self._told = (self._told or ()) + changes
 
-    def take(self) -> frozenset[Change] | None:
-        """What was told since the last take, None when nothing was. Reading and emptying are one step, so a delivery
-        is either in this answer or in the next one."""
+    def take(self) -> tuple[Change, ...] | None:
+        """What was told since the last take, in that order, None when nothing was. Reading and emptying are one step,
+        so a delivery is either in this answer or in the next one."""
         with self._lock:
             told, self._told = self._told, None
             return told
@@ -1268,7 +1270,7 @@ TOLD = Told()
 """What `installation_told` told since the last ask."""
 
 
-def installation_told(changes: frozenset[Change]) -> None:
+def installation_told(changes: tuple[Change, ...]) -> None:
     """Have the job ask GitHub at once what its installations reach and may do, after a delivery that says that one
     changed - an organization accepted further permissions, chose other repositories, suspended or removed it. The
     delivery decides nothing itself: GitHub's answer to the hub does (`Scope.refresh_installed`, `anew`). Until the
@@ -1332,16 +1334,40 @@ def _said(answer: github_access.Answer) -> dict[str, bool | None]:
 
 def _changed(before: dict[str, bool | None], after: dict[str, bool | None]) -> frozenset[Change]:
     """The repositories that came, went or got another right; a right one of the answers did not say is no change."""
-    both = before.keys() & after.keys()
-    rights = {(deliveries.RIGHT, name) for name in both if {before[name], after[name]} == {True, False}}
-    return frozenset(rights | {(deliveries.NAME, name) for name in before.keys() ^ after.keys()})
-
-
-def _without(changes: frozenset[Change], told: frozenset[Change]) -> frozenset[Change]:
-    """The changes no delivery told of: neither of the repository nor of its account."""
+    gained, lost = deliveries.GAINED, deliveries.LOST
+    both = [name for name in before.keys() & after.keys() if {before[name], after[name]} == {True, False}]
     return frozenset(
-        (what, name) for what, name in changes if not {(what, name), (what, name.partition("/")[0])} & told
+        {(deliveries.RIGHT, gained if after[name] else lost, name) for name in both}
+        | {(deliveries.NAME, gained, name) for name in after.keys() - before.keys()}
+        | {(deliveries.NAME, lost, name) for name in before.keys() - after.keys()}
     )
+
+
+def _untold(changes: frozenset[Change], owed: tuple[Change, ...]) -> frozenset[Change]:
+    """The changes an answer shows and the deliveries before it do not tell of: the last one about the repository, or
+    its account, and about this kind of change has to say what the answer says. One that says the opposite was followed
+    by a change nobody told of, whatever an earlier one said."""
+
+    def last(what: str, name: str) -> str | None:
+        about = (name, name.partition("/")[0])
+        return next((way for kind, way, whom in reversed(owed) if kind == what and whom in about), None)
+
+    return frozenset((what, way, name) for what, way, name in changes if last(what, name) != way)
+
+
+def _judged(untold: frozenset[Change], told: tuple[Change, ...]) -> tuple[frozenset[Change], tuple[Change, ...]]:
+    """The changes of an answer that the deliveries right behind it do not tell of either, and the deliveries left for
+    the next answer. One of the same kind, way and repository, or account, tells of the change, whatever came beside it:
+    an opposite one is about a later change. It is used up by it, so it says nothing of what the next answer shows."""
+    missed, used = set[Change](), set[int]()
+    for what, way, name in untold:
+        about = ((what, way, name), (what, way, name.partition("/")[0]))
+        found = next((at for at, change in enumerate(told) if change in about), None)
+        if found is None:
+            missed.add((what, way, name))
+        else:
+            used.add(found)
+    return frozenset(missed), tuple(change for at, change in enumerate(told) if at not in used)
 
 
 def _keep(context: Any, scope: github_access.Scope) -> None:
@@ -1351,12 +1377,13 @@ def _keep(context: Any, scope: github_access.Scope) -> None:
     The timed ask is the safety net of these deliveries, so a changed answer without one is a defect of the event path
     and logged as such (`UNTOLD`, KONZEPT E-105 point 6), also when the ask of another job found it first. The pass
     after it judges: a delivery that came by then was on its way while GitHub was asked, and nothing is logged of what
-    it told. A delivery answers only for the changes it names (`_without`), so one about another account, another
-    repository or another kind of change hides no missed one. Not judged are the first answer of a process, which takes
-    over what changed while the hub was stopped, and one that may lack a further installation (`Answer.partial`)."""
+    it told. A delivery answers only for the changes it names and the way it names (`_untold`, `_judged`), so one about
+    another account, another repository, another kind of change or the opposite change hides no missed one. Not judged
+    are the first answer of a process, which takes over what changed while the hub was stopped, and one that may lack a
+    further installation (`Answer.partial`)."""
     told = TOLD.take()  # before the ask: a change GitHub tells of meanwhile is asked for by the next pass
-    untold, STATE.untold = _without(STATE.untold, told or frozenset()), frozenset()
-    STATE.owed |= told or frozenset()
+    untold, left = _judged(STATE.untold, told or ())
+    STATE.untold, STATE.owed = frozenset(), STATE.owed + left
     if untold:
         LOG.warning(UNTOLD, scope.org_id, len(untold))
     if not scope.refresh_installed(anew=told is not None):  # GitHub's word, outside every transaction (ADR-1778)
@@ -1370,8 +1397,8 @@ def _keep(context: Any, scope: github_access.Scope) -> None:
     if answer.answers > STATE.kept[0] and not answer.partial:
         said = _said(answer)
         if STATE.known is not None:
-            STATE.untold = _without(_changed(STATE.known, said), STATE.owed)
-        STATE.known, STATE.owed = said, frozenset()
+            STATE.untold = _untold(_changed(STATE.known, said), STATE.owed)
+        STATE.known, STATE.owed = said, ()
     STATE.kept = counts
 
 
