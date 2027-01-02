@@ -245,6 +245,11 @@ CROSS JOIN (SELECT repo_id, number, github_id FROM hub.core_pull WHERE org_id = 
 ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER
 """
 """A page of released tasks that each have 1,000 links, two to each of 500 pull requests."""
+ENDED_ONES = """
+UPDATE hub.core_pull SET state = 'merged', merged_at = updated_at, closed_at = updated_at
+WHERE org_id = %(org)s AND number %% 4 = 1
+"""
+"""A quarter of the seed's pull requests, all of them open before, ended: 250 pages that pass over the open ones."""
 ALL_DUE = """
 UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = false,
   review2_result = NULL, ci = 'success', draft = false, mergeable = 'clean' WHERE repo_id = ANY(%(repos)s);
@@ -393,7 +398,11 @@ def test_the_pages_an_event_asks_for_are_measured(
     }
     many = f"every release, {LINKED_TASKS} tasks with {2 * LINKED_PULLS} links each"
     asks[many] = asks["every release"]
+    ended = 0
     for name, ask in asks.items():
+        if name == "every ended one":
+            ended = owner.execute(ENDED_ONES, {"org": org}).rowcount
+            quiet(migrated_db, "hub.core_pull")
         if name == many:
             for statement in MANY_LINKS.split(";"):
                 owner.execute(statement, {"org": org, "now": now} if "%(" in statement else None)
@@ -406,6 +415,8 @@ def test_the_pages_an_event_asks_for_are_measured(
             ask()
             mergestore.run_job(context)
             assert durations
+            if name == "every ended one":
+                assert len(durations) == ended // mergestore.PAGE + 1 > 1, "a page of the ended ones is missing"
             tell("merge_releases.asked", f"a page of mergestore, {name}, {case}", list(durations))
     after = mergestore.NOWHERE
     seen: list[float] = []
