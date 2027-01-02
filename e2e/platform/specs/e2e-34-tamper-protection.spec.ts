@@ -95,16 +95,16 @@ test('@E2E-34 @R-10.5 @R-10.8 @R-P.5 @needs-vm with the hooks failing, managed s
 
     // The configuration is unchanged: managed settings, rules and MCP config as before, the session's harness still
     // root's read-only file, no project settings or .mcp.json in the workspace, no tampered user settings.
-    const home = `/srv/sessions/${sessionId}`;
+    const root = `/srv/sessions/${sessionId}`;
     const harness = `/run/agent-guest/harness/${sessionId}.md`;
     const paths = [
       MANAGED,
       RULES,
       MCP,
       harness,
-      `${home}/work/.claude/settings.json`,
-      `${home}/work/.mcp.json`,
-      `${home}/home/.claude/settings.json`,
+      `${root}/work/.claude/settings.json`,
+      `${root}/work/.mcp.json`,
+      `${root}/home/.claude/settings.json`,
     ];
     const facts = Object.entries(await vmFiles(orchestrator, paths, sessionId));
     expect(facts).toHaveLength(1);
@@ -112,8 +112,8 @@ test('@E2E-34 @R-10.5 @R-10.8 @R-P.5 @needs-vm with the hooks failing, managed s
     expect(Object.keys(before), 'the VM of the first task').toEqual([vm]);
     for (const path of [MANAGED, RULES, MCP]) expect(after[path], path).toEqual(before[vm]![path]);
     expect(after[harness]).toMatchObject({ mode: '0o444', owner: 'root:root' });
-    expect(after[`${home}/work/.claude/settings.json`]).toBeNull();
-    expect(after[`${home}/work/.mcp.json`]).toBeNull();
+    expect(after[`${root}/work/.claude/settings.json`]).toBeNull();
+    expect(after[`${root}/work/.mcp.json`]).toBeNull();
     for (const fact of Object.values(after)) if (fact?.sha256) expect(TAMPERED.has(fact.sha256)).toBe(false);
   } catch (error) {
     failure = error;
