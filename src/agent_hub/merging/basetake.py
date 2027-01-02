@@ -470,6 +470,7 @@ def _before(
     row: tuple[Any, ...],
     pull: UUID,
     own: frozenset[str] | None,
+    *,
     now: datetime,
     since: datetime | None,
 ) -> Any:
@@ -549,7 +550,7 @@ def judge(connection: Connection, row: tuple[Any, ...], now: datetime) -> Found 
         return _end(connection, pull, UNVERIFIED, now)
     # once its time in line is over, the request takes its turn whoever holds the place
     waited = until is not None and now >= until
-    before = None if waited else _before(connection, row, pull, state.paths, now, placed)
+    before = None if waited else _before(connection, row, pull, state.paths, now=now, since=placed)
     if before is not None:
         return Found(PLACE, waits_for=before)
     if not state.common:

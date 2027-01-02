@@ -547,7 +547,7 @@ What existed before this decision:
   | Reason | The request | What the hub does |
   | --- | --- | --- |
   | `base_taking` | waits | the base merge is ordered; the new head ends the request `stale_head` |
-  | `base_place` | waits | an older base merge of a pull request with a common file holds the place, or a request with one is ahead in line; 30 minutes at most, then it takes its turn |
+  | `base_place` | waits | a pull request with a common file holds the place or is ahead in line; 30 minutes at most |
   | `base_session` | waits | a session or a conflict order works on the head; due again as soon as that work ended |
   | `base_unread` | waits | what the base changed did not read; it is read again |
   | `base_unconfirmed` | waits | no new head after 10 minutes; nothing is sent until the head or the base moves, for 30 minutes at most |

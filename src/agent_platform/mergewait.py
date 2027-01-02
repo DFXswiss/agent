@@ -70,11 +70,12 @@ def read(account: Account, wg: str, repo: str, number: int) -> dict[str, Any] | 
     if not isinstance(found, dict) or not isinstance(found.get("id"), str):
         return None
     reason, behind = found.get("reason"), found.get("waits_behind")
+    ahead = behind if isinstance(behind, dict) and is_behind(behind) else None
     return {
         "id": found["id"],
         "state": found.get("state"),
         "reason": reason if isinstance(reason, str) and _CODE.fullmatch(reason) else None,
-        "waits_behind": {key: behind[key] for key in sorted(BEHIND_KEYS)} if is_behind(behind) else None,
+        "waits_behind": None if ahead is None else {key: ahead[key] for key in sorted(BEHIND_KEYS)},
     }
 
 

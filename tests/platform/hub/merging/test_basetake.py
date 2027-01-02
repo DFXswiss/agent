@@ -396,7 +396,7 @@ def test_a_pull_request_without_a_kept_list_shares_with_every_other(world_: Worl
 
 
 def _three(world: World) -> tuple[str, str]:
-    """The pull request 1 holds the place of `a.py`, 2 and 3 wait behind it, 2 first in line: the requests of 2 and 3."""
+    """Number 1 holds the place of `a.py`, 2 and 3 wait behind it, 2 first in line: the requests of 2 and 3."""
     for number in (1, 2, 3):
         world.open(number, "a.py")
     world.push("a.py")
@@ -480,7 +480,7 @@ def test_a_turn_that_came_while_nothing_may_merge_follows_at_once_afterwards(wor
 
 
 def test_a_request_that_waited_before_the_line_gets_its_place_and_bound(world_: World) -> None:
-    """A row an older hub put back names neither: the next pass judges it once more and it waits no longer than others."""
+    """A row an older hub put back names neither: the next pass judges it once more and bounds its wait."""
     _second, third = _three(world_)
     world_.desk.execute("UPDATE hub.merge_request SET place_since = NULL, place_until = NULL WHERE id = %s", third)
     assert "waits_behind" not in _listed(world_, third)
