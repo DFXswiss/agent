@@ -113,8 +113,10 @@ Answer handling:
   holds for every other item stored by then, as far as the hub's position reaches: the stop names them all
   (`conflict_range`), and the store keeps that position (`outbox.UNPROVEN`). Once an operator cleared the marker, each
   of them that is `replayed` without a receipt is done, whatever its age, and the log names it (`item_unproven`); one
-  that still meets a conflict is repaired. An item written after the stop has a number behind that position from the
-  start, so it meets no item of the hub and never needs another one. Once the items before it are done, the position
+  that still meets a conflict is repaired, and the items then follow that stored position, not the one the hub has by
+  now (`_behind`): should a power cut take the repair after they were sent, the next one gives them the same numbers,
+  and the hub answers `replayed`. An item written after the stop has a number behind that position from the
+  start, so it meets no item of the hub there and needs another one only in such a repair. Once the items before it are done, the position
   counts as pushed (`outbox.pass_unproven`). When the item
   asked for met no conflict, only its receipt is gone, as after any hour without a connection: it
   counts as acknowledged, whatever its age. That holds also when its first measurement met one, which mostly is the
@@ -964,10 +966,11 @@ class Pusher:
             # the hub may have been restored since its last answer, and may have taken the item from a late push
             self.line(f"position_late origin_seq={first}")
             return PushOutcome(more=True)
+        target = self._behind(hub_last)
         if reason is None:
             async with self.pool.connection() as conn:
                 try:
-                    lost = await outbox.adopt_after_loss(conn, self.storage_key, hub_last)
+                    lost = await outbox.adopt_after_loss(conn, self.storage_key, target)
                 except CryptoError:
                     await conn.rollback()
                     lost, corrupt = None, True
@@ -978,12 +981,19 @@ class Pusher:
             reason = "not_contiguous" if lost is None else None
         if reason is not None:
             raise await self._stop(reason)
-        self.conflict_repairable = False
+        # with the hub further on, an item written since a lost repair may meet one more conflict
+        self.conflict_repairable = target < hub_last
         self._asked, self._narrowed, self._open = None, None, 0
         self.reseal.clear()  # numbers moved: a pending reseal named an item that has another number now
-        self.log.write(f"runner.alert {outbox.CONFLICT_ALERT} pushed={pushed} hub={hub_last} lost={lost}\n")
+        self.log.write(f"runner.alert {outbox.CONFLICT_ALERT} pushed={pushed} hub={target} lost={lost}\n")
         self.log.flush()
         return PushOutcome(more=True)
+
+    def _behind(self, hub_last: int) -> int:
+        """The position the items follow in a repair: the hub's, or the one kept at a stop for a missing receipt
+        (`outbox.UNPROVEN`) while an item up to it is open. Nothing behind that one was sent before, unless a power cut
+        took this very repair: then the items get the numbers again under which the hub may have them already."""
+        return min(hub_last, self._open or hub_last)
 
     async def _conflict_reason(self, pushed: int, first: int) -> tuple[str | None, int]:
         """Why the conflict cannot be a lost tail (None when it may be) and the hub's confirmed position."""
@@ -998,7 +1008,7 @@ class Pusher:
             raise HubTransportError("position_unconfirmed")
         if last < first:
             return "hub_behind", last
-        if last - pushed > LOSS_LIMIT:
+        if self._behind(last) - pushed > LOSS_LIMIT:
             return "too_far", last
         return None, last
 

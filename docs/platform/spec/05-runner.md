@@ -694,6 +694,9 @@ Steps (each idempotent):
   Nothing proves more about the other items stored by then, as far as the hub's position reaches.
   So the stop names all of them (`conflict_range from=… to=… hub=… items=<kind>:<count>,…`) and keeps that position in `runner.sync_state` (`outbox_unproven`).
   Once an operator cleared the marker, each of them that is answered `replayed` by a hub beyond it counts as acknowledged, whatever its age, and the log names it (`item_unproven origin_seq=… item_kind=…`); one that still meets a conflict is handled as above.
+  The items then follow the stored position, not the one the hub has by now.
+  So when a power cut takes this repair after they were sent, the next one gives them the same numbers and the hub answers `replayed`.
+  The limit of 500 counts to the stored position as well, and an item written after such a power cut may be repaired once more.
   An item written after the stop gets a number behind that position from the start, however far ahead the hub is, so it meets no item of the hub and never needs another number for this conflict.
   The numbers in between stay free: a push ends before such a hole, and once the items before it are done the position counts as pushed and is forgotten.
   It is also forgotten when the hub was restored and when a conflict moved the items.

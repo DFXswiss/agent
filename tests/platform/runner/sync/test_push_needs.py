@@ -1018,6 +1018,67 @@ def test_a_power_cut_after_a_cleared_stop_charges_nothing_twice(harness: Harness
 
 
 @pytest.mark.parametrize("pruned", [False, True], ids=["receipts-there", "receipts-deleted"])
+@pytest.mark.parametrize("written", [0, 2], ids=["nothing-new", "written-since"])
+@pytest.mark.parametrize("hub", [3, 501])
+def test_a_power_cut_after_a_repair_behind_a_stop_charges_nothing_twice(
+    harness: Harness, hub: int, written: int, pruned: bool
+) -> None:
+    """The stop is cleared, item 3 meets a foreign one, and the items move behind the hub's position. The store loses
+    that step after they were sent: they get the same numbers again, not ones behind what the hub has by now."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await behind_two_lost(env)
+            for start in range(4, hub + 1, 100):
+                items = [
+                    {"origin_seq": n, "item_kind": "metrics", "body": METRICS}
+                    for n in range(start, min(start + 100, hub + 1))
+                ]
+                assert env.hub.outbox({"items": items})[0] == 200
+            in_range = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", in_range)
+            charged = book(env)
+            answers = env.hub.outbox
+            prune_at_a_conflict(env)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            env.hub.outbox = answers  # type: ignore[method-assign]
+            env.hub.pruned = {2}  # the hub still compares item 3: it has a foreign one
+            later = combined_runtime(session_id=uuid())
+            await env.enqueue("runtime", later)
+            async with env.pool.connection() as conn:
+                await outbox.clear_fatal(conn)
+                await conn.execute("CREATE TABLE runner.outbox_before AS TABLE runner.outbox")
+            restart(env)
+            await env.sync.pusher.drain()
+            assert charged() == expected(in_range, later)
+            async with env.pool.connection() as conn, conn.transaction():
+                await conn.execute("DELETE FROM runner.outbox")
+                await conn.execute("INSERT INTO runner.outbox SELECT * FROM runner.outbox_before")
+                await conn.execute("DROP TABLE runner.outbox_before")
+                await outbox.set_state(conn, outbox.PUSHED, "1")
+                await outbox.set_unproven(conn, hub)
+            new = [combined_runtime(session_id=uuid()) for _ in range(written)]
+            for item in new:
+                await env.enqueue("runtime", item)
+            if pruned:
+                env.hub.prune()
+                env.hub.pruned.discard(3)
+            restart(env)
+            if pruned and written:  # the new item meets a conflict together with the two whose receipts are gone
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+                assert charged() == expected(in_range, later)
+                async with env.pool.connection() as conn:
+                    await outbox.clear_fatal(conn)
+            await env.sync.pusher.drain()
+            assert charged() == expected(in_range, later, *new)
+            assert await state(env) == (env.hub.last, None)
+
+    run(body)
+
+
+@pytest.mark.parametrize("pruned", [False, True], ids=["receipts-there", "receipts-deleted"])
 def test_a_way_back_of_the_release_after_a_stop_is_over_with_the_next_update(harness: Harness, pruned: bool) -> None:
     """The release before pushes the items on both sides of the hole together. The hub stores them, but that release
     cannot read the answer and stands still: this one goes on where it stopped and charges each once."""
