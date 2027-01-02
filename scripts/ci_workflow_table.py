@@ -50,6 +50,7 @@ import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -116,21 +117,32 @@ CHECK = re.compile(
 TO_TEST = re.compile(r"(?:deploy|roll ?out)[ _-](?:to[ _-])?(?:the[ _-])?test(?![a-z])", re.IGNORECASE)
 """The deployment to an environment that is called test, which is no check."""
 CHECKER = re.compile(
-    r"trivy|codeql|snyk|sonar|golangci|linter|hadolint|semgrep|grype|gitleaks|codecov|pytest|cypress|playwright|eslint",
+    r"lint|trivy|codeql|snyk|sonar|golangci|shellcheck|semgrep|grype|gitleaks|codecov|pytest|cypress|playwright",
     re.IGNORECASE,
 )
 """A tool that checks something, in the name of an action."""
-CHECKING = re.compile(
-    r"\b(?:npm|pnpm|yarn|bun)(?: run| -\S+(?: \S+)?)* (?:tests?|lint|type-?check|check)\b"
-    r"|\b(?:go|cargo|dotnet|flutter)(?: -\S+)* (?:test|check|vet|clippy|analyze)\b"
-    r"|\b(?:make|mvnw?|gradlew?)(?: [^\s;&|]+)* (?:[^\s;&|]*:)?(?:test(?:[A-Z]\w*)?|check|lint|verify)\b"
-    r"|(?:^|[;&|(])\s*(?:\w+=\S*\s+)*"
-    r"(?:(?:npx|pnpx|bunx|yarn|(?:npm|pnpm) exec|(?:uv|poetry|pipenv) run|python[\d.]* -m|sudo|time|env)\s+"
-    r"(?:-\S+\s+|\w+=\S*\s+)*)*"
-    r"(?:pytest|ruff|mypy|eslint|jest|vitest|playwright test|tsc\b.*--?noEmit)\b"
+TOOL = re.compile(
+    r"[\w-]*lint(?:-cli\d?)?|py\.?test|ruff|mypy|pyright|tox|nox|jest|vitest|cypress|shellcheck|trivy|semgrep|gitleaks"
 )
-"""A command of a step that tests or lints, also behind variables and a runner. A job with one has checks in it, and
-checks are never exempt. A plain `tsc` compiles, so it is a build; with `--noEmit` it only checks."""
+"""A command that only checks."""
+TOOL_WITH = {
+    "playwright": {"test"},
+    "tsc": {"--noEmit", "-noEmit"},
+    "vue-tsc": {"--noEmit", "-noEmit"},
+    "prettier": {"--check", "-c"},
+    "black": {"--check"},
+}
+"""A command that checks only with one of these words: a plain `tsc` compiles, so it is a build."""
+RUNNERS = {"npm", "pnpm", "yarn", "bun", "go", "cargo", "dotnet", "flutter"}
+TARGETS = {"make", "mvn", "mvnw", "gradle", "gradlew"}
+"""The commands that run the script or target they name; those of `TARGETS` take several."""
+VALUED = {"-C", "-f", "-F", "-w", "-x", "--prefix", "--filter", "--dir", "--cwd", "--workspace", "--exclude-task"}
+"""The options of such a command whose next word is a value."""
+TARGET = re.compile(r"(?:type)?checks?|tests?(?:[A-Z]\w*)?|lint|vet|clippy|analyze|verify|e2e")
+SILENT = {"echo", "printf", "rm", "cp", "mv", "mkdir", "cat", "cd", "export", "grep"}
+"""The commands whose words run nothing."""
+PREFIX = re.compile(r"\w+=.*|if|then|else|elif|while|until|do|!|\{|sudo|time|env", re.DOTALL)
+INSTALLING = {"install", "add", "ci"}
 BUILD = re.compile(r"(?<![a-z])build(?![a-z])", re.IGNORECASE)
 ASKED = re.compile(r"\b(?:pr|pull request) #?[0-9]+\b", re.IGNORECASE)
 """The title of a run that names its pull request: a gate the platform starts on the default branch does."""
@@ -286,6 +298,72 @@ def commands(job: Json) -> list[str]:
     return re.sub(r"\\\n\s*", " ", "\n".join(lines)).splitlines()
 
 
+def words_of(line: str) -> list[list[str]]:
+    """The words of each simple command of a line; a quoted text is one word."""
+    reader = shlex.shlex(line, posix=True, punctuation_chars=True)
+    reader.whitespace_split, reader.commenters = True, ""
+    try:
+        words = list(reader)
+    except ValueError:  # a quote that ends on another line
+        words = re.findall(r"[();<>|&]+|[^\s();<>|&]+", line)
+    found: list[list[str]] = [[]]
+    for word in words:
+        if word.startswith("#"):
+            break
+        if set(word) <= set("();<>|&"):
+            found.append([])
+        else:
+            found[-1].append(word)
+    return found
+
+
+def is_target(word: str) -> bool:
+    """Whether a script or target checks something: `test:e2e`, `check-deploy` and `:app:testDebug`, not `deploy:test`,
+    which names an environment."""
+    parts = [part for part in re.split(r"[:_-]", word) if part]
+    return bool(parts) and bool(
+        TARGET.fullmatch(parts[0]) or (TARGET.fullmatch(parts[-1]) and not DEPLOYMENT.search(word))
+    )
+
+
+def runs_check(words: list[str]) -> bool:
+    """Whether one simple command tests or lints. A tool counts wherever it stands, also behind `timeout`, `npx` or
+    `docker run`, unless the command only installs it or prints its name."""
+    start = next((at for at, word in enumerate(words) if not PREFIX.fullmatch(word)), len(words))
+    words = words[start:]
+    if not words or words[0] in SILENT:
+        return False
+    names = [word.rsplit("/", 1)[-1].split("@")[0] for word in words]
+    for at, name in enumerate(names):
+        if name in INSTALLING and not TARGETS & set(names[:at]):
+            return False
+        if TOOL.fullmatch(name) or (name in TOOL_WITH and TOOL_WITH[name] & set(words[at + 1 :])):
+            return True
+        if name in RUNNERS | TARGETS and any(map(is_target, scripts(words[at + 1 :]))):
+            return True
+        if at and re.fullmatch(r"-\w*c", words[at - 1]) and " " in words[at] and line_checks(words[at]):
+            return True  # the script of a shell, as in `sh -c "npx jest"`
+    return False
+
+
+def scripts(words: list[str]) -> list[str]:
+    """The scripts or targets among the arguments of a runner: no option, no value of one, no variable, and nothing
+    after `--` or an installation."""
+    found: list[str] = []
+    valued = False
+    for word in words:
+        if word == "--" or word in INSTALLING - {"install"}:
+            break
+        if not valued and not word.startswith("-") and "=" not in word:
+            found.append(word)
+        valued = word in VALUED
+    return found
+
+
+def line_checks(line: str) -> bool:
+    return any(runs_check(words) for words in words_of(line))
+
+
 def deploying_action(step: Json) -> bool:
     uses, settings = str(step.get("uses") or ""), step.get("with") or {}
     if "build-push-action" in uses:  # without a push it is the check that the image builds
@@ -304,7 +382,7 @@ def has_checks(name: str, job: Json, files: dict[str, Json]) -> bool:
     return (
         CHECK.search(TO_TEST.sub("", f"{name} {job.get('name', '')}")) is not None
         or any(checking_action(step) for step in job.get("steps") or [])
-        or any(CHECKING.search(line) for line in commands(job))
+        or any(line_checks(line) for line in commands(job))
         or any(has_checks(child, body, files) for child, body in called(job, files).items())
     )
 
@@ -340,10 +418,11 @@ def needed(name: str, jobs: dict[str, Json]) -> set[str]:
 
 def exempt(name: str, jobs: dict[str, Json], files: dict[str, Json], paths: tuple[str, ...] = ()) -> bool:
     """Whether a job belongs to a deployment: it deploys, or it builds what a job that waits for it deploys. That job
-    may also call a workflow of which the record names a deployment job among its `paths`, each judged by itself."""
+    may also call a workflow of which the record names a deployment job: `paths` are the ones it names from here on,
+    each judged by itself."""
 
     def delivers(other: str, body: Json) -> bool:
-        return deploys(other, body, files) or ("uses" in body and any(f"/{other}/" in f"/{path}" for path in paths))
+        return deploys(other, body, files) or ("uses" in body and any(path.startswith(f"{other}/") for path in paths))
 
     job = jobs[name]
     if deploys(name, job, files):
@@ -381,9 +460,11 @@ def deploy_errors(row: Json, files: dict[str, Json]) -> list[str]:
         errors.append(f"{row['name']}: a release check is no deployment")
     for path in row.get("deploy_jobs", []):
         steps = resolve(path, jobs, files)
+        above = path[: path.rfind("/") + 1]
+        beside_it = tuple(one.removeprefix(above) for one in row["deploy_jobs"] if one.startswith(above))
         if steps is None:
             errors.append(f"{row['name']}: no job {path} in its workflow files")
-        elif not exempt(*steps[-1], files, tuple(row["deploy_jobs"])):
+        elif not exempt(*steps[-1], files, beside_it):
             name, beside = steps[-1]
             hint = f"; name those that do as `{path}/<job>`" if "uses" in beside[name] else ""
             errors.append(f"{row['name']}: the job {path} carries out no deployment, or has checks in it{hint}")

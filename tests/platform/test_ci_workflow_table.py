@@ -219,23 +219,92 @@ def test_brackets_need_a_job_that_deploys() -> None:
         ("deploy", {"run": "npm run test:e2e\nnpx wrangler deploy"}, False),
         ("test-and-deploy", {"run": "./all.sh && docker push image"}, False),
         ("deploy-check", {"run": "./all.sh"}, False),
-        ("deploy", {"run": "uv run pytest"}, False),
-        ("deploy", {"run": "CI=1 pytest -q"}, False),
-        ("deploy", {"run": "cd app && python3.12 -m pytest"}, False),
-        ("deploy", {"run": "pnpm -r test"}, False),
-        ("deploy", {"run": "./gradlew clean :app:testDebug"}, False),
-        ("deploy", {"run": "npx tsc --noEmit"}, False),
         ("deploy", {"uses": "golangci/golangci-lint-action@v6"}, False),
         ("deploy", {"uses": "aquasecurity/trivy-action@v1"}, False),
-        ("site", {"run": "make check-deploy"}, False),
-        # what only looks like a check
-        ("deploy", {"run": "npx tsc\nmake deploy ENV=test"}, True),
+        ("deploy", {"uses": "wagoid/commitlint-github-action@v6"}, False),
+        ("deploy", {"uses": "ludeeus/action-shellcheck@v2"}, False),
         ("deploy", {"uses": "actions/checkout@v4"}, True),
-        ("deploy", {"run": "pip install pytest"}, True),
     ],
 )
 def test_a_job_is_a_deployment_by_what_it_does(name: str, step: dict[str, Any], expected: bool) -> None:
     assert m.deploys(name, {"steps": [step]}, {}) is expected
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "pytest",
+        "CI=1 pytest -q",
+        'CI="a b" pytest',
+        "uv run pytest",
+        "uv run --extra dev pytest",
+        "poetry run -C app pytest",
+        "timeout 600 pytest",
+        "coverage run -m pytest",
+        "cd app && python3.12 -m pytest",
+        "xvfb-run npx playwright test",
+        "timeout 600 npx jest",
+        "if ! npx eslint .; then exit 1; fi",
+        "docker run --rm img npx jest",
+        'docker run --rm img sh -c "npx jest --ci"',
+        "dotenv -- npx jest",
+        "npx jest@29",
+        "./node_modules/.bin/vitest run",
+        "npx tsc --noEmit",
+        "npx prettier --check .",
+        "npm test",
+        "npm run test:e2e",
+        "npm --prefix app run lint",
+        "pnpm -r test",
+        "pnpm --filter web type-check",
+        "yarn workspace web test",
+        "npm ci && npm test",
+        "go test ./...",
+        "cargo clippy",
+        "make check-deploy",
+        "make install test",
+        "timeout 60 make -C app test",
+        "./gradlew clean :app:testDebug",
+        "mvn -B verify",
+        "echo it's done; pytest",
+    ],
+)
+def test_a_command_that_tests_or_lints_is_a_check(line: str) -> None:
+    assert m.line_checks(line)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "",
+        "npx tsc",
+        "npx playwright install",
+        "npx wrangler deploy",
+        "npm run build",
+        "npm run deploy:test",
+        "npm --prefix test run deploy",
+        "npm run deploy -- test",
+        "npm ci",
+        "npm install eslint",
+        "pip install pytest ruff",
+        "uv tool install ruff",
+        "make deploy ENV=test",
+        "make -C test deploy",
+        "./gradlew publish -x test",
+        "mvn deploy -DskipTests",
+        'echo "make sure to check npm test"',
+        "echo make test # npm test",
+        "rm -rf node_modules/.cache/eslint",
+        "docker push image:test",
+    ],
+)
+def test_a_command_that_only_names_a_check_is_none(line: str) -> None:
+    assert not m.line_checks(line)
+
+
+def test_many_options_of_a_command_are_read_at_once() -> None:
+    """A pattern with nested repeats took a time that doubled with each option."""
+    assert not m.line_checks("npm " + "-a b " * 2000 + "run build")
 
 
 def test_no_job_of_a_release_check_is_a_deployment() -> None:
@@ -325,6 +394,11 @@ def test_a_build_is_exempt_when_the_job_that_waits_for_it_calls_a_named_deployme
     # nothing the record names is deployed by the job that waits for the build
     for ship in (here, foreign):
         assert "the job build carries out no deployment" in errors(ship, "build")[0]
+    # a job of the same name in another workflow is another job
+    other = {"rel": {"uses": "./.github/workflows/caller.yml"}}
+    files = {**CALLED, "x.yml": {"jobs": {**other, "build": {}, "ship": {"needs": "build", "uses": here}}}}
+    row = {"name": "x", "files": ["x.yml"], "deploy_jobs": ["build", "rel/ship/push"]}
+    assert m.deploy_errors(row, files) == ["x: the job build carries out no deployment, or has checks in it"]
     # the jobs of a build in another repository cannot be read
     assert "the job build" in errors(here, "build", "ship/push", build={"uses": foreign})[0]
 
