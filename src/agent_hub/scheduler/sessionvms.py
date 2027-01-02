@@ -118,7 +118,8 @@ def _statement(fresh: str, sample: str) -> str:
         # the sessions on their way to a VM the hub named, and the ones whose own new VM others wait for (`AWAIT`)
         " UNION ALL SELECT s.device_id::text, NULL, json_build_object('join', s.join_vm_id, 'named', s.named_vm_id,"
         " 'task', s.task_id, 'per_task',"
-        " coalesce((SELECT p.vm_per_task FROM hub.wg_vm_policy p WHERE p.wg_id = %(wg)s), false), 'late', coalesce(s.placed_at, s.created_at) <= %(await)s, 'program', "
+        " coalesce((SELECT p.vm_per_task FROM hub.wg_vm_policy p WHERE p.wg_id = %(wg)s), false),"
+        " 'late', coalesce(s.placed_at, s.created_at) <= %(await)s, 'program', "
         + program_sql("s")
         + ") FROM hub.session s WHERE s.device_id IS NOT NULL AND s.wg_id = %(wg)s AND s.vm_id IS NULL"
         " AND s.state IN ('requested', 'vm_assigning')"
