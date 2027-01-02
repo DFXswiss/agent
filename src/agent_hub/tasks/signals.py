@@ -62,8 +62,8 @@ _ON_VM = (
     " JOIN hub.task t ON t.id = s.task_id AND t.state = 'idle'"
 )
 """The idle tasks of the main sessions on the VM `{vm}`, by the partial index `session_main_vm`."""
-VM_TASKS = (
-    "SELECT DISTINCT t.id, t.open_todos > 0 FROM unnest(%(key0)s::text[]) AS k(vm_id)" + _ON_VM.format(vm="k.vm_id")
+VM_TASKS = "SELECT DISTINCT t.id, t.open_todos > 0 FROM unnest(%(key0)s::text[]) AS k(vm_id)" + _ON_VM.format(
+    vm="k.vm_id"
 )
 RETIRED_TASKS = (
     "SELECT DISTINCT t.id, t.open_todos > 0 FROM unnest(%(key0)s::uuid[]) AS k(device_id)"

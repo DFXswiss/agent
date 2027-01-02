@@ -66,7 +66,6 @@ from functools import partial
 from typing import cast
 from uuid import UUID
 
-from agent_hub import signals
 from agent_hub.attention import store as attention
 from agent_hub.errors import HubError
 from agent_hub.jobs import wake
@@ -223,7 +222,7 @@ def audit(item: ItemContext, body: AuditBody) -> None:
 def vm_state(item: ItemContext, body: VmStateBody) -> None:
     """Tell the deletion of a VM after the commit (module docstring)."""
     if body.state == "deleted":
-        item.after.append(partial(signals.emit, "vm.deleted", vm_id=body.vm_id))
+        item.effects.signal("vm.deleted", vm_id=body.vm_id)
 
 
 HANDLERS: Mapping[str, Handler] = {"audit": audit, "vm_state": vm_state}
