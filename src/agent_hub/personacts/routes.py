@@ -19,7 +19,8 @@
 - `PUT /v1/me/github-account` (`user`): `rights.name`, the account of the caller's own sealed record, which the browser
   and the person's agents open. It takes the person's row first, as an order and an approval do (`rights`, "Held"), so
   no name comes between what they read.
-- `POST /v1/device/requests/{id}/person-act` (`device_addressed`): `store.ask`, by a central executor before its write.
+- `POST /v1/device/requests/{id}/person-act` (`device_addressed`): `store.ask`, by a central executor before its write;
+  with `permitted` `store.stands`, its question directly before the write whether that permission still stands.
 - `POST /v1/device/requests/{id}/github-account` (`device_addressed`): `rights.prove`, by a central executor that asked
   GitHub whose token the person's own record holds, for a `credential.check` of the kind `github` or before the write
   of a `github.person_act` (`store.PROVES`). It writes that account with the record and its audit row in one commit, and
@@ -262,6 +263,8 @@ def _ask(context: HubContext, device: UUID, request: UUID, body: AskBody) -> dic
     kept = switches(context.config.features)
     with context.pool.connection() as connection, connection.transaction():
         row = device_requests.asked_write(connection, device, request, now, kinds=(store.KIND,), root_key=root)
+        if body.permitted:
+            return store.stands(connection, row.id, switches=kept, now=now)  # it reads, and changes nothing
         answer = store.ask(connection, row.id, body.account_id, record, switches=kept, now=now)
     asked.every()  # after the commit: the executor may have confirmed the account (`rights.confirm`)
     return answer

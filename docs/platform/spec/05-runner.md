@@ -5115,8 +5115,14 @@ When GitHub named no account for exactly this record yet (`account_unconfirmed`)
 While the hub reads a pull request outside the kept repositories anew (`read_awaited`), it asks again every 2 seconds for up to 30 seconds, and then ends the act `act_stale` ([ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)).
 A draft the hub names to mark ready must be the `node_id` of the body, which only a merge and `ready` carry, and GitHub's answer must name the pull request of the act before it is merged.
 GitHub pins the head of a merge and an approval only: `ready`, `close` and `reopen` take the pull request as it stands then, and a draft stays ready when GitHub refuses its merge.
-Then it writes the act within 60 seconds, a merge with the head pinned and a draft marked ready first, with no read before or after it (E-93).
+Directly before the write it learns once more whether the permission stands (ADR-4749).
+For a request an agent signed it reads its own logs anew for this act, and they must still name that key's access `full`.
+Then it asks the hub with `permitted`, for every request.
+Logs that could not be read anew, and a hub that gives no answer, write nothing and end the act `act_unclear`; an access the logs or the hub name as gone writes nothing and ends it `act_no_access`.
+The decision is the hub's and the log's; the executor carries it out.
+Then it writes the act, a merge with the head pinned and a draft marked ready first, with no read of a repository before or after it (E-93); all of it takes at most 60 seconds.
 A lost answer is never followed by a second write.
+A refusal of the hub ends the act `act_invalid`; a `5xx`, a `429`, a timeout and a connection that did not come are no refusal and end it `act_unclear`.
 It answers `done` with the outcome, which it also posts beside the sealed response: `done`, `act_not_connected`, `act_no_access`, `act_refused`, `act_stale`, `act_invalid` or `act_unclear`.
 
 `credential.check` with the kind `github` (`agent_runner.github.account_check`, [ADR-3819](../adr/3819-a-person-acts-on-github-in-every-repository-and-from-the-command-line.md)) proves whose GitHub account a person connected.

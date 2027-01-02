@@ -7207,13 +7207,15 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     - `approved` and `no_access`: the GitHub account IDs whose newest opinion approves exactly the released commit, those that may push to the repository and those that may not; no audit row of its own
 - Endpoint: `POST /v1/device/requests/{id}/person-act` **(new, ADR-3726)**
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `github.person_act` (`403 forbidden` otherwise)
-  - Request → Response: `{account_id, record_sig?}` → `{state, reason, act, node_id}`: whether it may write the act now, judged again from the hub's database alone for the account and the record it opened; `record_sig` is the signature of that record.
+  - Request → Response: `{account_id, record_sig?, permitted?}` → `{state, reason, act, node_id}`: whether it may write the act now, judged again from the hub's database alone for the account and the record it opened; `record_sig` is the signature of that record.
     An executor from before `record_sig` leaves it out: the account it names takes the place of the named one (`hub.github_account.confirmed_at`), and it gets no permission outside the kept repositories
     - `state` `write`: exactly one write of `act`, recorded in `hub.person_act.written_at` before the answer; `node_id` is the pull request's GraphQL ID while it is a draft that a merge or `ready` marks ready first
     - `state` `ended`: nothing is written any more, for `reason`: `read_awaited` (the read of a pull request outside the kept repositories is older than 30 seconds and is made anew; the executor asks again),
       `account_unconfirmed` (GitHub named no account for exactly this record; the executor has it named and asks again),
       `written` (the one permission was given), `replaced`, `conditions_changed`, `account_changed` (another account than the act was ordered for, or GitHub named another one for this record than the executor does), a refusal of `POST /v1/orgs/{org}/person-acts`, `rights_lost` (the person left the organization or, for a release, its workgroup).
       For a release also `cancelled`, `expired`, the fact that moved (`stale_head`, `stale_base`, `stale_tree`) or what the merge executor refuses before its own merge (`release_unapproved`, `release_untrusted`, `release_expired`, `release_stale`, `review_facts_missing`)
+    - with `permitted` true (ADR-4749) the executor holds the permission and asks directly before its write whether it still stands: `write` with `act` while the person is a member of the organization and the agent that gave the act has full access, with `node_id` null and no second permission;
+      else `ended` with `rights_lost`, `written` (the outcome is known) or `not_permitted` (the request holds no permission); nothing is changed
     - no audit row of its own
 - Endpoint: `POST /v1/device/requests/{id}/github-account` **(new, ADR-3819)**
   - Right: device addressed, a valid central executor (`404 not_found` otherwise), an active request of the kind `credential.check` or `github.person_act` (`403 forbidden` otherwise)

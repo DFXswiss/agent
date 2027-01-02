@@ -129,6 +129,8 @@ class ProofBody(AccountBody):
 
 class AskBody(AccountBody):
     """Body of `POST /v1/device/requests/{id}/person-act`: the account of the record the executor opened, and that
-    record; an executor from before the proof of a record names none (`store.ask`)."""
+    record; an executor from before the proof of a record names none (`store.ask`). With `permitted` the executor holds
+    the permission of this request and asks, directly before its write, whether it still stands (`store.stands`)."""
 
     record_sig: RecordSig | None = None
+    permitted: Literal[True] | None = None

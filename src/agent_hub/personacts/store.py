@@ -41,6 +41,9 @@ own connected account, so GitHub judges the right at the write and nobody gains 
   compares with the sealed one. A check that moved since the order holds nothing (`uncovered`). `written_at` is set in
   the same transaction, and a request that has one gets no second permission: an answer that was lost is never
   followed by a blind second write.
+- **Still permitted** (`stands`, the same route with `permitted`): directly before its write the executor asks once
+  more, and the hub answers from its own tables whether the permission stands: the person is still a member, and the
+  agent that gave the act still has full access. It gives no second permission.
 - **Settled** (`record`): the executor's outcome, a plain code beside its sealed answer. What came of the act on GitHub
   the hub's own reader keeps, which is asked to read the pull request anew.
 
@@ -128,6 +131,8 @@ READ_AWAITED = "read_awaited"
 RIGHTS_LOST = "rights_lost"
 """The person left the organization, or lost the workgroup of a release, after the order; or the agent that signed it
 lost its full access."""
+NOT_PERMITTED = "not_permitted"
+"""The answer to an executor that asks whether its permission still stands for a request that holds none (`stands`)."""
 ACCOUNT_CHANGED = "account_changed"
 """Another GitHub account than the one the person confirmed the act for."""
 OF_CHECKS = re.compile(r"checks(?:_[a-z_]+)?|release_gate|(?:failed|missing|running|skipped|passed): .*", re.DOTALL)
@@ -915,6 +920,30 @@ def ask(  # noqa: PLR0912 - each reason to write nothing apart
     connection.execute(_WRITTEN, (now, account, right.role, right.read_at, act["id"]))
     draft = found is not None and found.draft and asked.act in (MERGE, READY)
     return {"state": "write", "reason": None, "act": asked.sealed(), "node_id": act["node_id"] if draft else None}
+
+
+def stands(connection: Connection, request: UUID, *, switches: runs.Switches, now: datetime) -> dict[str, Any]:
+    """`POST /v1/device/requests/{id}/person-act` with `permitted`: whether the permission `ask` gave for the request
+    still stands, asked by the executor directly before its write. It stands while the person is a member of the
+    organization and, for an act the person's agent gave (`agent_id`), while that agent has full access
+    (`fullaccess.still_full`, which a revocation waits for). `write` names the stored act again and gives no second
+    permission: `written_at` stays. Anything else is `ended`: `rights_lost`, `written` once the outcome is known, and
+    `not_permitted` for a request that holds no permission."""
+    row = connection.execute(_ASKED, (request,)).fetchone()
+    if row is None:
+        return _ended("replaced")
+    act = dict(zip(_FIELDS, row, strict=True))
+    if act["outcome"] is not None:
+        return _ended("written")
+    if act["written_at"] is None:
+        return _ended(NOT_PERMITTED)
+    scope = Scope(act["person_id"], act["org_id"], now, switches)
+    if not org_rights.can(connection, scope.person, org_rights.ORG_MEMBER, org_id=scope.org):
+        return _ended(RIGHTS_LOST)
+    if act["agent_id"] is not None and not _still_full(connection, act["agent_id"], scope.person):
+        return _ended(RIGHTS_LOST)
+    asked = Asked(**{name: act[name] for name in Asked.__dataclass_fields__})
+    return {"state": "write", "reason": None, "act": asked.sealed(), "node_id": None}
 
 
 def finish(connection: Connection, act: UUID, now: datetime) -> tuple[Any, ...]:

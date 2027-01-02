@@ -156,6 +156,65 @@ def test_the_device_is_never_told_that_its_own_key_is_revoked() -> None:
         assert acts.may(str(envelope["header"]["id"]))[1]["reason"] == "rights_lost"
 
 
+@pytest.mark.parametrize("side", SIDES)
+def test_the_permission_stands_while_the_agent_has_full_access(side: Side) -> None:
+    """The executor's question directly before its write. Red before: the hub had no such answer, and the body with
+    `permitted` was `400 request_invalid`."""
+    with scene(side) as acts:
+        envelope = acts.sealed(by=acts.agent)
+        assert acts.own(sealed=envelope)[0] == 200
+        request = str(envelope["header"]["id"])
+        assert acts.may(request, permitted=True) == (200, _ended("not_permitted"))  # no permission was given yet
+        first = acts.may(request)[1]
+        assert first["state"] == "write"
+        written = acts.desk.rows("SELECT written_at FROM hub.person_act")
+        for _ in range(2):  # it stands as often as it is asked, and is no second permission
+            assert acts.may(request, permitted=True) == (200, {**first, "node_id": None})
+        assert acts.desk.rows("SELECT written_at FROM hub.person_act") == written
+        assert acts.may(request)[1]["reason"] == "written"
+        assert acts.answer(request, "done") == (200, {})
+
+
+def _ended(reason: str) -> dict[str, Any]:
+    return {"state": "ended", "reason": reason, "act": None, "node_id": None}
+
+
+@pytest.mark.parametrize("change", [made_from_session, revoked, removed])
+def test_an_agent_that_lost_its_access_after_the_permission_is_named_to_the_executor(
+    change: Callable[[AgentActs], None],
+) -> None:
+    """Between the hub's permission and the write: the hub names the loss, or serves the request no more."""
+    with scene("local") as acts:
+        envelope = acts.sealed(by=acts.agent)
+        assert acts.own(sealed=envelope)[0] == 200
+        request = str(envelope["header"]["id"])
+        assert acts.may(request)[1]["state"] == "write"
+        change(acts)
+        status, answer = acts.may(request, permitted=True)
+        assert (status, answer.get("reason")) == (200, "rights_lost") or status >= 400, answer
+        assert answer.get("state") != "write"
+
+
+def test_the_identity_holding_agent_that_lost_its_access_after_the_permission_is_named() -> None:
+    """The request is signed by the person, so only the hub knows whose agent gave the act."""
+    with scene("local") as acts:
+        holds_the_identity(acts)
+        envelope = acts.sealed()
+        assert acts.own(sealed=envelope)[0] == 200
+        request = str(envelope["header"]["id"])
+        assert acts.may(request)[1]["state"] == "write"
+        made_from_session(acts)
+        assert acts.may(request, permitted=True) == (200, _ended("rights_lost"))
+
+
+def test_the_permission_of_the_persons_own_act_stands() -> None:
+    with scene("local") as acts:
+        request = acts.ordered()
+        first = acts.may(request)[1]
+        assert first["state"] == "write"
+        assert acts.may(request, permitted=True) == (200, {**first, "node_id": None})
+
+
 def test_a_revoked_agent_orders_nothing() -> None:
     with scene("local") as acts:
         envelope = acts.sealed(by=acts.agent)

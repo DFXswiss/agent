@@ -196,7 +196,8 @@ def test_the_act_is_the_only_request(store_dsn: str, name: str, method: str, pat
     answer = run(store_dsn, github, sealed(act), write(act), asked=asked, envelope=envelope)
     assert answer == ({"step": "done", "outcome": "done", "login": "octo-user"}, "done")
     assert github.calls == [(method, path, sent)]
-    assert asked == [{"account_id": 101, "record_sig": envelope["sig"]}]
+    first = {"account_id": 101, "record_sig": envelope["sig"]}
+    assert asked == [first, {**first, "permitted": True}]  # the permission, and whether it stands before the write
 
 
 def user(account: int) -> httpx.Response:
@@ -207,11 +208,12 @@ def user(account: int) -> httpx.Response:
 def test_an_unproven_record_is_named_by_github_before_the_write(store_dsn: str) -> None:
     act, asked, github = act_of("merge"), list[Any](), GitHub(user(101))
     envelope = make_record(github_body())
-    answers: list[Json] = [ended("account_unconfirmed"), {}, write(act)]
+    answers: list[Json] = [ended("account_unconfirmed"), {}, write(act), write(act)]
     answer = run(store_dsn, github, sealed(act), lambda: (200, answers.pop(0)), asked=asked, envelope=envelope)
     assert answer[1] == "done"
     assert [call[:2] for call in github.calls] == [("GET", "/user"), ("PUT", f"{PATH}/merge")]
-    assert asked == [{"account_id": 101, "record_sig": envelope["sig"]}] * 3
+    first = {"account_id": 101, "record_sig": envelope["sig"]}
+    assert asked == [first, first, first, {**first, "permitted": True}]
 
 
 def test_a_token_of_another_account_than_the_record_names_writes_nothing(store_dsn: str) -> None:
@@ -348,7 +350,7 @@ def test_the_persons_agent_with_full_access_acts_like_the_person(store_dsn: str,
     agent = run(store_dsn, own, sealed(act), write(act, node), asked=asked, world=proven(), **BY_BOT)
     assert agent == person == ({"step": "done", "outcome": "done", "login": "octo-user"}, "done")
     assert own.calls == theirs.calls
-    assert [sent["account_id"] for sent in asked] == [101]
+    assert [(sent["account_id"], sent.get("permitted")) for sent in asked] == [(101, None), (101, True)]
 
 
 def removed() -> World:
@@ -474,9 +476,9 @@ def test_the_hub_is_asked_again_while_it_reads_the_pull_request_anew(
 ) -> None:
     patched.setattr(person_act, "AGAIN_S", 0.01)
     act, asked, github = act_of("merge"), list[Any](), GitHub()
-    answers = [ended(person_act.AWAITED), ended(person_act.AWAITED), write(act)]
+    answers = [ended(person_act.AWAITED), ended(person_act.AWAITED), write(act), write(act)]
     assert run(store_dsn, github, sealed(act), lambda: (200, answers.pop(0)), asked=asked)[1] == "done"
-    assert (len(asked), len(github.calls)) == (3, 1)
+    assert (len(asked), len(github.calls)) == (4, 1)  # the last question: whether the permission stands
 
 
 def test_a_read_that_does_not_come_ends_the_act_unwritten(store_dsn: str, patched: pytest.MonkeyPatch) -> None:
