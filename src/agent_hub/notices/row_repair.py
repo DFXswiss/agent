@@ -21,6 +21,7 @@ from uuid import UUID
 from agent_hub.audit.recorder import unchanged
 from agent_hub.autofix.delivery import prompt_id
 from agent_hub.errors import HubError
+from agent_hub.sessions.prompts import ROW_REPAIR_SQL
 from agent_hub.tasks.repair_starts import WAITING
 
 from .note import KIND, cut
@@ -37,6 +38,7 @@ _OPEN = (
     f" ON c.id = r.repo_id WHERE r.task_id = s.task_id) FROM hub.session s WHERE s.device_id = %s AND {WAITING}"
     " ORDER BY s.created_at, s.id LIMIT %s"
 )
+_OWN = f"SELECT 1 FROM hub.session s WHERE s.id = %s AND s.device_id = %s AND s.depth = 0 AND {ROW_REPAIR_SQL}"
 _HANDED = (
     "SELECT 1 FROM hub.session s JOIN hub.task t ON t.id = s.task_id AND t.state <> 'closed'"
     " WHERE s.id = %s AND s.device_id = %s AND s.depth = 0"
@@ -89,9 +91,10 @@ def listed(connection: Any, device: UUID, limit: int) -> list[dict[str, Any]]:
     ]
 
 
-def takes(connection: Any, key: UUID) -> bool:
-    """Whether the notice `key` of the kind `note` is one of these orders: its ID is the one of a session."""
-    return connection.execute("SELECT 1 FROM hub.session WHERE id = %s", (key,)).fetchone() is not None
+def takes(connection: Any, device: UUID, key: UUID) -> bool:
+    """Whether the notice `key` of the kind `note` is an order of the calling device: its ID is the one of a session of
+    that device whose task the hub started for such a repair. Every other ID is answered as an unknown note."""
+    return connection.execute(_OWN, (key, device)).fetchone() is not None
 
 
 def outcome(

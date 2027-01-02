@@ -1251,6 +1251,35 @@ def test_another_head_ends_no_doubt_of_a_write_that_kept_no_time(checkpoints: Ch
     assert len(writer.calls) == 1
 
 
+@pytest.mark.parametrize("changed", [False, True], ids=["untouched", "changed before its claim"])
+def test_a_later_head_ends_a_request_the_hub_stopped_with_before_its_first_send(
+    checkpoints: Checkpoints, changed: bool
+) -> None:
+    """Follow-up of #5562: the executor stops after the claim and before any send, the lease runs out, and another head
+    is pushed. No write of the request can have merged the pinned head, so it ends `refused` with `stale_head` at once
+    and holds the new head back no more. Red before: it kept no time of a write, as one an older hub wrote, and waited
+    for the facts. One that changed before its first claim may be such a request and still waits."""
+    engine, writer = Engine(), Writer()
+    ident = queued(checkpoints, 106, engine)
+    desk, clock = checkpoints.outbox.desk, checkpoints.outbox.hub.clock
+    clock.advance(10)
+    if changed:
+        desk.execute("UPDATE hub.merge_request SET updated_at = %s WHERE id = %s", clock(), ident)
+    with checkpoints.outbox.hub.pool.connection() as connection, connection.transaction():
+        row = connection.execute(f"SELECT {requests.COLUMNS} FROM hub.merge_request WHERE id = %s", (ident,)).fetchone()
+        executor._running(connection, cast(Any, row), clock())
+    [(created, written)] = desk.rows("SELECT created_at, written_at FROM hub.merge_request WHERE id = %s", ident)
+    assert written == (None if changed else created)
+    clock.advance(executor.LEASE_SECONDS + 1)
+    set_pull(checkpoints, 106, head_sha="d" * 40, updated_at=clock())
+    run(checkpoints, engine, writer)
+    if changed:
+        assert state(checkpoints, ident) == ("queued", executor.MERGE_UNCONFIRMED, 1, None)
+    else:
+        assert state(checkpoints, ident) == ("refused", "stale_head", 1, None)
+    assert writer.calls == []
+
+
 def test_the_head_of_a_row_outside_the_core_repositories_ends_no_doubt() -> None:
     """Follow-up of #5209: the head of such a row may be a push a session registered, not one the hub read at GitHub.
     It says nothing of the pinned head, so no statement runs (there is no connection here) and the request waits for

@@ -777,7 +777,8 @@ def test_the_check_right_before_the_send_asks_after_it_waited_for_the_request(ch
         found.result()
     assert (len(writer.calls), writer.sent) == (1, [])
     assert request_row(checkpoints) == ("queued", "owner_changed", False)
-    assert checkpoints.outbox.desk.rows("SELECT written_at FROM hub.merge_request") == [(None,)]
+    # the time its first claim set, never the one of a send (`executor._UNTOUCHED`)
+    assert checkpoints.outbox.desk.rows("SELECT written_at = created_at FROM hub.merge_request") == [(True,)]
 
 
 @pytest.mark.parametrize("found", ["before the write", "right before the send", "in the merge queue"])

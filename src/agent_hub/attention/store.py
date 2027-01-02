@@ -33,7 +33,8 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    `blocked/wake_pending` and `blocked/wake_unknown` the end of the step the agent is being woken for
    (ADR-4685; `blocked/wake_undelivered` keeps it), and of `pending` and `unknown` the beginning of the wait or of the
    device's silence (ADR-4759), of a resting task whose prompt no turn took yet (`derive.PROMPT_WAITS`) the time that
-   prompt came, or the end of the turn it came in (ADR-4783); another prompt beside it changes nothing. A new
+   prompt came, or the end of the turn it came in (ADR-4783); another prompt beside it changes nothing; of a task that
+   waits for a place to repair a row (`derive.REPAIR_PLACE`) the time it became due (ADR-5456). A new
    row starts with `seq` 1 and `since` = the task's last state change. The `since`
    of an open step (rule 1a) is always the time the step was captured, so a record that is derived again and a step
    that was closed and opened again keep the step's age. `need` is what the agent on an open step waits for (rule 1a),
@@ -392,6 +393,8 @@ _INPUTS = (
     f" CASE WHEN (t.state = 'idle' OR {_RETRYING}) AND m.state NOT IN ('stopped', 'failed')"
     " THEN {untaken} ELSE false END,"
     " CASE WHEN t.state = 'idle' THEN {closes} ELSE false END,"
+    # rule 6 (ADR-5456): since when the hub is to start a task without a main session, and which operations asked for it
+    " CASE WHEN t.state = 'idle' AND m.id IS NULL THEN {repair} END,"
     # the stop behind that continuation, with its time: a task that waits for nothing else does not name it itself
     f" CASE WHEN {_RETRYING} THEN (SELECT jsonb_build_array(z.reason,"
     f" z.received_at) FROM {model_stop_sql('t.id')} z) END"
@@ -497,8 +500,8 @@ _INPUTS_ALL = (
     + _INPUTS.replace("%(task)s", "k.task")
     + ") x"
 )
-"""`_INPUTS` of several tasks at once (`read_inputs_all`), each row after its task's ID; `{person}`, `{untaken}` and
-`{closes}` as in `_INPUTS` (`_inputs_query`)."""
+"""`_INPUTS` of several tasks at once (`read_inputs_all`), each row after its task's ID; `{person}`, `{untaken}`,
+`{closes}` and `{repair}` as in `_INPUTS` (`_inputs_query`)."""
 _LAST_TURNS = (
     "SELECT k.n, x.id, x.type, x.state, x.error_code"
     " FROM unnest(%(sessions)s::uuid[], %(turns)s::timestamptz[], %(prompts)s::timestamptz[]) WITH ORDINALITY"
@@ -539,8 +542,11 @@ def _inputs_query(task_ids: Sequence[UUID], now: datetime) -> tuple[str, dict[st
     never reads that part - about two seconds each, under the audit lock."""
     from agent_hub.sessions.prompts import untaken_sql  # noqa: PLC0415 - the sessions area refreshes this record
     from agent_hub.tasks.completion import closes_sql  # noqa: PLC0415 - so does the booking of a finished task
+    from agent_hub.tasks.repair_due import waits_sql  # noqa: PLC0415 - so do the settings of a task's handling
 
-    query = _INPUTS_ALL.format(person=person_input("t.id"), untaken=untaken_sql(), closes=closes_sql())
+    query = _INPUTS_ALL.format(
+        person=person_input("t.id"), untaken=untaken_sql(), closes=closes_sql(), repair=waits_sql("t.id")
+    )
     return query, {"tasks": list(task_ids), "now": now}
 
 
@@ -640,6 +646,7 @@ def read_inputs_all(
         if _credit_counts(rows_by_task[task_id], held=rows_by_task[task_id][3] in held)
     }
     exhausted = credit.exhausted_orgs(connection, sorted(set(asking.values())), now) if asking else {}
+    repairs = _repairs(connection, rows_by_task)
     return {
         task_id: _read(
             rows_by_task[task_id],
@@ -650,8 +657,23 @@ def read_inputs_all(
             untold=task_id in untold,
             pull=lacks.get(task_id),
             held=rows_by_task[task_id][3] in held,
+            repair=repairs.get(task_id),
         )
         for task_id in ordered
+    }
+
+
+def _repairs(connection: Connection, rows: Mapping[UUID, tuple[Any, ...]]) -> dict[UUID, datetime]:
+    """The tasks of these `_INPUTS` rows that the hub is to start for the repair of an ignored row (ADR-5456), each with
+    the beginning of its wait. A task with a prompt is a person's, and one the hub may not start waits for no place: the
+    bounds are asked only for a task that is due (`agent_hub.tasks.repair_due.allowed`)."""
+    from agent_hub.tasks import repair_due  # noqa: PLC0415 - its imports refresh this record
+
+    due = {task_id: row[44] for task_id, row in rows.items() if row[44] is not None and row[11] is None}
+    return {
+        task_id: datetime.fromisoformat(since)
+        for task_id, (since, operations) in due.items()
+        if repair_due.allowed(connection, task_id, [UUID(operation) for operation in operations])
     }
 
 
@@ -711,6 +733,7 @@ def _read(
     untold: bool,
     pull: str | None,
     held: bool,
+    repair: datetime | None,
 ) -> Read:
     """The `Read` of one task from its `_INPUTS` row and what `read_inputs_all` found for it."""
     state, reason, state_at, main_id, main_state, main_reason, wait_until, dfx_choice, consent = row[:9]
@@ -772,6 +795,7 @@ def _read(
         silent_since=min((at for at in silences if at is not None), default=None),
         prompt_waits=bool(prompt_waits),
         closes=bool(closes),
+        repair_since=repair,
     )
     if pull in NO_AGENT_STEP:  # no agent has the next step any more; an escalation of the supervision stays
         inputs = replace(inputs, pulls_unfinished=pulls_unfinished not in (None, LIMIT), pulls_unheard=None)
@@ -908,7 +932,8 @@ def _began(current: Stored, new: bool, derived: Attention, read: Read, now: date
         # since the wait began or the device went away, also when the task comes back to it (ADR-4759)
         seq = 1 if new else current.seq + (derived.category != current.category)
         rests = record == PROMPT_WAITS and read.inputs.task_state == "idle"
-        since = _prompted(current, read, same=record == before) if rests else read.waits_since or read.state_at
+        began = derived.since or read.waits_since or read.state_at
+        since = _prompted(current, read, same=record == before) if rests else began
     elif record == CONFIRMATION_ASKED and not step:
         # since the hub began to hold the send (ADR-4759); another send is another occasion
         since = read.confirm_since or now
