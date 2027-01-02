@@ -274,7 +274,8 @@ Decision:
    Before a transition that takes a session of such a task to another state than the ones before it, the tasks left so far are derived.
    So a turn that begins and ends in one part still ends for the people who wait for it, and a task its agent reported done is booked before its next turn.
    The same holds before a step of an operation of such a task (PR #5604): an accepted operation that begins to execute puts a task at rest to work again.
-   A session the transitions left at work is no exception (PR #5677): while its model requests are held, its device has failed or no access exists for it, it waits, and the step would hide that wait.
+   A session the transitions left at work is no exception (PR #5677): while its model requests are held or its device has failed, it waits, and while no access exists for it, it rests; the step would hide that wait or rest.
+   For the same reason they are derived before a further session of the task begins to work, although both report the same state.
 3. They are also derived before an item whose handler may read the derived task (`agent_hub.outbox.process.READS_NO_TASK` names those that do not).
 4. A transition that ends its session, and an `idle` after which the task may move, derive their task at once, because what follows them reads it.
    A start sent ahead does so as well.
