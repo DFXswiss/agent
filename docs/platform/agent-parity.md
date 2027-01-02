@@ -1969,6 +1969,8 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - Actions: milestone-items
 - Route: `GET /v1/me/attention/summary`
   - Actions: home-overview
+- Route: `GET /v1/me/attention/organizations`
+  - Actions: home-overview
 - Route: `GET /v1/me/open-steps`
   - Actions: open-steps
 - Route: `GET /v1/me/release-reviews`
@@ -2841,6 +2843,9 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Kind: built
 - Step: next:step_invalid
   - Way without a person: `browser navigate --session --url` and the other commands, each with the values its help names
+  - Kind: built
+- Step: next:item_length
+  - Way without a person: `vault rotate --id --merge` with a shorter value for that field on stdin (1 to 4096 UTF-16 units, sealed with the item's address at most 24,576 bytes), or the step again with another field of the item
   - Kind: built
 - Step: next:not_offered
   - Way without a person: `session show --session`, then the command again

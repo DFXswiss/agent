@@ -1339,6 +1339,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub takes no release records, so a review could not record its result; nothing was started. An operator "
         "of the platform turns the records on."
     ),
+    ("hub_refused", "release_review_not_taken"): (
+        "The hub limited the rate or failed (`status`) and did not take the start: this is no refusal of the review, "
+        "and whether the task `task_id` exists is open. Try again: `agent-platform release reviews --pull <n>` shows "
+        "whether the review runs; while it does not, run the command again."
+    ),
     ("hub_refused", "release_review_not_offered"): (
         "The hub offers no start of this review now: it does not know the tip of `main` or the head as the "
         "repository's own yet, takes no release records, or does not name you the earlier review the new one adds "
@@ -1816,6 +1821,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "item_field"): (
         "The vault item has no such text field to type; `fields` names those it has. Nothing ran."
+    ),
+    ("invalid_argument", "item_length"): (
+        "This field of the vault item is empty or too long for the browser. It types at most 4096 characters, an emoji "
+        "and every other character beyond U+FFFF counting as two, and sealed together with the item's `url` they are "
+        "at most 24,576 bytes: a control character takes up to six, a line break, a quote or a backslash two. Nothing "
+        "ran."
     ),
     ("invalid_argument", "generate"): (
         "`--generate` makes the password of a `login` item: a length of 12 to 256 characters that holds one of each "

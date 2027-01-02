@@ -4,7 +4,9 @@
 it (`noted`), and a pass takes what was noted (`step_noted`): one read by keys says which of these pull requests are
 open, whose task works, which linked tasks rest, and whether the facts of the newest change are there.
 
-- A pull request whose task works costs nothing more: the end of that turn or operation notes the task again.
+- A pull request whose task works costs nothing more: the end of that turn or operation notes the task again. Only a
+  decision that is repeated (`_Taken.repeated`) is made all the same, since it takes back the orders of former tasks in
+  parts, also while the task works (`store.FORMER_LIMIT`).
 - The status of a resting task that names a pull request follows it at once, also when the pull request was closed or
   merged (`agent_hub.attention.jobs.follow`), whether the guard is on or not. For an open one the hub's decision is made
   anew first, by the one function that makes it (`agent_hub.evaluation.decide.decide_switched`), since the status reads
@@ -60,7 +62,7 @@ from agent_hub.db.pool import transaction
 from agent_hub.evaluation import decide
 from agent_hub.features import E93_AGENT_DB_AUTHORITY, OPEN_PULL_GUARD, PULL_SUPERVISION, RECORDS_DECIDE
 from agent_hub.jobs import Job, wake
-from agent_hub.jobs.turns import REFUSALS, REFUSED, WAITS_MS, Turns, bound
+from agent_hub.jobs.turns import HOLDING_MS, REFUSALS, REFUSED, WAITS_MS, Turns, bound
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.pulls import frames
 from agent_hub.records import kinds
@@ -308,6 +310,8 @@ class _Taken:
     again: frozenset[Key]
     """Those of `keys` of which nothing is new: only the guard's decision is repeated, which a lock held back. The rest
     was done before, or an event of its own brings it."""
+    repeated: frozenset[Key]
+    """Those of `keys` whose decision is repeated, whether something is new or not."""
 
 
 def _take(now: datetime) -> _Taken:
@@ -324,10 +328,11 @@ def _take(now: datetime) -> _Taken:
     if any(rest):
         noted.NOTED.back(*rest)
         wake(noted.JOB, after=noted.AGAIN.total_seconds() if left else SETTLE_S)
-    again = {*left, *(key for key, why in ripe.items() if why == noted.RETRY)}.difference(pulls)
+    repeated = frozenset([*left, *(key for key, why in ripe.items() if why == noted.RETRY)])
     keys = list(dict.fromkeys([*left, *ripe, *new[:fits]]))
     # a noted task names its pull requests only in the read, so then none is taken for a mere repetition
-    return _Taken(keys, tasks[:fits], frozenset() if tasks[:fits] else frozenset(again))
+    again = frozenset[Key]() if tasks[:fits] else repeated.difference(pulls)
+    return _Taken(keys, tasks[:fits], again, repeated)
 
 
 def _judged(context: Any, found: Sequence[_Found], now: datetime) -> list[Key]:
@@ -390,7 +395,7 @@ def step_noted(context: Any) -> dict[str, int]:
             wake(noted.JOB, after=noted.AGAIN.total_seconds())
         _tried("status", lambda: attention.follow(context, [task_id for each in new for task_id in each.resting]))
         if context.config.features.enabled(OPEN_PULL_GUARD):
-            counted = _guarded(context, found, now, taken.again)
+            counted = _guarded(context, found, now, taken)
     elif attention.FOLLOWED.left():
         _tried("status", lambda: attention.follow(context, []))
     noted.DUE.arm(context.clock())  # the pass took its time, and the wake counts from now
@@ -425,25 +430,28 @@ def _park(context: Any, keys: Sequence[Key], now: datetime) -> None:
                 noted.DUE.put_since(each.key, None, until, now, noted.PARKED)
 
 
-def _guarded(context: Any, found: Sequence[_Found], now: datetime, again: Collection[Key]) -> dict[str, int]:
+def _guarded(context: Any, found: Sequence[_Found], now: datetime, taken: _Taken) -> dict[str, int]:
     """The guard's decision of each open pull request whose task rests and whose facts are there, never come, or were
-    waited for as long as it may (module docstring). The next step of those in `again` was worked out before."""
+    waited for as long as it may (module docstring), and of one whose task works only when it is repeated. The next step
+    of those in `taken.again` was worked out before, and the one of a task at work is nobody's to take. Nobody waits for
+    the decision of a task at work, so it never waits for a lock longer than `HOLDING_MS`."""
     due: list[_Found] = []
     for each in found:
         until = _facts_until(each, now)
         if until is not None:
             noted.DUE.put(each.key, until, now, noted.PARKED)
-        elif each.open and not each.works:
+        elif each.open and (not each.works or each.key in taken.repeated):
             due.append(each)
         else:
             noted.DUE.put(each.key, None, now)
-    stored = {each.pull_id: each.org_id for each in due if each.key not in again}
+    stored = {each.pull_id: each.org_id for each in due if not each.works and each.key not in taken.again}
     if stored:
         _tried("next step", lambda: nextstore.store_now(context, stored))
     counted: dict[str, int] = {}
+    at_work = {each.key for each in due if each.works}
     with NOTED_LEFT.round() as pass_:
         for key in pass_.turns(each.key for each in due):
-            with pass_.step(key) as wait_ms:
+            with pass_.step(key, most_ms=HOLDING_MS if key in at_work else WAITS_MS[-1]) as wait_ms:
                 kind = _decide(context, *key, now, wait_ms)
                 if kind is not None:
                     counted[kind] = counted.get(kind, 0) + 1

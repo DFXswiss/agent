@@ -28,6 +28,7 @@ import {
 import type { Point, HubWindow } from '../../monitoring/series';
 import type { Slice, Store } from '../store';
 import { frameOrg } from './session';
+import { isSessionRow, isTransition, staleSession } from './tasks';
 
 export type MonitoringContext = Pick<TasksContext, 'store' | 'client' | 'now'>;
 
@@ -182,12 +183,18 @@ export const frames = {
       return { ...entry, overview: applied.overview, pending, unknown: pending.length > 0 };
     });
   },
-  /** A session row after a change: the VM of that session in the overview of the channel's org (`frameOrg`). */
+  /** A session row after a change: the VM of that session in the overview of the channel's org (`frameOrg`). A row
+   *  without a VM, and one older than the slice `tasks` knows (`staleSession`), leaves the VM as it is: the frame of a
+   *  step may arrive after the one that named its VM. */
   session: (store: Store, data: unknown) => {
     const org = frameOrg(store.getState());
     if (org === null || !isRecord(data) || !isRecord(data.session)) return;
     const { session_id: session, vm_id: vm } = data.session;
-    if (typeof session !== 'string') return;
+    if (typeof session !== 'string' || vm === null) return;
+    const known = store.getState().tasks.sessions[session];
+    const transitions = isTransition(data.transition) ? [data.transition] : [];
+    const corrected = data.vm_corrected === true;
+    if (isSessionRow(data.session) && staleSession(known, data.session, transitions, corrected)) return;
     setOrg(store, org, (entry) => {
       if (entry.overview === null) return entry;
       const overview = withSessionVm(entry.overview, session, typeof vm === 'string' ? vm : null);

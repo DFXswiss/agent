@@ -46,7 +46,8 @@ A request is announced by the hint `request {request_id}` or listed in `requests
    response carries a picture; the picture of a check for humans goes to the hub's unlogged relay instead
    (`Flow.picture`, ADR-100 amendment of 2026-12-12);
 5. **ends** a flow: the handler's final response; the request's 15 minutes (twelve hours for `terminal.attach`, ten
-   minutes for `telegram.link`, `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`); a
+   minutes for `telegram.link`, `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`), which begin anew when an automatic
+   login gets its place after a wait (`Flow.lives_until`); a
    handler error or a handler that returns without a final response (`upstream_error`); the hub no longer listing
    the root in two consecutive desired states (answered, expired or replaced: the flow is abandoned without answer);
    shutdown (`device_shutdown`, best effort; the row stays `active` until that answer arrived). A request that was
@@ -207,6 +208,9 @@ class RequestClosed(Exception):
         self.expected_seq = expected_seq
 
 
+UNREACHABLE = "hub_unreachable"
+"""The code of `RequestClosed` when the hub gave no answer that says anything about the request: nobody refused it."""
+
 ORG_KINDS = frozenset({"claude.login", "mailbox.check", "program.login", "vnc.open"})
 """The kinds whose sealed body may name an organization as `owner` (ADR-1892): the login and the mailbox check of the
 organization's subscription, and the screen of the check for humans of its login, by an active admin, and the login
@@ -279,6 +283,8 @@ class Flow:
     chain: list[str] = field(default_factory=list)
     """IDs of the follow-ups handed to this flow."""
     task: asyncio.Task[None] | None = None
+    bound: asyncio.Timeout | None = None
+    """What ends the running handler at the deadline (`RequestService.run_flow`)."""
 
     @property
     def context(self) -> Any:
@@ -311,6 +317,15 @@ class Flow:
         """Seconds until the request expires (host clock)."""
         return self.deadline - self.service.clock()
 
+    def lives_until(self, expires_at: str) -> None:
+        """The hub let the request expire later (`login.slots`: the wait for a place does not count); never earlier."""
+        seconds = parse_ms_time(expires_at) - self.service.sync.wall()
+        if seconds <= self.remaining():
+            return
+        self.deadline = self.service.clock() + seconds
+        if self.bound is not None and not self.bound.expired():
+            self.bound.reschedule(asyncio.get_running_loop().time() + seconds)
+
     async def sleep(self, seconds: float) -> None:
         await self.service.sleep(seconds)
 
@@ -329,6 +344,16 @@ class Flow:
         await self.service.respond(target, body, final=final, outcome=outcome)
         if final:
             self.finished = True
+
+    async def confirm(self, *, to: FollowUp | None = None) -> None:
+        """Ask the hub once more whether it still serves this request - and the follow-up `to` -, directly before the
+        handler does something on this device that lasts (ADR-4880): `RequestClosed` when it does not, for example
+        because the agent that signed the request was revoked since the device fetched it, or with the code
+        `UNREACHABLE` when the hub gave no answer to that (`RequestService.confirm`): then nothing is done either, but
+        nobody refused, and the handler says so. A handler whose effect is a write at the hub needs no question: the
+        hub decides in that write (`agent_hub.requests.store.authorizes_write`, `asked_write`)."""
+        for request_id in (self.id, *(() if to is None else (to.request.id,))):
+            await self.service.confirm(request_id)
 
     async def picture(self, body: Mapping[str, object], *, frame: int) -> None:
         """Send the picture of a check for humans of this root to the hub's relay (`RequestService.picture`)."""
@@ -452,7 +477,7 @@ class RequestService:
             return
         self.fetches += 1
         try:
-            request = await self.checked(request_id, answer.get("envelope"), self.fetches)
+            request = await self.checked(request_id, answer.get("envelope"), self.fetches, known=found is not None)
         except Refused as refused:
             self.waiting.pop(request_id, None)
             await self.reject(request_id, answer.get("envelope"), refused)
@@ -466,16 +491,17 @@ class RequestService:
             return
         await (self.follow_up(request) if request.follows else self.start(request))
 
-    async def checked(self, request_id: str, envelope: object, fetch: int) -> Incoming | None:
-        """The verified request (`Refused` when refused); None while a log-dependent refusal waits for a refresh."""
+    async def checked(self, request_id: str, envelope: object, fetch: int, *, known: bool = False) -> Incoming | None:
+        """The verified request (`Refused` when refused); None while a log-dependent refusal waits for a refresh.
+        `known`: this device verified it before it was restarted (`verify`)."""
         try:
-            return await self.verify(request_id, envelope)
+            return await self.verify(request_id, envelope, known=known)
         except Refused as ahead:
             if not ahead.log_dependent or (request_id, ahead.code) in self.audited:
                 raise
-        return await self.judge(request_id, envelope, fetch)
+        return await self.judge(request_id, envelope, fetch, known=known)
 
-    async def judge(self, request_id: str, envelope: object, fetch: int) -> Incoming | None:
+    async def judge(self, request_id: str, envelope: object, fetch: int, *, known: bool = False) -> Incoming | None:
         """Verify a request refused against the device's log copy again after a log refresh that started after the
         request was first fetched (`fetch`). Returns the verified request; None when it waits (refresh not due yet, or
         failed fewer than `REFRESH_TRIES` times: offered again later); raises `Refused` when judged."""
@@ -493,7 +519,7 @@ class RequestService:
             await self.refresh()
         waiting.counted = self.refreshes
         try:
-            return await self.verify(request_id, envelope)
+            return await self.verify(request_id, envelope, known=known)
         except Refused as again:
             if self.refresh_complete or not again.log_dependent:
                 raise
@@ -617,7 +643,10 @@ class RequestService:
             raise Refused("device_not_assigned", log_dependent=True)
         return str(org)
 
-    async def verify(self, request_id: str, envelope: object) -> Incoming:
+    async def verify(self, request_id: str, envelope: object, *, known: bool = False) -> Incoming:
+        """The checks of the module docstring, point 2. A request this device already took (`known`) is not refused for
+        its age: a login that waited for its place (`login.slots`) may be older than the expiry of its kind, and after a
+        restart it is still answered `device_shutdown`."""
         try:
             data = envelope if isinstance(envelope, dict) else {}
             header = request_format.check_request_header(data.get("header"))
@@ -647,7 +676,7 @@ class RequestService:
             raise Refused(error.code) from None
         ts = parse_ms_time(str(header["ts"]))
         now = self.sync.wall()
-        if now - ts > expiry(str(header["kind"])):
+        if not known and now - ts > expiry(str(header["kind"])):
             raise Refused("time_skew")
         if ts - now > FUTURE_SKEW_S:
             raise Refused("time_skew", transient=True)
@@ -737,7 +766,13 @@ class RequestService:
     async def run_flow(self, flow: Flow, handler: Handler) -> None:
         outcome = ANSWERED
         try:
-            await asyncio.wait_for(handler(flow), timeout=max(flow.remaining(), 0.0))
+            if flow.remaining() <= 0:
+                raise TimeoutError
+            try:
+                async with asyncio.timeout(flow.remaining()) as flow.bound:
+                    await handler(flow)
+            finally:
+                flow.bound = None
             if not flow.finished:
                 await flow.respond({"step": "failed", "code": "upstream_error"}, final=True)
         except asyncio.CancelledError:
@@ -845,6 +880,29 @@ class RequestService:
         the hub keeps only the newest one, never stores it, and drops it with the next response after its `verify` or
         with the request's end. Its number counts no response (`last_seq` stays); `RequestClosed` as for `respond`."""
         await self.send(request.id, self.seal(request, body, seq=frame, final=False), path="picture")
+
+    async def confirm(self, request_id: str) -> None:
+        """The hub still serves the request to this device (`Flow.confirm`), else `RequestClosed`; one question without
+        a repeat: without an answer nothing is done.
+
+        The code is the hub's own only where the hub says that it serves the request no more, judged as elsewhere in
+        the runner: `403` and `404` (`queries.device_api`; `not_found` also for a revoked agent), and `key_revoked`,
+        the device itself (`assignments.tasks.probe`). Everything else says nothing about the right and is
+        `UNREACHABLE`: `429` and every `5xx` (as `github.hubpull`, `vaultuse.item`), no answer or one that does not
+        verify or cannot be read (also a code outside `HUB_ERROR_CODES`, `sync.http`), and every other refusal, such
+        as a clock that is off (`time_skew`). The log line names what came."""
+        from agent_runner.assignments.teardown import KEY_REVOKED  # noqa: PLC0415 - it reads areas that import this one
+
+        try:
+            await self.sync.client.request("GET", f"/v1/device/requests/{request_id}")
+            return
+        except HubRefusal as refusal:
+            if refusal.status in (403, 404) or refusal.code == KEY_REVOKED:
+                raise RequestClosed(refusal.code) from None
+            self.line(f"confirm_unanswered request_id={request_id} status={refusal.status} code={refusal.code}")
+        except HubTransportError as error:
+            self.line(f"confirm_unanswered request_id={request_id} {error.describe()}")
+        raise RequestClosed(UNREACHABLE)
 
     async def send(
         self,

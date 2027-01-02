@@ -161,12 +161,12 @@ runner or job fails until the owner's rule covers it and the pin is updated here
 CONTROL_SCRIPTS = {
     "scripts/release-ancestry.sh": "4c4beee89914e9cf149ad5b603d83dfab8402876c178db0bc32a364779b54d6c",
     "scripts/heavy_results_check.py": "098fb95d146fbbe7baad2ab7dbdd29c02806a5c1a1a4c84e05e12647bf08abea",
-    "scripts/heavy_tests.py": "8d217b8cf60b3ce0b0d15f4530b4599fed7fa66dd3dc1eea808eccf81fb8b4b6",
+    "scripts/heavy_tests.py": "b8e17498f399b213636fb6798f5a25528104823ae0621078275a3a54f438b1ed",
     "scripts/last_test_results.py": "41cb61cc200f45f8cde4d04f023bd814baec8fa75c49f1a8ee1a825df47336d7",
-    "scripts/list_entries.py": "669ce725f693d4e0b9052d23d904f9253c7abb2a07cbb6cf136487e5d45f2930",
+    "scripts/list_entries.py": "e6473e065cd756a4ebfb82873101ec970bde248c8749a1af7c2d05ede6d09b1c",
     "scripts/measure_response_time.py": "a39aa51c4f3354bc2f17e093ba49404488f7eb122c9c26194bbc8dcfc33ae1b2",
-    "scripts/response_times.py": "8dc8b5e772b354bf50cb743c29afb8c199628f4e86b572a388ac5922b8b84829",
-    "scripts/response_times_check.py": "d6fa92acfbab26b60b9e22c1d1e054c31195fde8fa459a061418e5bf87cb5b0e",
+    "scripts/response_times.py": "85e38a879fd6334060c05701eff9e949f6aee879c2986288f43bd27849f984db",
+    "scripts/response_times_check.py": "8b725390c43f760e90211f160da147937278cd02c05c32fb1e94361cebc21980",
     "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
     "tests/platform/hub_call_inventory.py": "aab52faa18286f2b609b46baa7e39f297216dce63c8a2344057e7a922e128707",
 }

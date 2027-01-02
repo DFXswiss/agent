@@ -24,6 +24,10 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
 2. **The job `redrepair.sweep` decides** (`agent_hub.redrepair`).
    The judge of the branches wakes it after each change of a cause and names the causes.
    What else a repair waits for wakes it as well, after its commit: the start of the session of an order, a re-run that GitHub did not take, a step or the end of a measuring run, and a new owner of the tasks.
+   The start of a session may fall between the read of its state and the commit that names the wait for it, so the hub looks at the session once more after that commit.
+   A look at the started sessions that fails is tried again after 5, 10, 20, 40 and 60 seconds, and a session that starts later is looked at on its own and never waits for that.
+   Each further try halves the sessions that failed together, so the healthy ones get through and a failing one is alone in the end.
+   After the last try one error says how many were given up; the look of every minute and the device's own question remain for them.
    Every minute it looks at the open causes again, because an attempt fails and a pause ends by time alone.
    A cause it finds there and no event announces within ten seconds is logged as a defect of the event's path; the announcement of another cause explains nothing.
    A branch that leaves the list gets no order from that moment on, and an open one is handed to nobody any more; the judge ends its causes within a minute, and their repairs end with them.

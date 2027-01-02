@@ -213,6 +213,29 @@ def test_runner_outdated_reads_in_the_form_the_device_knows(world: World, fleet:
     ]
 
 
+def test_the_statement_maps_every_type_as_the_hub_does() -> None:
+    """`compat.other_fallbacks`, which the statement of the operations reads, names the same code as
+    `compat.device_code` for every operation type, also for one without an entry."""
+    others = compat.other_fallbacks()
+    types = {name for fact in compat.FACTS.values() for name in fact.types} | {"github.push"}
+    assert others
+    for op_type in types:
+        expected = compat.device_code(compat.CODE, knows=False, op_type=op_type)
+        assert others.get(op_type, compat.FALLBACK) == expected
+
+
+def test_a_task_without_operations_lists_none(world: World, fleet: Fleet) -> None:
+    scene = org_device_scene(world)
+    task, session = scene.start_session()
+    with fleet.hub.pool.connection() as connection, connection.transaction():
+        found = connection.execute("SELECT count(*) FROM hub.operation WHERE task_id = %s", (task,)).fetchone()
+    assert found == (0,)
+    answer = fleet.client(scene.device).get(f"/v1/device/tasks/{task}")
+    assert answer.headers["content-type"] == "application/json"
+    assert answer.json()["operations"] == []
+    assert [row["session_id"] for row in answer.json()["sessions"]] == [session]
+
+
 def test_task_refusals(world: World, fleet: Fleet) -> None:
     scene = org_device_scene(world)
     client = fleet.client(scene.device)

@@ -329,12 +329,18 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     org, _wg, _task, session = session_of(item, body.session_id)
     if relayed_elsewhere(item, body.session_id):
         return
-    found = limits.ordered_before(item.connection, session, body.seq)
+    # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
+    try:
+        at = min(moment(body.at), item.now)
+    except HubError:
+        # an order the hub never made is answered first, as before the read took the time: `not_found`
+        if limits.ordered_before(item.connection, session, body.seq) is None:
+            raise HubError("not_found") from None
+        raise
+    found = limits.ordered_before(item.connection, session, body.seq, at)
     if found is None:
         raise HubError("not_found")
     key, provisioned, before = found
-    # the device's time, never later than the hub's: a limit never starts or ends by a clock that runs ahead
-    at = min(moment(body.at), item.now)
     seen = limits.Observed(
         session,
         body.seq,
@@ -380,7 +386,7 @@ def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
     session fails at its start as before the amendment (fail closed on the older side) until its runner is updated."""
     org, _wg, _task, session = session_of(item, body.session_id)
     if body.reason == LOGS_READ:
-        if limits.ordered(item.connection, session, body.seq) is None:
+        if limits.ordered(item.connection, session, body.seq, item.now) is None:
             raise HubError("not_found")  # an order the hub never made, as for every reason
     elif not limits.refuse(item.connection, limits.Refused(session, body.seq, org, item.device, body.reason), item.now):
         raise HubError("not_found")

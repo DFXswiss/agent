@@ -51,6 +51,7 @@ SPEC_SSE_FRAMES = (
     " merge_constraints"  # ADR-1316 D-7: the state of the kept merge constraints of a workgroup changed
     " platform_alerts"  # ADR-4754: the hub evaluated the platform's alert rules
     " platform_ops_sources"  # ADR-4755: the operations sources or the news of their results changed
+    " attention_orgs"  # contracts/changes/LISTS-ELSEWHERE.md: the numbers of the person's organizations changed
     " device_waiting"  # contracts/changes/DEVICE-OPERATIONS-WAITING.md: the waiting operations of a device changed
     " org_models"  # contracts/changes/ADR-5092-stored-model-list.md: the stored model list of a person changed
 )
@@ -58,6 +59,7 @@ SPEC_SSE_FRAMES = (
 SPEC_MEMBERSHIP_TYPES = (
     "genesis invite invite_revoke accept role wg_create wg_archive grant ungrant device_assign device_unassign"
     " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke trust"
+    " agent_access"  # ADR-4880
 )
 SPEC_PLATFORM_TYPES = (
     "root device_invite device_certify device_decertify role_grant role_revoke user_invite org_platform_access"
@@ -196,6 +198,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "ADR-4550",  # what the App reported on a commit: the CI controller asks the hub after a lost answer
         "HOT-33",  # point 16: a device asks which account writes a core repository
         "PR-3714",  # ADR-092 section 2: a device claims the renewal of a subscription login before it asks the provider
+        "PR-5741",  # rule E-76: a device reports its automatic sign-ins, the hub decides which of them run
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

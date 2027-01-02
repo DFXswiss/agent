@@ -1333,6 +1333,13 @@ class Used:
     runs_mirrored: bool = False
     """The mirror gave the build the list of the head's workflow runs (`AppRead._held`); False when GitHub did, also
     where the ledger proves the list but the mirror lacks a time or a file of one run (`_proven_at`)."""
+    tips: set[tuple[str, str]] = field(default_factory=set)
+    """Each branch with each commit GitHub named as its tip (`_tip`). What the build read at that commit, the listing of
+    the workflows among it, it judged as this branch's; the address of such a read names the commit alone."""
+
+    def at(self, tips: Mapping[str, str]) -> bool:
+        """Whether each branch stood at its own proven tip (`tips`) whenever the build asked for it."""
+        return all(tips.get(branch) == tip for branch, tip in self.tips)
 
     def changed(self) -> bool:
         """Whether a delivery said a change of a repository or of a rule since the build began. The build may hold an
@@ -1693,12 +1700,7 @@ def _still_known(repo: str, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Of the check `runs` of a commit whose statuses did not read, those the statuses cannot change: every one but the
     App's own ones `_counting` may leave aside for a newer green status and `_platform_lists` for the aggregate. No
     list: only a failure among them says something (`_part_red`)."""
-    platform = platform_light.platform_runs(repo)
-    return [
-        run
-        for run in checks.judged(runs)
-        if not (run.get(checks.OWN) and (run["name"] == MIGRATIONS or (platform and _reported(run["name"]))))
-    ]
+    return [run for run in checks.judged(runs) if not (run.get(checks.OWN) and by_controller(repo, run["name"]))]
 
 
 async def check_lists(
@@ -1743,6 +1745,12 @@ def _reported(name: object) -> bool:
     return ci_checks.reports(name) and name != "agent/approval"
 
 
+def by_controller(repo: str, name: object) -> bool:
+    """Whether a CI controller reports the check `name` on the heads of `repo`: where the platform runs the light checks
+    every one of `_reported`, the aggregate included, and everywhere the end of an `agent/migrations` left behind."""
+    return name == MIGRATIONS or (platform_light.platform_runs(repo) and _reported(name))
+
+
 async def _newest_reported(read: Any, repo: str, sha: str, runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """`runs` with the newest check run by GitHub's ID alone of each `agent/<check>` the platform's App wrote. The
     controller creates the check run of a new phase first and then ends the one before as `cancelled` (ADR-4550). When
@@ -1784,13 +1792,11 @@ async def _counting(
     no longer names or a run a controller left behind (`agent_hub.cicontrol.checkruns`), and one a clearly newer
     `success` of the App under the same name outlived (`_outlived`). Only a run that did not pass and has a green status
     beside it costs requests. A run of another App, and the aggregate, which is judged by itself, stay."""
-    platform = platform_light.platform_runs(repo)
     green = {status["context"] for status in statuses if status["state"] == "success"}
     found = []
     for run in runs:
         name = run["name"]
-        judged = name == MIGRATIONS or (platform and name != platform_light.STATUS and _reported(name))
-        if run.get(checks.OWN) and judged:
+        if run.get(checks.OWN) and name != platform_light.STATUS and by_controller(repo, name):
             if run["conclusion"] == "neutral":
                 continue
             if run["conclusion"] != "success" and name in green and await _outlived(read, repo, sha, run):
@@ -2219,7 +2225,12 @@ async def _tip(read: Any, repo: str, base_ref: str) -> str | None:
         _swallow(error)
         return None
     sha = _obj(found.get("object")).get("sha")
-    return sha if isinstance(sha, str) and _SHA_IN.fullmatch(sha) is not None else None
+    if not isinstance(sha, str) or _SHA_IN.fullmatch(sha) is None:
+        return None
+    used = USED.get()
+    if used is not None:
+        used.tips.add((base_ref, sha))
+    return sha
 
 
 async def _definition_file(read: Any, repo: str, sha: object) -> bytes | None:
@@ -2608,6 +2619,21 @@ async def _platform_lists(
     return (runs, checks.without_heavy(aggregate.statuses(lists[1]), heavy)), aggregate
 
 
+async def judged_lists(
+    read: Any,
+    repo: str,
+    head: str,
+    definition: str | None,
+    listed: tuple[list[dict[str, Any]], list[dict[str, Any]]] | None,
+    *,
+    heavy: frozenset[str],
+) -> tuple[tuple[list[dict[str, Any]], list[dict[str, Any]]] | None, Aggregate | None]:
+    """Of the lists of a head (`check_lists`) what its checks are judged by (`_check_facts`): without the hub's own
+    statuses and displays (`_without_hub_status`), and with the aggregate that counts (`_platform_lists`). The figures
+    of the coordinator judge the rows of a past merge by it too (`agent_hub.coordinator.atmerge`)."""
+    return await _platform_lists(read, repo, head, definition, _without_hub_status(listed), heavy=heavy)
+
+
 def _aggregate_missing(facts: dict[str, Any], reason: str | None) -> None:
     """The facts of a head without an aggregate of its light checks that counts (`_aggregate`): no state of the checks
     passes and the light checks are missing (`light_missing`); named as not started where nothing stands there, else
@@ -2717,8 +2743,7 @@ async def _check_facts(
     cut, known, known_runs = set[str](), list[dict[str, Any]](), list[dict[str, Any]]()
     listed = await check_lists(read, repo, head, cut, known=known)
     heavy = await _heavy(read, repo, tip, pull, listed)
-    own_lists = _without_hub_status(listed)
-    head_lists, aggregate = await _platform_lists(read, repo, head, definition, own_lists, heavy=heavy)
+    head_lists, aggregate = await judged_lists(read, repo, head, definition, listed, heavy=heavy)
     merged = ([], []) if other == head else await check_lists(read, repo, other, cut, known=known)
     merge_lists = _without_hub_status(merged)
     both = (
@@ -4307,7 +4332,10 @@ def _merge_checks(connection: Connection, org_id: UUID, pull: Due, merged: Any, 
             " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id,"
             " updated_at = CASE WHEN k.kind = 'check_run' AND k.github_id <> EXCLUDED.github_id"
             " THEN EXCLUDED.updated_at ELSE GREATEST(k.updated_at, EXCLUDED.updated_at) END,"
-            " read_at = GREATEST(k.read_at, EXCLUDED.read_at)"
+            " read_at = GREATEST(k.read_at, EXCLUDED.read_at),"
+            " counted_at = CASE WHEN k.github_id = EXCLUDED.github_id THEN k.counted_at END,"
+            " known_at = CASE WHEN k.github_id = EXCLUDED.github_id THEN k.known_at END,"
+            " paired_at = CASE WHEN k.github_id = EXCLUDED.github_id THEN k.paired_at END"
             " WHERE (k.read_at <= EXCLUDED.read_at OR k.github_id < EXCLUDED.github_id)"
             " AND (k.status, k.conclusion, k.github_id, k.updated_at) IS DISTINCT FROM"
             " (EXCLUDED.status, EXCLUDED.conclusion, EXCLUDED.github_id, GREATEST(k.updated_at, EXCLUDED.updated_at))"
@@ -4969,9 +4997,9 @@ def _seen(
     if changed is None or changed < held.as_of or built.head_sha != held.sha or pull.get("draft") is not held.draft:
         return None
     final = held.draft or pull.get("mergeable_state") in unchanged.FINAL
-    # the base's listing is always read first: one at another commit that is the default branch's tip proves nothing
-    listed = {_listing_ref(held, ask) for ask in asks} - {None}
-    elsewhere = bool(listed) and tip not in listed
+    # `_covers` sees only the commit of a listing: the base's at the tip of the default branch, or the two exchanged,
+    # proves nothing
+    elsewhere = not used.at(job.tips)
     if not isinstance(mergeable, bool) or not final or elsewhere or built.facts.get("head_at") == _ms(job.at):
         return None
     merge = pull.get("merge_commit_sha") if isinstance(pull.get("merge_commit_sha"), str) else None
@@ -5254,16 +5282,13 @@ def _wake_merges(*, waited: bool) -> None:
         basewait.moved()
 
 
-LINK_STATES_JOB = "contexts.link_states"
-"""The job that stores what the rows of linked pull requests show (`agent_hub.contexts.linkstates.JOB`; that area
-imports auto-merge)."""
-
-
 def _wake_link_states(built: Built | None) -> None:
-    """Wake `LINK_STATES_JOB` for the kept facts of a pull request from a fork: the row of its link then says that the
-    hub starts no checks for it (`PR-LINK-FORK`)."""
+    """Begin the pass of the stored states (`agent_hub.contexts.linkstates`) for the kept facts of a pull request from a
+    fork: the row of its link then says that the hub starts no checks for it (`PR-LINK-FORK`)."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - that area imports auto-merge
+
     if built is not None and built.facts.get("fork") is True:
-        wake(LINK_STATES_JOB)
+        linkstates.wake()
 
 
 async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], state: _Pass, job: _Job, *,

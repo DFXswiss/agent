@@ -228,6 +228,12 @@ async def restore(
         )
     except CryptoError:
         return "state_invalid"
+    if sealed_for is not None:
+        # before the guest gets it, and also when its answer is lost: the session has no row yet (`adopt`), and nothing
+        # of it may be stored once it serves the orchestrator
+        async with env.sessions.transaction() as conn:
+            await store.mark(conn, session.id, env.now())
+        env.marked()
     try:
         async with await env.sessions.client(vm) as guest:
             await guest.orchestrator_import(session.id, state)

@@ -788,7 +788,7 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
     the trigger of a check's row locks the pull requests of its head (`agent_hub.pulls.locks`)."""
     lock_head(connection, repo.id, check.head_sha)
     locks.lock_heads(connection, repo.id)
-    moved, known = False, ""
+    moved, known, marks = False, "", (None, None, None)
     if check.kind != "status":
         held = _held(connection, repo, check)
         if held is None:
@@ -804,6 +804,8 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
             stay = (named or stay)[:1]
             gone = [item for item in held if item[0] not in stay]
             if gone:
+                left = [] if check.apart else [row_id for row_id, _, _ in gone]
+                marks = connection.execute(MARKS, (left, check.name)).fetchone()
                 _release(connection, repo, check, gone, now, back=check.apart)
                 moved = True
         if stay:
@@ -815,18 +817,40 @@ def write_check(connection: Any, repo: Repo, check: Check, now: datetime) -> boo
             return True
         if check.apart and not held and _settled(connection, repo, check):
             return False
-    return _store(connection, repo, check, _suite_workflow(connection, repo, check) or known, now) or moved
+    return _store(connection, repo, check, _suite_workflow(connection, repo, check) or known, now, marks=marks) or moved
 
 
-def _store(connection: Any, repo: Repo, check: Check, workflow: str, now: datetime) -> bool:
-    """Write `check` as a new row of `workflow` or over the one of its name there; False where that one is newer."""
+MARKS = (
+    "SELECT max(counted_at), min(known_at), max(paired_at) FROM hub.core_check WHERE id = ANY(%s::uuid[]) AND name = %s"
+)
+"""The marks of the reads that counted and knew a run (`agent_hub.pulls.store._marks`), from the rows it leaves under
+its name: they say nothing of its place under another one, nor of that of a run that stands apart now."""
+
+
+def _store(
+    connection: Any,
+    repo: Repo,
+    check: Check,
+    workflow: str,
+    now: datetime,
+    *,
+    marks: tuple[datetime | None, datetime | None, datetime | None] = (None, None, None),
+) -> bool:
+    """Write `check` as a new row of `workflow`, with the `marks` it had, or over the one of its name there; False where
+    that one is newer."""
     row = connection.execute(
         "INSERT INTO hub.core_check (id, org_id, repo_id, head_sha, kind, workflow, name, status, conclusion,"
-        " github_id, started_at, completed_at, updated_at, read_at)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " github_id, started_at, completed_at, updated_at, read_at, counted_at, known_at, paired_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
         " ON CONFLICT (repo_id, head_sha, kind, workflow, name) DO UPDATE SET status = EXCLUDED.status,"
         " conclusion = EXCLUDED.conclusion, github_id = EXCLUDED.github_id, started_at = EXCLUDED.started_at,"
-        " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at"
+        " completed_at = EXCLUDED.completed_at, updated_at = EXCLUDED.updated_at, read_at = EXCLUDED.read_at,"
+        " counted_at = GREATEST(EXCLUDED.counted_at,"
+        " CASE WHEN hub.core_check.github_id = EXCLUDED.github_id THEN hub.core_check.counted_at END),"
+        " known_at = LEAST(EXCLUDED.known_at,"
+        " CASE WHEN hub.core_check.github_id = EXCLUDED.github_id THEN hub.core_check.known_at END),"
+        " paired_at = GREATEST(EXCLUDED.paired_at,"
+        " CASE WHEN hub.core_check.github_id = EXCLUDED.github_id THEN hub.core_check.paired_at END)"
         " WHERE CASE WHEN EXCLUDED.kind = 'check_run' AND hub.core_check.github_id IS NOT NULL"
         " THEN hub.core_check.github_id <= EXCLUDED.github_id"
         " ELSE hub.core_check.updated_at IS NULL OR EXCLUDED.updated_at IS NULL"
@@ -846,6 +870,7 @@ def _store(connection: Any, repo: Repo, check: Check, workflow: str, now: dateti
             check.completed_at,
             check.updated_at,
             now,
+            *marks,
         ),
     ).fetchone()
     return row is not None
@@ -1030,24 +1055,43 @@ the branch moved since it asked GitHub is the number of its newest move, which s
 
 
 PLACE = (
-    "INSERT INTO hub.core_branch_place AS b (repo_id, name, org_id, present, at, pushed_at)"
-    " SELECT r.id, %(name)s::text, r.org_id, %(present)s, %(now)s, %(pushed)s::timestamptz FROM hub.core_repo r"
-    " WHERE r.full_name = %(full_name)s ORDER BY r.id ON CONFLICT (repo_id, name) DO UPDATE"
-    " SET (present, at, pushed_at) = (SELECT CASE WHEN o.known THEN EXCLUDED.present END, EXCLUDED.at,"
-    " CASE WHEN o.known THEN EXCLUDED.pushed_at"
-    " ELSE GREATEST(COALESCE(EXCLUDED.pushed_at, EXCLUDED.at), COALESCE(b.pushed_at, b.at)) END"
-    " FROM (SELECT COALESCE(EXCLUDED.pushed_at > b.pushed_at, false) OR (EXCLUDED.present = b.present"
-    " AND EXCLUDED.pushed_at IS NOT DISTINCT FROM b.pushed_at) AS known) o)"
-    " WHERE COALESCE(EXCLUDED.pushed_at >= b.pushed_at, true)"
+    "INSERT INTO hub.core_branch_place AS b (repo_id, name, org_id, present, at, pushed_at, pushed_from, pushed_until,"
+    " deleted_from, deleted_until, judged_at)"
+    " SELECT r.id, %(name)s::text, r.org_id, e.present, e.at, e.pushed, CASE WHEN e.present THEN e.pushed END,"
+    " CASE WHEN e.present THEN e.until END, CASE WHEN NOT e.present THEN e.pushed END,"
+    " CASE WHEN NOT e.present THEN e.until END, e.at FROM hub.core_repo r CROSS JOIN (SELECT %(present)s::boolean,"
+    " %(received)s::timestamptz, %(pushed)s::timestamptz, coalesce(%(pushed)s::timestamptz, %(received)s::timestamptz))"
+    " e (present, at, pushed, until) WHERE r.full_name = %(full_name)s ORDER BY r.id"
+    " ON CONFLICT (repo_id, name) DO UPDATE"
+    " SET (present, at, pushed_at, pushed_from, pushed_until, deleted_from, deleted_until, judged_at) ="
+    " (SELECT p.present, EXCLUDED.at, CASE WHEN p.present THEN n.pf WHEN NOT p.present THEN n.df"
+    "  ELSE greatest(n.pu, n.du) END, n.pf, n.pu, n.df, n.du, EXCLUDED.at"
+    " FROM (SELECT greatest(EXCLUDED.pushed_from, CASE WHEN o.judged THEN b.pushed_from WHEN b.present THEN b.pushed_at"
+    "  END), greatest(EXCLUDED.pushed_until, CASE WHEN o.judged THEN b.pushed_until WHEN b.present THEN o.one"
+    "  WHEN b.present IS NULL THEN o.latest END), greatest(EXCLUDED.deleted_from, CASE WHEN o.judged THEN"
+    "  b.deleted_from WHEN NOT b.present THEN b.pushed_at END), greatest(EXCLUDED.deleted_until, CASE WHEN o.judged"
+    "  THEN b.deleted_until WHEN NOT b.present THEN o.one WHEN b.present IS NULL THEN o.latest END)"
+    "  FROM (SELECT coalesce(b.judged_at = b.at, false), coalesce(b.pushed_at, b.at), greatest(b.pushed_at, b.at))"
+    "  o (judged, one, latest)) n (pf, pu, df, du)"
+    " CROSS JOIN LATERAL (SELECT CASE WHEN n.du IS NULL OR n.pf > n.du THEN true"
+    "  WHEN n.pu IS NULL OR n.df > n.pu THEN false END) p (present))"
 )
 """The place of a branch after a delivered push (hub migration `20270101060000_core_branch_place`) in every row of the
-repository's name, listed now or not: a repository listed again knows what moved in between. `at` is the hub's time,
-the clock of `hub.core_head_write.at`. A push GitHub made before the kept one changes nothing, whenever it is delivered.
-A push and a deletion of the same second, or two of which only one names GitHub's time, have no order the deliveries
-prove: a branch made again would be lost to the late delivery of its deletion, so `present` is null, the place is not
-known, until a push of a later second (hub migration `20270101150500_core_branch_place_unknown`). `pushed_at` is then
-the latest time either of them can have happened, for one without GitHub's time that of its delivery: a write of a task
-from before it proves nothing (Review 2 of #5185), and a push GitHub made later is later than both."""
+repository's name, listed now or not: a repository listed again knows what moved in between.
+
+The row keeps the last push and the last deletion apart, each with two bounds (hub migration
+`20270102005500_core_branch_place_bounds`): `_from`, the newest time GitHub named for one, and `_until`, the latest time
+one can have happened, for a delivery without GitHub's time the time the hub received it - never the time it is relayed,
+which a write made in between would lose against. Every delivery only moves its bounds up, so the row is the same in
+whatever order the deliveries come. `present` follows from them: true once a push is later than every deletion can have
+been, false the other way round, and null while neither is proven, as for a push and a deletion of the same second (hub
+migration `20270101150500_core_branch_place_unknown`). A task's write from before `deleted_until` proves nothing
+(`device_writer._GONE`), and no push takes one away (Review 2 of #5282).
+
+`at` and `pushed_at` stay what a hub of before reads: when the newest delivery was received, and GitHub's time of what
+`present` says, or the latest time of all while it says nothing. That hub writes them without the bounds, so `judged_at`
+repeats `at`: where the two differ, the bounds are taken anew from that hub's row, a null `present` as both of them at
+the later of its two times."""
 
 
 def _place(ref: object) -> str | None:
@@ -1067,7 +1111,9 @@ def _pushed_at(payload: Mapping[str, Any]) -> datetime | None:
     return None if seconds is None else datetime.fromtimestamp(seconds, UTC)
 
 
-def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime) -> tuple[UUID, ...]:
+def signs(
+    connection: Any, event: str, payload: Mapping[str, Any], now: datetime, *, received: datetime | None = None
+) -> tuple[UUID, ...]:
     """The signs a delivery gives of the default branch's ancestry the merge owner's proofs rest on (ADR-695 addendum of
     2026-12-30, `heads.doubted`), for every listed core repository it names, before anything else of the delivery and
     whatever its event: a delivery whose repository has another GitHub ID than the hub keeps (a push that names none
@@ -1075,8 +1121,8 @@ def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime
     is the default branch. A tag push or an event the reader does not take still compares the ID. A delivery of a check
     or of a pull request, which take the lock of its head (`write_check`, `write_pull`), takes it first (`lock_head`),
     as the reader does before it writes the repository's row. A push or a deletion also keeps whether its branch is
-    there (`PLACE`), here because no error of the hand-off may lose it. The repositories the delivery counts against,
-    for `Reads.doubted`."""
+    there (`PLACE`), here because no error of the hand-off may lose it; `received` is when the hub received it, `now`
+    without one. The repositories the delivery counts against, for `Reads.doubted`."""
     from agent_hub.automerge import heads  # noqa: PLC0415 - auto-merge imports the pulls area
 
     full_name = repo_of(payload)
@@ -1101,8 +1147,8 @@ def signs(connection: Any, event: str, payload: Mapping[str, Any], now: datetime
         if heads.doubted(connection, repo.id, branch=branch, plain=forward, github_id=github_id, now=now):
             found.append(repo.id)
     if placed is not None:
-        place = {"full_name": full_name, "name": placed, "present": payload.get("deleted") is not True, "now": now}
-        connection.execute(PLACE, {**place, "pushed": _pushed_at(payload)})
+        place = {"full_name": full_name, "name": placed, "present": payload.get("deleted") is not True}
+        connection.execute(PLACE, {**place, "received": received or now, "pushed": _pushed_at(payload)})
     return tuple(found)
 
 
@@ -1324,13 +1370,15 @@ def hand_off_safely(
     now: datetime,
     *,
     count_contained: bool = False,
+    received: datetime | None = None,
 ) -> list[Read]:
     """`hand_off` in a savepoint: any error rolls back the hand-off only, is logged and counted (module docstring). The
     reads carry the hand-off's live frames (`Reads`), which `enqueue` sends after the caller's commit; a rolled back
     hand-off carries none. The delivery's signs (`signs`) come first in a savepoint of their own, which an error of the
-    hand-off does not roll back; an error of theirs fails the caller's step, so no sign is lost."""
+    hand-off does not roll back; an error of theirs fails the caller's step, so no sign is lost.
+    `received`: when the hub received the delivery (`signs`)."""
     with connection.transaction():
-        doubted = signs(connection, event, payload, now)
+        doubted = signs(connection, event, payload, now, received=received)
     try:
         with connection.transaction():
             frames = Effects()

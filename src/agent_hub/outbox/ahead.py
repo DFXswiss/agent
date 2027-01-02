@@ -24,7 +24,8 @@ of a prompt waits there before it (`agent_runner.sync.outbox.start_steps`).
   acknowledged.
 - **Nothing counts twice.** When a step comes again - with the queue, or because the answer of this push was lost - the
   hub finds it among the session's transitions by its state and its device time and changes nothing
-  (`agent_hub.sessions.transitions.taken`). While the session is still in the state of the step it is answered `ok`,
+  (`agent_hub.sessions.transitions.taken`) but the VM of an open session, where that is missing or a former one
+  (`agent_hub.outbox.handlers_session`). While the session is still in the state of the step it is answered `ok`,
   else `replayed`, which says only that the hub has it: the session may have ended since, and the runner reads its state
   (`agent_runner.sync.confirm`).
 - **Only a start fails ahead.** A `failed` of a session the hub does not read in a state of the start chain is refused
