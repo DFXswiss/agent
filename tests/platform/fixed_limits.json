@@ -115,6 +115,7 @@
   },
   "src/agent_guest/gateway.py": {
    "COUNT_MAX": "integer",
+   "LAST_MAX": "rate",
    "MAX_MODEL_REQUESTS": "rate",
    "MAX_SSE_EVENT": "size",
    "MAX_USAGE_JSON": "time"

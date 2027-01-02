@@ -108,13 +108,15 @@ def _push(meter: Meter, sessions: list[str], measured: bool) -> None:
     items = [item(meter.next_seq(sender), "usage", {**usage_body(one), **extra}) for one in sessions]
     answer = meter.outbox.push(*items, device=sender)
     assert answer.status_code == 200, answer.text
-    assert {result["status"] for result in answer.json()["results"]} == {"accepted"}
+    assert {result["status"] for result in answer.json()["results"]} == {"ok"}
 
 
 def test_the_measurement_of_many_hours_is_summed_whole(meter: Meter, migrated_db: HubDatabase) -> None:
     session, _rows = seed(meter, migrated_db, 3, 4, 200)
     _of_year(meter, session, 200)
     _of_week(meter, 3, 4, 200)
+    for measured in (False, True):
+        _push(meter, [meter.session("subscription")[1]], measured)
 
 
 @pytest.mark.timing
