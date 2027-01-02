@@ -4481,6 +4481,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   12. **Der Git-Spiegel im lokalen Netz (Auftraggeber, 2027-01-02).**
       Ergänzung zu den Punkten 1 und 3: Es ist kein Verstoss, wenn der Git-Spiegel im lokalen Netz ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)) die Git-Objekte und Refs der abgedeckten Repositories bei GitHub holt und das Zugangstoken dafür anfordert.
       Der Spiegel speichert und beantwortet keine Daten über Pull Requests, Reviews oder Prüfungen; für sie bleibt die Agent-Datenbank die einzige Quelle (Punkt 2).
+      Die Refs der Köpfe von Pull Requests, die er mitholt, sind Git-Refs und keine solchen Daten.
       Jede andere Lesung des Spiegels bei GitHub bleibt ausgeschlossen.
       Ob der Spiegel eingeschaltet wird, entscheidet dieser Punkt nicht.
 - **Wortlaut:** Zu Punkt 11, die Frage: „Dürfen die Runner-Geräte ihr freigegebenes Update direkt von GitHub holen?
