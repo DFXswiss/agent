@@ -109,7 +109,7 @@ def test_it_passes_with_every_route_measured(root: Path, capsys: pytest.CaptureF
         (f"{B},fast,{FRESH}", "unreadable"),
         (f"{B},3.0,yesterday", "unreadable"),
         (f"{B},3.0,0001-01-01T00:00:00+01:00", "unreadable"),
-        (f"{B},3.0,{FRESH},,more", "unreadable"),
+        (f"{B},3.0,{FRESH},,500,,more", "unreadable"),
         (f"{B},3.0,{FRESH}\n{B},3.0,{FRESH}", "unreadable"),
     ],
 )
@@ -309,12 +309,54 @@ def test_a_file_from_before_the_maxima_is_read_and_does_not_pass(root: Path) -> 
         assert out(root)["reasons"] == {"no_maximum": [A, B, WS]}
 
 
-def test_a_row_without_a_route_is_named_and_does_not_decide(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_row_without_a_route_is_named_and_decides_by_its_maximum_alone(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     assert judged(root, "POST (unmatched),900.0,2026-01-01T00:00:00.000Z", *ROWS) == 0
     assert out(root)["rows_without_route"] == ["POST (unmatched)"]
-    assert (
-        "## 1 rows without a route\n\nThey do not decide this check.\n\n- `POST (unmatched)`" in capsys.readouterr().out
+    printed = capsys.readouterr().out
+    words = "No measurement is due for them: only their maximum decides this check."
+    assert f"## 1 rows without a route\n\n{words}\n\n- `POST (unmatched)`" in printed
+    assert printed.count("They do not decide this check.") == 1  # the rows over their maximum alone
+    needed = (
+        "each of the 3 routes of the hub needs a measurement that is at most 72 hours old.\n"
+        "Every row of the list, with or without a route, needs a maximum, and one over 500 ms its reason.\n"
     )
+    assert needed in printed
+
+
+@pytest.mark.parametrize(
+    ("lines", "reasons"),
+    [
+        (("{0},0,0,,900",), ["no_reason"]),  # five fields: no row, and 900 without a reason
+        (("{0},0,0,,x",), ["no_maximum"]),
+        (("{0},0",), ["no_maximum"]),  # too short to say one
+        (("{0},fast,yesterday,,900,",), ["no_reason"]),
+        (("{0},3.0,{1},,500,,more",), []),
+        (("{0},3.0,{1},,900,why,more",), []),
+        (("{0},0,0,,500,", "{0},0,0,,900,"), ["no_reason"]),  # it stands twice
+        (("{0},0,0,,x,why", "{0},0,0,,500,"), ["no_maximum"]),
+        (("{0},0,0,,900,", "{0},0,0,,,"), ["no_maximum", "no_reason"]),
+        (("{0},0,0,,500,", "{0},0,0,,900,why"), []),
+    ],
+)
+def test_a_line_that_is_no_row_of_its_own_is_held_to_its_maximum_all_the_same(
+    root: Path, lines: tuple[str, ...], reasons: list[str]
+) -> None:
+    """Whatever else is wrong with a line, a row of another form or an endpoint that stands twice, the fields that say
+    its maximum are judged: without a route, where nothing else decides, and as the row of a route beside its form."""
+    other = "POST /gone"
+    path = root / "docs/platform/measurements/response-times.csv"
+    given = [line.format(other, FRESH) for line in lines]
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join((HEADER, *given, *(whole(row) for row in ROWS))) + "\n", encoding="utf-8")
+    assert check.main(["--root", str(root), "--json", str(root / "out.json")], NOW) == bool(reasons)
+    assert out(root)["reasons"] == {reason: [other] for reason in reasons}
+    assert out(root)["rows_without_route"] == [other]
+    route = [line.format(B, FRESH) for line in lines]
+    path.write_text("\n".join((HEADER, whole(ROWS[0]), *route, whole(ROWS[2]))) + "\n", encoding="utf-8")
+    assert check.main(["--root", str(root), "--json", str(root / "out.json")], NOW) == 1
+    assert out(root)["reasons"] == {"unreadable": [B]} | {reason: [B] for reason in reasons}
 
 
 @pytest.mark.parametrize(("maximum", "reason"), [(",", "no_maximum"), ("x,why", "no_maximum"), ("900,", "no_reason")])

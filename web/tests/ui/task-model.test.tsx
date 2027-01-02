@@ -539,6 +539,73 @@ describe('the model on the tab Details', () => {
     expect(screen.getByTestId('task.model.select.preparing')).toBeInTheDocument();
   });
 
+  it('says a failed read of a list the hub had not stored yet, and "Reload" shows the list without another frame', async () => {
+    // the hub sends the frame once and none for a list that says the same: after a failed read of it nothing else
+    // would ever read again, and the line that the list is being prepared would stay
+    let answer: () => unknown = () => ({ default: MODELS.default, models: [], withheld: [], computed_at: null });
+    const t = await details({ task: { model_id: 'claude-fable-5-2' }, models: () => answer() });
+    const reads = () => t.client.of(`GET /v1/orgs/${t.org}/models`).length;
+    expect(await screen.findByTestId('task.model.select.preparing')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.model.select.load-failed')).toBeNull();
+    // the hub stored the list and says so; the read that follows fails
+    answer = () => Promise.reject(new HubError('unavailable', 503));
+    act(() => void applyFrame(t.store, 'org_models', { org_id: t.org, computed_at: UNTIL }, 0));
+    const alert = await screen.findByTestId('task.model.select.load-failed');
+    expect(reads()).toBe(2);
+    expect(alert).toHaveAttribute('data-code', 'unavailable');
+    expect(alert).toHaveTextContent(EN.t('model.task.load-failed', { reason: EN.error('unavailable').title }));
+    expect(screen.queryByTestId('task.model.select.preparing')).toBeNull();
+    // the stored model stays the shown value meanwhile
+    expect(screen.getByTestId('task.model.select')).toHaveValue('claude-fable-5-2');
+    // a retry that fails again keeps saying so
+    fireEvent.click(screen.getByTestId('task.model.select.reload'));
+    await waitFor(() => expect(reads()).toBe(3));
+    await act(async () => undefined);
+    expect(screen.getByTestId('task.model.select.load-failed')).toBeInTheDocument();
+    // no further frame comes: "Reload" alone reads the stored list
+    answer = () => ({ ...MODELS, computed_at: UNTIL });
+    fireEvent.click(screen.getByTestId('task.model.select.reload'));
+    await waitFor(() => expect(screen.queryByTestId('task.model.select.load-failed')).toBeNull());
+    expect(reads()).toBe(4);
+    expect(screen.queryByTestId('task.model.select.preparing')).toBeNull();
+    expect(screen.getByTestId('task.model.select')).toHaveValue('claude-fable-5-2');
+    expect(options(screen.getByTestId('task.model.select'))).toHaveLength(
+      1 + MODELS.models.length + MODELS.withheld.length,
+    );
+    expect(t.client.of(`PUT /v1/tasks/${TASK}/model`)).toHaveLength(0);
+    cleanup();
+    // a later read that answers "no list yet" again takes the failure back: the line is the promise of a frame again
+    answer = () => ({ default: MODELS.default, models: [], withheld: [], computed_at: null });
+    const next = await details({ models: () => answer() });
+    await screen.findByTestId('task.model.select.preparing');
+    answer = () => Promise.reject(new HubError('unavailable', 503));
+    act(() => void applyFrame(next.store, 'org_models', { org_id: next.org, computed_at: UNTIL }, 0));
+    await screen.findByTestId('task.model.select.load-failed');
+    answer = () => ({ default: MODELS.default, models: [], withheld: [], computed_at: null });
+    fireEvent.click(screen.getByTestId('task.model.select.reload'));
+    expect(await screen.findByTestId('task.model.select.preparing')).toBeInTheDocument();
+    expect(screen.queryByTestId('task.model.select.load-failed')).toBeNull();
+  });
+
+  it('says the same in the form "New task"', async () => {
+    const t = await taskWorld();
+    let answer: () => unknown = () => ({ default: MODELS.default, models: [], withheld: [], computed_at: null });
+    t.client.on('GET /v1/modes', () => MODES);
+    t.client.on(`GET /v1/orgs/${t.org}/models`, () => answer());
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    mount(t, [{ path: '/', element: <Composer org={t.org} wg={t.wg} /> }], '/');
+    await screen.findByTestId('composer.model.preparing');
+    answer = () => Promise.reject(new HubError('unavailable', 503));
+    act(() => void applyFrame(t.store, 'org_models', { org_id: t.org, computed_at: UNTIL }, 0));
+    expect(await screen.findByTestId('composer.model.load-failed')).toHaveAttribute('data-code', 'unavailable');
+    expect(screen.queryByTestId('composer.model.preparing')).toBeNull();
+    answer = () => ({ ...MODELS, computed_at: UNTIL });
+    fireEvent.click(screen.getByTestId('composer.model.reload'));
+    await waitFor(() => expect(screen.queryByTestId('composer.model.load-failed')).toBeNull());
+    expect(options(screen.getByTestId('composer.model')).length).toBeGreaterThan(1);
+    expect(screen.queryByTestId('composer.model.preparing')).toBeNull();
+  });
+
   it('says "Default (settings)" for a task without a model of its own', async () => {
     await details({ task: { owner_id: OTHER, main_session_id: null } });
     expect(chosen()).toHaveTextContent('Default (settings)');

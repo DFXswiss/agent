@@ -218,6 +218,8 @@ RULES: tuple[TableRule, ...] = (
     # the person's step confirmations of the org's users' agents (ADR-1750 gap G1): bound to one request and expired
     # within minutes, so a restored row admits nothing
     TableRule("step_confirmation", USER_ROWS),
+    # the own proofs of the org's users' agents (ADR-4880): an agent is restored revoked, so no restored row is acted on
+    TableRule("agent_proof", USER_ROWS),
     # who runs the user's passes, who leads what, and the watched tasks: IDs, names of sessions and times only
     TableRule("orchestrator_claim", USER_ROWS),
     TableRule("orchestrator_lead", USER_ROWS),
@@ -360,6 +362,7 @@ RULES: tuple[TableRule, ...] = (
     TableRule("installation_reach", ORG_ROWS),
     TableRule("core_branch", ORG_ROWS),
     TableRule("core_base_move", ORG_ROWS),  # ADR-3826: the newest move of a branch
+    TableRule("core_pull_awaited", ORG_ROWS),  # ADR-4716: the check results the pull readers still wait for
     TableRule("core_branch_place", ORG_ROWS),
     # the heads of a branch, its red phases and then their causes (ADR-4679) and notices (ADR-4979)
     TableRule("core_branch_head", ORG_ROWS),
@@ -1389,6 +1392,11 @@ EXCLUDED: Mapping[str, str] = {
         " 20270101113202_org_model_list), derived from the model catalog, the settings, the records of model access,"
         " their readings and limits: a restored hub holds none and its job models.lists computes them"
     ),
+    "org_model_list_alive": (
+        "the hub-wide mark by which the job models.lists says that it lives (ADR-5092 decision 14, migration"
+        " 20270102023127_org_model_list_alive): no org's data, derived; a restored hub holds none and the first pass"
+        " of its job begins it anew"
+    ),
     "task_figure": (
         "the consumption figures of each task in one row (ADR-477, migration 20261229023000_task_figures), derived from"
         " its sessions, counters, measured totals and reservations: a restore's trigger gives every task its row, and"
@@ -1434,6 +1442,19 @@ EXCLUDED: Mapping[str, str] = {
     "community_reader": (
         "the community figures of each reader (KONZEPT E-101, migration 20270101140428_community_reader), derived from"
         " community_member and community_message: a restore's triggers fill it"
+    ),
+    "pr_task_part": (
+        "the tasks that took part in a pull request with their newest time (KONZEPT E-101, migration"
+        " 20270102011538_pr_task_part), derived from pr_involvement and pr_link: a restore's triggers fill it"
+    ),
+    "pr_part_total": "the number of these tasks per pull request (same migration): filled by the same triggers",
+    "attention_org_total": (
+        "the open tasks of each person per organization and situation (KONZEPT E-101, migration"
+        " 20270102011540_attention_org_total), derived from the records, the memberships and the accesses: a restored"
+        " hub holds none and its job attention.organizations counts them"
+    ),
+    "attention_org_due": (
+        "the persons and organizations whose numbers wait for that job (same migration): a restore's triggers mark them"
     ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"

@@ -30,11 +30,11 @@ hosted orchestrator (`agent_hub.monitorops.orchestrator.place`) and the next ses
   one. The hub gives it no combination for the first program (`agent_hub.agents.pinning`), so one without a combination
   is open as well; it gets one once the second program wins or an organization's logged-out subscription of that one
   has to keep it from paid access (`Combination.gated`), and one that has a combination keeps having one.
-- No choice here takes the lock of the choices of new tasks (`choice.CHOICE_LOCK`, so `choice.Asked.starts` stays
-  false). Every caller holds the lock of the task and with it the global audit lock (`agent_hub.sessions.taskstate`),
-  and a creation takes the audit lock while it holds the lock of the choices: taken here, the two could wait for each
-  other. The audit lock makes the choices here one after the other. Only a creation that chose and did not store its
-  task yet is not seen: two equal accesses may then get their tasks unevenly, and nothing else depends on it.
+- No choice here takes the access lock (`access.ACCESS_LOCK`, so `choice.Asked.starts` stays false). Every caller holds
+  the lock of the task and with it the global audit lock (`agent_hub.sessions.taskstate`), which a creation holds while
+  it chooses, so the choices here and those of new tasks come one after the other and count each other. A caller that
+  places the session takes the placement lock after this choice, and that lock comes before the access lock
+  (`agent_hub.scheduler.occupancy`, "Lock order").
 """
 
 from __future__ import annotations

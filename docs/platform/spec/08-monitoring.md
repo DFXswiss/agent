@@ -491,7 +491,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Not counted: a pass that tried no task
   - Buckets: 0.1, 0.5, 1, 5, 10, 20, 30, 60 and 120 seconds and `+Inf`; the hub writes `le="60.0"`, and a collector may store it as `le="60"`, so a query matches both with `le=~"60([.]0)?"`
   - Reading: the passes longer than a minute since the start of the hub process are `agent_hub_coordinator_pass_seconds_count - ignoring (le) agent_hub_coordinator_pass_seconds_bucket{le=~"60([.]0)?"}` of the same job
-  - Reading over a period, also across a start of the hub: the queries of the [runbook of the trial](../runbooks/coordinator-trial.md), section 6.3
+  - Reading over a period, also across a start of the hub: the log line of each pass, as in the [runbook of the trial](../runbooks/coordinator-trial.md), section 6.1
   - Type: histogram / counter / counter
   - Labels: `job` (`coordinator.sweep`, `coordinator.step`), the histogram also `le`
 - Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that ended at the limit of their parts with items left, which the runner sends with its next push);
@@ -982,7 +982,7 @@ Where each rule counts under §1.2:
 - Device alerts (the host and its runner's link to the hub): `agent-runner-textfile-absent`, `agent-runner-textfile-stale`, `agent-runner-capacity-low`, `agent-runner-sync-fatal`, `agent-runner-hub-disconnected`, `agent-runner-hub-unreachable`.
 - Runner alerts at the device (the runner process, its store, queues, volumes and accounts; no host value and no device state of a device view):
   - the process: `agent-runner-self-check-failed`, `agent-runner-threads-high`, `agent-runner-memory-high`, `agent-runner-loop-stalls`, and by the hub's own measurement `agent-hub-device-prompts-late` and `agent-hub-device-operations-waiting`;
-  - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-task-wipe-failed`;
+  - its store, queues and reads: `agent-runner-store-pool-timeouts`, `agent-runner-admission-wait`, `agent-runner-reads-slow`, `agent-runner-outbox-rejected`, `agent-runner-outbox-backlog`, `agent-runner-task-wipe-failed`;
   - its work VM boundary and volume: `agent-runner-workvm-boundary`, `agent-runner-workvm-volume`;
   - its accounts: `agent-runner-github-identity-foreign`, `agent-runner-github-quota-low`, `agent-runner-subscription-unmeasurable`.
 - VM and session alerts (the device in their labels is only the place):
@@ -1164,6 +1164,9 @@ The rules:
 - Rule: `agent-runner-outbox-rejected`
   - Expression (sketch): `increase(agent_runner_device_outbox_rejected_total[15m]) > 0` (log lines `runner.sync item_rejected` and `runner.alert session_transition_rejected` / `outbox_item_rejected` name kind, code and states; HOT-44)
   - For: 0m
+- Rule: `agent-runner-outbox-backlog` (warning, ADR-062 section 3)
+  - Expression (sketch): `max by (server) (agent_runner_device_outbox_backlog) > 50` (the device's reports wait: the hub stores them too slowly, or its answers about an item in conflict come too slowly to settle it, log lines `runner.sync runtime_asked` and `position_late`; `05-runner.md` §2.3)
+  - For: 15m
 - Rule: `agent-runner-subscription-unmeasurable`
   - Expression (sketch): `agent_runner_subscription_unmeasurable_seconds > 1800` (warning; the gauge is an age)
   - For: 0m
@@ -1631,11 +1634,11 @@ The catalogue is `agent_hub.alerts.rules.RULES`; `tests/platform/hub/alerts/test
   `agent-hub-pulls-read-slow` takes its threshold from the default maximum (`agent_hub.http.maximum`).
 - The hub samples these figures once a minute, Grafana's source every 15 s: a condition shorter than a minute can be seen by one of them alone.
 
-**The rules the hub evaluates (34).**
+**The rules the hub evaluates (35).**
 
 | Rules | Input in the hub |
 |---|---|
-| the 31 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
+| the 32 rules `agent-hub-*` | the metrics of `agent_hub.prom` the rule names |
 | `agent-runner-hub-disconnected` | the connection of each active platform device |
 | `agent-runner-vm-broken` | the VMs set aside in the newest samples of a device |
 | `agent-runner-vm-memory` | the memory alarms of a VM's newest sample |
@@ -1644,11 +1647,11 @@ A sample counts for these rules while it is fresh; a device without one has no v
 `agent-hub-database-growth` is `no_data` until the hub has kept the size of the database for a day.
 `agent-hub-mirror-process-gone` is `no_data` while no mirror process was seen and the hub has watched for less than a day.
 
-**The rules that are `no_data` (34).**
+**The rules that are `no_data` (35).**
 
 | Reason | Rules |
 |---|---|
-| `device_only` | every other rule `agent-runner-*` (24) |
+| `device_only` | every other rule `agent-runner-*` (25) |
 | `device_similar` | `agent-runner-capacity-low`, `agent-runner-vm-probe-failed` |
 | `device_first_only` | `agent-runner-task-wipe-failed` |
 | `device_sync_stopped` | `agent-runner-sync-fatal` |
@@ -1695,7 +1698,9 @@ Every item is one row of `hub.ops_item` ([02-data-model.md](02-data-model.md)), 
 - `colour`: `green` only for fresh good data, `yellow` for a state that limits, `red` for a bad one, `grey` for missing or old data
 - `value`: the few figures shown beside the state; they stay the same while nothing changed, so they hold no duration and no time of the measurement
 - `measured_at` and `stale_at`: when the state was measured and until when it holds; both are required for every colour but grey
-- `changed_at`: since when the item has this state and colour without a gap; `write` keeps it, and begins anew after the row had ended
+- `changed_at`: since when the item has this state and colour without a gap, as they are shown
+  - A row that ended is grey since its `stale_at`, whenever a pass finds it, and keeps that begin while nothing new is measured, also as `unknown`.
+  - A new measurement after that begins anew, also with the state and colour of before: nobody knows what was in between.
 
 Every writer reads what its items say in its turn (`agent_hub.ops.store.turn`): it takes the one lock of the writers first, so a pass that waited stores nothing older than the row it replaces.
 Figures found before the turn - the backup and the subscriptions in the memory of a hub process, the answer of the log store - never replace a newer stored measurement.
@@ -1732,6 +1737,7 @@ The job `ops.sources` writes one item per live source of `hub.ops_source` from t
   So a source with a missing or an old result is grey, or worse, and never green.
 - The line is as old as the result that decided it; a green line is as old as the oldest of its results.
 - A result a reporter dated ahead of the hub's clock counts from its arrival, here too.
+  One whose arrival itself lies in the future, as after the hub's clock was set back, counts as grey (§8.3).
 - A retired source loses its row with the next pass.
 - The line leads to `/platform/operations/sources`, which shows every result of the source with its values.
 
@@ -1741,8 +1747,8 @@ The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows 
 - The row `more_series` of a rule (§6.5) is a note at the first of its items, no item of its own.
 - `alerts` is green only while the evaluation of every rule the hub measures holds, each was judged and nothing fires.
   Each of these rules counts by its own row, and the line is as old as the oldest of them: a pass over one rule alone, as over the connections, never prolongs it.
-  It is `unknown` when the hub never evaluated and when one of these rows has ended.
-  The age of an evaluation only says whether it is too old: one dated after the time of the pass counts as made now, for the line and for each alert.
+  It is `unknown` when the hub never evaluated and when one of these rows has ended or is dated in the future (§8.3).
+  An evaluation dated up to a second after the time of the pass counts as made now, for the line and for each alert.
   It is `not_judged` while they hold and a rule the hub measures has no row yet or a listed one that is `no_data`, whatever the reason (§6.5): its figures were too old, it has no series, or no history yet.
   Such a rule was not judged, so the line never says that no alert fires; `value` names how many of how many measured rules that are (`not_judged`, `rules`).
   A rule whose missing series means that all is well by its expression is stored as in order by the evaluation and is none of them.
@@ -1750,7 +1756,7 @@ The job `ops.alerts` writes the kinds `alert` and `alerts` from the stored rows 
 - A rule without a measure in the hub is measured by a device or by the monitoring of the CI and is `no_data` in the hub for good (§6.5).
   It decides nothing about the line, whatever its reason says; the catalogue decides which rules these are.
   The line does not hide them: `value.elsewhere` is their number in every state of the line, and the page shows it as a note, also at a green line.
-- An alert whose evaluation has ended stays in grey, as the last known one.
+- An alert whose evaluation has ended or is dated in the future stays in grey, as the last known one.
 - Which rules were not judged, and the pending ones, stand only on `/platform/alerts`, to which both kinds lead.
 
 A further writer adds its own kind and states.
@@ -1761,6 +1767,9 @@ The page shows a kind or a state it has no word for with a neutral word, never t
 - Every pass turns each expired row of any writer grey and counts it as grey, and a pass is due at the moment the next row expires.
 - Every reader of the table applies `stale_at`.
   The route serves a row whose `stale_at` has passed grey, orders it among the grey ones, and leaves the summary out once it is old, so also a stopped job leaves no green behind.
+- A measurement dated in the future is no current one: the clock was set back after it, and nobody knows how old it is.
+  Writers and readers treat it like one that has ended, in the colour, the order and the summary, and the route gives its end as now.
+  Up to one second counts as the difference of two clocks (`agent_hub.ops.store.AHEAD_SECONDS`).
 - The page turns a row it shows grey at its `stale_at` on the hub's clock; the agent tool prints the answer of the moment.
 
 Comparing a stored time with the clock is no computation of a state at request time (KONZEPT E-101): the state, its end, the order and the numbers are stored.
@@ -1830,15 +1839,23 @@ Four things reach the page no faster than the hub can notice them:
 ### 8.5 What a lost event costs
 
 The regular pass writes the right state whatever became of the event, so a lost one costs at most one interval: 15 seconds for the collection, 60 seconds for the sources and the alerts.
-A pass stores nothing older than what stands there while the clock runs forward: each pass has the time of PostgreSQL's clock, taken once it holds the lock of the writers, and `agent_hub.ops.store.write` drops a reading from outside the turn that is older than the stored one.
+A pass stores nothing older than what stands there: each pass has the time of PostgreSQL's clock, taken once it holds the lock of the writers, and `agent_hub.ops.store.write` drops a reading from outside the turn that is older than the stored one.
 The clock that dates a value also judges its age: the hub's for heartbeats, for the results of the sources and for the backup and the subscriptions a process holds.
-Where that cannot be, as for the ends of the stored rows, a value dated after the judging clock counts as new.
+Where that cannot be, as for the ends of the stored rows, a value dated up to a second after the judging clock counts as new, and one dated later does not count (§8.3).
 In every environment the platform runs, the hub and PostgreSQL share one machine and read the one clock of its kernel, so the two do not differ and a step of that clock reaches both at once.
-Clocks that are set back or more than a second apart are not provided for.
-After a step back the page may be wrong until the clock has caught up, and then the next pass, read or probe puts it right by itself.
-The evaluation of the rules (§6.5, ADR-4754) stands still at its newest time until then: a violation that ends before the clock has caught up may never fire and is not kept, one that still lasts then fires once it has lasted the `for` of its rule by the time of the evaluation.
-Until then a row dated before the step counts as new beyond its end, a newer read of the backup or of a source is refused for its earlier time, so a failure shows late, and the log may name a lost event although none was lost.
-These are accepted limits.
+
+After a clock was set back, the stored rows are grey and the summary is missing until the next pass, and that pass stores what it finds now.
+What follows from other stored times lasts until the clock has caught up, and then the next pass, read or probe puts it right by itself:
+
+- The evaluation of the rules (§6.5, ADR-4754) stands still at its newest time, so the line of the evaluation is `unknown` and the alerts are grey.
+  A violation that ends before the clock has caught up may never fire and is not kept; one that still lasts then fires once it has lasted the `for` of its rule by the time of the evaluation.
+- A newer result of a source is refused for its earlier time, so its line stays grey and a failure shows late.
+- A device counts as online by a heartbeat dated in the future, as on the platform overview (§1.2).
+- The log may name a lost event although none was lost.
+- A row no pass has touched since counts again for the rest of its time once the clock reaches its measurement.
+
+These are accepted limits; none of them but the heartbeat leaves an item green.
+Clocks that run more than a second apart are not provided for.
 
 A change the timed pass finds is logged as a defect of the event path (KONZEPT E-105), with the job and the key of the item (`agent_hub.ops.watch`).
 It is judged when the next pass begins, so an event that was still on its way counts.
