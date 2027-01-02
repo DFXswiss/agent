@@ -46,7 +46,8 @@ SESSIONS_SQL = (
     " 'task_id', CASE WHEN %(own)s THEN s.task_id ELSE"
     " ('0193b000-0000-7000-8000-' || lpad(to_hex(1 + g %% %(tasks)s), 12, '0'))::uuid END,"
     " 'agent_path', (1000 + g)::text,"
-    " 'created_at', s.created_at - make_interval(secs => g), 'archive_state', 'complete', 'archive_unsaved', 3,"
+    " 'created_at', s.created_at - make_interval(secs => g), 'ended_at', s.created_at,"
+    " 'archive_state', 'complete', 'archive_unsaved', 3,"
     " 'archive_object_id', ('0193b002-0000-7000-8000-' || lpad(to_hex(%(first)s + g), 12, '0'))::uuid,"
     " 'archive_at', s.created_at)) r WHERE s.id = %(session)s"
 )
