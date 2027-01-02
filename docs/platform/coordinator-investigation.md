@@ -13,7 +13,7 @@ The times hold while the hub leads the pull request (`Facts.leads`); a task that
 - The state machine is sound: jobs of several pull requests go out side by side, locks prevent a doubled decision, and no path was found that sends a write to GitHub twice.
 - No livelock was found while the base keeps moving, and no security defect.
 - The mode is not ready to be switched on: ten gaps have to be closed first, listed below as G1 to G10.
-  Of these G1, G2, G3, G6, G9 and G10 are closed on `develop` since; the section "Gaps" names the pull requests.
+  All ten are closed on `develop` since; the section "Gaps" names the pull requests.
 - Most of these gaps have one pattern: a step gives up or repeats without an end, and nobody is told.
 
 ## How one pull request is led
@@ -63,6 +63,9 @@ One entry per step: what starts it, what ends it, its longest time, and what fol
   - Starts: the light checks before Review 2, all checks after it.
   - Ends: green or red.
   - Longest time: 6 hours per head (`CHECKS_WAIT`), 15 minutes where nothing makes the checks green by itself (`LIGHT_WAIT`).
+    For held checks the 15 minutes count from the moment the head began to wait for them (`State.stuck_since`).
+    For missing light checks they count from the later of that moment and the hub's newest start or recovery of them (`Facts.light_tried`), within the 6 hours of the head (`machine._checks_end`).
+    So a recovery at minute 10 moves the end to minute 25; when the recovery brought no run either, the job comes at once.
     A fork's head whose light checks have no run waits 15 minutes; once they have one, its 6 hours begin.
   - On failure: the job `ask` with the reason `checks`; for the fork's head without a run the wait for a person (`person_merge`).
 - **rerun**
@@ -121,11 +124,12 @@ A comment whose outcome is unclear is never given back, since it may be on GitHu
 | Reason | Longest time | Then |
 |---|---|---|
 | `checks_pending` | 6 h | `ask` |
-| `checks_held`, `light_missing` | 15 min where nothing makes them green by itself, else 6 h | `ask` |
+| `checks_held` | 15 min where nothing makes them green by itself, else 6 h | `ask` |
+| `light_missing` | 15 min, counted anew from the hub's newest start of them, 6 h at most | `ask` |
 | `read_failed`, `read_throttled`, `not_read_yet` | 6 h while the checks are unread | `ask` |
 | `rerun_pending` | 15 min | `fix_checks` |
 | `auto_fix` | 2 h, 6 h with work | `ask` |
-| `turn_open` | without a Review 1 10 min after the last write, 1 h at most; else none | Review 1 |
+| `turn_open` | without a Review 1 10 min after the last write, 1 h at most; else 2 h without a sign of work | Review 1, else the next step |
 | `merge_unknown` | 15 min, 2 h with an automatic repair | `conflict` after a conflicting last answer or with an automatic repair outstanding, else the review |
 | `change_unread`, `carry_pending` | 10 min | Review 1 |
 | `review_running` | 4 h | second try |
@@ -147,10 +151,12 @@ These are estimates from the constants; the time of a review and of a check is n
 - From the last fix to the merge the hub itself adds 5 to 10 minutes when all goes well.
 - One disturbance adds up to 6 hours (the light checks never start), up to 8 (a review hangs twice), or has no end (a turn hangs).
 - Two of these are shorter since: the main session's own turn holds a head for 10 minutes after its last write (G11), and light checks without a run give a job after 15 minutes (G1).
+  Those 15 minutes count anew from the hub's newest start of the light checks, so a recovery moves them (step `checks`).
+- A turn that hangs has an end since: after 2 hours without a sign of work it holds nothing any more (G4, `store.hung`).
 
 ## The known causes of the standstill of 2026-12-27
 
-Where a row of the two tables names G3, G9, G11 or G14 as open, the gap is closed since ("Closed since this investigation" below).
+Where a row of the two tables names G3, G7, G9, G11 or G14 as open, the gap is closed since ("Closed since this investigation" below).
 
 | Cause | Today | Proof |
 |---|---|---|
@@ -238,7 +244,7 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 
 ### Closed since this investigation
 
-The table names the gaps whose repair is merged into `develop`, as of 2026-12-31; a gap it does not name is not closed there.
+The table names the gaps whose repair is merged into `develop`, as of 2027-01-02; a gap it does not name is not closed there.
 The other sections describe the state at the commit named at the top unless a sentence names a later repair.
 
 | Gap | Repaired by | Follow-ups |
@@ -246,7 +252,9 @@ The other sections describe the state at the commit named at the top unless a se
 | G1 | #4696 | #4770, #4823, #4824, #4835, #4863 |
 | G2 | #4697 | #4748, #4825, #4903 |
 | G3 | #4711 | #4844 |
+| G4, G5, G15, G17, G18, G20, G22, G23, G24 | #4700 | #4816, #4926, #5154, #5249 |
 | G6 | #4714 | none merged |
+| G7, G8, G26 | #4701 | #4886, #5597 |
 | G9 | #4693 | #4770, #4822 |
 | G10 | #4695 | #4785, #4861, #4879 |
 | G11, G12, G13 | #4702 | #4854, #4871 |
@@ -255,7 +263,9 @@ The other sections describe the state at the commit named at the top unless a se
 | G19 | #4711 | #4844 |
 | G21 | #4703 | #4833 |
 | G25 | #4742 | #4758 |
+| G27 | #4737 | #4820, #4971 |
 
+- #4700 also brought the work of #4698 and #4718 into `develop`, so neither of these two was merged by itself.
 - G3: the step `done` names a stopped, queued or running merge, and time with stale facts is none of the hub's hour ([ADR-3371](adr/3371-a-finished-pull-request-names-what-holds-it.md) points 2 and 6).
 - G14: the runner keeps the list of a prompt's jobs before the guest gets it, so a restart hands none a second time ([ADR-3486](adr/3486-every-pull-request-of-a-task-is-driven-in-parallel.md)); a prompt the guest lost is handed again after 15 minutes of rest.
   Its limits - a link to the guest that was down, an older runner, a registration whose answer was lost - are named there.
@@ -269,6 +279,7 @@ The other sections describe the state at the commit named at the top unless a se
   - A start answered by an error or a timeout counts as carried out, and in `DFXswiss/agent` the next job comes after 6 hours.
   - Only in the two repositories where the job `rerun` never comes, a check that a failing runner turned red gives the job `fix_checks`, whose text forbids a new run, so the same job returns without an end; elsewhere one new run comes first.
   - Repaired by #4696: a start that brought no run is recovered once, and where nothing makes the checks green by itself the job `ask` comes after 15 minutes, or at once when the recovery brought no run either.
+    For missing light checks those 15 minutes count anew from the hub's newest start or recovery of them (step `checks`).
   - The hub also starts a light run once more that a proven failure of a runner or of GitHub ended, except where the platform's own CI controller already repeats it.
   - For every other foreign cause `fix_checks` names a way that ends: the cause and its proof in the pull request's text, then one new head ([ADR-1467](adr/1467-coordinator-triage-of-red-checks.md) section 2).
 - **G2**: A few minutes of failing merge calls stop the merge of a pull request for good.
@@ -330,7 +341,7 @@ The other sections describe the state at the commit named at the top unless a se
 - **G25**: The head of a fork waited for its checks without a limit or a signal.
   - Closed on 2026-12-31: after 15 minutes it names the person who has to go on ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
 - **G26**: A change of the responsible task starts the state of a pull request anew.
-  - Repaired after this investigation: the new task goes on from the state kept for the same head (the same addendum).
+  - Repaired after this investigation: the new task goes on from the state kept for the same head ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The way back").
 - **G27**: No alert was found that uses the late and silent steps.
   - Closed on 2026-12-31: the alert rule `agent-hub-coordinator-standstill` fires once the count of a cause stays above 0 for 5 minutes (`agent_hub.coordinator.standstill`); it also counts the decisions that keep failing (G6).
 - **G28**: One webhook delivery that always fails would hold every later one; no such delivery was found.
