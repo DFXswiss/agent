@@ -2888,27 +2888,29 @@ def test_an_order_nobody_knows_keeps_the_latest_time_it_can_have(writer: Connect
     assert row == (None, FIXED_NOW + timedelta(seconds=20))
 
 
+SECOND = FIXED_NOW.replace(microsecond=0)
+"""GitHub names its times in whole seconds, so the seconds of these tests count from one."""
 BOUNDS = "present, pushed_from, pushed_until, deleted_from, deleted_until"
 Delivery = tuple[bool, int | None, int]
 """A push (True) or a deletion of the branch `work`, GitHub's time of it or None, and when the hub received it."""
 
 
-def delivered(writer: Connection, delivery: Delivery, *, relayed: int | None = None) -> None:
+def delivered(writer: Connection, delivery: Delivery, *, relayed: int | None = None, branch: str = "work") -> None:
     there, pushed, seconds = delivery
-    payload = gh.push(double(), "refs/heads/work", HEAD, NEW_HEAD if there else "0" * 40, 1000)
+    payload = gh.push(double(), f"refs/heads/{branch}", HEAD, NEW_HEAD if there else "0" * 40, 1000)
     repo = {name: value for name, value in payload["repository"].items() if name != "pushed_at"}
     if pushed is not None:
-        repo["pushed_at"] = int(FIXED_NOW.timestamp()) + pushed
-    now = FIXED_NOW + timedelta(seconds=seconds if relayed is None else relayed)
-    received = None if relayed is None else FIXED_NOW + timedelta(seconds=seconds)
+        repo["pushed_at"] = int(SECOND.timestamp()) + pushed
+    now = SECOND + timedelta(seconds=seconds if relayed is None else relayed)
+    received = None if relayed is None else SECOND + timedelta(seconds=seconds)
     handoff.hand_off_safely(writer, "push", {**payload, "repository": repo}, 1, now, received=received)
 
 
-def bounds(writer: Connection) -> tuple[Any, ...]:
+def bounds(writer: Connection, branch: str = "work") -> tuple[Any, ...]:
     """Whether the branch is there, and the four bounds in seconds."""
-    found = writer.execute(f"SELECT {BOUNDS} FROM hub.core_branch_place").fetchone()
+    found = writer.execute(f"SELECT {BOUNDS} FROM hub.core_branch_place WHERE name = %s", (branch,)).fetchone()
     assert found is not None
-    return (found[0], *(None if when is None else int((when - FIXED_NOW).total_seconds()) for when in found[1:]))
+    return (found[0], *(None if when is None else int((when - SECOND).total_seconds()) for when in found[1:]))
 
 
 @pytest.mark.parametrize(
@@ -2932,11 +2934,10 @@ def test_the_place_of_a_branch_is_the_same_in_whatever_order_its_deliveries_come
 ) -> None:
     """Review 2 of #5282: what one delivery proved, no other one takes away, and none counts for more by its order."""
     listed(writer)
-    for order in permutations(deliveries):
-        writer.execute("DELETE FROM hub.core_branch_place")
+    for number, order in enumerate(permutations(deliveries)):
         for delivery in order:
-            delivered(writer, delivery)
-        assert bounds(writer) == expected
+            delivered(writer, delivery, branch=f"work-{number}")
+        assert bounds(writer, f"work-{number}") == expected
 
 
 def test_a_delivery_without_githubs_time_counts_from_when_the_hub_received_it(writer: Connection) -> None:
@@ -2968,10 +2969,10 @@ def test_the_first_delivery_after_a_hub_of_before_the_bounds_takes_them_from_its
     listed(writer)
     delivered(writer, (False, 1, 1))
     delivered(writer, (True, None, 2))
-    when = None if pushed is None else FIXED_NOW + timedelta(seconds=pushed)
+    when = None if pushed is None else SECOND + timedelta(seconds=pushed)
     writer.execute(
         "UPDATE hub.core_branch_place SET present = %s, at = %s, pushed_at = %s",
-        (kept, FIXED_NOW + timedelta(seconds=20), when),
+        (kept, SECOND + timedelta(seconds=20), when),
     )
     delivered(writer, delivery)
     assert bounds(writer) == expected

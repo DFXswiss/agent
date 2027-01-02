@@ -273,8 +273,8 @@ def test_an_identity_with_the_right_to_push_writes_to_the_repository_as_before(
 def test_a_pull_request_of_a_reader_without_the_head_in_a_fork_stays_in_the_repository(
     store_dsn: str, start_github: Callable[..., GitHub], tmp_path: Path
 ) -> None:
-    """The head branch is a branch of the repository (someone with the right made it): no fork, or a fork without
-    it, leaves the pull request as it was."""
+    """The head branch is a branch of the repository (someone with the right made it), as the hub knows: the pull
+    request stays there, and the fork says nothing."""
     github = start_github(world=reader_world())
     mine = github.double.world.repo("octo-user", "hello-mine")
     assert mine is not None
@@ -629,9 +629,13 @@ def test_the_pull_request_route_needs_a_fork_with_the_head() -> None:
             ({USER: LOGIN, own: (200, A_FORK)}, f"{FORK} has no branch of that name"),
         ):
             async with client(answers) as made:
-                with pytest.raises(CheckFailed, match=missing) as caught:
+                with pytest.raises(CheckFailed) as caught:
                     await fork.pull_route(made, REPO, READ_ONLY, "work")
                 assert caught.value.code == "not_found"
+                message = caught.value.message or ""
+                assert missing in message
+                assert message.isascii()
+                assert len(message) <= 1024
         async with client({USER: LOGIN, own: (200, A_FORK), ref: A_TIP}) as made:
             assert await fork.pull_route(made, REPO, READ_ONLY, "work") == {"repo": FORK, "head": "octo-user:work"}
         async with client({USER: LOGIN, own: (200, A_FORK), ref: (502, "down")}) as made:

@@ -358,9 +358,9 @@ def test_a_head_the_hub_places_in_the_fork_is_never_taken_from_the_repository(
     github = start_github(world=forked_world())
     if held == "the branch is in the repository too":
         advance(github, REPO, "topic", {"later.txt": "later\n"})
-        mine = github.double.world.repo(*FORK.split("/"))
-        assert mine is not None
-        del mine.refs["refs/heads/topic"]
+    mine = github.double.world.repo(*FORK.split("/"))
+    assert mine is not None
+    del mine.refs["refs/heads/topic"]
 
     async def body(r: R10) -> None:
         _kit, _company, sid, hub = await started(r)

@@ -115,9 +115,15 @@ class OpsHub:
             if (method, target) == ("POST", "/v1/device/operations"):
                 return self.handle(body)
             if method == "GET" and target.startswith("/v1/device/core-writer/"):
-                # no company account writes here: the acting account goes on as it may, in its fork
-                change = "act=change" in target
-                reason, home = ("author", None) if change else ("no_writer", "fork")
+                # no company account writes here: the acting account goes on as it may, in its fork. The head of a new
+                # pull request is there when the task wrote it there, else the hub knows it in the repository
+                reason, home = "no_writer", "fork"
+                if "act=change" in target:
+                    reason, home = "author", None
+                elif "fork=1" in target:
+                    reason = "fork"
+                elif "act=pull" in target:
+                    home = "repository"
                 return 200, {"writer": None, "reason": reason, "home": home}
             return original(method, target, body)
 

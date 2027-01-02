@@ -144,8 +144,9 @@ def test_a_redirect_of_the_original_name_leads_to_the_fork_list() -> None:
             routed = await fork.route(made, REPO, READ_ONLY)
             assert routed is not None
             assert routed["repo"] == FORK
-            with pytest.raises(CheckFailed, match=f"{FORK} has no branch of that name"):
+            with pytest.raises(CheckFailed) as caught:
                 await fork.pull_route(made, REPO, READ_ONLY, "work")
+            assert f"{FORK} has no branch of that name" in (caught.value.message or "")
         # a refusal or a same-named repository of another network is no answer either
         for own in ((403, "Forbidden"), (200, {**A_FORK, "parent": {"full_name": "someone/else"}}), (200, "junk")):
             async with client({**answers, OWN: own}) as made:
