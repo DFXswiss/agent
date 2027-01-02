@@ -6,6 +6,7 @@ Status: Accepted (2026-11-24)
 - Deviates from DESIGN.md: no
 - Summary: The audit is complete by construction: the request pipeline settles every write (own row, else `request.write`; refusals `request.refused` after the rollback); reads recorded before the answer with repeats counted (`audit.repeat`); the session's own events summarised per session and scope (`event.append_batch`).
   Since the addendum of 2026-12-15 (section 4) the summary also counts the device's records `workvm.run`, `workvm.state`, `operation.params` and `operation.result`.
+  Since the amendment of 2027-01-01 (section 4) an operation leaves one audit row, the row of its end.
   Since [ADR-3022](3022-what-the-hub-stops-keeping.md) work VMs write no events, and the pulls of a device in one window are one row whatever they filter by.
 
 ## Context
@@ -332,6 +333,22 @@ events (ADR-057) stays.
   Only an operation without a session is counted in a row with the session empty, and the task empty when it names
   none.
   Every other kind keeps its own row.
+- Amendment of 2027-01-01 (#5339): an operation leaves one audit row instead of three.
+  Before, a finished operation left `operation.accepted`, `operation.executing` and `operation.succeeded` (or `failed`, `expired`).
+  The three rows repeated the same operation, type, identity and person; only the action and the time differed.
+  - The one row is the row of its end.
+    Its detail names `accepted_at` and `started_at`, so the row alone shows when the operation was accepted, started and ended.
+    `accepted_at` and `started_at` are null where that step never happened.
+  - The hub writes no `operation.executing` any more.
+  - It writes `operation.accepted` only when the decision keeps more than the operation itself: what the check of a record decided, the digest and the outcome of a to-do's work, or the end of a review comment.
+    A repetition of the registration is answered from that row (`agent_hub.operations.register.REPLAY_AUDIT`).
+    An accepted operation without such a row passed the local check and decided nothing else.
+  - The registration of an accepted operation without a row of its own declares its audit deferred (section 1), so the pipeline adds no `request.write` in its place.
+  - A refusal (`rejected`, `denied`) and a `duplicate` leave their row at the decision, as before: it is their end.
+  - An operation that is still open has no audit row yet.
+    Its steps stand in `hub.operation_transition` from the first one on, each with its time and the reporting device, and `hub.operation` holds `decided_at`, `started_at` and `finished_at`.
+  - Rows written before stay.
+    The hash chain links each row to the one before it, whatever its action, so fewer rows leave it whole.
 
 ### 5. Blocked attempts of sessions
 Hook denials are audited (`hook.denied`, unchanged).

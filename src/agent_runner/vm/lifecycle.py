@@ -144,9 +144,13 @@ reasons `vm_start_failed` and `capacity_exhausted`.
 
 Further rules:
 - `health_pass()` (task `vm-idle`, every 5 s): a running VM whose guest fails the health probe 3 times in a row
-  (unreachable, `broken`, or not assigned to its workgroup) is reported through `on_unreachable` (the session start
-  fails its sessions with `guest_unreachable`) and restarted once; when it fails again after that restart it is
-  stopped and reported (`vm.unhealthy_stopped`).
+  (unreachable, `broken`, or not assigned to its workgroup) is reported through `on_unreachable` (the session area
+  leaves suspended and resuming sessions as they are and fails every other one with `guest_unreachable`, also an
+  idle one, `SessionService.vm_unreachable`) and restarted once; when it fails
+  again after that restart, or the restart fails, it stays stopped and is reported (`vm.unhealthy_stopped`). A VM left
+  stopped is reported through `on_unreachable` once more after the stop, before anybody may start it again: a session
+  that was suspended or resuming at the first report and ran by then fails like the others (`_left_stopped`). Until
+  that report is done the session area suspends no session that runs in the VM (`handles_unhealthy`).
 - A VM whose instance is gone when it is stopped (`LimaNotFound`, HOT-38) is never put back to `running`: its row is
   deleted at once (`_lost`, `vm.instance_missing`) and `rebuild_pass()` (task `vm-pool`) makes a fresh VM of the
   newest golden for its workgroup; the sessions continue from their checkpoints at their next prompt. A lost VM without
@@ -513,6 +517,7 @@ class VmManager:
         self._refill_wanted = asyncio.Event()
         self._failures: dict[str, int] = {}
         self._recovered: set[str] = set()
+        self._in_handling: set[str] = set()  # the unhealthy VMs handled right now (`handles_unhealthy`)
         # Workgroup VMs whose instance was found missing, waiting for their fresh successor (`rebuild_pass`).
         self._rebuild: dict[str, VmRow] = {}
         # Stopped outdated VM -> the last refusal of its replacement at a session start, logged once per change.
@@ -2459,25 +2464,55 @@ class VmManager:
                 if current is not None and current.state != "deleted":
                     await self._lost(current)
             return
-        await self.on_unreachable(row)
-        async with self.claims.alone(row.wg_id, row.id, "restart", cpus=row.cpus):
-            current = await records.get(env.db, row.id)
-            if current is None or current.state != "running":
-                return
-            if row.id in self._recovered:
-                self._recovered.discard(row.id)
-                with contextlib.suppress(LimaError):
-                    await self._stop(current)
-                env.log("vm.unhealthy_stopped", {"vm_id": row.id})
-                return
-            env.log("vm.unhealthy_restart", {"vm_id": row.id})
-            try:
-                stopped = await self._stop(current)
-                self._recovered.add(row.id)
-                await self._restart(stopped)
-            except (RunnerError, LimaError) as exc:
-                self._recovered.discard(row.id)
-                env.log("vm.unhealthy_stopped", {"vm_id": row.id, "code": exc.code})
+        self._in_handling.add(row.id)
+        try:
+            await self.on_unreachable(row)
+            async with self.claims.alone(row.wg_id, row.id, "restart", cpus=row.cpus):
+                try:
+                    await self._restart_unhealthy(row)
+                except BaseException:  # also on cancellation: the VM may be stopped already
+                    with contextlib.suppress(Exception):  # the failure itself is raised, never one of the report
+                        await self._left_stopped(row)
+                    raise
+                await self._left_stopped(row)
+        finally:
+            self._in_handling.discard(row.id)
+
+    def handles_unhealthy(self, vm_id: str) -> bool:
+        """Whether the handling of the unhealthy VM runs, from before its first `on_unreachable` until after its last:
+        a session that runs in the VM meanwhile is failed by that report, and nobody else suspends it
+        (`SessionService.vms_stopped`, `vm_lost`). Only in memory: a restarted daemon handles no VM."""
+        return vm_id in self._in_handling
+
+    async def _restart_unhealthy(self, row: VmRow) -> None:
+        """Stop the VM and start it again once; at the second failure it stays stopped (the caller holds the VM)."""
+        env = self.env
+        current = await records.get(env.db, row.id)
+        if current is None or current.state != "running":
+            return
+        if row.id in self._recovered:
+            self._recovered.discard(row.id)
+            with contextlib.suppress(LimaError):
+                await self._stop(current)
+            env.log("vm.unhealthy_stopped", {"vm_id": row.id})
+            return
+        env.log("vm.unhealthy_restart", {"vm_id": row.id})
+        try:
+            stopped = await self._stop(current)
+            self._recovered.add(row.id)
+            await self._restart(stopped)
+        except (RunnerError, LimaError) as exc:
+            self._recovered.discard(row.id)
+            env.log("vm.unhealthy_stopped", {"vm_id": row.id, "code": exc.code})
+
+    async def _left_stopped(self, row: VmRow) -> None:
+        """Report the VM through `on_unreachable` once more when it does not run now, whatever left it so: a session
+        resumed between the first report and the stop has lost its agent, and no guest reports its end. The caller
+        still holds the VM, so nobody has started it again and no session runs on it. A VM that runs again reports its
+        sessions itself; those of a lost one were handled by `_lost`."""
+        current = await records.get(self.env.db, row.id)
+        if current is not None and current.state in ("stopping", "stopped"):
+            await self.on_unreachable(current)
 
     # -- startup reconciliation --------------------------------------------------------------------------------
 

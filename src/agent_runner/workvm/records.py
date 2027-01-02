@@ -310,6 +310,19 @@ async def unmark(db: Any, vm: WorkVm) -> bool:
     return changed > 0
 
 
+async def restore(db: Any, vm: WorkVm, reason: str | None, *, held: bool = False) -> None:
+    """Take the mark `deleting` off a VM that stays after all: it gets back its state of `vm` and the teardown `reason`
+    its row had before the mark. `unmark` may have taken that reason off just before the mark, or found the row
+    `deleting` and left it, so by its rule the reason comes back only while no session that stays may use the VM, read
+    under the session's lock in the same transaction. `held`: an end for a move holds the VM (`WorkVms.end_marks`), so
+    the reason comes back whoever stays."""
+    async with staying(db, vm.task_id, session_id=vm.session_id) as (conn, found):
+        await conn.execute(
+            "UPDATE runner.workvm SET state = %s, delete_reason = %s WHERE id = %s AND state = 'deleting'",
+            (vm.state, reason if held or not found else None, vm.id),
+        )
+
+
 async def update(db: Any, workvm_id: str, *, expect: Sequence[str] | None = None, **fields: Any) -> WorkVm | None:
     """Set columns of a row (only while it is in one of the `expect` states, when given); None: no such row."""
     names = sorted(fields)
@@ -828,11 +841,18 @@ async def active_sessions(db: Any, task_id: str, *, except_id: str | None = None
 
 @asynccontextmanager
 async def staying(
-    db: Any, task_id: str | None, *, session_id: str | None = None, without: Sequence[str] = (), ending: bool = False
+    db: Any,
+    task_id: str | None,
+    *,
+    session_id: str | None = None,
+    without: Sequence[str] = (),
+    ending: bool = False,
+    working: bool = False,
 ) -> AsyncIterator[tuple[Any, bool]]:
     """Whether a session stays: `session_id` alone when given (`task_id` is not read then), else any session of the
     task on this device other than those of `without`. One that is `stopping` does not stay, it may end at any moment;
-    with `ending` it still counts until it ended (`stopped`, `failed`). The one read for every decision that drops a
+    with `ending` it still counts until it ended (`stopped`, `failed`). With `working` one that is `suspended` does not
+    count either (the VM of a paused session, `WorkVms.pause`). The one read for every decision that drops a
     hold (`WorkVms.ending`), takes a mark off or lets a teardown delete a VM: the caller acts on the answer inside the
     block, with the transaction's connection when it changes a row.
 
@@ -842,8 +862,11 @@ async def staying(
     two ends cannot wait for each other. The wait has no time limit of its own, like every other row lock of the runner:
     a change of a session's state holds the row for a few statements of one transaction. The answer False holds no lock
     and needs none: no session leaves `stopping` but for its end, and none leaves `stopped` or `failed`
-    (`sessions.records.allowed`)."""
+    (`sessions.records.allowed`). With `working` it says only what was so at the read: a suspended session may come
+    back."""
     gone = ["stopped", "failed"] if ending else ["stopping", "stopped", "failed"]
+    if working:
+        gone.append("suspended")
     asked = "id = %s" if session_id is not None else "task_id = %s"
     async with db.connection() as conn, conn.transaction():
         stays = False
@@ -867,11 +890,18 @@ async def staying(
 
 
 async def stays(
-    db: Any, task_id: str, *, session_id: str | None = None, without: Sequence[str] = (), ending: bool = False
+    db: Any,
+    task_id: str,
+    *,
+    session_id: str | None = None,
+    without: Sequence[str] = (),
+    ending: bool = False,
+    working: bool = False,
 ) -> bool:
-    """The answer of `staying` for a caller that needs no lock: it acts only on False, which stays true, and an answer
-    True that is no longer true when it is used changes nothing it does."""
+    """The answer of `staying` for a caller that needs no lock: it acts only on False, which stays true (with `working`
+    as of the read), and an answer True that is no longer true when it is used changes nothing it does."""
     answer = False
-    async with staying(db, task_id, session_id=session_id, without=without, ending=ending) as (_conn, found):
+    asked = staying(db, task_id, session_id=session_id, without=without, ending=ending, working=working)
+    async with asked as (_conn, found):
         answer = found
     return answer

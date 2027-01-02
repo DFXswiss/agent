@@ -1208,7 +1208,7 @@ def test_health_failures_restart_once_then_stop(harness: Harness) -> None:
     assert after_two == {row.id: 2}
     assert restarted.state == "running"
     assert final.state == "stopped"
-    assert harness.unreachable == [row.id, row.id]
+    assert harness.unreachable == [row.id] * 3  # once for the restart, twice for the VM that stays stopped
     names = [name for name, _ in harness.logs]
     assert names.count("vm.unhealthy_restart") == 1
     assert ("vm.unhealthy_stopped", {"vm_id": row.id}) in harness.logs
@@ -1248,8 +1248,80 @@ def test_health_of_a_guest_assigned_elsewhere_and_vanished_rows(harness: Harness
         await manager._unhealthy(row)
 
     harness.run(body)
-    assert harness.unreachable == [row.id]
+    assert harness.unreachable == [row.id, row.id]  # it does not run: reported once more
     assert not any(name.startswith("vm.unhealthy") for name, _ in harness.logs)
+
+
+@pytest.mark.parametrize(
+    ("case", "state"),
+    [
+        ("restarted", "running"),
+        ("second failure", "stopped"),
+        ("no room", "stopped"),
+        ("set aside", "stopped"),
+        ("unexpected error", "stopped"),
+        ("cancelled", "stopped"),
+        ("not stopped", "running"),
+        ("instance lost", "deleted"),
+    ],
+)
+def test_a_vm_that_does_not_run_after_its_handling_is_reported_once_more(
+    harness: Harness, monkeypatch: pytest.MonkeyPatch, case: str, state: str
+) -> None:
+    """Every way the handling of an unhealthy VM ends: only a VM that is stopped then is reported a second time, after
+    the stop and while it is still held, so nobody has started it again; an error of that second report never hides
+    the failure the handling ended with."""
+    harness.add_golden()
+    harness.settings = settings(pool_size=0)
+    row = harness.run(ensure())
+    raised = {"unexpected error": ValueError, "cancelled": asyncio.CancelledError}.get(case)
+
+    async def body(manager: VmManager) -> Any:
+        reports: list[tuple[str, bool]] = []
+        handled: list[bool] = []
+
+        async def on_unreachable(reported: Any) -> None:
+            current = await records.get(manager.env.db, reported.id)
+            assert current is not None
+            reports.append((current.state, manager.claims.holder(row.id) is not None))
+            handled.append(manager.handles_unhealthy(row.id))
+            if case == "instance lost":
+                harness.fake.instances.pop(row.lima_name)
+            if raised is not None and len(reports) == 2:
+                raise RuntimeError("the second report")
+
+        async def restart(_: Any) -> None:
+            assert raised is not None
+            raise raised("the restart")
+
+        manager.on_unreachable = on_unreachable
+        if case == "second failure":
+            manager._recovered.add(row.id)
+        elif case == "no room":
+            harness.measured = harness.physical_mib - 32768 + 1  # less than the reserve is really free
+        elif case == "set aside":
+            harness.fake.dead.add(row.lima_name)
+        elif case == "not stopped":
+            harness.fake.fail["stop"] = (1, "", "boom\n")
+        elif raised is not None:
+            monkeypatch.setattr(manager, "_restart", restart)
+        if raised is None:
+            await manager._unhealthy(row)
+        else:
+            with pytest.raises(raised, match="the restart"):
+                await manager._unhealthy(row)
+        final = await records.get(manager.env.db, row.id)
+        assert final is not None
+        assert all(handled)  # the session area is told that the handling runs, and that it ended
+        assert manager.handles_unhealthy(row.id) is False
+        return reports, final.state
+
+    reports, final = harness.run(body)
+    assert final == state
+    assert reports == [("running", False)] + [("stopped", True)] * (state == "stopped")
+    code = {"no room": "capacity_exhausted", "set aside": "vm_start_failed"}.get(case)
+    if code is not None:
+        assert ("vm.unhealthy_stopped", {"vm_id": row.id, "code": code}) in harness.logs
 
 
 # -- reconciliation ---------------------------------------------------------------------------------------------

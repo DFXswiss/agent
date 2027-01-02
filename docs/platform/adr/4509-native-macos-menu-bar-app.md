@@ -140,6 +140,10 @@ Both heads ran in turn on this Mac under high load, with the real hub, six times
 
 One command took about 1 second, half of it the start of the agent tool.
 
+The head `5bd570b439b6d13ac2ca5a05c9c102b572a41497`, whose window keeps its smallest size after it is opened again, was built and tested on macOS 27.3 with Apple silicon and Swift 6.4.4: `swift build` is fine, and `swift test` ran 169 tests with 0 failures.
+Before this change, `develop` at `fff408eca10fe80b09c8e770ded0c3c5caf27c36` had 4 failed assertions in 2 of 169 tests on the same Mac.
+For this head the app was not installed and no demo state was rendered.
+
 Not checked: clicks and pointer movement in the running app, real notifications, and a start after a reboot; the app does not start by itself.
 
 ## Alternatives considered
