@@ -74,9 +74,10 @@ CROSS JOIN generate_series(1, 2) k
 HUB_LINE = re.compile(
     r"hub\.request method=(GET|POST) route=(/v1/device/state|/v1/device/operations|/v1/device/outbox) kind=\w+"
     r" status=\d+"
-    r" ms=([0-9.]+) budget=\w+ statements=(\d+) db_ms=([0-9.]+)"
+    r" ms=([0-9.]+) max_ms=[0-9.]+ budget=(?P<budget>\w+) statements=(\d+) db_ms=([0-9.]+)"
 )
-"""The hub's line of one request (`agent_hub.http.timing.RequestClock`): its time at the hub (ADR-1191 section 2)."""
+"""The hub's line of one request (`agent_hub.http.timing.RequestClock`): its time at the hub (ADR-1191 section 2);
+`budget` is `ok` or `over`."""
 
 
 @pytest.fixture
@@ -91,13 +92,15 @@ def fallbacks(request: pytest.FixtureRequest, keys: Keys, migrated_db: HubDataba
 
 
 def _at_hub(caplog: pytest.LogCaptureFixture) -> dict[str, list[tuple[float, int, float]]]:
-    """Per route, every request as the hub timed it: `(ms, statements, db ms)`."""
+    """Per route, every request as the hub timed it: `(ms, statements, db ms)`; none of them over its budget by the
+    hub's own judgement."""
     found: dict[str, list[tuple[float, int, float]]] = {}
     for record in caplog.records:
         line = HUB_LINE.search(record.getMessage())
         if line is not None:
+            assert line["budget"] == "ok", line.group(0)
             found.setdefault(f"{line.group(1)} {line.group(2)}", []).append(
-                (float(line.group(3)), int(line.group(4)), float(line.group(5)))
+                (float(line.group(3)), int(line.group(5)), float(line.group(6)))
             )
     return found
 
