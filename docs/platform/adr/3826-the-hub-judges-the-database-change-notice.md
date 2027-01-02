@@ -286,3 +286,72 @@ Points 1 and 3 of the second amendment are extended; the rest stands.
    The executor's assessor reads the request first, and the stored decision then reads the facts itself.
    The assessment named the generation of the first read: none where a build was kept only between the two, and then no later check asked about the facts.
    The decision now carries the generation of the row it was taken on (`agent_hub.evaluation.decide.Decision.generation`), so every assessment that passes on kept facts names one.
+
+## Fourth amendment of 2026-12-31: every move of a base counts forward, and every writer of several rows locks them in one order
+
+On the findings of the second review of #4721, which #4884 repairs.
+Point 1 of the third amendment is replaced, its point 2 is extended; the rest stands.
+
+1. **A move is a number that only goes up (replaces point 1).**
+   The third amendment compared what the hub knew of a base before and after GitHub's answer.
+   That missed a branch the reconciliation found elsewhere and back again, and a push to an unlisted base while the hub held the pull request as closed or on another base.
+   It also took every change of a pull request into an unlisted base for a move, so a definite answer to its first read waited two seconds, and reviews arriving during each read could keep the merge state from ever being current.
+   Now `hub.core_base_move` keeps the number of the newest move of each branch of a core repository, listed or not (`agent_hub.pulls.moves`).
+   A delivered push gives the next number, and so does a head the reconciliation finds elsewhere, both under the lock of the repository's heads.
+   A read notes the largest number of the repository before it asks GitHub; its answer is the merge state of the base's tip only while the base has no larger one.
+   A push is numbered also while the repository is not listed, because a read that asked before may write after it is listed again.
+   Nothing else counts as a move: no review, no check, no first read, and no listing or unlisting.
+   A push whose transaction is still open when the read notes the number gets a larger one, so it costs a read more and never a stale state.
+   - **No wait on the healthy path** ([KONZEPT E-105](../KONZEPT.md#e-105)).
+     A definite answer is current at once, also the first one of a pull request the hub did not know.
+     An answer the base moved under is asked again at once in the same read, up to three answers in all (`reader.OVERTAKEN_READS`), because GitHub has the new tip already.
+     A base that moved under all three puts the pull request back into the queue without a delay, so other reads go on.
+     The waits of 2 to 30 seconds stay for the one case they were made for: GitHub answers `UNKNOWN` because it still computes.
+   - **A late page takes no move back.**
+     The reconciliation notes the number before its first page too.
+     Where a listed branch moved since and the page names another head than the row or none, the page may be the one of before: the row keeps its head, the branch is read again, its lists of that page are not kept and the reconciliation is not marked (`store.BranchWritten.older`, #4838).
+     The number replaces the comparison of the branch's head, last push, chain and count of delivered pushes that #4838 and its follow-up made for this, because it also tells a branch that two reads moved away and back.
+     It also replaces the times a branch was listed and unlisted, which #5195, #5265 and #5321 added to that comparison: they stood for a push to an unlisted branch, which has its own number here.
+   - **A reopened or retargeted pull request.**
+     A push outdates the open pull requests into the branch alone, so nothing marked the state of one that was closed or stood on another base.
+     A reopen therefore makes the merge state not current, as a new head or base does, and an answer `UNKNOWN` keeps the last state current only for a pull request that was open on the same base before.
+   - A push to an unlisted base moves `changed_at` only where the platform runs the light checks again, as in the second amendment: it no longer has to tell a read of the push.
+2. **Several pull requests are locked in the order of their numbers, by every writer (extends point 2).**
+   The order held for the statements of the hub's code, not for its triggers.
+   A read held its pull request and then asked, through the trigger of a changed check, for a lower number with the same head, while the hub's merge held that one and asked for the first.
+   The triggers of a task (closed, opened again or created) and of a repository's `coordinated`, and the count of the release pull requests, updated their rows in the order of the plan.
+   A read now locks its own row and those of the same head together before it writes, and hub migration `20261231205001_core_pull_lock_order` lets the trigger functions lock the rows they write in the order of repository and number.
+   The trigger of a check locks the pull requests of its head, but updates them only when one of them is due, so the many checks of one read cost one update.
+   A delivery that gives a pull request a head takes the lock of that commit first, so none joins the pull requests of a head whose checks another writer writes.
+   `tests/platform/hub/pulls/test_lock_order.py` proves it with transactions that wait for each other on a real PostgreSQL, the locks of the triggers included.
+3. **The rows of several repositories are locked in the order of their IDs (new).**
+   The sync of the list and the states of the reader's pass took them in the order of the listing, the signs of the ancestry in that of the IDs.
+   All take that of the IDs now, and the pass writes its signs and its states in two transactions, since two ordered statements in one are not ordered together.
+4. **The waits behind these holds are measured work.**
+   A route that takes the claim lock waits for the end of a push, a reconciliation or a read, so its time contains the length of that hold.
+   The test of it judged the maximum of an endpoint, 500 ms, but ran only in a measuring run, which then failed every statement over a flat 100 ms; a wait for a lock is one, so the test could never end green.
+   Since then every endpoint has its own maximum and a statement that of its request (`agent_hub.http.maximum`), so both judge these waits by the same 500 ms, and no statement is taken out of the count.
+   The figures are the row `WORK core_heads.routes_beside_holders` of the response times now, like the other reads beside a held lock, and that list judges them.
+   The test runs in every run and prints each figure with whether it is within the maximum; it fails for it in a measuring run alone (ADR-3753).
+5. **A hold writes each row once and the checks of a head in one statement (new).**
+   The routes of point 4 exceeded 500 ms at the volume of the test, 1,000 open pull requests, about three times the most the hub's own repository had.
+   The hold was the cause: a moved base wrote each of its open pull requests twice, first the merge state and then the time of the change, and each write runs the triggers and the history of the table.
+   A reconciliation and a read also sent one statement for each check, 300 for the page of the test, while they held those rows.
+   - The merge state, what follows from it and the time of the change are one write now, in the hand-off of a push (`handoff.NOT_CURRENT`) and in the reconciliation (`store.BASE_UNKNOWN`).
+     For that hub migration `20270101031900_core_pull_own_change` lets the trigger keep a time the writer names where it is later than any the trigger would give.
+   - All checks of a head are one statement (`store.WRITE_CHECKS`).
+   - **Measured** on 2027-01-01 in one run in a test VM of 2 cores, each version with its own code, the slowest of 10 rounds in ms.
+     The last version ran three times, and the slowest of its 30 rounds counts.
+     The creation and the reopening of a task wait longest, since they also wait for each other and for the other two.
+     The time of each ends with its answer, as at a caller in production: the test client does not wait for the scheduler, which places the session after the answer.
+
+     | Version | Hold of a push | Longest wait behind it | Hold of a reconciliation | Longest wait behind it | Hold of a read | Longest wait behind it |
+     | --- | --- | --- | --- | --- | --- | --- |
+     | before #4628 | 1,583 | 1,762 | 286 | 416 | 58 | 217 |
+     | before #4721 | 1,612 | 1,755 | 307 | 458 | 67 | 230 |
+     | after #4721 | 313 | 467 | 356 | 506 | 77 | 249 |
+     | with points 1 to 3 | 353 | 608 | 413 | 647 | 75 | 252 |
+     | with this point | 189 | 343 | 165 | 315 | 40 | 292 |
+
+     The slowest statement beside the last version took 245 ms, and three measuring runs of it gave 373, 335 and 304 ms as their slowest wait.
+     Two more, after later changes of `develop` were merged, gave 424 and 483 ms; the list holds the newest.

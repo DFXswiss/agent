@@ -1210,6 +1210,7 @@ class SessionManager:
                     body[questions.ATTEMPT] = data[questions.ATTEMPT]
             if type(data.get(prompts.TURNS)) is int:
                 prompts.started(db, session.id, data[prompts.TURNS])
+            early_stop.started(db, session.id, data)
             self.context.journal.insert(db, "session.state", body, session.id)
             if repos:
                 draftpr.seed(db, data["task_id"], repos)
@@ -1835,7 +1836,7 @@ class SessionManager:
             raise OSError("Codex turn failed")
         moved: int | None = None
         early: dict[str, Any] | None = None
-        checked: tuple[int, str] | None = None
+        checked: tuple[int, str | None] | None = None
         if result.failure is None:  # an interrupted or failed turn has no final text to read
             # a successful turn's final text against the hub's rules, as the first program's `Stop` reads it, only for
             # a session whose start carried the early-stop rule: without it the turn ends as before #2194
@@ -1885,7 +1886,7 @@ class SessionManager:
         moved: int | None = None,
         early: dict[str, Any] | None = None,
         *,
-        checked: tuple[int, str] | None = None,
+        checked: tuple[int, str | None] | None = None,
         record: Record | None = None,
         ended: str | None = None,
         stop_error: str | None = None,
@@ -1913,7 +1914,7 @@ class SessionManager:
             if early is not None:
                 body["early_stop"] = early
             if checked is not None:
-                body["early_stop_checked"], body["early_stop_scope"] = checked
+                body.update(early_stop.proof(checked))
             self.context.journal.insert(db, "session.state", body, session_id)
 
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
@@ -3087,6 +3088,7 @@ class SessionManager:
                 db.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
             screenshots.forget(db, session_id)
             prompts.forget(db, session_id)
+            early_stop.forget(db, session_id)
             if task_id is not None:
                 db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
             self.context.state.forget_session(session_id, db)

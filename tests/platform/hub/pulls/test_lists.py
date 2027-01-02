@@ -21,7 +21,7 @@ from agent_hub.db import migrate
 from agent_hub.http import maximum
 from agent_hub.measuring import plan, repositories, store
 from agent_hub.measuring import told as measuring
-from agent_hub.pulls import graphql, list_entries, lists
+from agent_hub.pulls import graphql, list_entries, lists, moves
 from agent_hub.pulls.github_app import GraphQLAnswer, GraphQLIssue
 from agent_hub.pulls.graphql import AnswerInvalid
 from agent_hub.pulls.lists import NEVER, RUN, TESTS, TIMES, UNREADABLE, ListUnreadable, Row, Spec, Wanted
@@ -574,6 +574,7 @@ def test_a_refused_branch_keeps_no_list_of_the_same_answer(held: Scene, monkeypa
                 "UPDATE hub.core_branch SET head_sha = %s, read_at = %s WHERE repo_id = %s AND name = 'develop'",
                 (pushed, held.clock(), repo.id),
             )
+            moves.move(held.writer, repo.id, repo.org_id, "develop", held.clock())
 
     with monkeypatch.context() as patch:
         meanwhile(held, patch, push)

@@ -227,10 +227,15 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The test VM of `test.run` is no work VM of this rule and may have more cores: counting it in was a wrong reading of the owner's words, corrected on 2026-12-24.
   Never offer, document, declare or round to a larger work VM in a text, schema, example or error message: the work-VM offer is `work_vm` of `contracts/vm/packages.json`, and this rule does not touch the session VM of a workgroup, a CI VM or history.
   Never let a device decide the cap: the hub names it and refuses a larger work start while the switch `work_vm_one_core_all` is on.
-- **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): the hub does not delete, as a general rule.
-  All data the hub receives that is informative or useful in any way is under a complete deletion ban.
-  Never build anything that makes the hub delete such data.
-  Where the hub deletes today, the place is an open deviation ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)) that waits for the owner's decision.
+- **The software does not delete of its own accord; people may delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)):
+  The ban binds the software we build and operate: the hub, the runner, jobs, scripts and agents.
+  Never build anything that makes it delete, of its own accord, data the hub received that is informative or useful in any way.
+  Users may delete their own data, and administrators may delete within their rights.
+  The software carries out such a deletion when a person expressly triggers it, and building that is allowed.
+  A schedule, a limit, an age or a state is no person: what it sets off is a deletion of the software's own accord.
+  The exceptions E-66 and [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) record stay as they are.
+  Any further place where the software deletes of its own accord is an open deviation: it is recorded there and waits for the owner's decision.
+  Only the owner decides a new exception; a record in part D alone allows none.
 - **The hub stores no copies of code** ([KONZEPT E-67](docs/platform/KONZEPT.md#e-67), [ADR-072 addendum 2026-12-12](docs/platform/adr/072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace)): the hub stores no copies of code; git does that.
   Git (GitHub) holds the code.
   Never build anything that makes the hub store a copy of code or of a repository's files in any form, also not encrypted, also not in part:
@@ -377,6 +382,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
 - Pytest (or any green local suite) is a **check**, not Ready for review and not completion.
 - **The order of the runs is fixed: Review 1, then the light checks, then the heavy test runs** ([ADR-3478](docs/platform/adr/3478-review-1-then-the-light-checks-then-the-heavy-runs.md)).
   Only a Review 1 of the current head without a defect lets its light checks start, and only when every one of them is green may a heavy run start.
+  The light checks of a pull request that gets no review start without one (the exceptions of the CI start rule below, a pull request of result rows alone among them).
   Nobody goes around it by a start by hand; [the order of the runs](https://github.com/DFXswiss/agent/blob/develop/images/harness/topics/run-order.md) is the whole rule, with the heads that keep Review 1.
   Only a person's own start or re-run on the platform passes it over (**A person's own act** below).
   The rows of the heavy runs follow, and the check `heavy test rows`, which is no light check, holds every Ready and merge through the hub until they are there, also while nobody has judged them yet.
@@ -467,6 +473,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The first exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment.
   The pull request of a measuring run is the second exception: the hub dispatches the light checks of exactly the head it wrote itself, without any review ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md) points 16 and 17).
   A pull request no task leads is the third exception: nobody orders its review, so the hub dispatches the light checks of its head without one, five minutes after it was opened at the earliest ([ADR-1921, amendment of 2026-12-27](docs/platform/adr/1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md#amendment-of-2026-12-27-red-light-checks-show-before-staging)).
+  A pull request of result rows alone is the fourth exception: it gets no review, so the hub dispatches the light checks of its head without one (**A merge never waives Review 2 or any fix** below).
   For ordinary pull requests the gate `ci after review 1` verifies the review comment against the current head through the API, runs no pull request code and dispatches only missing light checks for that head (ADR-902, section 1).
   `platform-pr-check` checks the JSON and Markdown files and runs the fast consistency tests of `tests/platform/light-consistency.json` (section "Heavy test suites").
   `platform-pr-check` also runs the release build checks of the web client when the change touches what that build reads (section "Heavy test suites"), so a pull request that crosses the first-load budget cannot be merged.
@@ -568,7 +575,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The hub refuses such a merge, and a person who merges by hand reads the checks on the head first.
   On the pull request's page a person sees each open check as a warning and may merge past it (**A person's own act** above).
   GitHub never holds the owner's merge by hand: no ruleset that requires a check without a bypass for the owner is written, proposed or applied, and whether one with such a bypass is wanted is open for the owner.
-  A light check that never started is started by hand only for a head whose Review 1 has no defect, or for a pull request no task leads: `gh workflow run platform-pr-check.yml --ref <branch> -f head=<head sha> -f pr=<number>`, and the same with `platform-static.yml`.
+  A light check that never started is started by hand only for a head whose Review 1 has no defect, for a pull request no task leads, or for a pull request of result rows alone: `gh workflow run platform-pr-check.yml --ref <branch> -f head=<head sha> -f pr=<number>`, and the same with `platform-static.yml`.
   The merge queue of [ADR-1471](docs/platform/adr/1471-a-merge-queue-on-develop.md) is not applied; its section 5 is withdrawn.
   The hub's own merges still require the light checks of **Merge** above.
 - **A merge never waives Review 2 or any fix** ([ADR-1153](docs/platform/adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)).
@@ -576,6 +583,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A person may merge without it (**A person's own act** above), which waives neither the review nor a fix: both follow the merge as the obligation at the end of this rule says.
   Before every other merge, Review 1 and Review 2 name exactly the head that is merged, and Review 2 reports zero defects.
   The two exceptions are the reviews the hub carried over to a head that only takes the base branch in or changes only CSV files (ADR-2930 and ADR-3588, below) and the visual baseline carry of ADR-1525 (below), whose reviews name the reviewed head and whose visual review names the merged head.
+  A pull request of result rows alone needs no review at all (below).
   [ADR-1468](docs/platform/adr/1468-carry-over-of-reviews-in-the-coordinator-mode.md) amends this rule for the working mode `coordinator`.
   For a task in the working mode `coordinator`, a carry-over record the hub wrote while its switch `coordinator_review_carry` was on counts as that run's comment of the merged head: the hub proved the task's own diff unchanged against the head of a clean review (the same tree on the same merge base, or the same patch-id of the own diff against the merge base).
   `github.merge`, auto-merge and the Ready rule still need comments of the head itself (ADR-1468 section 6); a person's merge of such a head leaves no obligation for a carried run.
@@ -585,6 +593,11 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   A CSV file is no change, so a head whose own commits change nothing but CSV files, such as the rows of a test run or a measurement, keeps both records as well ([ADR-3588](docs/platform/adr/3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
   A Markdown file changed without a conflict is a change and needs its reviews.
   Such a record counts as the review of that head for Ready and the merge, and no review is given again there: the light checks have to pass, and `heavy test rows` has to be green where the change touches a heavy run.
+  A pull request whose whole change against its base branch is nothing but result rows of test runs, that is `docs/platform/test-results.csv` and files under `docs/platform/test-results/`, needs no review: neither Review 1 nor Review 2 is ordered, given or awaited for it, and it is merged into `develop` directly once its light checks pass and the check `heavy test rows` is green.
+  Only the reviews are waived: that check is no light check and can be red while they are green, and every other condition of Ready and the merge holds for it as for any pull request.
+  Which reviews Ready and a merge need says [docs/a38.md](docs/a38.md#which-reviews-ready-and-a-merge-need) alone, and it names this pull request as an exception.
+  What still protects such a pull request is the check of the rows in the CI, `heavy test rows`, which judges every row it brings and holds Ready and the merge while it is not green.
+  As soon as it touches code, a test or any other document, the normal way of this rule applies to it, with both reviews of its head.
   The one other carry that counts for both runs of a merge is the visual baseline carry ([ADR-1525](docs/platform/adr/1525-visual-review-of-screenshot-baselines-keeps-the-code-reviews.md)): only approved screenshot baseline PNGs of a pinned adopter changed after the reviewed head, and a visual review of exactly the merged head approved every one of them.
   A Review 2 the A38 guard carries over a head that only merged the base branch ([ADR-1193](docs/platform/adr/1193-reduced-review-of-merge-only-and-markdown-only-heads.md)) counts for Ready only, never for the merge: where the merge waits for Review 2 (**Merge** above), such a head needs one that names it.
   Where the approval policy names a model for Review 2 of the base (`review2_model`), a Review 2 of another model does not count.
@@ -607,6 +620,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Then a merge needs the reviews of **Merge** above and no open merge blocker of any review at the merged head, which the hub's merge executor and its stored decision refuse with the reason `merge_blockers`; the count of to-dos is no condition, and open to-dos never hold a release.
   A to-do a review finds is fixed in a later pull request of the same task, or in this one.
   A merge outside the platform passes no such check, so the hub records an open obligation for a merged pull request of a task whose reviews at the merged head were not complete and clean, whoever merged it.
+  A merged pull request of result rows alone leaves no such obligation, because no review of it is owed.
   It learns of the merge from the device's report of the task's pull request and, for a core repository, from its own state of the pull requests ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
   The platform then instructs that task: run the missing reviews at the merged head, post them on the merged pull request, and fix every defect in a follow-up pull request of the task into the base branch.
   The obligation is met only when those review comments exist and, after a Review 2 defect, the fix pull request is merged.
@@ -1289,6 +1303,7 @@ Ready for review requires all of:
    Quality/conformance reads this file and `REVIEW.md` first, then the files in `rules/` that apply to the change.
    The session that authored the diff does not sit those reviews.
    Two review runs are required.
+   A pull request of result rows alone needs neither of them (**A merge never waives Review 2 or any fix** above).
    Which of them Ready and a merge wait for, and what `one_review_authors` of the trusted `.github/pr-guard.json` changes for whom, is in [docs/a38.md](docs/a38.md#which-reviews-ready-and-a-merge-need) alone.
 3. Model slot `second` runs only if both dimensions of model slot `first` are approved.
    The provider behind each slot is the `models` value pinned on the task; the device's `ai-accounts.json` supplies the default when the task is created.
@@ -1315,6 +1330,7 @@ Ready for review requires all of:
    The gate's `agent/approval` does not check that the light checks ran (it stays red only while a check the ruleset requires is missing or any check of the head is red), so a person who merges checks it; auto-merge requires `platform-pr-check` and `platform-static` itself (`lifecycle.required_workflows` of `.github/pr-guard.json`, ADR-1921).
    The release pull requests of `auto-release-pr.yaml` take their light checks from the push run of their head's commit ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)), without a label and without Review 1.
    The pull request of a measuring run takes them from the hub's own dispatch, without Review 1 as well ([ADR-2852](docs/platform/adr/2852-the-hub-measures-develop-every-night.md) point 17).
+   So does a pull request of result rows alone, which gets no review.
    The heavy runs happen outside the CI, after the light checks, and are no check of the pull request.
    The release into `main` needs their fresh results in `docs/platform/test-results.csv` and no run on the release head ([ADR-2559](docs/platform/adr/2559-releases-need-fresh-results-of-the-heavy-tests.md)).
    A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
