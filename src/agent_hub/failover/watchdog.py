@@ -114,8 +114,8 @@ every hub process) ends a session that stays longer:
   empties again still loses the start in the end; one it names in the very state the hub reads really is in it and is
   judged as above. A subagent the hub reads in its start chain and the device names `idle` or `suspended` has ended its
   first turn, whose reports still wait in the outbox: it is never ended here, as the hub watches no resting subagent
-  (`rests`, seventh addendum of 2027-01-02). A waiting session the device names waiting again may have taken its prompt and ended the turn
-  meanwhile: the hub keeps when a heartbeat last named it `working` (`device_presence.worked_at`), and a time after the
+  (`rests`, seventh addendum of 2027-01-02). A waiting session the device names waiting again may have taken its prompt
+  and ended the turn meanwhile: the hub keeps when a heartbeat last named it `working` (`device_presence.worked_at`), and a time after the
   prompt came and after its last known turn ended, by the device's clock (`ENDED_SQL`), holds its limit back as long
   (`Judged.prompt_behind`). A turn between two heartbeats, under 15 s, stays
   unseen there and only the delay above covers it. `stopping` is judged as before. What a frame named of a session
