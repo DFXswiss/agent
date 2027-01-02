@@ -34,6 +34,7 @@ notification worker (`agent_hub.usage.outbox.frame_later`): the push only queues
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -197,6 +198,8 @@ class PushContext:
     first (`agent_hub.outbox.process`, rule 2c), before its first item that may need it in a part with events and
     reports (rule 2a, `before_report`), or without waiting, behind a shared row (`behind_shared_row`) or for the audit
     row of a refused item (`before_refusal`)."""
+    locked_at: float | None = None
+    """When `before_report` had the audit lock (`time.perf_counter`), None while it did not take it."""
     claimed: frozenset[str] = frozenset()
     """The work VM IDs whose lock the part took before its first item (`agent_hub.outbox.process.claim_workvms`): a
     `metrics` item takes the lock of every other work VM it may claim itself, before it writes
@@ -241,7 +244,7 @@ class PushContext:
         (`agent_hub.outbox.handlers_metrics.hold`), so no push of another device ever waits for them."""
         if self.reports and not self.audited:
             wait_audit_lock(self.connection)
-            self.audited = True
+            self.audited, self.locked_at = True, time.perf_counter()
 
     def took_shared_row(self) -> None:
         """A handler wrote a row that pushes of other devices write as well, before the end of the push: a part that

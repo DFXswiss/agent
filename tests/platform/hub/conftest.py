@@ -71,6 +71,7 @@ from agent_hub.features import Switches
 from agent_hub.http import timing
 from agent_hub.http.writelog import UNAUDITED
 from agent_hub.models import access, names
+from agent_hub.outbox import process as outbox_process
 from agent_hub.platform import fleet_store
 from agent_hub.registry import KEY_RESOLVERS, merge_mappings
 from agent_hub.scheduler import load as scheduler_load
@@ -235,6 +236,16 @@ def waits_at_the_release(monkeypatch: pytest.MonkeyPatch) -> None:
     the sessions of one account past the release (`agent_hub.models.access.spread`, 2026-12-14) is 0 here. Its own
     tests set the real bound again (`tests/platform/hub/models/test_access_none.py`)."""
     monkeypatch.setattr(access, "SPREAD", timedelta(0))
+
+
+@pytest.fixture(autouse=True)
+def parts_as_large_as_allowed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """How many reports a part of an outbox push holds follows how long the parts before it held the audit lock
+    (`agent_hub.outbox.holds`), a figure of the process: here every part may hold the most, however slow the machine is,
+    so no test sees what the pushes of another one took. Its own tests set the real bound
+    (`tests/platform/hub/outbox/test_part_holds.py`)."""
+    monkeypatch.setattr(outbox_process.PACE, "seconds", float("inf"))
+    monkeypatch.setattr(outbox_process.PACE, "_now", outbox_process.REPORTS_MOST)
 
 
 WORK_START_TRY = scheduler_occupancy.try_alone

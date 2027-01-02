@@ -74,10 +74,12 @@ class Figures:
         self.requests: list[tuple[str, float]] = []
         self.statements: dict[str, list[Any]] = {}
         self.holds: dict[str, list[float]] = defaultdict(list)
+        self.under: dict[str, dict[str, list[float]]] = defaultdict(lambda: defaultdict(lambda: [0, 0.0]))
         self.took = threading.local()
         self.lock = threading.Lock()
 
     def attach(self, _server: Any) -> None:
+        from agent_hub.audit.chain import AUDIT_LOCK
         from agent_hub.http import timing
 
         request, statement = timing.TIMINGS.request, timing.TIMINGS.statement
@@ -91,7 +93,7 @@ class Figures:
         def done(name: str, shape: Any, seconds: float, *limit: float) -> None:
             statement(name, shape, seconds, *limit)
             now, text, ms = time.perf_counter(), shape.text, seconds * 1000
-            if "pg_advisory_xact_lock" in text and getattr(self.took, "since", None) is None:
+            if getattr(self.took, "asked", False) and getattr(self.took, "since", None) is None:
                 self.took.since = now
             ended = text.startswith(("COMMIT", "ROLLBACK")) and "TO SAVEPOINT" not in text
             with self.lock:
@@ -101,10 +103,30 @@ class Figures:
                 if ms > found[2]:
                     found[2], found[3] = ms, text[:110]
                 since = getattr(self.took, "since", None)
+                if since is not None and since != now:
+                    counted = self.under[name][text[:160]]
+                    counted[0] += 1
+                    counted[1] += ms
                 if ended and since is not None:
                     self.holds[name].append((now - since) * 1000)
                     self.took.since = None
 
+        execute = timing.TimedCursor.execute
+
+        def executed(cursor: Any, query: Any, params: Any = None, **options: Any) -> Any:
+            """Notes whether the statement takes the audit lock: other advisory locks have the same text."""
+            self.took.asked = (
+                isinstance(query, str)
+                and "pg_advisory_xact_lock" in query
+                and isinstance(params, tuple | list)
+                and AUDIT_LOCK in params
+            )
+            try:
+                return execute(cursor, query, params, **options)
+            finally:
+                self.took.asked = False
+
+        timing.TimedCursor.execute = executed  # type: ignore[method-assign]
         timing.TIMINGS.request = requested  # type: ignore[method-assign]
         timing.TIMINGS.statement = done  # type: ignore[method-assign]
         threading.Thread(target=self.run, daemon=True).start()
@@ -122,6 +144,7 @@ class Figures:
             self.requests.clear()
             self.statements.clear()
             self.holds.clear()
+            self.under.clear()
         before, started = base.usage(), time.perf_counter()
         spinning = [threading.Thread(target=self.spin, args=(stop,), daemon=True) for _ in range(order["busy"])]
         for thread in spinning:
@@ -138,6 +161,7 @@ class Figures:
                 "requests": list(self.requests),
                 "statements": {name: list(value) for name, value in self.statements.items()},
                 "holds": {name: list(value) for name, value in self.holds.items()},
+                "under": {name: {text: list(one) for text, one in value.items()} for name, value in self.under.items()},
             }
         part = result.with_suffix(".part")
         part.write_text(json.dumps(found), encoding="utf-8")
@@ -255,20 +279,19 @@ def build(database: Any, seconds: float) -> list[Reporter]:
 # --- the driving process ---
 
 
-def drive(reporters: list[Reporter], seconds: float, *, later: bool) -> None:
-    """The load of one phase (module docstring). `later`: the devices say that they take an answer later, as a runner
-    does toward a hub that names it."""
+def drive(reporters: list[Reporter], seconds: float, *, later: list[str]) -> None:
+    """The load of one phase (module docstring). `later`: the calls with which the devices say that they take an answer
+    later, as a runner does toward a hub that names it."""
     import httpx
 
     started, errors = time.perf_counter() + 1, list[BaseException]()
-    extra = {"later": True} if later else {}
 
     def over() -> bool:
         return time.perf_counter() >= started + seconds
 
     def answered(client: httpx.Client, one: Reporter, path: str, body: Json, name: str) -> Any:
         """The answer of a call, asked for until it is there; None after a refusal, which is counted."""
-        found = client.post(path, json=body, auth=one.auth)
+        found = client.post(path, json={**body, "later": True} if name in later else body, auth=one.auth)
         one.answers[f"{name} {found.status_code}"] += 1
         key = None
         while found.status_code == 200 and "queued" in found.json():
@@ -293,7 +316,7 @@ def drive(reporters: list[Reporter], seconds: float, *, later: bool) -> None:
                 ready = BACKLOG + LIVE * int((begun - started) / LIVE_S)
                 batch = one.items[at : min(ready, at + most)]
                 if batch:
-                    found = answered(client, one, OUTBOX, {"items": batch, **extra}, "push")
+                    found = answered(client, one, OUTBOX, {"items": batch}, "push")
                     if found is not None:
                         for result in found["results"]:
                             one.answers[f"item {result['status']}"] += 1
@@ -301,7 +324,7 @@ def drive(reporters: list[Reporter], seconds: float, *, later: bool) -> None:
                         at = found["acked_through"]
                         if at >= BACKLOG and not one.answers["backlog done (s)"]:
                             one.answers["backlog done (s)"] = round(time.perf_counter() - started)
-                        most = 500 if stored == len(batch) else max(32, 4 * stored)
+                        most = 500 if stored == len(batch) else min(500, max(32, 4 * stored))
                 time.sleep(max(0.0, begun + PUSH_S - time.perf_counter()))
 
     def paced(every: float, one: Reporter, index: int, call: Callable[[httpx.Client, int], None]) -> None:
@@ -316,7 +339,7 @@ def drive(reporters: list[Reporter], seconds: float, *, later: bool) -> None:
 
     def registers(one: Reporter, index: int) -> None:
         def call(client: httpx.Client, number: int) -> None:
-            found = answered(client, one, OPERATIONS, {**one.registrations[number], **extra}, "registration")
+            found = answered(client, one, OPERATIONS, one.registrations[number], "registration")
             if found is not None:
                 one.answers[f"registration {found['state']}"] += 1
 
@@ -370,6 +393,11 @@ def report(title: str, busy: int, found: Json, reporters: list[Reporter]) -> Non
     for name, values in sorted(found["holds"].items(), key=lambda one: -sum(one[1]))[:20]:
         figures = f"{percentile(values, 0.5):.0f} | {percentile(values, 0.99):.0f} | {max(values):.0f}"
         print(f"| `{name}` | {len(values)} | {figures} | {sum(values) / 1000:.1f} |")
+    for name in (f"POST {OUTBOX}", f"POST {OPERATIONS}"):
+        times = max(1, len(found["holds"].get(name, [])))
+        print(f"\n| Under the lock of `{name}` | A hold | ms a hold |\n|---|---|---|")
+        for shape, (number, ms) in sorted(found["under"].get(name, {}).items(), key=lambda one: -one[1][1])[:30]:
+            print(f"| `{shape}` | {number / times:.1f} | {ms / times:.1f} |")
     answers: Counter[str] = Counter()
     for one in reporters:
         answers.update({name: count for name, count in one.answers.items() if "(s)" not in name})
@@ -377,7 +405,7 @@ def report(title: str, busy: int, found: Json, reporters: list[Reporter]) -> Non
     print(f"Backlogs done after (s): {sorted(one.answers['backlog done (s)'] for one in reporters)}", flush=True)
 
 
-def phase(title: str, busy: int, seconds: float, *, later: bool) -> Json:
+def phase(title: str, busy: int, seconds: float, *, later: list[str]) -> Json:
     from tests.platform.hub.conftest import hub_environ
 
     with base.fresh_database() as database, tempfile.TemporaryDirectory() as directory:
@@ -415,7 +443,9 @@ def main() -> int:
     parser.add_argument("--title", default="hub")
     parser.add_argument("--seconds", type=float, default=120)
     parser.add_argument("--phases", nargs="+", type=int, default=[0, 1, 2], help="the computing threads of each phase")
-    parser.add_argument("--later", action="store_true", help="the devices take an answer later")
+    parser.add_argument(
+        "--later", nargs="*", default=[], choices=["push", "registration"], help="the calls answered later"
+    )
     parser.add_argument("--out", type=Path)
     options = parser.parse_args()
     if options.serve is not None:

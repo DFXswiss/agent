@@ -24,8 +24,9 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    heads last (rule 2a), and the push ends a transaction where an event meets an item that cannot stand before them.
    What a device reports of its operations and sessions - events, steps, transitions, audit rows, instructions of
    children on another device (`child_prompt`) - alternates all the time and shares a part (`JOINING_KINDS`,
-   `REPORTS`, at most `REPORTS_MOST` of these): a part for each change of the kind stored a few items a push, and a
-   busy device fell minutes behind. `usage` items share it too (rule 2a), at most `USAGE_MOST` of them.
+   `REPORTS`, at most `REPORTS_MOST` of these, and fewer while they hold the audit lock too long,
+   `agent_hub.outbox.holds`): a part for each change of the kind stored a few items a push, and a busy device fell
+   minutes behind. `usage` items share it too (rule 2a), at most `USAGE_MOST` of them.
    Each part is a small push of its own, in request order: it holds the device's
    stream row, claims its work VMs, stores its events, runs its items and
    writes its receipts and the stream position, and commits all of that together. So an event is stored exactly when
@@ -201,6 +202,7 @@ from agent_hub.outbox.bodies import (
     parse,
 )
 from agent_hub.outbox.chains import chains
+from agent_hub.outbox.holds import Pace
 from agent_hub.sessions.derive import FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, settle_all
@@ -299,6 +301,9 @@ class Outcome:
     """The part held no event and neither took nor waited for the audit lock (rule 2): none of its new items may
     take it (`audits`), none was refused and no rule took it ahead or behind a shared row. Such a part spends none
     of the push's `PARTS` (`QUIET_PARTS`). A part answered from the receipts alone is not counted as one."""
+    held: tuple[int, float] | None = None
+    """The reports of a part that took the audit lock for them, and when it had the lock (`time.perf_counter`): the
+    route tells `PACE` after the commit. None for every other part, and not joined."""
 
     @property
     def stores(self) -> bool:
@@ -642,7 +647,12 @@ instruction's row without the audit lock. The next attempt of a refused child wr
 (`agent_hub.sessions.child_retry`); a routed instruction takes the audit lock before the child's task and session."""
 REPORTS_MOST = 16
 """The most `REPORTS` of a part with events: the part holds the audit lock, which is one for the whole hub, for their
-statements."""
+statements. `PACE` takes fewer while they hold it too long."""
+STEPS = frozenset({"operation_transition", "session_transition"})
+"""The `REPORTS` whose handlers run many statements behind the audit lock each: also a part without an event holds at most
+as many as `PACE` says. The rows of `audit` items are appended together (rule 3c)."""
+PACE = Pace(REPORTS_MOST)
+"""How many reports the next part of any push may hold (`agent_hub.outbox.holds`)."""
 USAGE_MOST = 32
 """The most `usage` items of a part with events. Each runs four or five statements of its own, behind the audit lock
 when a transition of its session stands before it (`_measure_first`), so without a bound a push of 249 events and 249
@@ -693,15 +703,19 @@ def _session(event: object) -> str | None:
 
 
 def part_of(
-    items: Sequence[RawItem], last: int, free: Callable[[RawItem], bool], unlogged: Callable[[RawItem], bool]
+    items: Sequence[RawItem],
+    last: int,
+    free: Callable[[RawItem], bool],
+    unlogged: Callable[[RawItem], bool],
+    most: int = REPORTS_MOST,
 ) -> int:
     """How many of `items` the first part of the push takes (rule 2): up to the first that cannot share a transaction
     with those before it. An event outside `JOINING_KINDS` stands only beside events; every other event also beside
-    items that are `free` to share a part with events, of which at most `REPORTS_MOST` are `REPORTS` and at most
-    `USAGE_MOST` are `usage` items, and never behind the end of its session (`_ends`). A resend (at or below `last`)
-    and an `unlogged` event (rule 3a) take no lock at all."""
+    items that are `free` to share a part with events, of which at most `most` are `REPORTS` and at most
+    `USAGE_MOST` are `usage` items, and never behind the end of its session (`_ends`). Without an event too a part holds
+    at most `most` `STEPS`. A resend (at or below `last`) and an `unlogged` event (rule 3a) take no lock at all."""
     events = alone = others = False
-    reports = usages = 0
+    reports = steps = usages = 0
     ended: set[str] = set()
     unasked: list[RawItem] = []  # `free` may read the device's row: asked only where an event meets an item
     for at, item in enumerate(items):
@@ -711,7 +725,7 @@ def part_of(
             own = not _joins(item.body.get("event"))
             if (own and others) or not all(free(before) for before in unasked):
                 return at
-            if reports > REPORTS_MOST or usages > USAGE_MOST:
+            if reports > most or usages > USAGE_MOST:
                 return at
             if ended and _session(item.body.get("event")) in ended:
                 return at
@@ -719,8 +733,9 @@ def part_of(
             unasked.clear()
         else:
             reports += item.item_kind in REPORTS
+            steps += item.item_kind in STEPS
             usages += item.item_kind == "usage"
-            if alone or (events and (reports > REPORTS_MOST or usages > USAGE_MOST or not free(item))):
+            if alone or steps > most or (events and (reports > most or usages > USAGE_MOST or not free(item))):
                 return at
             others = True
             if (session := _ends(item)) is not None:
@@ -1378,11 +1393,13 @@ def process(
         spent=spent,
     )
     mixes = not apart and NO_STATEMENTS.issuperset(chains()["event"])
+    most = PACE.reports()  # once for both looks at the part: another push may change it in between
     size = part_of(
         rest,
         found.last or 0,
         lambda item: mixes and item.item_kind in FREE_KINDS,
         lambda item: item.item_kind == "event" and _kind(item.body.get("event")) in UNLOGGED_KINDS,
+        most,
     )
     # the models' checks of every body that may be new, before the push takes its first lock (ADR-1191)
     parsed = parse_all([item for item in rest[:size] if found.last is None or item.origin_seq > found.last])
@@ -1396,6 +1413,7 @@ def process(
         last,
         lambda item: mixes and _free(push, item, parsed[item.origin_seq]),
         lambda item: _unlogged(parsed[item.origin_seq]),
+        most,
     )
     size = _taken(planned[:size], limit, audited=audited)
     planned = claim_workvms(push, planned[:size])
@@ -1438,6 +1456,8 @@ def process(
         keep(outcome, item)
     outcome.effects.extend(settled)
     outcome.reads, outcome.quiet = push.reads, quiet and not handled.rejected and not push.audited
+    if push.locked_at is not None:
+        outcome.held = (sum(entry.item.item_kind in REPORTS for entry in new), push.locked_at)
     if phase.reseal is None and len(planned) == size < len(rest):
         outcome.following = begun + size
     if before is not None or outcome.following is not None:
