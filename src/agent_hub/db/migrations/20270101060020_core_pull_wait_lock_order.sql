@@ -1,4 +1,4 @@
--- 20270101060020_core_pull_wait_lock_order: the pending migrations take the waits of the pull requests with their other tables (ADR-1517)
+-- 20270101060020_core_pull_wait_lock_order: the pending migrations take `core_pull_wait` with their other tables (ADR-1517)
 -- requires: 0001_hub
 -- requires: 0057_task_modes
 -- requires: 20261214110324_core_pulls
@@ -15,17 +15,17 @@
 -- requires: 20261231140500_rules_release
 -- requires: 20270101060000_core_branch_place
 --
--- 20270101165900_core_pull_wait_offered changes a twentieth table, `core_pull_wait`, which
--- 20270101060030_release_lock_name_order does not take. The guard of a running hub writes it in the same transactions in
--- which it reads `core_pull`, so the migrations could hold `core_pull` and wait for it while that hub holds it and
--- waits for `core_pull`, until PostgreSQL aborts one of them.
+-- 20270101165900_core_pull_wait_offered changes `core_pull_wait`, which 20270101060030_release_lock_name_order does not
+-- lock. A running hub writes that table in the same transactions as `core_pull` and others of that step, so each could
+-- wait for the other until PostgreSQL aborts one of them. That step ran on databases that follow develop and is never
+-- changed, so this one comes before it and takes its nineteen tables and the twentieth in the same way: first all of
+-- them in the order of their names and in the weak mode, as a rebuild does, then as strongly as the pending migrations
+-- need them, without waiting, and given back while a request holds one. The next steps have their locks already and
+-- wait for nobody.
 --
--- So this step takes all twenty the way 20270101060030_release_lock_name_order takes its nineteen: in the order of
--- their names, in the weak mode first, and then as strongly as the pending migrations need them, without
--- waiting and given back while a request holds one. The next steps have their locks already and wait for nobody.
---
--- No step is ever changed. Where the next ones have run already, this one runs as a late migration and holds the tables
--- for a moment (ADR-504). It changes no schema.
+-- The version is earlier than the time this file was written, on purpose: the locks help only before the first of these
+-- migrations. Where they have run already, this one runs as a late migration and holds the tables for a moment
+-- (ADR-504). It changes no schema.
 
 DO $$
 DECLARE

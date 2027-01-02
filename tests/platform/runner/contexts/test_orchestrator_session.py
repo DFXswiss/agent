@@ -31,7 +31,7 @@ async def make_orchestrator(env: Any, sid: str, at: Any) -> None:
 def test_an_orchestrator_session_is_never_checkpointed(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, state="working", interval_s=600.0)
-        # due before it became the orchestrator: the due mark stays, but it is never taken
+        # due before it became the orchestrator: the request is never taken
         await observe(ck, sid, state="idle", at=AT)
         assert [row.session_id for row in await due_rows(ck)] == [sid]
         await make_orchestrator(env, sid, ck.contexts.now())

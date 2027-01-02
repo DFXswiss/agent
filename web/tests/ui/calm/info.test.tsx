@@ -360,10 +360,11 @@ describe('Info', () => {
 });
 
 describe('the restored explanations', () => {
-  it.each(RESTORED)('%s shows %s behind the (i) %s', (source, testId, key) => {
+  // `infoId`, not `testId`: `vitest list` takes a call on a name that begins with "test" for a test of its own
+  it.each(RESTORED)('%s shows %s behind the (i) %s', (source, infoId, key) => {
     const text = readSource(source);
     if (source === FRAMED) {
-      const page = testId.split('.')[1]!;
+      const page = infoId.split('.')[1]!;
       const frames = text.split('<LinkListPage\n').slice(1);
       const frame = frames.find((part) => part.includes(`info={t('${key}')}`));
       expect(frame, `${key} in ${source}`).toContain(`page="${page}"`);
@@ -372,8 +373,8 @@ describe('the restored explanations', () => {
     }
     // the text is a child of the (i) of its place, not a sentence of the page
     const tag = SHARED[source] ?? 'Info';
-    const at = text.indexOf(tag === 'Info' ? `testId="${testId}"` : `<${tag} `);
-    expect(at, `${testId} in ${source}`).toBeGreaterThan(-1);
+    const at = text.indexOf(tag === 'Info' ? `testId="${infoId}"` : `<${tag} `);
+    expect(at, `${infoId} in ${source}`).toBeGreaterThan(-1);
     const close = text.indexOf(`</${tag}>`, at);
     expect(text.slice(at, close)).toContain(`t('${key}'`);
   });

@@ -23,17 +23,20 @@ MIGRATIONS = Path(migrate.__file__).with_name("migrations")
 STEP = "20270101060020_core_pull_wait_lock_order"
 NEWEST = "20270101205000_ci_placement_task_ended"
 """The newest migration of the release before."""
+DELIVERED = 810
+"""How many migrations that release has, without those `PENDING` names. Only a change of the release before changes it:
+a new migration belongs into `PENDING`, also one whose number is below `NEWEST`."""
 PENDING = frozenset(
     {
         "core_pull_wait_lock_order",
         "release_lock_name_order",
         "core_pull_order_lock_order",
-        "core_pull_wait_offered",
         "core_pull_order_retired_session",
         "org_model_list",
         "model_list_indexes",
         "rules_release_lock_order",
         "rules_release_org_admin",
+        "core_pull_wait_offered",
         "release_tables_lock_order",
         "browser_operate",
         "installation_reach_read_only",
@@ -47,12 +50,15 @@ PENDING = frozenset(
         "merge_release_identity",
         "core_base_move_repo",
         "task_mode_reason_hub_leads_off",
+        "support_people_due",
     }
 )
 """The names of the migrations that release does not have, whose tables the step locks. One that is not there yet is
 left out, and none is named by its number, which an open pull request can still change."""
 EARLIER = frozenset({"core_base_move", "core_pull_lock_order", "core_pull_own_change"})
 """The pending migrations that run before the step, so they may lock no table a running hub uses."""
+ALONE = frozenset({"core_head_write_newest"})
+"""The pending migrations with `-- transaction: none`: they run after the others, which have given their locks back."""
 MODES = (
     "AccessShareLock",
     "RowShareLock",
@@ -70,15 +76,27 @@ def _pending(stem: str, names: frozenset[str] = PENDING) -> bool:
     return stem.split("_", 1)[1] in names
 
 
+def _delivered() -> list[Path]:
+    waiting = PENDING | EARLIER | ALONE
+    return sorted(path for path in MIGRATIONS.glob("*.sql") if not _pending(path.stem, waiting))
+
+
 def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
     """The schema of the release before."""
     previous = tmp_path / "previous"
     previous.mkdir()
-    waiting = PENDING | EARLIER
-    released = [path for path in MIGRATIONS.glob("*.sql") if path.stem <= NEWEST and not _pending(path.stem, waiting)]
+    released = _delivered()
     for path in released:
         shutil.copy(path, previous / path.name)
     assert run_migrate(hub_db.migrate_env(), directory=previous) == (f"applied {len(released)}", 0)
+
+
+def test_every_migration_is_of_the_release_before_or_named() -> None:
+    """Red before for `core_pull_wait_offered`: its number is below `NEWEST`, so it counted as delivered, and nobody saw
+    that the step did not lock its table."""
+    delivered = [path.stem for path in _delivered()]
+    assert delivered[-1] == NEWEST, "name the new migration in PENDING"
+    assert len(delivered) == DELIVERED, "name the new migration in PENDING, or count again after a release"
 
 
 @pytest.mark.parametrize(
@@ -90,10 +108,10 @@ def _released(hub_db: HubDatabase, tmp_path: Path) -> None:
         ("rules_release", "core_pull"),
         ("core_pull", "core_pull_order"),
         ("core_pull_order", "core_pull"),
-        ("core_pull", "core_pull_wait"),
-        ("core_pull_wait", "core_pull"),
         ("core_pull", "task_mode"),
         ("task_mode", "core_pull"),
+        ("core_pull", "core_pull_wait"),
+        ("core_pull_wait", "core_pull"),
     ],
     ids=" then ".join,
 )
@@ -101,8 +119,7 @@ def test_the_pending_migrations_end_in_no_deadlock_with_a_running_hub(
     hub_db: HubDatabase, tmp_path: Path, tables: tuple[str, str]
 ) -> None:
     """A hub of the release before reads the two tables in either order while the migrations run. Red before for the
-    first order: the migrations held the release and waited for the pull requests, which that hub held; and for the
-    waits before the pull requests: the migrations held the pull requests and waited for the waits."""
+    first order: the migrations held the release and waited for the pull requests, which that hub held."""
     _released(hub_db, tmp_path)
     waiting = (
         "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"

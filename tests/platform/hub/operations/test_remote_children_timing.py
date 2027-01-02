@@ -3,7 +3,9 @@
 single call, the cold first one included, for a device that ran `ENDED` sessions before (most of them main sessions,
 every third a child its parent placed on another device, all ended hours ago), while `LIVE_ELSEWHERE` children of other
 devices' parents run and as many ended within the hour on the whole hub. The device itself lists its one live child
-placed elsewhere and `OWN_RECENT` children that ended within the hour (`remote.RECENT`).
+placed elsewhere and `OWN_RECENT` children that ended within the hour (`remote.RECENT`). It also runs `RESTING`
+`suspended` children with sessions below them on other devices, beside the ended jobs of every child of the history, so
+each device state reads what rests and what runs around them (`agent_hub.operations.resting`).
 
 The statement is measured on one connection of the hub's pool, so psycopg prepares it after its first runs, and once
 more on a connection with `plan_cache_mode = force_generic_plan`: the generic plan a prepared statement may keep. Its
@@ -105,6 +107,11 @@ OWN_RECENT = 50
 """Children of the measured device's ended sessions, placed on the other device, that ended within the hour: listed."""
 PLANNED_ENDED, PLANNED_TASKS, PLANNED_ELSEWHERE = 20_000, 2_000, 200
 """`ENDED`, `TASKS` and `LIVE_ELSEWHERE` of the test of every run."""
+RESTING = 40
+"""`suspended` children on the measured device whose parent rests on the other one, each with a chain of two sessions
+below it on two other devices; below every second one a job runs (`_RESTING`, `hub.child_jobs`)."""
+PLANNED_RESTING = 2
+"""`RESTING` of the test of every run."""
 JIT_ABOVE = 3_000
 PLANNER = {
     "max_parallel_workers_per_gather": "2",
@@ -165,6 +172,34 @@ _OWN = {
 }
 """The measured device's recent children: an ended main session on the device and its child on the other device that
 ended within the hour."""
+_RESTING = {
+    "id": _v7("'resting' || i"),
+    "task_id": _v7("'task' || (1 + (%(tasks)s / 2 + (i + 3) / 4) %% %(tasks)s)"),
+    "depth": "(i + 3) %% 4",
+    "parent_session_id": "CASE WHEN i %% 4 <> 1 THEN " + _v7("'resting' || (i - 1)") + " END",
+    "device_id": "CASE i %% 4 WHEN 2 THEN t.device_id WHEN 0 THEN %(third)s::uuid ELSE %(other)s::uuid END",
+    "vm_id": "NULL",
+    "state": "'suspended'",
+    "created_at": "%(now)s - interval '20 minutes' + i * interval '1 millisecond'",
+}
+"""A resting chain of four sessions in a task of its own: the main session on the other device, its child on the
+measured device, and below that one session on the other and one on the third device."""
+_RAN = (
+    "INSERT INTO hub.child_jobs (id, session_id, reported_at, ended_at) SELECT "
+    + _v7("'ran' || i")
+    + ", "
+    + _v7("'ended' || i")
+    + ", %(now)s - interval '3 hours', %(now)s - interval '2 hours' FROM generate_series(3, %(ended)s, 3) i"
+)
+"""A job that ended, of every child of the device's history: the hub keeps its row (E-66)."""
+_RUNS = (
+    "INSERT INTO hub.child_jobs (id, session_id, reported_at) SELECT "
+    + _v7("'runs' || i")
+    + ", "
+    + _v7("'resting' || i")
+    + ", %(now)s FROM generate_series(8, 4 * %(resting)s, 8) i"
+)
+"""A running job of the lowest session of every second resting chain."""
 FORMER = (
     "SELECT c.id::text, c.parent_session_id::text, c.state"
     " FROM hub.session c JOIN hub.session p ON p.id = c.parent_session_id"
@@ -183,10 +218,11 @@ def _vacuumed(database: HubDatabase) -> None:
         admin.execute("ANALYZE")  # the small tables too: a cost with their guessed sizes moves with autovacuum
 
 
-def _seed(ops: Ops, ended: int, tasks: int, elsewhere: int) -> tuple[Ops, str]:
-    """`ended` sessions of the device's history in `tasks` tasks and `elsewhere` running children of other devices
-    (module docstring) around a parent on the measured device whose live child runs on the other device;
-    its bulk inserts are the test's own SQL, reported with the test
+def _seed(ops: Ops, ended: int, tasks: int, elsewhere: int, resting_children: int = 0) -> tuple[Ops, str]:
+    """`ended` sessions of the device's history in `tasks` tasks, `elsewhere` running children of other devices and
+    `resting_children` resting ones of the device, if any beside the ended jobs of the history (module docstring; none
+    for `test_instruction_push_timing.py`), around a parent on the measured device whose live
+    child runs on the other device; its bulk inserts are the test's own SQL, reported with the test
     (`tests/platform/hub/statement_budget.py`). Returns the scene and the live child."""
     with statement_budget.fixture_setup("seeded"):
         task, parent, _request, child = _remote_child(ops)
@@ -202,22 +238,26 @@ def _seed(ops: Ops, ended: int, tasks: int, elsewhere: int) -> tuple[Ops, str]:
             clone(connection, "session", parent, ended, _ENDED, **values)
             clone(connection, "session", parent, 4 * elsewhere, _ELSEWHERE, **values)
             clone(connection, "session", parent, 2 * OWN_RECENT, _OWN, **values)
+            if resting_children:
+                clone(connection, "session", parent, 4 * resting_children, _RESTING, **values)
+                connection.execute(_RAN, {"now": values["now"], "ended": ended})
+                connection.execute(_RUNS, {"now": values["now"], "resting": resting_children})
     return ops, child
 
 
 @pytest.fixture
 def seeded(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
     """The volume the bound is measured beside and the plans of a replaced start are read beside."""
-    scene = _seed(ops, ENDED, TASKS, LIVE_ELSEWHERE)
+    scene = _seed(ops, ENDED, TASKS, LIVE_ELSEWHERE, RESTING)
     with statement_budget.fixture_setup("seeded"):
-        quiet(migrated_db, "hub.task", "hub.session")
+        quiet(migrated_db, "hub.task", "hub.session", "hub.child_jobs")
     return scene
 
 
 @pytest.fixture
 def planned(ops: Ops, migrated_db: HubDatabase) -> tuple[Ops, str]:
     """The volume the plans are read beside in every run."""
-    scene = _seed(ops, PLANNED_ENDED, PLANNED_TASKS, PLANNED_ELSEWHERE)
+    scene = _seed(ops, PLANNED_ENDED, PLANNED_TASKS, PLANNED_ELSEWHERE, PLANNED_RESTING)
     with statement_budget.fixture_setup("planned"):
         _vacuumed(migrated_db)
     return scene
@@ -276,6 +316,19 @@ def _reference(ops: Ops, sql: str, *params: Any) -> list[tuple[Any, ...]]:
         connection.execute("SET LOCAL jit = off")
         connection.execute("SET LOCAL max_parallel_workers_per_gather = 0")
         return [tuple(row) for row in connection.execute(sql, params).fetchall()]
+
+
+def _resting_children(ops: Ops) -> list[str]:
+    """The `suspended` children the measured device runs (`_RESTING`)."""
+    found = _reference(
+        ops, "SELECT id::text FROM hub.session WHERE device_id = %s AND state = 'suspended'", UUID(ops.device.id)
+    )
+    return sorted(str(row[0]) for row in found)
+
+
+def _named(answer: dict[str, Any], field: str) -> list[str]:
+    """The sessions of a device state that carry `field`."""
+    return sorted(item["session_id"] for item in answer["sessions"] if item.get(field) is True)
 
 
 def _analyzed(connection: Any, sql: str, params: tuple[Any, ...]) -> dict[str, Any]:
@@ -345,7 +398,8 @@ def _children(
     single run and in the generic plan, and the device's session list (`_session_list`); the children."""
     device, now = UUID(ops.device.id), ops.hub.clock()
     expected = _reference(ops, FORMER, device, now - remote.RECENT)
-    assert len(expected) == 1 + OWN_RECENT, expected
+    # the session below each resting child runs on the other device, so the device lists it as well
+    assert len(expected) == 1 + OWN_RECENT + len(_resting_children(ops)), expected
     assert child in {row[0] for row in expected}
     with ops.hub.pool.connection() as connection, _planned_with(connection, planner):
         found: list[list[dict[str, Any]]] = []
@@ -424,11 +478,13 @@ def test_remote_children_and_the_device_state_answer_within_the_maximum_beside_a
     monkeypatch.setattr(ops.hub.app, "middleware_stack", timer)
     client = ops.fleet.client(ops.device)
     listed: list[Any] = []
+    named: list[tuple[list[str], list[str]]] = []
 
     def state() -> None:
         response = client.get("/v1/device/state")
         assert response.status_code == 200, response.text
         listed.append(response.json()["remote_children"])
+        named.append((_named(response.json(), "jobs_below"), _named(response.json(), "parent_rests")))
 
     _started(ops, hub_pool)
     gc.collect()
@@ -437,6 +493,10 @@ def test_remote_children_and_the_device_state_answer_within_the_maximum_beside_a
     figures["GET /v1/device/state"] = list(timer.seen)
     assert len(figures["GET /v1/device/state"]) == TRIES, figures  # every call, the cold first one included
     assert all([item["session_id"] for item in answer] == [row[0] for row in expected] for answer in listed)
+    # every answer read what runs below the resting children (`resting.JOBS_BELOW_SQL`) and whose parents rest
+    for busy, rests in named:
+        assert (len(busy), len(rests)) == (RESTING // 2, RESTING // 2)
+        assert sorted([*busy, *rests]) == _resting_children(ops)
     print(
         f"\nV1 remote_children: {sessions} sessions, {on_device} of them on the device or children of its sessions,"
         f" {len(expected)} listed"
@@ -593,9 +653,10 @@ def test_the_device_state_answers_within_the_maximum_while_connections_are_repla
 def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str], hub_pool: HubPool) -> None:
     """ADR-2928: what the watchdog reads before its locks, the reason a waiting child keeps and the children the hub
     placed itself, each by the primary keys of the rows it names, never by a scan of the sessions, beside the hub's
-    whole history."""
+    whole history. The two reads about the resting children of a device state likewise, and by no scan of the jobs."""
     ops, child = seeded
     session = UUID(child)
+    at_rest = [UUID(one) for one in _resting_children(ops)]
     [(task,)] = _reference(ops, "SELECT task_id FROM hub.session WHERE id = %s", session)
     recent = [
         str(row[0]) for row in _reference(ops, "SELECT id FROM hub.session ORDER BY created_at DESC LIMIT %s", 200)
@@ -607,14 +668,15 @@ def test_the_statements_of_a_replaced_start_read_by_keys(seeded: tuple[Ops, str]
         "child_retry.KEEP_REASON_SQL": (child_retry.KEEP_REASON_SQL, ("load_unknown", session, "load_unknown")),
         "remote.HANDED_SQL": (remote.HANDED_SQL, (recent,)),
         # of every device state with a suspended child (ADR-093 addendum PR-4761)
-        "resting.RESTING_SQL": (resting.RESTING_SQL, ([session],)),
+        "resting.RESTING_SQL": (resting.RESTING_SQL, (at_rest,)),
         # of the same device states (ADR-093 addendum PR-5503)
-        "resting.JOBS_BELOW_SQL": (resting.JOBS_BELOW_SQL, ([session],)),
+        "resting.JOBS_BELOW_SQL": (resting.JOBS_BELOW_SQL, (at_rest,)),
     }
     with hub_pool.connection() as connection:
         for name, (sql, params) in statements.items():
             nodes = _nodes(_analyzed(connection, sql, params)["Plan"])
             scans = [node["Relation Name"] for node in nodes if node["Node Type"] == "Seq Scan"]
-            assert not {"session", "session_transition", "task"} & set(scans), (name, nodes)
+            assert not {"session", "session_transition", "task", "child_jobs"} & set(scans), (name, nodes)
+        assert len(resting.jobs_below(connection, [str(one) for one in at_rest])) == RESTING // 2
         assert remote.handed(connection, [child])[child][0] is True  # its parent runs on another device
         connection.rollback()
