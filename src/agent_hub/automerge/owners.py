@@ -23,8 +23,8 @@ organization that is not private the person who created it, while that person is
   confirmed as well is in doubt and counts for nobody. The mirror's row counts only with the reader's creation time and
   author's login of the present pull request, and never with another ID than the reader keeps (`AUTHOR`): the author of
   an older pull request of the same number, from before the repository was replaced under the same name, says nothing
-  (ADR-695, addenda of 2026-12-31 and 2027-01-02). So a pull request the owner opened from their own account on github.com, without a task, is theirs while a recorded push of their task
-  published its present head (below).
+  (ADR-695, addenda of 2026-12-31 and 2027-01-02). So a pull request the owner opened from their own account on
+  github.com, without a task, is theirs while a recorded push of their task published its present head (below).
 - **Written by somebody else**: in both ways no row of a writing role (`WRITES`: created, adopted, pushed, rebased,
   resolved_conflicts) may name a task whose owner is not such a person. A member's or another admin's session that
   pushed to, rebased or fixed the owner's pull request makes it nobody's, so the pull request keeps today's rules
@@ -121,9 +121,10 @@ comparison of the logins refuses it unless the same login opened both (follow-up
 login that was given up to another account, so the same login is not always the same account: where the reader's row
 keeps GitHub's ID of the present pull request (`hub.core_pull.github_id`), a mirror's row of another ID is refused as
 well. Where the reader's row has no ID, or still the old pull request's (`admins.creation_counts` says when), the time
-and the login decide alone: the limit ADR-695 names (addendum of 2027-01-02). The mirror holds only what its projection of a delivery wrote (`agent_hub.ghmirror.projector`): a read of the repository moves
-its GitHub ID but writes no mirror row, so without a projected delivery of the present pull request the author is
-unknown and gives no exemption, however often the repository is read.
+and the login decide alone: the limit ADR-695 names (addendum of 2027-01-02). The mirror holds only what its projection
+of a delivery wrote (`agent_hub.ghmirror.projector`): a read of the repository moves its GitHub ID but writes no mirror
+row, so without a projected delivery of the present pull request the author is unknown and gives no exemption, however
+often the repository is read.
 
 The guard of open pull requests reads it as well, for whose pull requests its limit holds
 (`agent_hub.openpulls.store`, "Own pull requests")."""
