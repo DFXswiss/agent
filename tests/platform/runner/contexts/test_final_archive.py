@@ -79,14 +79,14 @@ def test_only_a_hub_that_names_the_api_takes_the_archive(desired: Any, expected:
 
 def test_a_reason_is_the_words_of_the_log_line_and_never_longer_than_its_bound() -> None:
     assert final_archive.reason_of("export_refused error=state_conflict cause=unknown") == (
-        "export_refused error=state_conflict cause=unknown"
+        "export_refused:error=state_conflict:cause=unknown"
     )
     assert final_archive.reason_of("vm_gone") == "vm_gone"
-    assert final_archive.reason_of("  a/b\tc\n") == "a b c"  # no separator of a path survives
+    assert final_archive.reason_of("  a/b\tc\n") == "a:b:c"  # no separator of a path and no space survives
     assert final_archive.reason_of("/ /") == "unknown"
     long = final_archive.reason_of("word " * 100)
     assert len(long) <= final_archive.REASON_MAX
-    assert not long.endswith(" ")
+    assert not long.endswith(":")
     assert final_archive.RELEASE in CONTROL_ACTIONS
 
 
@@ -216,7 +216,7 @@ def test_a_subagent_without_a_conversation_is_reported_with_its_reason_and_relea
         await guest_changes(ck, guest_features.FINAL_ARCHIVE.name)
         ck.guest.fail["export_context"] = GuestRefused("context_export", 409, "state_conflict")
         assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "dropped"
-        reason = "export_refused error=state_conflict cause=unknown"
+        reason = "export_refused:error=state_conflict:cause=unknown"
         assert await details(ck) == [{"state": "none", "reason": reason}]
         assert controls(ck) == [(sid, "release")]
         assert await objects(ck) == []
@@ -234,7 +234,7 @@ def test_a_refused_export_is_reported_and_the_guest_keeps_the_only_copy(rig: Rig
         await guest_changes(ck, guest_features.FINAL_ARCHIVE.name)
         ck.guest.fail["export_context"] = GuestRefused("context_export", 413, error)
         assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "dropped"
-        assert await details(ck) == [{"state": "none", "reason": f"export_refused error={error} cause=unknown"}]
+        assert await details(ck) == [{"state": "none", "reason": f"export_refused:error={error}:cause=unknown"}]
         assert controls(ck) == []
 
     run(rig, body)
@@ -254,8 +254,8 @@ def test_attempts_that_run_out_are_reported_and_do_not_release(rig: Rig) -> None
         assert await worker.take(due) == "dropped"
         [detail] = await details(ck)
         assert detail["state"] == "none"
-        assert detail["reason"].startswith("export_failed error=")
-        assert detail["reason"].endswith(f"attempts={MAX_ATTEMPTS}")
+        assert detail["reason"].startswith("export_failed:error=")
+        assert detail["reason"].endswith(f":attempts={MAX_ATTEMPTS}")
         assert controls(ck) == []
 
     run(rig, body)
@@ -291,7 +291,7 @@ def test_an_archive_the_hub_refuses_stays_in_the_cache_and_is_reported(rig: Rig)
         assert ck.contexts.cache.read_chunk(obj.task_id, obj.object_id, 0) is not None
         taken, refused = await details(ck)
         assert taken["state"] == "taken"
-        reason = "upload_refused code=quota_exceeded"
+        reason = "upload_refused:code=quota_exceeded"
         assert refused == {"state": "refused", "reason": reason, "object_id": obj.object_id}
         ck.contexts.cache_bytes = 0
         assert await worker.evict() == []  # never removed for room
@@ -389,7 +389,7 @@ def test_an_expired_upload_whose_cached_archive_is_gone_is_reported_refused(rig:
         assert await due_rows(ck) == []
         assert (await details(ck))[-1] == {
             "state": "refused",
-            "reason": "upload_expired code=not_found",
+            "reason": "upload_expired:code=not_found",
             "object_id": obj.object_id,
         }
 

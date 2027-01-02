@@ -1,4 +1,4 @@
 {
   "state": "none",
-  "reason": "export_refused error=state_conflict cause=unknown"
+  "reason": "export_refused:error=state_conflict:cause=unknown"
 }

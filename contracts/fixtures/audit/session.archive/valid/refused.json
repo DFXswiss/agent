@@ -1,5 +1,5 @@
 {
   "state": "refused",
-  "reason": "quota_exceeded",
+  "reason": "upload_refused:code=quota_exceeded",
   "object_id": "01930014-0000-7000-8000-000000000023"
 }

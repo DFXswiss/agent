@@ -1723,9 +1723,7 @@ class SessionArchive(Strict):
     how many files git did not hold at that export (`unsaved`) - never a path or a name."""
 
     state: Literal["taken", "none", "refused"]
-    reason: (
-        Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:=-]+( [A-Za-z0-9_.:=-]+)*$", max_length=200)] | None
-    ) = None
+    reason: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_.:=-]{1,200}$")] | None = None
     unsaved: Count | None = None
     """Absent when the files were not counted, never null."""
     object_id: Uuid7 | None = None

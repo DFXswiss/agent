@@ -76,8 +76,8 @@ def takes(desired: Mapping[str, Any] | None) -> bool:
 
 def reason_of(why: str) -> str:
     """The reason of a report: the words of the runner's log line for it (codes and `key=value`, never a path or a
-    name), at most `REASON_MAX` characters."""
-    return " ".join(_TOKEN.findall(why))[:REASON_MAX].rstrip() or "unknown"
+    name) joined by colons into one token, at most `REASON_MAX` characters."""
+    return ":".join(_TOKEN.findall(why))[:REASON_MAX].rstrip(":") or "unknown"
 
 
 async def report(
