@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/telegram.inbox.json",
+  "title": "audit detail telegram.inbox",
+  "description": "detail of audit rows with action telegram.inbox: the hub stored or removed sealed messages of the linked Telegram account for one agent with full access (ADR-5556); target the agent. stored: the serving device handed them over (POST /v1/device/telegram/{owner}/inbox; actor the device). removed: the hub removed them, reason expired seven days after it stored them (the job telegram.inbox_expire; actor the hub) or revoked in the transaction that revoked the agent (actor whoever revoked it). Counts only: no text, no Telegram ID, no envelope (02-data-model.md section 2.9).",
+  "type": "object",
+  "properties": {
+    "event": {
+      "type": "string",
+      "enum": [
+        "stored",
+        "removed"
+      ]
+    },
+    "messages": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 2147483647
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "expired",
+        "revoked"
+      ],
+      "description": "with removed and only there"
+    }
+  },
+  "required": [
+    "event",
+    "messages"
+  ],
+  "additionalProperties": false,
+  "anyOf": [
+    {
+      "description": "stored names no reason",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "stored"
+        },
+        "messages": {}
+      },
+      "additionalProperties": false
+    },
+    {
+      "description": "removed names its reason",
+      "type": "object",
+      "properties": {
+        "event": {
+          "const": "removed"
+        },
+        "messages": {},
+        "reason": {}
+      },
+      "required": [
+        "reason"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}
