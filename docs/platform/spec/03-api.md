@@ -1094,8 +1094,8 @@ The platform never writes an allowed-signers list: the line of a retired approva
   - Right: org:admin of `{org}` while that organization's own GitHub installation reaches the repository (`hub.installation_reach`; listing it is not enough), without a GitHub account;
     or org:member, and GitHub's role `admin` in exactly this repository for the caller's confirmed account; a session `403 mode_needs_instruction`
   - Request → Response: `{head_sha}` → `{release: {number, head_sha, released_at}}`: the caller releases this one pull request, which changes only rules documents, at this one head, in their browser or through an agent that acts as them.
-    The release lifts `rules_release`, `not_admin` and `not_eligible` for this head and nothing else; every push ends it, also when the head comes back later, and so does another base (`hub.rules_release_scope`).
-    The same release again answers the kept one and changes nothing; the rows stay for ever (`hub.rules_release`).
+    The release lifts `rules_release`, `not_admin` and `not_eligible` for this head and nothing else; a new head ends it.
+    The same release again answers the kept one and changes nothing; the row stays for ever (`hub.rules_release`).
     `409 conflict` with the reason `pull_unknown`, `not_open`, `stale_head`, `account_unknown`, `account_unconfirmed`, `right_unread`, `right_missing`, `facts_missing`, `rules_mixed` or `rules_unchanged`.
     The four on the account and the right never refuse such an admin of the organization.
     The release counts only while the role it rests on holds: the merge asks again.
