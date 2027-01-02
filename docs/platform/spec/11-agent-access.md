@@ -597,7 +597,8 @@ A command that goes on after a refusal keeps every field of what was done and an
 Its list `refused` holds one entry `{step, error, next}` per missing step, with `hub_error`, `status` and `reason` where the hub sent them and the place (`org_id`, `wg_id`, `task_id`).
 A write the hub refused and no code of the command names becomes an entry by itself, with its method and path as the step.
 What an answer shows but could not read stands the same way in `not_read` and leaves `ok: true`.
-An act that waits by design (a merge request in the queue, a Ready handed to its session, a page opened for a person) is `ok: true` and names the state it reached, never the end.
+An act the hub or a person took and that ends later (an accepted merge request, a Ready handed to its session, a page opened for a person) is `ok: true` and names the state it reached, never the end.
+That answer says only that the request was accepted: a wait inside the merge process afterwards is a priority 1 defect ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md#amendment-of-2027-01-02-a-merge-never-waits)).
 `tests/platform/tool/test_refusal_guard.py` holds the writing commands to this, `tests/platform/tool/test_refusal_sources.py` the source and the list of the commands.
 No output, log or error ever contains a token,
 key, claim or the secret of an invitation, except the one field `invite_link` of `org invite`, which is marked

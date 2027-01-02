@@ -630,6 +630,12 @@ The owner's rule of 2027-01-02 for every merge the hub makes:
 - No such wait are the light checks that run at the new head, and a merge condition that is not fulfilled: a missing release, a freeze, a hold or an opt-out a person set, or a conflict.
 - No condition of the merge is weakened: the executor still judges the head right before its write.
 
+What the hub does not meet yet, each an open defect:
+
+- A merge request still waits with `base_place` for the base merge of another pull request, and with `base_session` while a session or a conflict order works on the head.
+- It still waits with `base_unread` when the hub could not read what the base changed, and with `base_unconfirmed` when no new head came within 10 minutes.
+- The answer of a merge request names the cause of a wait (`reason`) but not when that wait began.
+
 ## Amendment (2026-12-18): Owner decision of 2026-12-18: a dedicated right
 
 The owner, 2026-12-18, verbatim: "ich will das vollständig umgesetzt haben, nichts anderes, jetzt umsetzen! so wie ich es verlangt habe, nichts anderes!!!"

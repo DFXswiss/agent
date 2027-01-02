@@ -412,6 +412,7 @@ While it is off, the rules above hold as written.
   No merge request waits in a queue until the base has moved and its head is stale.
   Every wait inside the merge process is a priority 1 defect: the Agent API reports it, and it is repaired, never accepted.
   The running light checks and a merge condition that is not fulfilled are no such wait.
+  The hub does not meet this everywhere yet: the open defects stand in the [amendment of ADR-1660](platform/adr/1660-merge-requests-merge-grants-and-one-merge-executor.md#amendment-of-2027-01-02-a-merge-never-waits).
 - **The reviews finish a draft.**
   "Draft" alone holds nothing: once the reviews Ready needs are recorded at the head without a merge blocker, the hub takes the draft out of draft itself.
   Neither a session that still works on the pull request nor a prompt that is not delivered yet holds it (the owner's decision of 2026-12-26).

@@ -158,7 +158,8 @@ No command answers `ok: true` when a part of its effect was refused (`refusals.p
 - What a read could not show stands in `not_read`, for example `pulls.py` (`auto_fix`), `mergerequests.py` (`history`), `support.py` (`org`), `stalled.py`, `tickets.py`.
 - Reads with a field of their own for it: `prwho.py` `person_error`, `lookup.py` `errors`, `todos.py` `unreadable`, `workvm.py` `partial`, `involvement.py` `unread`.
 - The outcome of a check: `credentials check` and `mailbox check` answer `valid: false`; `merge show` and `workflow-run show` answer the state of a request.
-- An act that waits by design: `pr merge` with `pending`, `pr ready` with `handed`, an accepted `merge request`, a stored `pr ci-start`.
+- An act that was accepted and ends later: `pr merge` with `pending`, `pr ready` with `handed`, an accepted `merge request`, a stored `pr ci-start`.
+  The answer covers the acceptance alone; a wait inside the merge process afterwards is a priority 1 defect ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md#amendment-of-2027-01-02-a-merge-never-waits)).
 - An offered act of the person: `passkey add` answers `opened` with `added: false`, `recovery new` `opened` with `created: false`.
 - What another client finishes: `github remove` and `github disconnect` name the address where the token is revoked; `agents revoke` of itself names each organization in `left`.
 
