@@ -131,7 +131,7 @@ from agent_platform import (
     urgencyhold,
 )
 from agent_platform.account import Account, KeyRing
-from agent_platform.agentnames import agent_fields, read_names, task_names
+from agent_platform.agentnames import agent_fields, name_events, read_names, without_names
 from agent_platform.deviceretire import retired_devices
 from agent_platform.diagnose import WAITING, chosen_access, hub_next, task_next, unfinished_beside, waits_of
 from agent_platform.errors import PlatformError
@@ -1050,15 +1050,14 @@ def task_show(account: Account, task: str, limit: int | None = None, before: int
     wg = str(row["wg_id"])
     org = find_org(account, wg)
     ring = account.keys(org)
-    metas, unread = _opened(
-        account, (org, wg, task), scope_events(account, wg, {"kinds": "task.meta", "task": task}), ring
-    )
+    named = name_events(account, wg, task)
+    metas, unread = _opened(account, (org, wg, task), without_names(named), ring)
     tail = newest_events(account, wg, {"kinds": ",".join(CHAT_KINDS), "task": task}, count, before)
     events, skipped = _opened(account, (org, wg, task), tail.items, ring)
     titles = [e["body"].get("title") for e in metas if isinstance(e.get("body"), dict)]
     chat = latest_runs(events)
     keys = ("task_id", "org_id", "wg_id", "owner_id", "state", "state_reason", "created_at", "closed_at")
-    agents = task_names(account, org, wg, task)
+    agents = read_names(account, org, wg, task, items=named).agents
     sealed = tickets.newest_meta(metas).get(task, {})
     names = tickets.topics(account, org) if row.get("topic_id") else {}
     topic = row.get("topic_id")

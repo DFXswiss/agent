@@ -2910,6 +2910,9 @@
     "src/agent_platform/follow.py": [
       "tests/platform/tool/test_follow.py"
     ],
+    "src/agent_platform/kept.py": [
+      "tests/platform/tool/test_kept.py"
+    ],
     "src/agent_platform/mission.py": [
       "tests/platform/tool/test_mission.py"
     ],
