@@ -32,6 +32,7 @@ from tests.platform.hub.merging.support import (
     Engine,
     Writer,
     ask,
+    base_unmoved,
     freeze_path,
     grant,
     grants_path,
@@ -822,6 +823,7 @@ def test_the_hubs_own_paths_enter_the_same_queue(checkpoints: Checkpoints) -> No
     merged = automatic(checkpoints, 51, engine)  # no row of the switch: on
     again = automatic(checkpoints, 51, engine)
     assert again == merged
+    base_unmoved(checkpoints, 51)
     run(checkpoints, engine, writer)
     assert state(checkpoints, merged)[0] == "merged"
     switch_on(checkpoints, enabled=False)

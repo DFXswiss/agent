@@ -1,9 +1,10 @@
 """What the base changed since a finished pull request last contained it (ADR-1660 section 4, "The base is taken in").
 
 - **Read** (`state`): right after the hub's pull reader built the facts of a head (`agent_hub.automerge.hubfacts`,
-  while the merge executor is on), for a pull request the hub takes the base into (`COVERED`), a draft included, since a
-  Ready may keep the facts of the draft (`agent_hub.automerge.readied`). It asks for the tip of the base, for the merge
-  base of that tip and the head, and, where the head is behind, which files the base changed since that merge base.
+  while the merge executor is on), for a pull request the hub may merge (`STATED`), also one it does not take the base
+  into (`COVERED`), a draft included, since a Ready may keep the facts of the draft (`agent_hub.automerge.readied`). It
+  asks for the tip of the base, for the merge base of that tip and the head, and, where the head is behind, which files
+  the base changed since that merge base.
   The merge base alone says whether the head is behind (`Known.behind`), which is what decides. `common` are those of
   the files the pull request changes as well, the old path of a rename and a removed file included: the row of an
   ordered base merge keeps them.
@@ -37,6 +38,7 @@ from agent_hub.automerge import admins, owners
 from agent_hub.automerge.rules.read import is_holding
 from agent_hub.coordinator.basemerge import COMPARE_FILES, changed_paths, misses_old_path
 from agent_hub.dfx_app import identity
+from agent_hub.operations.releases import RELEASE_BASES
 from agent_hub.pulls.github_app import GitHubAppError
 
 if TYPE_CHECKING:
@@ -65,16 +67,22 @@ no name in the code (CONTRIBUTING.md, "A rule about a repository, branch or pers
 - its base is no release branch of the organization (`hub.org_release_branches`; without that row every branch is one).
   `staging` and `main` are none of the hub's in any case (`merging.is_release`, `basetake.applies`).
 
-Every other author keeps the rules of before. The keys `core_pull_task_created`, those of `admins.creation_counts` and
-`owners.AUTHOR` and the primary key of the setting."""
-_ONE: LiteralString = "SELECT " + COVERED + " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
+Into every other one the hub writes nothing: behind its base it is not merged either (`basetake.judge`). The keys
+`core_pull_task_created`, those of `admins.creation_counts` and `owners.AUTHOR` and the primary key of the setting."""
+STATED: LiteralString = (
+    "(NOT lower(p.base) = ANY(%(release)s::text[])"
+    " AND EXISTS (SELECT 1 FROM hub.core_repo c WHERE c.id = p.repo_id AND c.coordinated))"
+)
+"""Whether the hub keeps the state of the core pull request `p`: one of a coordinated repository into a base its own
+paths may merge into (`release`: `RELEASE_BASES`), whoever opened it."""
+_ONE: LiteralString = "SELECT " + STATED + " FROM hub.core_pull p WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
 _OWED: LiteralString = (
-    "SELECT CASE WHEN f.facts -> '" + KEY + "' IS NULL THEN " + COVERED + " ELSE false END FROM hub.core_pull p"
+    "SELECT CASE WHEN f.facts -> '" + KEY + "' IS NULL THEN " + STATED + " ELSE false END FROM hub.core_pull p"
     " JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE p.repo_id = %(repo)s AND p.number = %(number)s"
 )
 """The rule reaches the pull request, but its kept facts are of a build from before it did, so they have no state. The
-unique keys of both rows, and those of `COVERED` only for facts without a state."""
+unique keys of both rows, and that of the repository only for facts without a state."""
 KEPT = 20
 """The common paths kept and named at most; `total` counts all."""
 PATHS = 300
@@ -135,9 +143,9 @@ def unsettled(commit: object) -> bool:
     return _part(commit, "verification").get("reason") in UNCHECKED
 
 
-def covered(connection: Any, repo_id: UUID, number: int) -> bool:
-    """Whether the hub takes the base into this pull request now (`COVERED`), by its unique key."""
-    found = connection.execute(_ONE, {"repo": repo_id, "number": number, "app": list(APP)}).fetchone()
+def stated(connection: Any, repo_id: UUID, number: int) -> bool:
+    """Whether the hub keeps the state of this pull request now (`STATED`), by its unique key."""
+    found = connection.execute(_ONE, {"repo": repo_id, "number": number, "release": list(RELEASE_BASES)}).fetchone()
     return found is not None and found[0] is True
 
 
@@ -288,10 +296,10 @@ async def state(read: Any, repo: str, number: int, head: str, base_ref: str) -> 
 
 
 async def with_state(context: Any, read: Any, pull: Any, built: Built) -> Built:
-    """The build with the state of its head under `KEY`; unchanged, and no read of GitHub, for a pull request the hub
-    does not take the base into (`COVERED`). `pull` is the reader's row of it (`hubfacts.Pull`)."""
+    """The build with the state of its head under `KEY`; unchanged, and no read of GitHub, for a pull request no path of
+    the hub's own merges (`STATED`). `pull` is the reader's row of it (`hubfacts.Pull`)."""
     with context.pool.connection() as connection:
-        if not covered(connection, pull.repo_id, pull.number):
+        if not stated(connection, pull.repo_id, pull.number):
             return built
     found = await state(read, pull.full_name, pull.number, built.head_sha, built.base_ref)
     return replace(built, facts={**built.facts, KEY: found})
@@ -299,7 +307,7 @@ async def with_state(context: Any, read: Any, pull: Any, built: Built) -> Built:
 
 def owed(connection: Any, repo_id: UUID, number: int) -> bool:
     """Whether the kept facts of the pull request lack a state the rule asks for by now (`_OWED`)."""
-    found = connection.execute(_OWED, {"repo": repo_id, "number": number, "app": list(APP)}).fetchone()
+    found = connection.execute(_OWED, {"repo": repo_id, "number": number, "release": list(RELEASE_BASES)}).fetchone()
     return found is not None and found[0] is True
 
 

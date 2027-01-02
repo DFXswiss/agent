@@ -308,10 +308,10 @@ def test_the_rate_limit_is_raised() -> None:
 
 
 def test_the_build_keeps_the_state_beside_auto_merge_s_facts(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Whom the rule reaches is a read of the hub's own rows (`COVERED`, `merging/test_basetake.py`); for every other
-    pull request GitHub is not asked."""
+    """Whose state is kept is a read of the hub's own rows (`STATED`, `merging/test_basetake.py`); for every other pull
+    request GitHub is not asked."""
     reached = [True]
-    monkeypatch.setattr(basestate, "covered", lambda _connection, _repo, number: number == 7 and reached[0])
+    monkeypatch.setattr(basestate, "stated", lambda _connection, _repo, number: number == 7 and reached[0])
     context: Any = SimpleNamespace(pool=SimpleNamespace(connection=contextlib.nullcontext))
     pull = SimpleNamespace(repo_id=uuid7(), full_name=REPO, number=7)
     built = hubfacts.Built(HEAD, "develop", {"checks": "success"}, hubfacts.Checked(True))

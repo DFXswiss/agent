@@ -436,6 +436,24 @@ SELECT {V7}, s.org_id, s.wg_id, s.task_id, s.id, s.device_id, k.owner_id, 'githu
   generate_series(1, 2000) n
   WHERE k.id = (SELECT c.task_id FROM hub.core_pull_task c JOIN hub.core_repo r ON r.id = c.repo_id
   WHERE r.org_id = %(org)s AND r.full_name = 'dfxswiss/agent' AND c.number = 500);
+INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id, status,
+  conclusion, linked_numbers, created_at, fact_digest, seq, as_of, written_at, source, owner, event)
+SELECT 90000000 + n, 4242, CASE WHEN n <= 200 THEN repeat(CASE WHEN n %% 2 = 0 THEN 'a' ELSE 'b' END, 40)
+  ELSE md5((n / 20)::text) || repeat('0', 8) END, 1, '.github/workflows/w' || n / 2 %% 20 || '.yaml', n, 'completed',
+  'success', '{{}}', %(now)s, sha256('x'), 1, %(now)s, %(now)s, 'delivery', 'dfxswiss', 'pull_request'
+  FROM generate_series(1, 50000) n;
+INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status, conclusion,
+  fact_digest, seq, as_of, written_at, source, owner)
+SELECT 90000000 + n, 4242, CASE WHEN n <= 400 THEN repeat(CASE WHEN n %% 2 = 0 THEN 'a' ELSE 'b' END, 40)
+  ELSE md5((n / 50)::text) || repeat('0', 8) END, 'check-' || n / 2, n, 777, 'invented-ci', 'completed', 'success',
+  sha256('x'), 1, %(now)s, %(now)s, 'delivery', 'dfxswiss' FROM generate_series(1, 100000) n;
+INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of, written_at, source, owner)
+SELECT 90000000 + n, 4242, CASE WHEN n <= 200 THEN repeat(CASE WHEN n %% 2 = 0 THEN 'a' ELSE 'b' END, 40)
+  ELSE md5((n / 20)::text) || repeat('0', 8) END, 'status-' || n / 2, 'success', 'invented-ci[bot]', 1, %(now)s,
+  %(now)s, 'delivery', 'dfxswiss' FROM generate_series(1, 50000) n;
+ANALYZE hub.gh_workflow_run;
+ANALYZE hub.gh_check_run;
+ANALYZE hub.gh_status;
 ANALYZE hub.merge_request;
 ANALYZE hub.core_branch;
 ANALYZE hub.base_take;
@@ -459,7 +477,8 @@ reads (`executor._MERGED_KNOWN`, `executor._OUTSIDE_MERGED_KNOWN`). For the wait
 `dfxswiss/agent` whose wait ran out, 80 of each kind `basetake.OVERDUE` ends - a session that works on the head, a state
 that does not read, one older than the base, a call not sent and one whose answer was lost -, 50 that may hide a merge
 and 2,000 merged ones of the same base, and 2,000 operations of the task that works on the pull requests, one of them
-still writing."""
+still writing. The mirror's 50,000 workflow runs, 100,000 check runs and 50,000 statuses of the repository, 200, 400 and
+200 of them of the two heads `basetake._MISSING` compares, every check on both."""
 WAITS_SEEDED = {basetake.OCCUPIED: 80, basetake.UNKNOWN: 160, basetake.NOT_SENT: 80, basetake.LOST: 80}
 """The waits for the base of `JOB_VOLUME` by the reason they end with."""
 MEASURED_REQUEST = "01a28a0c-0000-7000-8000-0000000005aa"
@@ -520,6 +539,15 @@ def _overdue_one(connection: psycopg.Connection[Any], ran_out: datetime) -> UUID
     return UUID(str(found[0]))
 
 
+def _repo_of(connection: psycopg.Connection[Any], org: UUID) -> UUID:
+    """The row of `dfxswiss/agent`, whose mirror `JOB_VOLUME` fills."""
+    found = connection.execute(
+        "SELECT id FROM hub.core_repo WHERE org_id = %s AND full_name = 'dfxswiss/agent'", (org,)
+    ).fetchone()
+    assert found is not None
+    return UUID(str(found[0]))
+
+
 def _ended_one(connection: psycopg.Connection[Any], org: UUID) -> UUID:
     """A merged request of a listed repository, whose pull request `requests._ENDED_PULL` finds: a request that did not
     end, or one of another workgroup's repository, answers no row and measures only half of the statement."""
@@ -567,7 +595,8 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
     for statement in JOB_VOLUME.split(";"):
         owner.execute(statement, values if "%(" in statement else None)
     filled = ("hub.core_pull_facts", "hub.core_check", "hub.gh_pull", "hub.pull_record_pull")
-    quiet(migrated_db, *SEEDED, *filled, "hub.core_branch", "hub.base_take", "hub.operation")
+    mirror = ("hub.gh_workflow_run", "hub.gh_check_run", "hub.gh_status")
+    quiet(migrated_db, *SEEDED, *filled, *mirror, "hub.core_branch", "hub.base_take", "hub.operation")
     now = hub.clock()
     ran_out = now - timedelta(seconds=basetake.HELD_SECONDS)
     recheck = now - timedelta(seconds=executor.RECHECK_SECONDS)
@@ -634,7 +663,13 @@ def test_every_statement_of_the_executors_job_stays_below_the_maximum(
                 "now": now,
                 "created": now + timedelta(days=1),
                 "request": MEASURED_REQUEST,
+                "app": list(basestate.APP),
             },
+        ),
+        # the checks of the head before the hub's base merge beside those of the new one (`JOB_VOLUME`)
+        "basetake._MISSING": (
+            basetake._MISSING,
+            basetake.missing_keys(_repo_of(owner, org), "a" * 40, "b" * 40),
         ),
         # the merge of a person's own account in place of a request a cancel stopped while it waits for the hub's facts
         # (`requests._end_stopped`), the end of the person's request GitHub refused that waits for those facts before

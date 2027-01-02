@@ -137,7 +137,7 @@ class World:
         """GitHub merges the head the writer sent: the pull request is closed and the base moves by its files."""
         head = self.writer.calls[-1][1]
         [found] = [each for each in self.pulls.values() if each.head == head]
-        if found.author == AUTHOR and not found.many:
+        if not found.many:
             assert self.contains(found), f"#{found.number} merged on checks that never saw the newest base"
         found.open = False
         self.hub.clock.advance(1)
@@ -1330,11 +1330,178 @@ def test_a_head_the_hub_cannot_write_shows_the_reason(world_: World, *, fork: bo
     assert world_.writer.calls == []
 
 
-def test_an_author_the_rule_does_not_name_keeps_the_rules_of_before(world_: World) -> None:
-    ident = _behind(world_, "a.py", author="dev-one")
+RELEASES = "UPDATE hub.org_release_branches SET branches = %s"
+FOREIGN: dict[str, Callable[[World], object]] = {
+    "another author": lambda world: set_pull(world.checkpoints, 1, author="dev-one"),
+    "a release branch by the setting": lambda world: world.desk.execute(RELEASES, ["develop"]),
+}
+"""Why the hub writes nothing into pull request 1 (`basestate.COVERED`)."""
+
+
+@pytest.mark.parametrize("why", FOREIGN)
+def test_a_pull_request_the_hub_may_not_write_into_is_never_merged_behind_its_base(world_: World, why: str) -> None:
+    """Red before: it merged on its old checks. Somebody else takes the base in, and then it merges."""
+    ident = _behind(world_, "other.py")
+    FOREIGN[why](world_)
+    world_.step()
+    assert _ended(world_, ident) == ("refused", basetake.UNWRITABLE)
+    assert not world_.leads(1)
+    assert (world_.calls, world_.takes(), world_.writer.calls) == ([], [], [])
+    world_.take_in(1)
+    again = world_.request(1)
+    world_.step()
+    assert _ended(world_, again) == ("merged", None)
+
+
+def test_an_organization_without_release_branches_merges_nothing_behind_its_base(
+    world_: World, owner: psycopg.Connection[Any]
+) -> None:
+    """The hub before the setting may have created it during a deploy: every branch counts as a release branch then."""
+    ident = _behind(world_, "other.py")
+    owner.execute("DELETE FROM hub.org_release_branches")
+    world_.step()
+    assert _ended(world_, ident) == ("refused", basetake.UNWRITABLE)
+    assert (world_.calls, world_.writer.calls) == ([], [])
+
+
+def test_a_persons_merge_of_another_author_is_never_held(world_: World) -> None:
+    writer = world_.checkpoints.scene.writer
+    world_.open(1, "a.py", author="dev-one", many=True)
+    world_.push("a.py")
+    assert grant(world_.checkpoints, writer.id)[0] == 200
+    status, body = ask(world_.checkpoints, writer, 1, head_sha=world_.pulls[1].head)
+    assert status == 200, body
+    world_.step()
+    assert _ended(world_, str(body["id"])) == ("merged", None)
+
+
+def test_one_the_hub_may_not_write_into_waits_for_its_state_and_holds_nobody(world_: World) -> None:
+    """Red before: it merged without a state; its wait for one would keep the place from the younger one."""
+    world_.open(1, "a.py", author="dev-one")
+    world_.open(2, "b.py")
+    foreign, younger = world_.request(1), world_.request(2)
+    world_.build(1, with_state=False)
+    world_.build(2)
+    world_.step(build=False)
+    assert _ended(world_, foreign) == ("queued", policy.FACTS_PENDING)
+    world_.step(build=False)
+    assert _ended(world_, younger) == ("merged", None)
+    assert len(world_.writer.calls) == 1
+
+
+def test_one_the_hub_may_not_write_into_waits_for_no_place(world_: World) -> None:
+    """Nobody takes the base in again for it, so a wait for the place would only put it behind."""
+    _behind(world_, "a.py")
+    world_.step()
+    assert world_.leads(1)
+    world_.open(2, "b.py", author="dev-one")
+    foreign = world_.request(2)
+    for _ in range(2):  # a pass that ends the older one takes no other request of the base
+        world_.step()
+    assert _ended(world_, foreign) == ("merged", None)
+
+
+GITHUB = 4242
+CHECKED: dict[str, str] = {
+    "workflow": "INSERT INTO hub.gh_workflow_run (id, repository_id, head_sha, attempt, workflow_file, check_suite_id,"
+    " status, conclusion, linked_numbers, created_at, fact_digest, seq, as_of, written_at, source, owner, event)"
+    " VALUES (%(id)s, %(github)s, %(head)s, 1, '.github/workflows/' || %(name)s, 1, 'completed', %(word)s, '{}',"
+    " now(), sha256('x'), 1, now(), now(), 'delivery', 'dfxswiss', %(by)s)",
+    "check run": "INSERT INTO hub.gh_check_run (id, repository_id, head_sha, name, suite_id, app_id, app_slug, status,"
+    " conclusion, fact_digest, seq, as_of, written_at, source, owner) VALUES (%(id)s, %(github)s, %(head)s, %(name)s,"
+    " 1, 777, %(by)s, 'completed', %(word)s, sha256('x'), 1, now(), now(), 'delivery', 'dfxswiss')",
+    "status": "INSERT INTO hub.gh_status (id, repository_id, sha, context, state, creator_login, seq, as_of,"
+    " written_at, source, owner) VALUES (%(id)s, %(github)s, %(head)s, %(name)s, %(word)s, %(by)s, 1, now(), now(),"
+    " 'delivery', 'dfxswiss')",
+}
+"""A check of a head as the mirror of GitHub's deliveries keeps it, `by` its event, App or account."""
+COMPARED = [
+    ("workflow", "pull_request"),
+    ("workflow", "push"),
+    ("check run", "invented-ci"),
+    ("status", "invented-ci[bot]"),
+]
+
+
+def _checked(world: World, kind: str, by: str, *, name: str = "test.yaml", word: str = "success") -> None:
+    """A check of the present head of pull request 1 ended with `word`; each call is the newer one."""
+    world.desk.execute("UPDATE hub.core_repo SET github_id = %s", GITHUB)
+    [(before,)] = world.desk.rows(
+        "SELECT (SELECT count(*) FROM hub.gh_workflow_run) + (SELECT count(*) FROM hub.gh_check_run)"
+        " + (SELECT count(*) FROM hub.gh_status)"
+    )
+    values = {"id": before + 1, "github": GITHUB, "head": world.pulls[1].head, "name": name, "word": word, "by": by}
+    with world.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(CHECKED[kind].encode(), values)
+
+
+def _base_taken(world: World, kind: str, by: str) -> str:
+    """The head before was green with the check, the base is taken in, and the new head has one other green check."""
+    _behind(world, "other.py")
+    _checked(world, kind, by)
+    world.step()
+    _checked(world, "workflow", "push", name="first.yaml")
+    world.step()
+    return world.request(1)
+
+
+@pytest.mark.parametrize(("kind", "by"), COMPARED)
+def test_the_hubs_base_merge_waits_for_every_check_of_the_head_before(world_: World, kind: str, by: str) -> None:
+    """Red before: GitHub had listed one green check of the new head, and the hub merged it."""
+    ident = _base_taken(world_, kind, by)
+    world_.step()
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    assert world_.leads(1)
+    _checked(world_, kind, by, word="failure")
+    world_.step()
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    _checked(world_, kind, by)
     world_.step()
     assert _ended(world_, ident) == ("merged", None)
-    assert world_.calls == []
+
+
+def test_a_check_that_never_comes_back_ends_with_its_reason(world_: World) -> None:
+    """The base may have renamed or removed it: never a merge, and the next one of the base goes on."""
+    ident = _base_taken(world_, "workflow", "pull_request")
+    _checked(world_, "workflow", "pull_request", word="skipped")
+    world_.step()
+    assert _ended(world_, ident) == ("queued", policy.FACTS_PENDING)
+    world_.step(basetake.HELD_SECONDS)
+    assert _ended(world_, ident) == ("refused", basetake.NOT_GREEN)
+    assert basetake.NOT_GREEN in store.HEAD_REFUSALS
+    assert not world_.leads(1)
+    assert world_.writer.calls == []
+    world_.new_head(1, sha("somebody pushed"), [world_.pulls[1].head])
+    pushed = world_.request(1)
+    world_.step()
+    assert _ended(world_, pushed) == ("merged", None)
+
+
+@pytest.mark.parametrize(
+    ("kind", "by"),
+    [
+        ("workflow", "workflow_dispatch"),
+        ("check run", "github-actions"),
+        ("check run", basestate.SLUG),
+        ("status", "dev-one"),
+        ("status", AUTHOR),
+    ],
+)
+def test_what_no_new_head_brings_again_by_itself_holds_nothing(world_: World, kind: str, by: str) -> None:
+    ident = _base_taken(world_, kind, by)
+    world_.step()
+    assert _ended(world_, ident) == ("merged", None)
+
+
+def test_a_persons_merge_waits_for_no_check_of_the_head_before(world_: World) -> None:
+    ident = _base_taken(world_, "workflow", "pull_request")
+    writer = world_.checkpoints.scene.writer
+    assert grant(world_.checkpoints, writer.id)[0] == 200
+    status, body = ask(world_.checkpoints, writer, 1, head_sha=world_.pulls[1].head)
+    assert status == 200, body
+    assert _ended(world_, ident) == ("cancelled", "superseded")
+    world_.step()
+    assert _ended(world_, str(body["id"])) == ("merged", None)
 
 
 @pytest.mark.parametrize("refuse", ["merge_blockers", "checks", "review_missing", "hold"])
@@ -1452,8 +1619,33 @@ def test_which_requests_the_rule_reaches(world_: World) -> None:
 
 
 def _covered(world: World) -> bool:
+    """Whether the hub takes the base into pull request 1."""
     with world.hub.pool.connection() as connection:
-        return basestate.covered(connection, UUID(repo_id(world.checkpoints)), 1)
+        found = connection.execute(
+            "SELECT " + basestate.COVERED + " FROM hub.core_pull p WHERE p.number = 1", {"app": list(basestate.APP)}
+        ).fetchone()
+    assert found is not None
+    return bool(found[0])
+
+
+def test_the_state_is_kept_of_every_pull_request_the_hub_may_merge(world_: World) -> None:
+    """Whoever opened it and whatever the organization names a release branch; not into a base no path of the hub's own
+    merges into, and not outside the coordinated repositories."""
+
+    def stated() -> bool:
+        with world_.hub.pool.connection() as connection:
+            return basestate.stated(connection, UUID(repo_id(world_.checkpoints)), 1)
+
+    world_.open(1, "a.py", author="dev-one")
+    assert stated()
+    world_.desk.execute(RELEASES, ["develop"])
+    assert stated()
+    for base in ("staging", "Main"):
+        set_pull(world_.checkpoints, 1, base=base)
+        assert not stated(), base
+    set_pull(world_.checkpoints, 1, base="develop")
+    world_.desk.execute("UPDATE hub.core_repo SET coordinated = false")
+    assert not stated()
 
 
 def test_whose_pull_requests_the_rule_reaches_is_what_the_hub_keeps(world_: World) -> None:
@@ -1743,10 +1935,11 @@ def test_a_merge_that_waits_for_its_writer_is_no_wait_for_the_base(world_: World
 
 
 def test_a_merge_the_rule_no_longer_covers_is_no_wait_for_the_base(world_: World) -> None:
-    """The author changed while the request waited: its own merge write then waits for a writer, and nothing ends it,
-    also where the rule covers the pull request again."""
+    """The author changed while the request waited, and the head contains the base: its own merge write then waits for a
+    writer, and nothing ends it, also where the rule covers the pull request again."""
     ident = _waiting(world_, basetake.UNREAD)
     set_pull(world_.checkpoints, 1, author="dev-one")
+    world_.pulls[1].readable, world_.pulls[1].seen = True, len(world_.log) - 1
     world_.writer.answer, world_.writer.during = executor.UNWRITTEN, None
     world_.step(executor.RECHECK_SECONDS + 1)
     assert _ended(world_, ident) == ("queued", basetake.UNSENT)

@@ -447,17 +447,37 @@ What existed before this decision:
 - **What it costs**: one pull request of a base after the other, each with one run of the light checks.
   From a new head to its merge pass about 7.5 to 10 minutes, so about 6 to 8 such merges an hour into one base.
   A base that needs more turns the check of the merge result on, one run for up to 30 pull requests; `develop` of this repository has it.
-- **What stays possible**: a base the hub has not heard of yet when it sends the merge, and a merge a person makes or requests, which is checked against nothing here.
+- **What stays possible**: a base the hub has not heard of yet when it sends the merge, a check of the head before that the hub's mirror does not hold (below), and a merge a person makes or requests, which is checked against nothing here.
+  Nothing else of the hub's own paths merges a head that is behind its base as the hub knows it, in any coordinated repository and whoever opened the pull request.
   The next checks of the base show it ([ADR-1921](1921-the-develop-merge-gate-requires-the-release-gates-light-jobs.md), consequences).
 - **For which requests**: those of the hub's own paths in the core repositories, for pull requests the platform itself or a merge owner opened, never into `staging`, `main` or another release branch of the organization.
   What the hub keeps says which those are (`basestate.COVERED`), so no account and no branch is named in the code and nobody fills in a setting for it:
   - a task created the pull request (its row of the role `created`), whatever GitHub account its session acted with, so another account changes nothing;
     the row counts only while it is proven to be the creation of the present pull request (`admins.creation_counts`), so a foreign author stays foreign when the repository was replaced under the same name;
   - or its author is the platform's own App (`dfx_app.json`), or the confirmed account of a merge owner ([ADR-695](695-auto-merge-per-task-and-pull-request.md), `owners.AUTHOR`);
-  - and its base is no release branch of the organization (`hub.org_release_branches`; without that row the rule reaches nothing).
+  - and its base is no release branch of the organization (`hub.org_release_branches`; without that row every branch counts as one).
 
-  Other authors and the repositories outside the core list keep the rule of before.
-  A request of a person is never held by it.
+  The repositories outside the core list keep the rule of before.
+- **Where the hub may not write** (since 2027-01-02): a pull request of another author, or one into a base the organization names a release branch, reaches the hub's own paths too, for example by the link of a task.
+  The hub writes nothing into it, so it cannot catch up by itself: behind its base its request ends `refused` with `base_unwritable`, and the guard of open pull requests may tell a session.
+  Once somebody else took the base in, the new head is asked for and merged as every finished one.
+  It holds no place and no other request up, and it waits for no place either, since nobody would take the base in again for it; its merge may cost the holder of the place one more round.
+  The hub keeps the state of the base for these as well (`basestate.STATED`), at three reads of GitHub per build of the facts.
+- **An organization without the row of its release branches**: the migration `20261229000500_org_release_branches` wrote one for every organization and the transaction that creates an organization writes it, so only a hub of before could have left one out during that deploy.
+  For it the point above holds for every base.
+- **No release waits for it**: `staging` and `main` are left out, and the merge assessment leaves a pull request from `develop`, `staging` or `main` of the same repository to a person, into whatever base (`release_base`).
+  What the hub cannot tell apart is a release from a branch of another name into another base the organization names a release branch: it keeps release branches by name and no list of the branches they are released from.
+  Such a pull request ends `base_unwritable` while it is behind, and a person's merge is not held.
+- **The same checks again** (`basetake._MISSING`, since 2027-01-02): GitHub lists the checks of a new head one by one, and where a repository names no required workflow, the first green ones look like all.
+  So the hub's own base merge is merged only once every automatic check that was green on the head before it is there again and green:
+  - the workflows that `push`, `pull_request` or `pull_request_target` started, each by its event and its file, never by the names of its jobs;
+  - the check runs of other Apps by App and name, and the commit statuses of other Apps by context.
+
+  Left out are runs somebody started by hand, statuses of a person's account or of GitHub Actions, and the platform's own checks, which the kept facts already ask for.
+  Meanwhile the request waits with `facts_pending` and keeps its place; after 30 minutes it ends `refused` with `checks_not_green`, never with a merge; during a freeze that end comes with the first pass after it.
+  That end also comes where the base renamed or removed a check, where its run is skipped on the new head, or where only a label starts it; the next push is compared with nothing.
+  Compared is what the hub's mirror of GitHub's deliveries holds ([E-93](../KONZEPT.md#e-93)), without a read of GitHub; what it lacks of the head before is not missed.
+- **A person's merge goes first**: a request of a person is never held by any of this.
   It takes the place of every request the hub itself asked for that is `queued`, whatever that one waits for; the hub's ends `cancelled` with `superseded`.
   That end says nothing about the head: the link's attempt is `outdated`, no refusal is counted, and the same facts may be ordered again (`automerge.store._executed`).
   While the person's request lives the hub orders nothing beside it; once it ended without the merge, for example because its grant ended, the hub's next pass orders the head again.
@@ -565,7 +585,8 @@ What existed before this decision:
   | `base_unread` | waits | whether the head is behind did not read; it is read again |
   | `base_unconfirmed` | waits | no new head after 10 minutes; nothing is sent until the head or the base moves, for 30 minutes at most |
   | `base_rounds` | ends `refused` | three base merges in a row; a push begins anew |
-  | `base_unwritable` | ends `refused` | a fork, or a head the App may not write |
+  | `base_unwritable` | ends `refused` | behind its base, and a fork, a head the App may not write, another author or a release branch of the organization |
+  | `checks_not_green` | ends `refused` | a check of the head before the hub's base merge did not come back green within 30 minutes |
   | `base_unverified` | ends `refused` | GitHub did not verify the commit of the base merge |
   | `base_refused` | ends `refused` | GitHub refused the base merge, for example for a conflict |
   | `base_unknown` | ends `refused` | whether the head is behind did not read for 30 minutes |
@@ -576,7 +597,7 @@ What existed before this decision:
   A request that may hide a merge is never recorded `refused` here either; the table above decides it.
 
 - **Load**: no new job and no statement while nothing waits, but at most eleven in the first ten minutes of a process; while a request waits, each pass asks whether one still does and which waits ran out.
-  A request about to be merged costs four statements more at most, and one more where it waited for the base before; one that waits for a place or for its new head costs none, because the row it waits for leaves it out of the pass (`waits_for`).
+  A request about to be merged costs four statements more at most, a fifth for the checks of the hub's own base merge, and one more where it waited for the base before; one that waits for a place or for its new head costs none, because the row it waits for leaves it out of the pass (`waits_for`).
   The order adds no statement: the one that reads the place also asks for an older request where the place is free.
   One that waits for an older request without a row is claimed again in a later pass, as one that waits for its facts is looked at again.
   An ordered base merge costs one assessment and the check right before its send besides, and a pass claims at most six requests of a base, the later ones only behind some that wait.
@@ -619,6 +640,7 @@ Where this holds, it takes the place of the base merge above, so nothing is merg
 - **What it does not see**: a merge by hand whose push event did not arrive when the write is sent, and the states between the merges of one group, of which only the last was checked.
   The heavy runs are not part of it.
 - **Kept** in `hub.core_branch.merge_check`, one value per base, without a table or an index of its own; each write names the value it was decided on, so two processes never build the same group.
+  Each change keeps the row with its old value in `hub.row_history`, as every change of that table does.
 - **Load**: one statement every ten seconds and per announced change of a branch while nothing waits, and about ten for a look at a base with a group.
   A group costs at GitHub two calls for the branch, one per member and one per light workflow, and for each of the first ones a new token; the result is read from the mirror of GitHub's deliveries ([E-93](../KONZEPT.md#e-93)).
   A request that waits is left out of the executor's pass, so it costs none there.

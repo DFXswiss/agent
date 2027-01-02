@@ -1833,7 +1833,7 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asse
         _reread(pool, found.again, now)
     if found.call is not None:
         return _take_base(pool, clock, row, assessor, found.call)
-    if found.reason in basetake.ENDS:
+    if found.reason in basetake.ENDS or found.reason == basetake.NOT_GREEN:
         basewait.moved()  # it gave its place free (`basetake._end`)
     return _proven(pool, clock, row, ended)
 
