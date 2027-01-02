@@ -27,10 +27,11 @@ audit `session.rest {workspace, terminal, attaches, checks}` once per rest and a
 - `checks`: what this runner compares before it says `git` (`CHECKS`). The hub believes no `git` without it, since an
   older runner sees neither a changed file mode nor an unpushed commit.
 
-An orchestrator's session has no checkpoint, so after a terminal its report is `unknown` with `terminal` false, whether
-the terminal is still attached or not (`store.terminal_attached`): the hub keeps the task open either way. A request
-still due from before the session became the orchestrator is never taken, so the report does not wait for it
-(`store.NEVER_TAKEN`).
+A session that is or was the main orchestrator has no checkpoint, so its `workspace` is always `unknown`. An answer from
+before the pairing does not count, since the turns after it make no request, and a `git` reported before is corrected by
+the next round. After a terminal its report has `terminal` false, whether the terminal is still attached or not
+(`store.terminal_attached`): the hub keeps the task open either way. A request still due from before the pairing is
+never taken, so the report does not wait for it (`store.NEVER_TAKEN`).
 
 **A report is about the rest it was read in.** Each session has its own transaction, which locks its row and then reads
 it again. The end of a turn and the prompt that opens the next one write the same row in the transaction that queues
@@ -84,7 +85,11 @@ _ANSWER = (
     f" AND (SELECT v.state FROM runner.vm v WHERE v.id = s.vm_id) = 'deleted' THEN '{GIT}' END, '{UNKNOWN}')"
 )
 """The answer of this rest; without one that of a checkpoint whose VM is gone (module docstring)."""
-_STATE = f"CASE WHEN NOT %(bound)s AND {_ANSWER} = '{GIT}' THEN '{UNKNOWN}' ELSE {_ANSWER} END"
+_STATE = (
+    f"CASE WHEN {store.NEVER_TAKEN} OR (NOT %(bound)s AND {_ANSWER} = '{GIT}') THEN '{UNKNOWN}' ELSE {_ANSWER} END"
+)
+"""The answer a report gives. Decided when it is read, so it also holds for a session whose pairing kept an earlier
+answer in its row."""
 _RESTING = (
     "FROM runner.context_session c JOIN runner.session s ON s.id = c.session_id"
     " WHERE c.turn_ended AND s.depth = 0 AND s.state IN ('idle', 'suspended', 'stopped', 'failed')"
