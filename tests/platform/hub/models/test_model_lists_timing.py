@@ -9,6 +9,8 @@ statements are read.
   the organizations that show a record of a named organization or of its members (`hub.access_candidate` by
   `owner_id`); and the passes after an entry of the large organization's log until the last of its rows is stored;
   row `WORK models.lists_named`.
+- Both jobs: `lists.FAILED`, by which a job stores that the computation of a pair failed, as an insert of a row that
+  carries the failure alone and as an update of the row a pair has; a figure of both rows.
 
 Each row takes the slowest of its figures: every statement called on its own, and the slowest statement the hub's own
 measure saw in the passes, which holds what the computation of a pair reads as well. The rows of the response times
@@ -40,7 +42,7 @@ from __future__ import annotations
 import hashlib
 import time
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
 from uuid import UUID
@@ -52,6 +54,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.crypto.encoding import format_time
 from agent_hub.http import timing
 from agent_hub.models import listnames, lists
+from agent_hub.subscriptions.usagedays import NO_DISK_WAIT
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured as figure
@@ -365,6 +368,28 @@ def _followed(keys: Keys, now: datetime) -> tuple[list[float], int]:
     return followed, stored
 
 
+def _failures(keys: Keys, at: datetime) -> dict[str, float]:
+    """The slowest single call of `lists.FAILED` as a job stores a failure (`lists.Owed.mark`, a transaction of its
+    own): for a pair without a row, which inserts a row that carries the failure alone, and for a pair with a row,
+    which updates it. Every call takes a pair of its own, so each of the first inserts and each of the second changes
+    a row."""
+    without = iter([(_id(f"org-{place}"), _id(f"nobody-{place}")) for place in range(1, TRIES + 1)])
+    with_row = iter([(_id(f"org-{place}"), _id(f"user-{place}-1")) for place in range(1, TRIES + 1)])
+
+    def fail(pairs: Iterator[tuple[UUID, UUID]]) -> None:
+        org, user = next(pairs)
+        with keys.hub.pool.connection() as connection, connection.transaction():
+            connection.execute(NO_DISK_WAIT)
+            assert connection.execute(lists.FAILED, {"org": org, "user": user, "now": at}).rowcount == 1
+
+    rows = "SELECT count(*), count(computed_at) FROM hub.org_model_list WHERE failed_at = %s"
+    found = {"FAILED, a pair without a row": _slowest(partial(fail, without))}
+    assert keys.rows(rows, at) == [(TRIES, 0)]
+    found["FAILED, a pair with a row"] = _slowest(partial(fail, with_row))
+    assert keys.rows(rows, at) == [(2 * TRIES, TRIES)]
+    return found
+
+
 @pytest.mark.timeout(1800)
 def test_every_list_stays_answered_while_the_sweep_works_through_the_volume_with_its_pauses(
     keys: Keys, volume: None
@@ -475,11 +500,14 @@ def test_the_statements_and_the_passes_of_the_jobs_of_the_model_lists_at_volume(
         f" the last row follows after {sum(followed):.1f} s of work and {pauses:.1f} s of the job's pauses"
         f"\n{SWEEP_WORK}: ms per pass of {lists.PAIRS} pairs {[round(value * 1000) for value in swept]}"
     )
+    # a failure either job stores, for a pair without a row and for one with a row: a statement of both jobs
+    failures = _failures(keys, keys.hub.clock() + timedelta(hours=1))
     # the rows `WORK models.…` take the slowest figure each; no test judges them
-    for name, seconds in sweep.items():
-        figure(SWEEP_WORK, seconds, name)
-    for name, seconds in of_named.items():
-        figure(NAMED_WORK, seconds, name)
+    for work, found in ((SWEEP_WORK, sweep | failures), (NAMED_WORK, of_named | failures)):
+        shown = {name: round(seconds * 1000, 1) for name, seconds in found.items()}
+        print(f"{work}: ms of each statement {shown}")
+        for name, seconds in found.items():
+            figure(work, seconds, name)
     for work in (SWEEP_WORK, NAMED_WORK):
         slowest = _slowest_statement(figures, work)
         figure(work, slowest.largest, f"in its passes: {slowest.shape.text[:120]}")

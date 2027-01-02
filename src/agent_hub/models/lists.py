@@ -58,7 +58,8 @@ stream of names until it is through and the next one is the oldest.
 In a hub process that runs no jobs the names go to the processes that do, over the PostgreSQL bus (`listnames`).
 ADR-5092 holds the table of every input of a row with the write that changes it, its event and the rows it names.
 
-**Every row, and the safety net** (the job `models.lists`, `Pass`). It computes, in this order: a pair without a row
+**Every row, and the safety net** (the job `models.lists`, `Pass`). It computes three kinds of due work, each with
+its share of every pass (`DUE`): a pair without a row
 that stands (none, as in a hub that was restored - a new member is named by the entry of the log as well -, one of an
 earlier membership, or one with a failed computation since); every row after the start of the hub
 and after a write that may concern every row (`everyone`: a record or its use, a new epoch of an owner's key, the
@@ -107,10 +108,11 @@ stored (`_stored`, `FAILED`): such a row is answered by its age alone, so it run
 computation however long the failure lasts, and a stored row of a computation that began after the failure clears
 it. Success and failure are ordered by the time their attempt began, not by their commits: a computation that began
 before a failure and is stored after it leaves the failure on the row, and a failure of a pair without a row is kept
-as a row that carries it alone, with no list and no time of a computation (`FAILED`, `KEEP`). The sweep computes a
-pair without a row that stands before every other one, the pairs without a list and the failed ones in turns so that
-neither kind keeps the other waiting (`DUE`), and it stores a failure no row says yet before it renews its mark
-(`Owed`).
+as a row that carries it alone, with no list and no time of a computation (`FAILED`, `KEEP`). The sweep takes the
+pairs without a list, the failed ones and the rows that stand and are due in turns, so that no kind keeps another
+waiting (`DUE`), and it stores a failure no row says yet before it renews its mark (`Owed`). The mark vouches for
+the rows that stand, so one rule says when a pass renews it (`Pass.__call__`): after the reads every pair depends
+on, and only when its pairs hold such rows wherever one is due.
 
 `PUT /v1/tasks/{task}/model` and the creation of a task never read this table: they decide from the data itself
 (`agent_hub.models.allowed`, `agent_hub.agents.pinning`, `agent_hub.models.access`)."""
@@ -184,21 +186,31 @@ _NOT_VALID = "(l.computed_at IS NULL OR l.failed_at IS NOT NULL OR l.joined_seq 
 """A pair without a row that stands (module docstring, "Who reads it"): it has none, a computation of it failed since,
 or its row was computed for another membership."""
 _REASON = f"CASE WHEN {_NOT_VALID} THEN 0 WHEN l.computed_at < %(everyone)s::timestamptz THEN 1 ELSE 2 END"
-DUE = (
-    "SELECT d.org_id, d.principal_id, d.computed_at, d.reason FROM (SELECT m.org_id, m.principal_id, l.computed_at,"
-    f" {_REASON} AS reason, l.failed_at IS NOT NULL AS failed,"
-    f" row_number() OVER (PARTITION BY {_REASON}, l.failed_at IS NOT NULL"
-    f" ORDER BY l.failed_at, l.computed_at, m.org_id, m.principal_id) AS place{_PAIRS}"
-    f"({_NOT_VALID} OR l.computed_at < %(everyone)s::timestamptz OR l.computed_at <= %(before)s)) d"
-    " ORDER BY d.reason, d.place, d.failed, d.org_id, d.principal_id LIMIT %(count)s"
+STANDS = 2
+"""The kind of a due pair whose row stands (`DUE`): 0 a pair without a list, 1 one whose computation failed."""
+_KIND = (
+    "CASE WHEN l.failed_at IS NOT NULL THEN 1"
+    f" WHEN l.computed_at IS NULL OR l.joined_seq IS DISTINCT FROM m.joined_seq THEN 0 ELSE {STANDS} END"
 )
-"""The next pairs of the sweep (module docstring) with the time of the row each has and its reason: a pair without a
-row that stands first, then every row while all are asked for, then the old ones, the oldest first.
+DUE = (
+    "SELECT d.org_id, d.principal_id, d.computed_at, d.reason, d.kind, d.standing"
+    f" FROM (SELECT m.org_id, m.principal_id, l.computed_at, {_REASON} AS reason, {_KIND} AS kind,"
+    f" count(*) FILTER (WHERE {_KIND} = {STANDS}) OVER () AS standing,"
+    f" row_number() OVER (PARTITION BY {_KIND}"
+    f" ORDER BY {_REASON}, l.failed_at, l.computed_at, m.org_id, m.principal_id) AS place{_PAIRS}"
+    f"({_NOT_VALID} OR l.computed_at < %(everyone)s::timestamptz OR l.computed_at <= %(before)s)) d"
+    " ORDER BY d.place, d.kind, d.org_id, d.principal_id LIMIT %(count)s"
+)
+"""The next pairs of the sweep (module docstring) with the time of the row each has, its reason, its kind and the
+number of due pairs whose row stands (`standing`).
 
-The pairs without a row that stands are of two kinds, and each has its share of a pass whatever the number of the
-other: a pair without a list or with one of an earlier membership, and a pair whose computation failed. They are
-taken in turns, one of each kind (`place`), so each kind gets half of the pass and what one does not use goes to the
-other. Among the failed pairs the one whose failure is the oldest comes first, so they take their turns as well."""
+What is due is of three kinds, and each has its share of a pass whatever the number of the others: a pair without a
+list or with one of an earlier membership, a pair whose computation failed, and a pair whose row stands and is due -
+every row while all are asked for, then the old ones, the oldest first. They are taken in turns, one of each kind
+(`place`), so each kind gets a third of the pass and what one does not use goes to the others; within a turn the pair
+without a list comes first. Among the failed pairs the one whose failure is the oldest comes first, so they take
+their turns as well. No kind waits for another to run dry: a row that stands and is due is computed within as many
+passes as its place among such rows needs at a third of a pass each, however many pairs keep failing."""
 _NAMED_WITH = (
     "WITH direct AS (SELECT n.id FROM unnest(%(orgs)s::uuid[]) n(id) UNION"
     " SELECT d.org_id FROM hub.org_member d WHERE d.principal_id = ANY(%(devices)s::uuid[])),"
@@ -693,6 +705,9 @@ class Pass:
         """Every row is computed again: set at the start of the hub, and by a write that may concern every row."""
         self.asked: datetime | None = None
         """The hub clock of the pass that last took that every row is asked for."""
+        self.reached = True
+        """Whether the pairs of the running pass hold a row that stands and is due wherever one is: only such a pass
+        renews the mark, which vouches for those rows (`__call__`)."""
 
     def _due(self, context: Any, now: datetime) -> list[tuple[UUID, UUID, datetime | None, int]]:
         """The pairs of this pass with the time of the row each has and the reason (`DUE`)."""
@@ -707,17 +722,21 @@ class Pass:
         }
         with context.pool.connection() as connection, connection.transaction():
             rows = connection.execute(DUE, named).fetchall()
-        return [(org, user, computed, int(reason)) for org, user, computed, reason in rows]
+        # rows that stand are due and this pass holds none of them: only a pass of fewer pairs than there are kinds
+        self.reached = not any(row[5] for row in rows) or any(row[4] == STANDS for row in rows)
+        return [(org, user, computed, int(reason)) for org, user, computed, reason, _kind, _standing in rows]
 
     def __call__(self, context: Any, *, sleep: Callable[[float], None] = time.sleep) -> int:
         """One pass on the hub clock; the number of rows stored."""
         now, stored = context.clock(), 0
         self.failed = _lasting(self.failed, now)
-        # the mark vouches only for what this pass established: it is renewed after the reads every pair depends on,
-        # so a pass that fails before it could judge its pairs renews nothing, and every row runs out by its own age
+        # the mark vouches only for what this pass established, one rule: it is renewed after the reads every pair
+        # depends on, and only by a pass whose pairs hold the rows that stand and are due with their share (`DUE`).
+        # A pass that fails before it could judge its pairs, or that reaches no such row although one is due, renews
+        # nothing, and every row runs out by its own age
         pairs = self._due(context, now)
         shared = shared_at(context, now) if pairs else None
-        since, marked = _alive(context, now), now
+        since, marked = (_alive(context, now) if self.reached else now), now
         if shared is None:
             self.everyone = False
             return 0
@@ -735,7 +754,7 @@ class Pass:
                     LOG.warning("models.lists_event_missed org=%s user=%s age_seconds=%d", org, user, age)
             sleep(PAUSE_SECONDS)
             at = context.clock()
-            if at - marked >= EVERY:  # a pass that takes long still says that the job lives
+            if self.reached and at - marked >= EVERY:  # a pass that takes long still says that the job lives
                 _alive(context, at)
                 marked = at
         full = len(pairs) >= PAIRS

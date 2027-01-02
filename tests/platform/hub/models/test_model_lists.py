@@ -1627,10 +1627,62 @@ def test_a_missing_row_is_computed_whatever_the_number_of_pairs_that_keep_failin
     assert _pass(keys, job) == 1
     assert _computed_now(keys) == [missing]
     assert list(job.failed) == failing[:1]
-    # no list is missing any more: the retries have the whole pass, the pairs whose failure is the oldest first
+    # no list is missing any more: the row that stands is due by its age and has its turn, and the retries go on in
+    # theirs, the pair whose failure is the oldest first
     keys.hub.clock.advance(minute)
-    assert _pass(keys, job) == 0
-    assert sorted(job.failed) == failing[1:3]
+    assert _pass(keys, job) == 1
+    assert _computed_now(keys) == [missing]
+    assert list(job.failed) == failing[1:2]
+
+
+def test_a_row_that_stands_is_computed_in_its_turn_whatever_the_number_of_pairs_that_keep_failing(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As many pairs keep failing as a pass holds, and each is due for its retry again in every pass, for longer than
+    a row is answered by its age: the rows that stand and are due - first because every row is asked for, then by
+    their age - have their share of the passes, and so has the pair without a list, while the retries go on. The
+    request answers the pair whose row stands a list that is never older than two passes (red before: the retries
+    filled every pass, the row was never computed again, and the mark kept it answered as it was)."""
+    org = UUID(keys.org)
+    stands, missing = (org, UUID(keys.bill.scene.writer.id)), (org, UUID(keys.bill.scene.reader.id))
+    member = "UPDATE hub.org_member SET removed_seq = %s WHERE org_id = %s AND principal_id = %s"
+    keys.execute(member, 1_000_000, *missing)
+    _settled(keys)
+    keys.execute(member, None, *missing)
+    failing = [pair for pair in _pairs(keys) if pair not in (stands, missing)]
+    assert len(failing) >= 2
+    for pair in failing:
+        _fail(keys, *pair, keys.hub.clock())
+    real = lists.compute
+
+    def compute(connection: Any, org: UUID, user: UUID, shared: lists.Shared) -> Json:
+        if (org, user) in failing:
+            raise ValueError("no list")
+        return real(connection, org, user, shared)
+
+    monkeypatch.setattr(lists, "compute", compute)
+    monkeypatch.setattr(lists, "PAIRS", len(failing))  # the retries alone fill a pass
+    job = lists.Pass()  # a start of the hub: every row is asked for
+    retried: set[Pair] = set()
+    passes = 2 + int(lists.STALE / lists.EVERY) * 2
+    for passed in range(1, passes + 1):
+        keys.hub.clock.advance(lists.EVERY.total_seconds())
+        _pass(keys, job)
+        now = keys.hub.clock()
+        again = {pair for pair in failing if job.failed.get(pair) == now}
+        assert again, passed  # the retries go on in every pass
+        retried |= again
+        if passed < 2:
+            continue
+        # from the second pass on neither row is older than two passes, and the request answers the one that stands
+        for pair in (stands, missing):
+            [(computed, failed)] = keys.rows(ROW, *pair)
+            assert (now - computed <= 2 * lists.EVERY, failed) == (True, None), (passed, pair)
+        [(computed, _failed)] = keys.rows(ROW, *stands)
+        found = _answer(keys)
+        assert (found["computed_at"], bool(found["models"])) == (format_time(computed), True), passed
+    assert retried == set(failing)
+    assert keys.rows("SELECT count(*) FROM hub.org_model_list WHERE failed_at IS NOT NULL") == [(len(failing),)]
 
 
 def test_a_time_the_sweep_stores_before_the_one_the_named_job_waits_for_wakes_the_named_job(

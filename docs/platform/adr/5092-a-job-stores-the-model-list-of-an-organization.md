@@ -73,7 +73,7 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
 9. **A pass that is behind says so.**
    A pass that took as many pairs as it may, in which a pair failed, or that found a row that was answered to nobody (decision 14) writes one log line, `models.lists_behind`, with the number of such rows and the age of the oldest; the last two cases as a warning.
 10. **The 60 s clock is a safety net that logs what it finds** (E-105 point 6).
-    The job `models.lists` also runs every 60 s and computes every row older than that, a missing row first.
+    The job `models.lists` also runs every 60 s and computes every row older than that, with a share of every pass for a missing row (decision 16).
     A row it finds changed although no event named it is a defect of the event path and is logged as one, `models.lists_event_missed`, with the organization, the person and the age of the row.
     It is the one timed pass; the named job has no timed work beside the wait for the earliest `due_at`.
 11. **A hub process without the jobs tells the ones that run them.**
@@ -148,8 +148,8 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     `failed_at` is the time at which a computation of the pair began that failed.
     A row with it is answered by its age alone, so it runs out five minutes after its own computation however long the failure lasts, as every row did before decision 14; the row of a computation that began after the failure clears it.
     The job that finds the failure stores it on the row at once; where that write fails as well, the failure stays owed in the memory of the process, and the sweep stores it before it renews its mark or does not renew it.
-    The sweep computes a pair without a row that stands - none, one of an earlier membership, or one with a failed computation since - before every other pair, after the minute a failed pair is left out.
-    The columns are nullable and no stored row is rewritten: a row from before the migration names no membership and is answered to nobody until it is computed again, which the sweep does first.
+    The sweep computes a pair without a row that stands - none, one of an earlier membership, or one with a failed computation since - in its own share of every pass, after the minute a failed pair is left out.
+    The columns are nullable and no stored row is rewritten: a row from before the migration names no membership and is answered to nobody until it is computed again, which the sweep does in the share of the pairs without a list.
     The memory of what is owed is kept per hub process.
     The mark vouches only for what a pass established: the sweep renews it after the reads every pair depends on, its pairs and what they share, and not at the beginning of the pass as decision 14 first said.
     A pass that fails before it could judge its pairs renews nothing, so while passes keep failing every row runs out by its own age after five minutes, and the first pass that succeeds begins the mark anew.
@@ -158,9 +158,11 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     Success and failure are ordered by the time their attempt began, never by the order of their commits: `failed_at` is the time the failed attempt began, a stored row clears it only when its own computation began later, and a failure is not set on a row whose computation began after it; at the same time the failure stands.
     A failure of a pair without a row is kept as a row that carries it alone: `listed` and `computed_at` are null there, the row holds no list, is answered to nobody and counts as a pair without a row wherever the jobs look for one, and the first stored computation of the pair fills it.
     This form was chosen over a table of its own because one statement by the primary key then reads and orders both facts of a pair.
-    The pairs without a row that stands are of two kinds, and each has its share of a pass of the sweep whatever the number of the other: the pairs without a list or with one of an earlier membership, and the pairs whose computation failed.
-    The sweep takes them in turns, one of each kind, so each kind has half of the pass and what one does not use goes to the other; among the failed pairs the one whose failure is the oldest comes first.
-    A pair without a list is therefore computed by the next pass that has room for one pair of its kind, also where more pairs keep failing than a pass holds.
+    What is due for the sweep is of three kinds, and each has its share of a pass whatever the number of the others: the pairs without a list or with one of an earlier membership, the pairs whose computation failed, and the pairs whose row stands and is due, first every row while all are asked for and then the old ones.
+    The sweep takes them in turns, one of each kind, so each kind has a third of the pass and what one does not use goes to the others; within a kind the oldest comes first, among the failed pairs the one whose failure is the oldest.
+    A pair without a list and a row that stands and is due are therefore computed within a bounded number of passes, the place of the pair among its kind at a third of a pass each, also where more pairs keep failing than many passes hold, and the retries go on in their own share.
+    The rule of the mark and this order are one rule: the mark vouches for the rows that stand, so a pass renews it after the reads every pair depends on and only when its pairs hold such rows wherever one is due, which the order gives to every pass of at least three pairs.
+    A pass that reaches no such row although one is due renews nothing, as a pass that fails before it could judge its pairs.
 
 ## Consequences
 
@@ -179,9 +181,10 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
   Such a row stays answered while the jobs live (decision 14); what grows with the pairs is the time until the safety net finds a change no event named, and the time until every row is computed again after a start of the hub or an outage.
   A test at the volume of 40,904 pairs runs the sweep for ten minutes on a clock that counts its pauses and its measured work, and finds every list answered although most rows are older than five minutes (`test_every_list_stays_answered_while_the_sweep_works_through_the_volume_with_its_pauses`).
   After an outage longer than five minutes at that volume the last row is answered again only when the sweep has computed all of them, about 40 minutes with one worker; a list is empty meanwhile and the frame follows its row.
-- Measured at a volume of 40,904 pairs in a test VM (`tests/platform/hub/models/test_model_lists_timing.py`): a pass over 40 pairs takes 0.3 to 0.55 s of work and 2 s of pauses, so a pair takes about 10 ms there.
-  After an entry of the log of an organization of 300 people who are each in three organizations, the last of 960 rows follows after 24 passes, 9.4 s of work and 48 s of pauses.
-- The reads of the pairs (`DUE`, `NAMED`) take every active human member and every stored row in each call: 25.1 ms and 66.5 ms at that volume (rows `WORK models.lists` and `WORK models.lists_named`), growing with the members of the hub.
+- Measured at a volume of 40,904 pairs in a test VM (`tests/platform/hub/models/test_model_lists_timing.py`): a pass over 40 pairs takes 0.5 to 0.75 s of work and 2 s of pauses, so a pair takes about 15 ms there.
+  After an entry of the log of an organization of 300 people who are each in three organizations, the last of 960 rows follows after 24 passes, 13.4 to 13.8 s of work and 48 s of pauses.
+- The reads of the pairs (`DUE`, `NAMED`) take every active human member and every stored row in each call: 84.7 ms and 66.0 ms at that volume (rows `WORK models.lists` and `WORK models.lists_named`), growing with the members of the hub.
+  The upsert of a failed pair (`FAILED`) takes 0.7 to 1.8 ms there, as the insert of a row and as the update of one.
   The earliest time a row names and the organizations that show a record of a named one are read by the indexes of migration `20270101235528_model_list_indexes`.
 - A change the person made is found for five seconds after the row's time, so a change committed while the row was computed is not lost; the person's rows are computed by each pass in that time, and one pass follows 5.5 s after a pass that computed rows.
 - The hub does not delete (E-66): the row of a person who left stays and is read by nobody, also after that person joined again (decision 16).
