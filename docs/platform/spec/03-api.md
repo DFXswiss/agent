@@ -6780,7 +6780,8 @@ A refused client waits the
   - Data: task row after a change
 - Frame: `session`
   - Data: session row + newest transition; after a push with `usage` items also the session's counter (`usage`) and the task's new `task_usage` (§4.6), one frame per session and push after its commit and its answer (the hub's notification worker sends it), so no client reads the totals again;
-    the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's)
+    the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's);
+    a frame that corrects `vm_id` without a new transition carries `vm_corrected: true`: it is newer than every other frame with the same transition, in whatever order they arrive (ADR-048)
 - Frame: `operation`
   - Data: operation row after a change
 - Frame: `log`
@@ -7904,7 +7905,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     By it the controller tells whether the pull request left the head after the start was given, and it ends a start without an age (ADR-4463 point 13).
     `poll_only` are the other starts the hub refused before ADR-4463, with `rerun`, `outside` and `by_admin` and in no other list: those of pull requests outside the core repositories (`outside`), among them the one an admin gives in the workgroup they name while the hub knows no creation, and those of a listed repository that an admin gives in a workgroup they hold no write grant in (`by_admin`).
     A start `outside` is never `by_admin`, whoever gave it, because a controller from before `outside` compares no workgroup of one that is.
-    The controller compares the `wg_id` of every start of the list with the bearer, except one the hub says is not `outside` and `by_admin`; it reads no fact at GitHub for any of them, and one from before the list takes none.
+    The controller compares the `wg_id` of every start of the list with the bearer, except one the hub says is not `outside`, is `by_admin` and is no `rerun`, since a rerun counts only from the workgroup that bears the head's run, whoever gave it; it reads no fact at GitHub for any of them, and one from before the list takes none.
     The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, then in the places that are left the hub's own and the starts of `past_review` and `poll_only`, of which the hub's own keep a half where both want more.
     The statement reads at most 100 rows of each of these three kinds, so many of one kind keep no other one from what it reads.
     The page itself does not promise a place to each kind: 20 open starts of members fill it, and the others wait until some of them ended.
@@ -8515,6 +8516,7 @@ One push stands beside that order (`ahead: true`, `agent_hub.outbox.ahead`, [ADR
 The hub takes them in one transaction by the rules of `session_transition`, moves no stream position, writes no receipt and asks for no missing item; `acked_through` is the position as it stands.
 A step the hub has already - the same session, state, device time and device - changes nothing: once the session has gone on it is `replayed`, whether it comes with the outbox or ahead again; while the session still stands in that state it is `ok`.
 One thing such a copy still brings: `vm_id` for an open session that has no VM, since a VM from the pool belongs to a workgroup only once its own `vm_state` has come with the outbox.
+The copy the outbox brings of the step the session is still in, after `vm_ready`, also replaces a former VM, because a start that was set up again on another VM names the new one from its next step on.
 `replayed` says nothing of the session's present state, which the runner reads from `GET /v1/device/state`.
 A step the state machine refuses names the hub's state as in the outbox; its audit row comes with the item of the outbox.
 To a hub that sends `start_steps_ahead` the push may also hold the steps after `vm_ready`: `sandbox_ready`, `agent_starting`, `prompt_delivering` and last the `failed` that ends the start.

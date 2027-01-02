@@ -79,7 +79,7 @@ from agent_hub.scheduler import occupancy as scheduler_occupancy
 from agent_hub.scheduler import reach
 from tests.platform.conftest import hard_limit
 from tests.platform.contracts.harness import CONTRACTS, Contracts
-from tests.platform.hub import io_figures, resting_sessions, statement_budget, subscription_addresses
+from tests.platform.hub import hub_start, io_figures, resting_sessions, statement_budget, subscription_addresses
 from tests.platform.hub.contract_checks import held
 from tests.platform.hub.scheduler_hold import SCHEDULER_HELD
 from tests.platform.hub.seeding import storing
@@ -1247,16 +1247,24 @@ def start_hub(
     # running hub is without an owner
     with timing.attributed("models.names"), transaction(pool) as connection:
         names.fill(connection, config.model_catalog.labels())
+    with timing.attributed("subscriptions.fill_usage_hours"), transaction(pool) as connection:
+        hub_start.no_hours_left(connection, clock())
     options.setdefault("resolvers", keys.resolvers())
     options.setdefault("run_jobs", False)
-    app = create_app(config, pool=pool, clock=clock, **options)
+    with hub_start.once_per_process():
+        app = create_app(config, pool=pool, clock=clock, **options)
     # the process switch `hub_self_merge` is off in every test hub: the suites state the rules of a link one by one, the
     # class among them; a test of the switch pins it on itself (`tests/platform/hub/automerge/test_selfmerge.py`)
     selfmerge._BOUND[0] = False
     _LIVE_BINDINGS.append(review_columns.records())
     _LIVE_IMAGES.append(scheduler_occupancy.counting_images())
     try:
-        with TestClient(app, base_url=config.public.origin) as base, inline_decisions(app.state.hub):
+        with (
+            hub_start.once_per_process() as started,
+            TestClient(app, base_url=config.public.origin) as base,
+            inline_decisions(app.state.hub),
+        ):
+            started()
             base.event_hooks = {
                 "request": [check_contract_request],
                 "response": [check_contract_response, placed_after_the_answer],
