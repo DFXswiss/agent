@@ -171,9 +171,8 @@ def test_an_agent_signs_a_deploy_with_its_own_approval_key_alone(bench: Bench) -
     stored = _sign(bench, agent, target, device, text, key)
     assert stored.status_code == 201, stored.text
     assert bench.rows(ENTRIES, target) == [("proposal", None, None), ("signature", writer.id, agent.id)]
-    assert bench.rows(own.ACTED, production.SIGN) == [
-        ("user", writer.id, agent.id, {"proof": "agent_key", "agent": agent.id, "act": production.SIGN, "step": "acted"})
-    ]
+    acted = {"proof": "agent_key", "agent": agent.id, "act": production.SIGN, "step": "acted"}
+    assert bench.rows(own.ACTED, production.SIGN) == [("user", writer.id, agent.id, acted)]
     assert bench.rows(own.TOLD, writer.id, f"agent_act:{agent.id}:{production.SIGN}:%") == [(1,)]
     assert _served(bench, device, target) == [1, 2]
     # the person's own entry names no agent and is told to nobody

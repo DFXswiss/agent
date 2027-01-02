@@ -257,9 +257,7 @@ RECOVERY = Kept(
 as the person and as the agent. `case` is the test of `test_agent_person_parity_routes.py` that plays it."""
 
 ELSEWHERE: Mapping[str, str] = {
-    "B1": "the tool alone; the hub's route is open (ADR-5312): the case `release_approve`",
-    "B4": "the tool alone; the hub's route is open (ADR-5312): the case `deploy_sign`",
-    "B5": "the tool alone; the hub's route is open (ADR-5312): the case `release_approve`",
+    "B1": "the central executor alone; the hub's route is open (ADR-5312): the case `release_approve`",
     "B6": "repaired with this guard: the case `release_review`",
     "B7": "a limit of a text alone, which ADR-4749 lifts",
     "C2": "commands the tool does not offer; the hub's route is C1",
