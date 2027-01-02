@@ -40,6 +40,7 @@ from agent_hub.pulls.github_app import AppCredentials, GitHubApp, GitHubAppError
 from agent_hub.pulls.graphql import Branch, Check
 from agent_hub.pulls.queue import DirtyQueue, Key
 from agent_hub.pulls.redbranch import told as red_told
+from agent_hub.records import outside_hold
 from agent_hub.registry import JOBS, concat_sequences
 from agent_hub.stream.publish import Audience, MemoryPublisher, set_publisher
 from tests.platform.fixtures.a38_review_comments import generate as reviews
@@ -414,7 +415,7 @@ def test_a_reconciliation_announces_a_repository_whose_branches_changed(
 ) -> None:
     """ADR-4679: the judge of the red branches learns what only the reader found, and nothing of an unchanged read."""
     told: list[UUID] = []
-    monkeypatch.setattr("agent_hub.pulls.redbranch.told.announce", told.extend)
+    monkeypatch.setattr("agent_hub.pulls.redbranch.told.announce", lambda repos, **_lists: told.extend(repos))
     scene.run()
     assert scene.repo().id in told
     told.clear()
@@ -1872,11 +1873,14 @@ def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_sta
     scene: Scene, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """contracts/changes/PULLS-LINKS-FRAME.md: a pull request new to the hub, ended or open again; another changed
-    column does not."""
+    column does not. The holds outside the core repositories follow with it, since such a tie may end one (Review 1 of
+    #5441)."""
     woken: list[str] = []
+    both = [linkstates.JOB, outside_hold.FOLLOW_JOB]
     monkeypatch.setattr(linkstates, "wake_job", woken.append)
+    monkeypatch.setattr(outside_hold, "wake_job", woken.append)
     scene.run()
-    assert set(woken) == {linkstates.JOB}
+    assert set(woken) == set(both)
     pull = scene.github.repos[NAME].pulls[12]
     for minute, state, draft, begun in (
         (1, "OPEN", False, False),
@@ -1889,7 +1893,7 @@ def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_sta
         pull.closed_at = pull.updated if state == "CLOSED" else None
         scene.run(60)
         assert scene.pull(12, "state, draft") == (state.lower(), draft)
-        assert woken == ([linkstates.JOB] if begun else []), (state, draft)
+        assert woken == (both if begun else []), (state, draft)
     # a new title that names a task ties the pull request to it, one that names none does not (to-do of #5191)
     for minute, task in ((5, None), (6, UUID(int=1))):
         woken.clear()
@@ -1897,7 +1901,7 @@ def test_a_read_that_finds_an_opening_or_an_end_begins_the_pass_of_the_links_sta
         pull.title, pull.updated = f"A title of minute {minute}", f"2026-11-21T12:0{minute}:00Z"
         scene.run(60)
         assert scene.pull(12, "title") == (pull.title,)
-        assert woken == ([] if task is None else [linkstates.JOB]), task
+        assert woken == ([] if task is None else both), task
 
 
 def test_a_pull_request_first_seen_ended_is_stored_with_its_state(scene: Scene) -> None:

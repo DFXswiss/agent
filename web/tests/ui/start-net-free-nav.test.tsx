@@ -37,6 +37,7 @@ import { actors } from '../core/log/world';
 import { account, asked, SUMMARY as FIGURES, variant } from '../core/subscriptions/answer';
 import { type TaskWorld, taskWorld } from '../core/tasks/world';
 import { appStandIn } from './app-stand-in';
+import { serveOrganizationsOfSummary } from './elsewhere-hub';
 import { explained, infoTexts } from './explained';
 import { operatorOf } from './operator-world';
 
@@ -63,6 +64,8 @@ const SUMMARY = {
   open_todo: 0,
   open_total: 0,
 };
+
+const ORGANIZATIONS = 'GET /v1/me/attention/organizations';
 
 /** Another organization of the user. */
 const OTHER = '0190f000-0000-7000-8000-0000000000e1';
@@ -164,6 +167,7 @@ async function world(on: boolean, options: { member?: boolean; unnamed?: boolean
     subscription_requests: 2,
     org_subscription_requests: 0,
   }));
+  serveOrganizationsOfSummary(t);
   for (const scope of [t.org, t.wg])
     t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
   return t;
@@ -342,7 +346,7 @@ describe('the numbers and the other organizations of the situations', () => {
     const t = await world(true);
     mount(t, `/o/${t.org}/situation?show=answer`);
     await screen.findByTestId('home.situation.back');
-    await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(0));
+    await waitFor(() => expect(t.client.of(ORGANIZATIONS).length).toBeGreaterThan(0));
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
     cleanup();
     // the situations have one page whatever the switch: the same overview with the other organizations
@@ -815,13 +819,13 @@ describe('the other organizations on the sub-page of every person', () => {
     const t = await world(true);
     mount(t, `/o/${t.org}/people`);
     await screen.findByTestId('home.people.back');
-    await waitFor(() => expect(t.client.of('GET /v1/me/attention/summary').length).toBeGreaterThan(0));
+    await waitFor(() => expect(t.client.of(ORGANIZATIONS).length).toBeGreaterThan(0));
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
     cleanup();
     const off = await world(false);
     mount(off, `/o/${off.org}/people`);
     await screen.findByTestId('home.people.back');
     expect(screen.queryByTestId('overview.elsewhere')).toBeNull();
-    expect(off.client.of('GET /v1/me/attention/summary')).toHaveLength(0);
+    expect(off.client.of(ORGANIZATIONS)).toHaveLength(0);
   });
 });

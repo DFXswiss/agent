@@ -1344,6 +1344,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The hub takes no release records, so a review could not record its result; nothing was started. An operator "
         "of the platform turns the records on."
     ),
+    ("hub_refused", "release_review_not_taken"): (
+        "The hub limited the rate or failed (`status`) and did not take the start: this is no refusal of the review, "
+        "and whether the task `task_id` exists is open. Try again: `agent-platform release reviews --pull <n>` shows "
+        "whether the review runs; while it does not, run the command again."
+    ),
     ("hub_refused", "release_review_not_offered"): (
         "The hub offers no start of this review now: it does not know the tip of `main` or the head as the "
         "repository's own yet, takes no release records, or does not name you the earlier review the new one adds "
@@ -1795,6 +1800,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("invalid_argument", "step_field"): (
         "The step misses the fields `fields`, or has them although its command takes none of that name. Nothing ran."
     ),
+    ("invalid_argument", "step_value"): (
+        "A value of the step is missing, of the wrong kind, too long or out of range, or two that exclude each other "
+        "are given: a click takes a target or a point (x 0-1279, y 0-799), navigate an address or a history step, a "
+        "download a target or an address, wait at least one of text, gone, url or ms. Addresses begin with http:// or "
+        "https://, and --idle is 60 to 3600. Nothing ran."
+    ),
     ("invalid_argument", "step_file"): (
         "A step names a file by its plain name, and the command line names its path: `--file <path>` for each file to "
         "upload, each name once, 100 MiB together. Nothing ran."
@@ -1815,6 +1826,12 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ),
     ("invalid_argument", "item_field"): (
         "The vault item has no such text field to type; `fields` names those it has. Nothing ran."
+    ),
+    ("invalid_argument", "item_length"): (
+        "This field of the vault item is empty or too long for the browser. It types at most 4096 characters, an emoji "
+        "and every other character beyond U+FFFF counting as two, and sealed together with the item's `url` they are "
+        "at most 24,576 bytes: a control character takes up to six, a line break, a quote or a backslash two. Nothing "
+        "ran."
     ),
     ("invalid_argument", "generate"): (
         "`--generate` makes the password of a `login` item: a length of 12 to 256 characters that holds one of each "

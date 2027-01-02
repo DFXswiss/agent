@@ -941,9 +941,10 @@ def test_the_job_adds_the_row_of_a_new_name_in_the_order_of_the_names(
     """The same to-do: a new name had no row the job could take before it wrote, so the job held the rows that exist
     and added the new one afterwards, whatever its place among the names. Here an installation reaches a new
     repository whose name comes first, and another repository took a later name; the batch of the job
-    `pulls.covered_created` names both. The job adds the row of a new name where its name stands among the rows it
-    takes. Red before: the job held the later name and waited for the batch's new row of the earlier one, while the
-    batch waited for the later name, and the database ended one of them as a deadlock."""
+    `pulls.covered_created` names both. The job adds the row of a new name in a transaction of its own before it takes
+    a row (`repos.add`, to-do 01a2d40d-5ea0-71b7-a2e6-7aef4a94a589), so it holds no row while that name is added. Red
+    before: the job held the later name and waited for the batch's new row of the earlier one, while the batch waited
+    for the later name, and the database ended one of them as a deadlock."""
     scene.run()
     world = scene.world
     assert EARLY < NAME < QUIET

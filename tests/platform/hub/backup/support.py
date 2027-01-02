@@ -38,6 +38,7 @@ from agent_hub.crypto.encoding import b64u_encode, body_json, format_time
 from agent_hub.http.nonces import insert_nonce
 from agent_hub.storage import contents, terminal
 from agent_hub.storage.counts import Pruned
+from agent_hub.support import people
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.billing.support import PRICES
 from tests.platform.hub.conftest import (
@@ -145,6 +146,9 @@ class Estate:
         scene.draft.add("support_grant", scene.admin, wg=scene.wg, access="read")
         scene.draft.append(scene.admin, scene.draft.wraps(scene.admin, "wg", scene.wg, 1, [person]))
         assert person.browser.get(f"/v1/workgroups/{scene.wg}/tasks").status_code == 200
+        with hub.pool.connection() as connection, connection.transaction():
+            # a change of the roster the organization is still to be told of
+            assert people.note(connection, [person.id], [], hub.clock())
         task, session = scene.start_session()
         estate = cls(hub, scene, board, platform, enrolled.device_id, task, session)
         estate._events()
@@ -626,8 +630,9 @@ class Estate:
             ),
             (
                 # the repositories its installation reaches as GitHub last answered (ADR-1316 D-2)
-                "INSERT INTO hub.installation_reach (org_id, repos, read_at) VALUES (%s, %s, %s)",
-                (org, ["dfxswiss/agent", "dfxswiss/other"], now),
+                "INSERT INTO hub.installation_reach (org_id, repos, writable, read_at, writes_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (org, ["dfxswiss/agent", "dfxswiss/other"], ["dfxswiss/agent"], now, now),
             ),
             (
                 "INSERT INTO hub.core_branch (id, org_id, repo_id, name, listed_at, head_sha, ci, ci_counts)"
@@ -636,9 +641,10 @@ class Estate:
             ),
             (
                 # a branch deleted in that repository (HOT-33)
-                "INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at, pushed_at)"
-                " VALUES (%s, 'gone', %s, false, %s, %s)",
-                (core_repo, org, now, now),
+                "INSERT INTO hub.core_branch_place (repo_id, name, org_id, present, at, pushed_at, pushed_from,"
+                " pushed_until, deleted_from, deleted_until, judged_at)"
+                " VALUES (%s, 'gone', %s, false, %s, %s, %s, %s, %s, %s, %s)",
+                (core_repo, org, *[now] * 7),
             ),
             (
                 # a head of that branch, a red phase that ended and its cause (ADR-4679)
