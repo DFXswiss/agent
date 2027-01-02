@@ -42,6 +42,7 @@ The hosted orchestrator of a person could neither switch the laptop bridge nor r
 2. The device answers only on a request a person signed, and only to the person's own agent.
    It confirms the follow-up and answers `{step: "vnc", key, password, idle_seconds}`, sealed to the agent's key, or `failed` with `forbidden`.
    Neither answer ends the request.
+   A hub the device cannot reach for that confirmation is no refusal: the device gives no key, answers `failed` with `upstream_error` and logs `join_unanswered`.
 3. The agent holds the client end of the tunnel, `GET /v1/vnc/{request}`, after the check of point 1 (`screen_join`).
 4. The tool command is `agent-platform vnc --join REQUEST`, which bridges the screen to a local port like the command that opens one.
 5. A screen of an organization's device and a request an agent signed stay as they are.

@@ -298,6 +298,10 @@ async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptio
     await flow.respond({"step": "done", "reason": reason}, final=True)
 
 
+UNREACHABLE = "hub_unreachable"
+"""The code of `RequestClosed` when the hub could not be reached (`RequestService.confirm`): no refusal."""
+
+
 async def _joiners(flow: Flow, offered: Mapping[str, object]) -> None:
     """Answer the follow-ups of an offered screen until the connection ends (module docstring, **Joining**)."""
     while True:
@@ -306,8 +310,14 @@ async def _joiners(flow: Flow, offered: Mapping[str, object]) -> None:
             continue
         try:
             await _joiner(flow, follow_up, offered)
-        except RequestClosed:
-            _line(flow, "join_refused reason=closed")
+        except RequestClosed as closed:
+            if closed.code != UNREACHABLE:
+                _line(flow, "join_refused reason=closed")
+                continue
+            # the hub did not answer: nobody was refused, so the one who asked hears that and may ask again
+            _line(flow, f"join_unanswered reason={UNREACHABLE}")
+            with contextlib.suppress(RequestClosed):
+                await flow.respond({"step": "failed", "code": "upstream_error"}, to=follow_up)
 
 
 async def _joiner(flow: Flow, follow_up: FollowUp, offered: Mapping[str, object]) -> None:

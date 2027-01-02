@@ -355,6 +355,14 @@ def test_the_owners_agent_joins_the_screen_its_person_opened() -> None:
         ("alice", {"join": True, "x": 1}, None, {"step": "failed", "code": "forbidden"}, "join_refused"),
         # the hub no longer serves the follow-up: its agent was revoked since, or the request was altered or replayed
         ("alice", {"join": True}, RequestClosed("forbidden"), None, "join_refused reason=closed"),
+        # the hub could not be reached: nobody was refused, the one who asked hears that the answer is missing
+        (
+            "alice",
+            {"join": True},
+            RequestClosed("hub_unreachable"),
+            {"step": "failed", "code": "upstream_error"},
+            "join_unanswered reason=hub_unreachable",
+        ),
     ],
 )
 def test_a_follow_up_that_may_not_join_gets_no_key(
@@ -377,6 +385,7 @@ def test_a_follow_up_that_may_not_join_gets_no_key(
     assert [(found, done) for _to, found, done in flow.answered] == ([] if answer is None else [(answer, False)])
     assert all("key" not in found for _to, found, _done in flow.answered)
     assert line in flow.log()
+    assert ("join_refused" in flow.log()) is line.startswith("join_refused")
     assert "runner.vnc joined" not in flow.log()
 
 
