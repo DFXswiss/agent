@@ -657,7 +657,7 @@ def test_what_an_interrupted_run_left_is_removed(store: Store, migrated_db: HubD
 
 
 @pytest.mark.parametrize(
-    "argv", [["--abort", "--drop-old"], ["--lock-timeout-ms", "201"], ["--attempts", "0"], ["--pause-ms", "x"]]
+    "argv", [["--abort", "--drop-old"], ["--lock-timeout-ms", "151"], ["--attempts", "0"], ["--pause-ms", "x"]]
 )
 def test_the_arguments_are_checked(argv: list[str]) -> None:
     with pytest.raises(SystemExit) as stopped:

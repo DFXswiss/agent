@@ -81,8 +81,9 @@ LIVE, NEW, OLD = "hub", "event_swap_new", "event_swap_old"
 """The schema of the live table, of the copy and of the table that was exchanged."""
 CAPTURE = "event_swap_capture"
 """The trigger on `hub.event` that fills the log."""
-PAGES = 4096
-"""Pages of the table per transaction of the copy and of the check (32 MiB without the values stored out of line)."""
+PAGES = 256
+"""Pages of the table per transaction of the copy and of the check (2 MiB without the values stored out of line). Each
+is followed by a pause (`Swap.rest`), so the disk never gets much at once."""
 KEYS = 1000
 """Keys of the log applied in one transaction."""
 FEW = 20
@@ -93,10 +94,10 @@ APPLY_SECONDS = 0.1
 """How long the rest of the log may take while the appends wait, before the attempt is given up."""
 RESERVE_BYTES = 10 * 1024**3
 """What must stay free beside the largest possible copy."""
-DEFAULT_LOCK_TIMEOUT_MS = 200
+DEFAULT_LOCK_TIMEOUT_MS = 150
 """How long one lock is awaited that a request of the hub may have to wait behind."""
 ATTEMPT_LOCK_TIMEOUTS = 2
-"""An attempt takes at most this many times the lock timeout, its work included, by default 400 ms: so a request that
+"""An attempt takes at most this many times the lock timeout, its work included, by default 300 ms: so a request that
 waits for it stays below the 500 ms an endpoint may take (ADR-1191)."""
 VACUUM_MODE = "SHARE UPDATE EXCLUSIVE"
 """The lock a vacuum takes."""

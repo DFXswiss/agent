@@ -7,7 +7,8 @@
 - `agent-hub storage-reclaim [--table T ...] [--plain] [--lock-timeout-ms N]`: give the freed space back to the file
   system (`agent_hub.storage.reclaim`), as the owner (`AGENT_HUB_OWNER_DATABASE` only, like `agent-hub migrate`).
 - `agent-hub storage-swap [--abort | --check-old | --drop-old] [--pause-ms N] [--megabytes-per-second N]
-  [--lock-timeout-ms N] [--attempts N] [--vacuum-wait-minutes N]`: rewrite `hub.event` beside the running hub and exchange the two with a short lock
+  [--lock-timeout-ms N] [--attempts N] [--vacuum-wait-minutes N]`: rewrite
+  `hub.event` beside the running hub and exchange the two with a short lock
   (`agent_hub.storage.swap`), as the owner; `AGENT_HUB_DATA_VOLUME_DIR` names the volume whose free space it measures.
 
 Exit codes: 0 done, 1 `storage-swap` gave up and `hub.event` is as it was (the line on stderr says why, and names what
