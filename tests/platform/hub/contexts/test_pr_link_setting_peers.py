@@ -228,6 +228,7 @@ def test_a_moved_pull_request_is_looked_at_soon_after_another_process_had_the_lo
     monkeypatch.setattr(linkstates, "MARKED", linkstates.Asked())
     monkeypatch.setattr(linkstates, "TELL", linkstates.Tell())
     monkeypatch.setattr(linkstates, "MOVED", threading.Event())
+    monkeypatch.setattr(linkstates, "UNNAMED", threading.Event())
     asked: list[tuple[str, float]] = []
     monkeypatch.setattr(linkstates, "next_pass", lambda name, seconds: asked.append((name, seconds)))
     job, context, missed = LinkStates(), job_context(checkpoints), (linkstates.JOB, linkstates.MISSED[0])

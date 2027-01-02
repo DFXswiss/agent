@@ -15,6 +15,8 @@
   "primary_key": ["operation_id"],
   "indexes": [
     "(repo_id, branch, at) INCLUDE (task_id)",
+    "(repo_id, branch, operation_id)",
+    "(repo_id, branch, task_id, operation_id)",
     "(repo_id, head_sha) INCLUDE (task_id, boundaries, base_sha)"
   ],
   "plaintext_allowed": [
@@ -38,7 +40,8 @@
       "names in the clear as for its involvement rows (ADR-1137 section 6)"
     ],
     "indexes": [
-      "the writes to a branch since a time (agent_hub.automerge.owners.HEAD_OWN) and the writes of a head with their",
+      "the writes to a branch since a time (agent_hub.automerge.owners.HEAD_OWN), its newest write and that of a task",
+      "(agent_hub.pulls.device_writer, migration 20270102015000_core_head_write_newest), and the writes of a head with their",
       "boundaries and the default branch's head they were measured against, the proof of hub.core_head_chain"
     ],
     "writer": [

@@ -102,7 +102,8 @@ PLATFORM_FILES = frozenset(
 # owner's order of 30 December that no heavy suite runs in the CI deleted these workflows, `test.yml` and the links of
 # their cancellers again (ADR-4554). The document with the measured seconds of the automatic jobs, which
 # every repository of the A38 rules has, came new too (`docs/ci-runner-budget.md`,
-# ADR-3413). These files may change; the rest of the legacy side stays untouched.
+# ADR-3413), and so did the record of the runs behind that table (`docs/ci-workflow-runs.json`). These files may
+# change; the rest of the legacy side stays untouched.
 ORDERED_CI_FILES = frozenset(
     {
         ".github/workflows/ci-after-review-1.yml",
@@ -117,6 +118,7 @@ ORDERED_CI_FILES = frozenset(
         ".github/workflows/due-tests.yml",
         ".github/workflows/heavy-results.yml",
         "docs/ci-runner-budget.md",
+        "docs/ci-workflow-runs.json",
         "docs/ci-workflows.md",
         "tests/test_pr_lifecycle.py",
         ".github/a38.json",

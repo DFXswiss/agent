@@ -734,8 +734,12 @@ A pull request either changes rules documents and nothing else, which makes it a
 **One release per pull request.**
 Every rules pull request needs the explicit release of an admin of the repository, for exactly that pull request and exactly its head.
 
+- An admin of the repository is here whoever has one of two roles, and one of them is enough:
+  - an active admin, on agent.dfx.swiss, of the organization the repository belongs to; they need no GitHub account and no role on GitHub.
+    The repository belongs to the organization whose GitHub App installation reaches it; an organization that only lists the repository gives its admins no such right.
+  - a person whose own confirmed GitHub account has the role `admin` in the repository.
 - Every later push ends the release, also one that only takes the base branch in; the new head needs its own.
-- A release counts only while the person who gave it is an admin of the repository.
+- A release counts only while the person who gave it has the role it was given with.
 - Until the head is released, the hub refuses the merge with the reason `rules_release`.
 - An admin may give the release through their own AI agent, which passes it on to the hub in the admin's name.
   A locally connected agent and the hosted orchestrator do so with `agent-platform pr release-rules --repo DFXswiss/agent --pr <n> [--head <sha>]`, and the hosted orchestrator also with the operation `github.release_rules`.
