@@ -1047,7 +1047,8 @@ The light target `make platform-static-web` runs the ESLint and Prettier command
 On merge groups the part `web checks and release build` always runs them, with the web consistency and UI tests.
 On a feature PR it runs them, with the web consistency tests, only when the branch itself changes, since its merge base with develop, something they read ([ADR-2546](docs/platform/adr/2546-the-web-checks-run-when-a-pull-request-changes-what-they-read.md)).
 That is `web/`, `e2e/platform/`, `contracts/`, `src/agent_platform/guide.md`, `docs/platform/calm-pages-work-packages.md`, `tests/platform/light-consistency.json`, `scripts/light_consistency.py`, the `Makefile`, `platform-pr-check.yml` or an `.editorconfig` above `web/` or `e2e/platform`.
-Otherwise the part says so in one line and runs only the Python checks of `e2e/platform`; when that comparison fails, it runs these checks.
+When the branch changes none of them, the part says so in one line and runs only the Python checks of `e2e/platform`.
+When that comparison with the merge base fails, the part runs all its web checks, as for a branch that changes something they read.
 Where they run on a feature PR, the two UI test files run only when `web/` of the branch differs from the newest `develop`, which the step fetches, or when that second comparison fails; a change of `contracts/` alone need not run them.
 Only light checks run automatically ([ADR-1998](docs/platform/adr/1998-only-light-checks-run-automatically-on-a-push.md)), so that the 10 minutes of the default CI budget suffice.
 So no push run of develop, staging or main runs the web checks; `platform tests` runs the same Python lint, format, migration, Markdown and type checks on every event.
@@ -1181,7 +1182,8 @@ A cache that does not fit costs time and never hides an error: the install comma
   `platform tests` runs the JSON and Markdown checks, the static checks of the platform's Python, the guards of what the change touches and, except on `staging` and `main`, the two lists of the release gate.
   With the guards it runs the one platform consistency test file that reads the history of `develop`, `tests/platform/test_runner_raises_guard.py` (`HISTORY_TESTS` of `scripts/light_consistency.py`).
   The two parts of the consistency tests share all other platform consistency tests by file and by measured seconds.
-  Where it has work, `web checks and release build` runs the web and E2E static checks, the web consistency tests and, under their own condition above, the UI tests, then the release build checks, on one runner with one setup and one `npm ci`.
+  Where it has work, `web checks and release build` runs the web and E2E static checks, the web consistency tests and, under their own condition above, the UI tests, then the release build checks, on one runner with one setup and at most one `npm ci`.
+  On a feature PR the web checks and the release build checks each look at the paths they read themselves: a change of `contracts/` alone runs the web checks and skips the release build checks, and a change of nothing either of them reads runs only the Python checks of `e2e/platform`, without `npm ci`.
   Each part sets itself up, so the parts cost more runner time than one job and less wall time.
   A push and a dispatch on `staging` have the work of the three platform parts alone: `web checks and release build` still starts, since the release gate judges every job of the run and a skipped job fails it, decides in its second step that the run does not need its work and ends green within seconds.
 - Its first job `earlier results` starts beside the parts, takes an earlier result of the same commit off ([ADR-3794](docs/platform/adr/3794-a-run-that-is-running-shows-as-running.md) point 6) and ends within seconds.
