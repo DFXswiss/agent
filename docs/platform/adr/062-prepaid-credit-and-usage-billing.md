@@ -2,6 +2,8 @@
 
 Status: Accepted (2026-11-23)
 Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84): a price list may price runtime per package and hour (`runtime.per_package_hour`, packages = the cores of the VM; the dedicated Mac at `mac_packages` × `per_package_hour`, the price of 12 packages); lists priced per size name stay valid for stored history; the list of 2026-12-14 is not in force.
+Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): section 6: the credit pause no longer suspends a main session.
+The session is ended with its final archive, and the hub orders the continuation once the organization is no longer exhausted (step 9 of ADR-5806).
 
 - [KONZEPT](../KONZEPT.md): [Idee 45](../KONZEPT.md#k-idee-45), [Idee 46](../KONZEPT.md#k-idee-46), [Idee 47](../KONZEPT.md#k-idee-47), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
@@ -256,6 +258,8 @@ device can therefore neither cause nor avoid a charge.
   again.
   The session keeps its transcript and is resumable as after
   an idle suspension.
+  (Amended 2027-01-02 by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), rule [E-109](../KONZEPT.md#e-109):) the sentence "a working main session is interrupted, then suspended" is replaced for the target design: the session is interrupted and ended with its final archive and the reason `credit_exhausted`.
+  When the organization is no longer exhausted, the hub orders the continuation, which starts a successor from the archive; nothing stays suspended on the device.
 - **Continue after a credit**: when the organization is no longer exhausted the runner resumes the sessions it
   suspended for credit that were interrupted in a turn and delivers the fixed platform prompt "Credit is available
   again.

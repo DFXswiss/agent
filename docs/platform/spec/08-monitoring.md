@@ -491,7 +491,7 @@ The guest diagnostics of §1.1, §4.1 and §6 (VM rows, charts, series, metrics 
   - Not counted: a pass that tried no task
   - Buckets: 0.1, 0.5, 1, 5, 10, 20, 30, 60 and 120 seconds and `+Inf`; the hub writes `le="60.0"`, and a collector may store it as `le="60"`, so a query matches both with `le=~"60([.]0)?"`
   - Reading: the passes longer than a minute since the start of the hub process are `agent_hub_coordinator_pass_seconds_count - ignoring (le) agent_hub_coordinator_pass_seconds_bucket{le=~"60([.]0)?"}` of the same job
-  - Reading over a period, also across a start of the hub: the queries of the [runbook of the trial](../runbooks/coordinator-trial.md), section 6.3
+  - Reading over a period, also across a start of the hub: the log line of each pass, as in the [runbook of the trial](../runbooks/coordinator-trial.md), section 6.1
   - Type: histogram / counter / counter
   - Labels: `job` (`coordinator.sweep`, `coordinator.step`), the histogram also `le`
 - Metric: `agent_hub_outbox_push_parts` (parts, one transaction each, a push of `POST /v1/device/outbox` stored) / `agent_hub_outbox_pushes_limited_total` (pushes that ended at the limit of their parts with items left, which the runner sends with its next push);

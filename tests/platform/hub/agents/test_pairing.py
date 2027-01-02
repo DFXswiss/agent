@@ -22,6 +22,7 @@ from tests.platform.hub.agents.support import (
     STEP_CONFIRMATION_OFF,
     TestAgent,
     agent_row,
+    behind_the_audit_lock,
     gesture_client,
     handover,
     new_agent,
@@ -421,6 +422,20 @@ def test_concurrent_confirmations_of_one_user_leave_both_orchestrators(
         [(first.agent_id, "confirmed", None), (second.agent_id, "confirmed", None)],
         key=lambda row: str(row[0]),
     )
+
+
+def test_a_confirmation_takes_the_audit_lock_before_the_pairing(hub: HubHarness) -> None:
+    """The purge, a new registration and the end of a session lock the open pairing under the audit lock."""
+    user, identity = user_with_identity(hub)
+    agent = paired(hub)
+    client, body = gesture_client(hub, user, agent.agent_id), handover(agent, user, identity).body
+    answers: list[Any] = []
+    with behind_the_audit_lock(
+        hub, agent.agent_id, lambda: answers.append(client.post("/v1/me/agents", json=body).status_code)
+    ):
+        assert rows(hub, "SELECT state FROM hub.agent WHERE id = %s", agent.agent_id) == [("open",)]
+    assert answers == [200]
+    assert rows(hub, "SELECT state FROM hub.agent WHERE id = %s", agent.agent_id) == [("confirmed",)]
 
 
 # --- POST /v1/agent/claim ---------------------------------------------------------------------------------------------

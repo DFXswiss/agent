@@ -2860,7 +2860,7 @@ def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.M
     "shown",
     [
         *("another head", "a turn", "nothing", "not read", "a conflict", machine.AUTO_FIX, machine.CONFLICT_LIST),
-        *(machine.CARRY_PENDING, machine.REVIEW2_UNREAD, machine.CHECKS_HELD),
+        *(machine.CARRY_PENDING, machine.REVIEW2_UNREAD, machine.CHECKS_HELD, machine.CHANGE_UNREAD),
     ],
 )
 def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(

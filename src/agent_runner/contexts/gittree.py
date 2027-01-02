@@ -38,7 +38,7 @@ from __future__ import annotations
 
 import gzip
 import json
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -55,6 +55,8 @@ REGULAR_MODES = frozenset({"100644", "100755"})
 """The modes of the files a checkout writes (`tarsafe.repack`: regular files only, no links or submodules)."""
 EXECUTABLE = "100755"
 """The mode of an executable file, the value of every path of the stored `executable`."""
+type Packed = tuple[bytes, bytes | None]
+"""The stored `files` and `executable` of one row (`encode`, `encode_executable`)."""
 
 
 @dataclass(frozen=True)
@@ -95,9 +97,49 @@ def encode_executable(paths: Iterable[str] | None) -> bytes | None:
     return None if paths is None else encode(dict.fromkeys(paths, EXECUTABLE))
 
 
-async def _insert(conn: AsyncConnection[Any], session_id: str, base: Base, *, pushed: bool) -> None:
-    files = encode(base.files) if base.known else UNKNOWN
-    executable = encode_executable(base.executable)
+def mode_bits(paths: Iterable[str], executable: Container[str]) -> bytes:
+    """The execute bits of a tree as the guest's export request carries them (guest change `CONTEXT-MODE-BITS`): bit
+    `n % 8` of byte `n // 8` is set when the path at place `n` of `paths` in code point order is `executable`. At most
+    12 500 bytes for 100 000 paths, however long they are."""
+    listed = sorted(paths)
+    bits = bytearray((len(listed) + 7) // 8)
+    for place, path in enumerate(listed):
+        if path in executable:
+            bits[place // 8] |= 1 << place % 8
+    return bytes(bits)
+
+
+def applied(
+    files: Mapping[str, str], executable: Iterable[str] | None, entries: Iterable[Mapping[str, Any]], *, modes: bool
+) -> tuple[dict[str, str], frozenset[str] | None]:
+    """The files and executable paths of a tree with a commit's `entries` applied (`record_commit`); the executable
+    paths are known only with `modes` and when the tree's own are known."""
+    found, kept = dict(files), set(executable or ())
+    for entry in entries:
+        path, sha = str(entry["path"]), entry.get("sha")
+        kept.discard(path)
+        if sha is None:
+            found.pop(path, None)
+        elif entry.get("type", "blob") == "blob":
+            found[path] = str(sha)
+            if entry.get("mode") == EXECUTABLE:
+                kept.add(path)
+    return found, frozenset(kept) if modes and executable is not None else None
+
+
+async def _packed(base: Base) -> Packed:
+    """The stored form of a tree, encoded in a worker process: up to 100 000 paths would hold the event loop."""
+    from agent_runner.contexts import offload  # noqa: PLC0415 - `offload` imports this module
+
+    if not base.known:
+        return UNKNOWN, None
+    if not base.files:  # the references of a restored session: nothing to walk
+        return encode({}), encode_executable(base.executable)
+    return await offload.pack_tree(base.files, base.executable)
+
+
+async def _insert(conn: AsyncConnection[Any], session_id: str, base: Base, tree: Packed, *, pushed: bool) -> None:
+    files, executable = tree
     await conn.execute(
         "INSERT INTO runner.git_tree (session_id, dir, commit_sha, repo, branch, files, pushed, executable)"
         " VALUES (%s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (session_id, dir, commit_sha) DO UPDATE SET"
@@ -115,8 +157,9 @@ def checked_out(listing: Mapping[str, tuple[str, str]]) -> dict[str, str]:
 
 async def record_checkout(conn: AsyncConnection[Any], session_id: str, base: Base) -> None:
     """The directory was replaced by the files of `base.commit` (`github.checkout`)."""
+    tree = await _packed(base)  # before the earlier rows go
     await conn.execute("DELETE FROM runner.git_tree WHERE session_id = %s AND dir = %s", (session_id, base.dir))
-    await _insert(conn, session_id, base, pushed=True)
+    await _insert(conn, session_id, base, tree, pushed=True)
 
 
 async def record_commit(
@@ -137,7 +180,12 @@ async def record_commit(
     listing), else the parent's row - with the commit's entries applied; False when neither is given nor recorded with
     its tree (nothing recorded: the caller asks GitHub, `commit._record`). Its executable files come the same way, from
     `parent_executable` beside `parent_files`; they are known only when the directory holds git's modes (`modes`,
-    `checkout.modes_kept`) and the parent's are known."""
+    `checkout.modes_kept`) and the parent's are known. The trees are decoded, changed and encoded in a worker process
+    (`offload.commit_tree`), never on the event loop."""
+    from agent_runner.contexts import offload  # noqa: PLC0415 - `offload` imports this module
+
+    files: bytes | Mapping[str, str]
+    executable: bytes | Iterable[str] | None
     if parent_files is None:
         cur = await conn.execute(
             "SELECT files, executable FROM runner.git_tree WHERE session_id = %s AND dir = %s AND commit_sha = %s",
@@ -146,22 +194,11 @@ async def record_commit(
         row = await cur.fetchone()
         if row is None or bytes(row[0]) == UNKNOWN:
             return False
-        files = decode(row[0])
-        parent_executable = None if row[1] is None else decode(row[1])
+        files, executable = bytes(row[0]), None if row[1] is None else bytes(row[1])
     else:
-        files = dict(parent_files)
-    executable = set(parent_executable or ())
-    for entry in entries:
-        path, sha = str(entry["path"]), entry.get("sha")
-        executable.discard(path)
-        if sha is None:
-            files.pop(path, None)
-        elif entry.get("type", "blob") == "blob":
-            files[path] = str(sha)
-            if entry.get("mode") == EXECUTABLE:
-                executable.add(path)
-    known = frozenset(executable) if modes and parent_executable is not None else None
-    await _insert(conn, session_id, Base(directory, repo, commit, branch, files, executable=known), pushed=False)
+        files, executable = parent_files, parent_executable
+    tree = await offload.commit_tree(files, executable, entries, modes=modes)
+    await _insert(conn, session_id, Base(directory, repo, commit, branch, {}), tree, pushed=False)
     return True
 
 
@@ -170,7 +207,7 @@ async def record_unknown(
 ) -> None:
     """A commit of the directory whose tree the runner could not learn (neither recorded nor listed by GitHub): the
     directory's reference all the same (`record_push` makes it the base), with `UNKNOWN` as its tree."""
-    await _insert(conn, session_id, Base(directory, repo, commit, branch, {}, known=False), pushed=False)
+    await _insert(conn, session_id, Base(directory, repo, commit, branch, {}), (UNKNOWN, None), pushed=False)
 
 
 async def record_push(conn: AsyncConnection[Any], session_id: str, branch: str, commit: str) -> int:
@@ -305,7 +342,8 @@ async def adopt_references(
     for directory, repo, branch, commit, head in found:
         await record_checkout(conn, session_id, Base(directory, repo, commit, branch, {}, executable=none))
         if head is not None:
-            await _insert(conn, session_id, Base(directory, repo, head, branch, {}, executable=none), pushed=False)
+            ahead = Base(directory, repo, head, branch, {}, executable=none)
+            await _insert(conn, session_id, ahead, await _packed(ahead), pushed=False)
 
 
 async def touch(conn: AsyncConnection[Any], session_id: str, found: Iterable[Tip]) -> int:

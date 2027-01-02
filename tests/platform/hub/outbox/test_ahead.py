@@ -13,9 +13,11 @@ import pytest
 
 from agent_hub.failover import watchdog
 from agent_hub.outbox import ahead
+from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.events.support import Json
 from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.outbox.support import Outbox, item, sample
+from tests.platform.hub.tasks.support import frames
 
 BEHIND = 40
 """The older items of the device the hub has not seen when the steps come."""
@@ -126,6 +128,86 @@ def test_the_second_copy_of_a_step_brings_no_former_vm_back(outbox: Outbox, star
     assert start.queue(again) == [(3, "ok", None)]
     assert vm() == "vm-0000e003"
     assert [state for state, _ahead in start.stored()] == ["requested", "vm_assigning", "vm_ready"]
+
+
+@pytest.mark.parametrize(
+    ("state", "answer"), [("vm_ready", "ok"), ("sandbox_ready", "replayed"), ("failed", "replayed")]
+)
+def test_the_second_copy_names_the_pool_vm_the_first_could_not(
+    outbox: Outbox, start: Start, published: MemoryPublisher, state: str, answer: str
+) -> None:
+    """Review 1 of #5128: a VM from the pool belongs to no workgroup at the hub until its own item of the queue comes,
+    so the step ahead of that item names no VM. Its copy behind the item does, also once the session has gone on, and
+    the page hears of it; an ended session stays as it is."""
+    outbox.desk.execute("UPDATE hub.device SET features = '{vm.choice}' WHERE id = %s", start.device.id)
+    pool, taken = outbox.vm(1, "vm-0000e001", wg=None), outbox.vm(2, "vm-0000e001")
+    assert start.queue(pool) == [(1, "ok", None)]
+    start.ahead()
+    if state != "vm_ready":
+        outbox.desk.transition(start.session, state, "stalled" if state == "failed" else None, device=start.device)
+    assert (start.state, outbox.desk.session(start.session)["vm_id"]) == (state, None)
+    published.clear()
+    assert start.queue(taken, *start.items(first=3)) == [(2, "ok", None), (3, "replayed", None), (4, answer, None)]
+    named = [] if state == "failed" else ["vm-0000e001"]
+    assert [frame["session"]["vm_id"] for frame in frames(published, "session")] == named
+    assert outbox.desk.session(start.session)["vm_id"] == (named[0] if named else None)
+    assert start.state == state
+
+
+OLD, NEW = "vm-0000e001", "vm-0000e002"
+
+
+@pytest.mark.parametrize("stands", ["sandbox_ready", "prompt_delivering"])
+def test_a_later_copy_corrects_the_vm_of_a_start_that_was_set_up_again(
+    outbox: Outbox, start: Start, published: MemoryPublisher, stands: str
+) -> None:
+    """Review 1 of #5730: the start went on on another VM of the pool. Every step came ahead of the items of both VMs,
+    so none could name its own; the copy of `vm_ready` names the old one, and that of the step the session is still in
+    the new one, which the page hears of. The same copies again bring the old one not back."""
+    outbox.desk.execute("UPDATE hub.device SET features = '{vm.choice}' WHERE id = %s", start.device.id)
+    pool = [outbox.vm(seq, name, wg=None) for seq, name in enumerate((OLD, NEW), start=1)]
+    assert start.queue(*pool) == [(1, "ok", None), (2, "ok", None)]
+    taken = [outbox.vm(seq, name) for seq, name in enumerate((OLD, NEW), start=3)]
+    later = ["sandbox_ready", "agent_starting", "prompt_delivering"]
+    for state in later[: later.index(stands) + 1]:
+        outbox.hub.clock.advance(1)
+        start.steps.append(outbox.transition(0, start.session, state, vm_id=NEW)["body"])
+    start.ahead()
+    assert (start.state, outbox.desk.session(start.session)["vm_id"]) == (stands, None)
+    published.clear()
+    copies = start.items(first=5)
+    answers = [(seq, "replayed", None) for seq in range(5, 4 + len(copies))]
+    assert start.queue(*taken, *copies) == [(3, "ok", None), (4, "ok", None), *answers, (4 + len(copies), "ok", None)]
+    assert [frame["session"]["vm_id"] for frame in frames(published, "session")] == [OLD, NEW]
+    assert outbox.desk.session(start.session)["vm_id"] == NEW
+    assert [result["status"] for result in start.ahead()["results"]] == ["replayed"] * (len(copies) - 1) + ["ok"]
+    assert outbox.desk.session(start.session)["vm_id"] == NEW
+
+
+def test_a_repeat_ahead_corrects_no_vm(outbox: Outbox, start: Start) -> None:
+    """A repeat after a lost answer may be older than what the queue brought since, so it names a missing VM alone."""
+    outbox.hub.clock.advance(1)
+    start.steps.append(outbox.transition(0, start.session, "sandbox_ready", vm_id=OLD)["body"])
+    start.ahead()
+    outbox.desk.execute("UPDATE hub.session SET vm_id = %s WHERE id = %s", NEW, start.session)
+    assert start.ahead()["results"][-1]["status"] == "ok"
+    assert outbox.desk.session(start.session)["vm_id"] == NEW
+
+
+@pytest.mark.parametrize("whose", ["device", "workgroup"])
+def test_a_second_copy_names_no_vm_of_another_device_or_workgroup(outbox: Outbox, start: Start, whose: str) -> None:
+    """Review 1 of #5730: the copy is bound to the same VMs as the step itself."""
+    outbox.desk.execute("UPDATE hub.device SET features = '{vm.choice}' WHERE id = %s", start.device.id)
+    scene = outbox.scene
+    other = scene.other_device if start.device is scene.device else scene.device
+    if whose == "device":
+        assert outbox.statuses(outbox.vm(1, OLD), device=other) == [(1, "ok", None)]
+    else:
+        assert start.queue(outbox.vm(1, OLD, wg=None)) == [(1, "ok", None)]
+    start.ahead()
+    first = 1 if whose == "device" else 2
+    assert start.queue(*start.items(first=first)) == [(first, "replayed", None), (first + 1, "ok", None)]
+    assert outbox.desk.session(start.session)["vm_id"] is None
 
 
 def test_the_victim_of_a_deadlock_runs_once_more_and_stores_each_step_once(

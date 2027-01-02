@@ -110,6 +110,7 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/github/{owner}/entries": "capped:100",
     # the two reviews of one release pull request and at most `release.review_page.START_IN_MAX` workgroups
     "/v1/orgs/{org}/release-reviews": "capped:10",
+    "/v1/me/attention/organizations": "paged",  # LISTS-ELSEWHERE: `before` and `limit` (1 to 10)
     "/v1/me/release-reviews": "paged",  # LISTS-RELEASE-REVIEWS: `part`, `before` and `limit` (1 to 10)
     # ADR-3726: the five acts on one pull request and the newest `personacts.store.SHOWN` (10) acts
     "/v1/orgs/{org}/person-acts": "capped:10",

@@ -70,6 +70,10 @@
       "group": "agent"
     },
     {
+      "action": "agent.proof",
+      "group": "agent"
+    },
+    {
       "action": "agent.register",
       "group": "agent"
     },
@@ -935,6 +939,10 @@
     },
     {
       "action": "read.me.quotas",
+      "group": "read"
+    },
+    {
+      "action": "read.me.attention.organizations",
       "group": "read"
     },
     {
@@ -2079,6 +2087,10 @@
     },
     {
       "action": "log.trust",
+      "group": "log"
+    },
+    {
+      "action": "log.agent_access",
       "group": "log"
     },
     {
