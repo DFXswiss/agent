@@ -39,6 +39,7 @@
     "(agent_id, (((at AT TIME ZONE 'UTC'::text))::date), ((- seq))) INCLUDE (at, seq) WHERE ((agent_id IS NOT NULL) AND (NOT ((action = 'task.rank'::text) AND (COALESCE((detail ->> 'cause'::text), ''::text) = 'spread'::text))))",
     "(agent_id, ((date_trunc('month'::text, (at AT TIME ZONE 'UTC'::text)))::date), ((- seq))) INCLUDE (at, seq) WHERE ((agent_id IS NOT NULL) AND (NOT ((action = 'task.rank'::text) AND (COALESCE((detail ->> 'cause'::text), ''::text) = 'spread'::text))))",
     "(org_id, target_id, ((- seq))) INCLUDE (seq, at, wg_id, actor_id) WHERE ((action = 'pr.merge_request'::text) AND (org_id IS NOT NULL) AND (target_id IS NOT NULL) AND (seq > 0))",
+    "(session_id) WHERE (action = 'session.vm_not_ordered'::text)",
     "(task_id, at DESC, seq DESC) WHERE ((action = ANY (ARRAY['task.create'::text, 'task.close'::text, 'task.link'::text, 'task.unlink'::text])) OR ((action = 'task.fields'::text) AND (((detail -> 'status'::text) IS NOT NULL) OR ((detail -> 'status_id'::text) IS NOT NULL) OR ((detail -> 'urgency'::text) IS NOT NULL) OR ((detail -> 'assignee_id'::text) IS NOT NULL) OR ((detail -> 'topic_id'::text) IS NOT NULL))))"
   ],
   "closed": [

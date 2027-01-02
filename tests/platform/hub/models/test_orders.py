@@ -17,7 +17,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import format_time, parse_time
-from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, VM_CPUS, announced
+from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL, VM_CPUS, VM_NAMED, announced
 from agent_hub.models import access, limits
 from agent_hub.models.access import SHARED, Order
 from agent_hub.operations import placement
@@ -860,6 +860,40 @@ def test_the_registration_names_the_size_of_the_childs_vm_only_to_a_runner_that_
     assert ops.register(body).json() == {**first.json(), "replayed": True}
     assert first.json()["child_vm_cpus"] == 8
     assert "child_vm_cpus" not in ops.decide(parent)[1]
+
+
+def test_the_registration_names_the_childs_vm_only_to_a_runner_that_reads_it(keys: Keys) -> None:
+    """Rule E-113: a child starts before the next device state lists it, so the answer names its VM as `child_vm` in the
+    form of `sessions[].vm` - only to a runner that announced `vm.named`, whose parser takes the field."""
+    ops = keys.bill.meter.ops
+    parent = _session(keys)
+    assert "child_vm" not in ops.decide(parent, "subagent.request")[1]
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = (SELECT device_id FROM hub.session WHERE id = %s)",
+        [VM_NAMED],
+        parent,
+    )
+    body = ops.request(parent, "subagent.request")
+    answer = ops.register(body).json()
+    [(named,)] = keys.rows("SELECT named_vm_id FROM hub.session WHERE id = %s", answer["child_session_id"])
+    assert named is not None
+    assert answer["child_vm"]["id"] == named
+    assert ops.register(body).json() == {**answer, "replayed": True}
+    assert "child_vm" not in ops.decide(parent)[1]
+    # a VM of another device or workgroup, and a deleted one, is no order
+    keys.execute(
+        "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at,"
+        " state_at) SELECT %s, s.device_id, s.wg_id, 'running', 'golden-1', 4, 8192, 20, s.created_at, s.created_at"
+        " FROM hub.session s WHERE s.id = %s",
+        named,
+        answer["child_session_id"],
+    )
+    assert ops.register(body).json()["child_vm"] == {"id": named, "create": None}
+    for change in ("device_id = gen_random_uuid()", "wg_id = gen_random_uuid()", "state = 'deleted'"):
+        [(device, wg, state)] = keys.rows("SELECT device_id, wg_id, state FROM hub.vm WHERE id = %s", named)
+        keys.execute(f"UPDATE hub.vm SET {change} WHERE id = %s", named)
+        assert ops.register(body).json()["child_vm"] is None, change
+        keys.execute("UPDATE hub.vm SET device_id = %s, wg_id = %s, state = %s WHERE id = %s", device, wg, state, named)
 
 
 NO_MODEL = {"model_id": None, "required": False}

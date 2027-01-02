@@ -223,7 +223,8 @@ registration runs in one transaction:
    The answer of an accepted `subagent.request` names the size of a new VM of the child as `child_vm_cpus` - the
    `session_vm_cpus` of its workgroup, which every entry of the device state names as `vm_cpus` (ADR-1085) - only to a
    device whose runner announced `vm.cpus` (the parser of an older runner refuses unknown fields of this answer): the
-   child starts before the next device state lists it, and the runner never guesses a size for it. In the same way it
+   child starts before the next device state lists it, and the runner never guesses a size for it. The VM itself it
+   names as `child_vm`, only to a device whose runner announced `vm.named` (rule E-113). In the same way it
    names the agent program of a child of another program than the first one that this device starts as `child_program`
    (ADR-1027) - only to a device whose runner announced `child.program`; no other device keeps such a child
    (`agent_hub.operations.placement.parent_starts`).
@@ -295,6 +296,7 @@ from agent_hub.device.features import (
     REVIEW_ENDED,
     REVIEW_ONCE,
     VM_CPUS,
+    VM_NAMED,
     announced,
     features_and_version,
     features_of,
@@ -354,7 +356,7 @@ from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import device_json
 from agent_hub.records import contained, notes, outside, outside_hold, review
 from agent_hub.records import operations as todo_ops
-from agent_hub.scheduler import settings
+from agent_hub.scheduler import settings, vmnames
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, lock_tasks, settle
@@ -711,6 +713,7 @@ def _answer(
     lookups: bool = False,
     tools: bool = False,
     with_cpus: bool = False,
+    with_vm: bool = False,
     with_program: bool = False,
     knows_outdated: bool = False,
     request: RegistrationRequest | None = None,
@@ -724,6 +727,8 @@ def _answer(
     `child_model` (the model that order was decided for and whether it is required, `access.model_of`) only with
     `with_access`: for a device whose runner obeys the orders; `child_vm_cpus` (the size of a new VM of the child, its
     workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose runner announced `vm.cpus`;
+    `child_vm` (the VM this device runs the child in, `_child_vm`, rule E-113) only with `with_vm`: for a device whose
+    runner announced `vm.named`;
     `child_program` (the agent program of a child of another program than the first one that this device starts,
     `_child_program`, ADR-1027), with whose model `child_model` then agrees, only with
     `with_program`: for a device whose runner announced `child.program`; the error code in the form the device reads
@@ -757,6 +762,8 @@ def _answer(
             body["child_model"] = access.model_of(connection, child)
         if with_cpus:
             body["child_vm_cpus"] = _child_vm_cpus(connection, child)
+        if with_vm and "child_elsewhere" not in body:
+            body["child_vm"] = _child_vm(connection, child)
         if with_program and "child_elsewhere" not in body:
             body.update(_child_program(connection, child, with_model=with_access))
     return body
@@ -800,6 +807,24 @@ def _child_vm_cpus(connection: Connection, child: UUID) -> int:
         ).fetchone(),
     )
     return int(row[0])
+
+
+CHILD_VM_SQL = (
+    f"SELECT {vmnames.ordered_sql('s.named_vm_id')},"
+    " EXISTS (SELECT 1 FROM hub.vm v WHERE v.id = s.named_vm_id AND v.state <> 'deleted'),"
+    " w.session_vm_cpus, d.vm_class, (d.capacity->>'vm_memory_budget_mib')::bigint FROM hub.session s"
+    " JOIN hub.wg w ON w.id = s.wg_id LEFT JOIN hub.device d ON d.id = s.device_id WHERE s.id = %s"
+)
+"""The VM the hub named for a child, none that is deleted or another device's or workgroup's, and what the size of a new
+one follows from: probes of primary keys alone."""
+
+
+def _child_vm(connection: Connection, child: UUID) -> dict[str, Any] | None:
+    """`child_vm`, the VM of a child this device starts, as `sessions[].vm` of the device state names it
+    (`vmnames.order`, rule E-113); null while the child waits for a device, and while its VM went away and the hub has
+    not named the next one yet."""
+    vm_id, exists, *size = _one(connection, CHILD_VM_SQL, (child,))
+    return vmnames.order(vm_id, bool(exists), vmnames.sized(*size))
 
 
 def _requested(connection: Connection, task: TaskRow, parent: Parent, request: RegistrationRequest) -> dict[str, Any]:
@@ -965,6 +990,7 @@ def _replay(
         lookups=ORCHESTRATOR_LOOKUPS in announced_now,
         tools=PROFILE_TOOLS in announced_now,
         with_cpus=VM_CPUS in announced_now,
+        with_vm=VM_NAMED in announced_now,
         with_program=CHILD_PROGRAM in announced_now,
         knows_outdated=knows,
         request=request,
@@ -2459,6 +2485,7 @@ def _answer_decision(
         lookups=ORCHESTRATOR_LOOKUPS in announced_now,
         tools=PROFILE_TOOLS in announced_now,
         with_cpus=VM_CPUS in announced_now,
+        with_vm=VM_NAMED in announced_now,
         with_program=CHILD_PROGRAM in announced_now,
         knows_outdated=knows,
         request=request,

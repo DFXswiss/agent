@@ -76,7 +76,7 @@ from agent_hub.models import access
 from agent_hub.operations import placement, remote
 from agent_hub.profiles.model import Profile
 from agent_hub.profiles.store import snapshot
-from agent_hub.scheduler import sessionvms
+from agent_hub.scheduler import sessionvms, vmnames
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import AGENT_KIND, START_HINT
@@ -193,25 +193,34 @@ def create_child(
     # parent's device chooses nothing, so a wait for it would change nothing (`occupancy`, "Lock order")
     # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
     from_setting = setting_model(connection, task.owner_id, requested_model, task.id)
-    # the running session VM of its workgroup and program the child joins there, its parent's first (ADR-3028); the
-    # registration holds the global audit lock, which every writer of a joined VM holds
+    # the VM the device runs the child in (rule E-113), a running session VM of its workgroup and program first, its
+    # parent's before the others (ADR-3028); the registration holds the global audit lock, which every writer of a named
+    # VM holds
     program = combination.program if combination is not None else sessionvms.program_of(connection, task.id)
-    joins = (
+    vm = (
         None
         if target is None
-        else sessionvms.join(
-            connection, task.wg_id, target, program, now, parent_vm=None if elsewhere else parent.vm_id
+        else vmnames.name(
+            connection,
+            task.wg_id,
+            target,
+            program,
+            now,
+            task_id=task.id,
+            parent_vm=None if elsewhere else parent.vm_id,
         )
     )
+    joins = None if vm is None else vm.joins
     # `parent_device_id`: the device the parent runs on, kept with every child it requests (a session's device never
     # changes once it is set); the partial index `session_waiting_parent_device` holds the waiting first children by it,
     # the bound of `placement.device_full`
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " parent_device_id, origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity,"
-        " agent_profile, requested_model, requested_by_role, subagent_setting_model, join_vm_id, state_reason) VALUES"
+        " agent_profile, requested_model, requested_by_role, subagent_setting_model, join_vm_id, named_vm_id,"
+        " state_reason) VALUES"
         " (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s, COALESCE(%s::uuid,"
-        " (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s, %s, %s, %s, %s)",
+        " (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s, %s, %s, %s, %s, %s)",
         (
             child,
             task.id,
@@ -234,6 +243,7 @@ def create_child(
             requested_by_role,
             from_setting,
             joins,
+            None if vm is None else vm.vm_id,
             None if waits is None else waits.reason,  # why it waits, until it is placed (`child_retry.keep_reason`)
         ),
     )

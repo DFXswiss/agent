@@ -172,7 +172,7 @@ from agent_hub.device.features import (
     announced,
     outdated_devices,
 )
-from agent_hub.scheduler import diskroom, health, load, occupancy, sessionvms
+from agent_hub.scheduler import diskroom, health, load, occupancy, sessionvms, vmnames
 from agent_hub.scheduler.core import (
     CAPACITY_EXHAUSTED,
     DEVICE_OUTDATED,
@@ -246,7 +246,8 @@ def rehearse(connection: Connection, unknown: UUID, now: datetime) -> None:
     capacity_room.booked_many(connection, devices, now)
     # what the child is created with right after it (`agent_hub.operations.children.create_child`, ADR-3028)
     sessionvms.program_of(connection, unknown)
-    sessionvms.join(connection, unknown, unknown, CLAUDE_CODE, now)
+    vmnames.name(connection, unknown, unknown, CLAUDE_CODE, now, task_id=unknown)
+    vmnames.size_of(connection, unknown, unknown)
 
 
 def room(connection: Connection, item: Candidate, now: datetime) -> bool:

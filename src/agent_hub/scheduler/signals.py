@@ -18,7 +18,8 @@ per workgroup below, so a request and the signals of the same workgroup share on
 (`owner_id`) is the signal of a credential write that left attempts of the owner's tasks beyond the ones it created
 itself (`sessions.model_retry.IN_REQUEST`) and marked (`hub.model_retry_due`): the worker creates them
 (`continue_later`, one pending entry per owner, at most `RETRY_BATCH` tasks per entry; the owner is signalled again
-while more remain), then places them. Signals carry
+while more remain), then places them. `sessions.vm_gone` (`device_id`) is the signal of a device's report that a VM the
+hub named for open sessions is deleted or replaced: the worker names their next VM (`vmnames.follow_all`). Signals carry
 identifiers only and no app context: like the reconcile hints of the device area, the subscribers read with the pool
 of a bound hub context (bound by the tasks routes and by the job `scheduler.reschedule`, `agent_hub.scheduler.jobs`)
 and send nothing before one is bound - the job's sweep places those sessions at its next run. A subscriber only queues
@@ -33,9 +34,9 @@ waiting sessions of the device's workgroups, so a start somebody asked for just 
 Two passes may meet at one session, as the job's pass always could: each takes the placement lock first and reads the
 session under its row lock, and whoever comes second finds it placed. The other two run the work that appends audit rows
 and waits for the audit lock, so a busy audit lock holds up no placement; what that work leaves waiting it queues on one
-of the first two. `_WRITING` creates the attempts after a stored model credential (`model_retry`, `catch_up`),
-`_RETIRING` runs the device-failure sweep of `retired`: it goes through every failed device of the platform, and those
-attempts do not stand behind it (#4724).
+of the first two. `_WRITING` creates the attempts after a stored model credential (`model_retry`, `catch_up`) and names
+the next VM of sessions whose VM went away (`follow_vms`), `_RETIRING` runs the device-failure sweep of `retired`: it
+goes through every failed device of the platform, and those attempts do not stand behind it (#4724).
 
 Each queue is bounded by what it names, not by how often it is named (Review 2 of #2046 at eb162196, finding 3): the
 emitter adds one entry `(work, restriction, parameters)` to the lane's `pending` under `_lock` - an entry already
@@ -61,7 +62,8 @@ from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.failover.sweep import sweep as failover_sweep
 from agent_hub.http import timing
-from agent_hub.scheduler.core import RETRY_SIGNAL, WAITING_SIGNAL
+from agent_hub.scheduler import vmnames
+from agent_hub.scheduler.core import RETRY_SIGNAL, VM_GONE_SIGNAL, WAITING_SIGNAL
 from agent_hub.scheduler.reschedule import BY_DEVICE, BY_ORG, BY_WG, reschedule, waiting_wgs
 
 type Work = Callable[[str, tuple[Any, ...]], None]
@@ -227,6 +229,29 @@ def catch_up_later() -> None:
     _queue(catch_up, "", (), lane=_WRITING)
 
 
+def follow_vms(_where: str = "", _params: tuple[Any, ...] = ()) -> None:
+    """Name the next VM for the open sessions whose named VM went away (`vmnames.follow_all`), logged on failure."""
+    context = _context.get("hub")
+    if context is None or context.pool.closed:
+        return
+    try:
+        vmnames.follow_all(context)
+    except Exception:
+        LOG.error("the next VM of sessions could not be named", exc_info=True)
+
+
+def on_vm_gone(_name: str, _ids: Mapping[str, Any]) -> None:
+    """`sessions.vm_gone` (`core.VM_GONE_SIGNAL`): one pending entry for all devices, since a pass takes every such
+    session."""
+    follow_vms_later()
+
+
+def follow_vms_later() -> None:
+    """`follow_vms` queued on the thread that may wait for the audit lock: for the signal, and for the job
+    `scheduler.reschedule`, which finds the sessions whose signal was lost."""
+    _queue(follow_vms, "", (), lane=_WRITING)
+
+
 def wait() -> None:
     """Wait until every queued work has run, also what was queued meanwhile, on every thread."""
     while (drain := next((found for lane in LANES if (found := lane.drain.get("drain"))), None)) is not None:
@@ -243,4 +268,5 @@ SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     "credit.changed": [on_log],
     WAITING_SIGNAL: [on_waiting],
     RETRY_SIGNAL: [on_model_retry],
+    VM_GONE_SIGNAL: [on_vm_gone],
 }

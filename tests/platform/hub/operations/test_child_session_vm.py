@@ -52,6 +52,12 @@ def _row(ops: Ops, child: str) -> tuple[Any, ...]:
     return tuple(row)
 
 
+def _name(ops: Ops, child: str) -> str | None:
+    """The VM the hub named for the child (`hub.session.named_vm_id`, rule E-113)."""
+    [(found,)] = ops.desk.rows("SELECT named_vm_id FROM hub.session WHERE id = %s", child)
+    return None if found is None else str(found)
+
+
 def _booked(ops: Ops, device: Actor) -> int:
     with ops.hub.pool.connection() as connection:
         return placement.booked_mib(connection, device.id)
@@ -121,6 +127,7 @@ def test_an_attempt_after_a_refusal_joins_a_running_vm(ops: Ops) -> None:
     [(attempt, _state, device, _reason, _hold)] = _attempts(ops, child)
     assert device == other.id
     assert _row(ops, attempt) == (other.id, None, there)
+    assert _name(ops, attempt) == there
     assert _booked(ops, other) == 0
 
 
@@ -136,7 +143,31 @@ def test_a_waiting_child_is_placed_into_a_vm_that_has_room_again(ops: Ops) -> No
     assert _row(ops, child) == (None, None, None)
     jobs.sweep(ops.hub.app.state.hub)
     assert _row(ops, child) == (None, None, None)
+    assert _name(ops, child) is None  # a waiting child has no device and so no VM
     measure(ops.desk, other, vm, 6000)
     jobs.sweep(ops.hub.app.state.hub)
     assert _row(ops, child) == (other.id, None, vm)
+    assert _name(ops, child) == vm
     assert _booked(ops, other) == 0
+
+
+def test_an_attempt_and_a_placed_waiting_child_are_named_the_new_vm_they_need(ops: Ops) -> None:
+    """Without a running VM to join, `child_retry.start` and `child_retry.place` store the ID of a new one."""
+    parent, vm = _parent(ops)
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _room(ops, ops.device, 0.5)
+    _room(ops, other, 5)
+    child = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    _refuse(ops, child)
+    [(attempt, _state, device, _reason, _hold)] = _attempts(ops, child)
+    assert (device, _row(ops, attempt)) == (other.id, (other.id, None, None))
+    assert _name(ops, attempt) not in (None, vm)
+    _room(ops, other, 0.5)
+    measure(ops.desk, ops.device, vm, 2000)
+    waiting = ops.decide(parent, SUBAGENT)[1]["child_session_id"]
+    assert (_row(ops, waiting), _name(ops, waiting)) == ((None, None, None), None)
+    _room(ops, ops.device, 5)
+    jobs.sweep(ops.hub.app.state.hub)
+    assert _row(ops, waiting) == (ops.device.id, None, None)
+    assert _name(ops, waiting) not in (None, vm, _name(ops, attempt))

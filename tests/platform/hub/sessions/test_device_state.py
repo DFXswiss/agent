@@ -63,6 +63,11 @@ def test_a_new_session_with_its_first_prompt(world: World, fleet: Fleet) -> None
             "model_consent": False,
             # the size of the workgroup's session VM in packages (13-work-vm.md section 2)
             "vm_cpus": 4,
+            # the VM the hub names (rule E-113): a new one, which the device makes under this ID
+            "vm": {
+                "id": desk.rows("SELECT named_vm_id FROM hub.session WHERE id = %s", session)[0][0],
+                "create": {"cpus": 4, "memory_mib": 8192, "disk_gib": 60, "image": "session"},
+            },
             # the class of the device: the RAM and disk per core of a new VM (owner decision of 2026-12-14)
             "vm_class": "M6",
             # the program the task is pinned to (ADR-1027 owner decision 6): the runner names it to the guest
@@ -445,6 +450,49 @@ def test_the_vm_the_hub_named_is_the_preference_until_the_sessions_vm_is_known(w
     assert named() == (None, None)
 
 
+def test_every_entry_names_the_vm_the_device_runs_the_session_in(world: World, fleet: Fleet) -> None:
+    """Rule E-113: a start, a resume and a subagent name one VM each - a new one with its size and image, the same one
+    without them once the device made it, an operator's choice until the session has a VM - and null only without a
+    decision of the hub."""
+    desk = org_desk(world)
+    desk.offline(desk.scene.other_device)
+    task, session = desk.started()
+    child = new_id()
+    desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, 1, 'requested', %s)",
+        child, task, desk.org, desk.wg, desk.scene.writer.id, desk.scene.device.id, session, desk.hub.clock(),
+    )  # fmt: skip
+
+    def named() -> tuple[Any, Any]:
+        listed = {entry["session_id"]: entry for entry in state(fleet, desk.scene.device)["sessions"]}
+        return listed[session]["vm"], listed[child]["vm"]
+
+    [(new,)] = desk.rows("SELECT named_vm_id FROM hub.session WHERE id = %s", session)
+    size = {"cpus": 4, "memory_mib": 8192, "disk_gib": 60, "image": "session"}
+    assert named() == ({"id": new, "create": size}, None)
+    grant_operator(desk, fleet, desk.scene.writer)
+    chosen = desk.vm(desk.scene.device, "running")
+    body = {"device_id": desk.scene.device.id, "vm_id": chosen}
+    assert desk.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json=body).status_code == 200
+    assert named() == ({"id": chosen, "create": None}, None)
+    vm = desk.vm(desk.scene.device, "stopped")
+    desk.execute(
+        "UPDATE hub.session SET vm_id = %s, named_vm_id = %s, state = 'suspended' WHERE id = ANY(%s::uuid[])",
+        vm, vm, [session, child],
+    )  # fmt: skip
+    assert named() == ({"id": vm, "create": None}, {"id": vm, "create": None})
+    # a VM of another device or workgroup, and a deleted one, is no order
+    for change in ("device_id = gen_random_uuid()", "wg_id = gen_random_uuid()", "state = 'deleted'"):
+        [(device, wg, before)] = desk.rows("SELECT device_id, wg_id, state FROM hub.vm WHERE id = %s", vm)
+        desk.execute(f"UPDATE hub.vm SET {change} WHERE id = %s", vm)
+        assert named() == (None, None), change
+        desk.execute("UPDATE hub.vm SET device_id = %s, wg_id = %s, state = %s WHERE id = %s", device, wg, before, vm)
+    # one that is replaced and still there is served until the hub named the next one
+    desk.execute("UPDATE hub.vm SET replaced_by = %s WHERE id = %s", chosen, vm)
+    assert named() == ({"id": vm, "create": None}, {"id": vm, "create": None})
+
+
 def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fleet: Fleet) -> None:
     """ADR-112: every session of a test workgroup is `vm_dedicated` - no chosen VM is named for it; absent: false."""
     desk = org_desk(world)
@@ -467,3 +515,5 @@ def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fl
     item = {entry["session_id"]: entry for entry in state(fleet, desk.scene.device)["sessions"]}[session]
     assert item["vm_dedicated"] is True
     assert "vm_id_pref" not in item
+    [(own,)] = desk.rows("SELECT named_vm_id FROM hub.session WHERE id = %s", session)
+    assert item["vm"]["id"] == own != vm  # the order names the task's own VM too

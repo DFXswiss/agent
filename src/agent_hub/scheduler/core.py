@@ -555,6 +555,9 @@ class Vm:
     """Its device reports a newer image for it: it drains, and takes a session only where no new VM can be had."""
     place: tuple[int, int] = (0, 0)
     """Its place among the VMs that take a session, smaller first (the order of ADR-1872)."""
+    restarts: bool = False
+    """It is stopped and of the workgroup's size, and its device refused no session for it a moment ago: the hub may
+    name it for a session that starts it again (`agent_hub.scheduler.vmnames`)."""
 
     def of(self, program: str) -> bool:
         """A session of `program` may share it: it holds no session of another program (ADR-3028)."""
@@ -779,6 +782,9 @@ RETRY_SIGNAL = "sessions.model_retry"
 """The internal signal `{owner_id}` of a credential write that left attempts of the owner's tasks for the scheduler's
 worker (`agent_hub.sessions.model_retry.after_credential` beyond its `IN_REQUEST`; its subscriber is
 `agent_hub.scheduler.signals.on_model_retry`, ADR-2431)."""
+VM_GONE_SIGNAL = "sessions.vm_gone"
+"""The internal signal `{device_id}` of a device's report that a VM the hub named for open sessions is deleted or
+replaced (`agent_hub.vmswitch.outbox`); its subscriber `agent_hub.scheduler.signals.on_vm_gone` names their next VM."""
 
 
 def after_answer(effects: Effects, wg_id: Any) -> None:

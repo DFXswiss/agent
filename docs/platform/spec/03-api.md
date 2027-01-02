@@ -2370,6 +2370,16 @@ The devices are compared in this order: a VM to join, a VM on its way, a stopped
 An avoided device, a failing one and one with a delayed runner (points 8 and 9) offer nothing to join while another device is there, and a chosen device goes before this order.
 In a test workgroup (ADR-112) only a child joins, and only its parent's VM.
 The hub writes the VM a session joins with its device (`session.join_vm_id`), under the global audit lock, so the next placement counts the session there; the device state names it as `vm_id_pref` (§6.1).
+With the device the hub also names the VM of every session (`session.named_vm_id`, `agent_hub.scheduler.vmnames`, ADR-5880), in this order: the VM it joins; a VM on its way that has room for one more session of the program; a stopped VM of the workgroup's size that holds no other program;
+a running VM that drains for a newer image, only where the device holds no new one; a new VM, whose ID the hub makes.
+In a test workgroup it is the VM of the task, else a new one.
+A VM its device could not use for a session (`capacity_exhausted`, `vm_start_failed`, `guest_unreachable`, `vm_set_aside`) is named for no session for 120 s, also one the device has not made yet and other sessions still wait for.
+In a test workgroup the VM the task has already, or the running one of a child's parent, is named for the task again whatever was refused: no other VM is the task's.
+A VM of another device or another workgroup is never named, nor is a deleted or a replaced one; the ID of a new VM is one that no VM ever had and that no open session is named to.
+When a VM is deleted or replaced, or turns out to be another device's or workgroup's, its open sessions are named the next one: the VM that replaced it while that is one of their device and workgroup with room, else one by the same order.
+Each of them is named in a transaction of its own and counts on that VM from then on; a suspended one gives the VM its program and takes room only from its siblings until it resumes.
+The report of the VM only leaves the internal signal `sessions.vm_gone {device_id}`; the scheduler's thread names the VMs right after the answer and wakes the device with `reconcile`, and the job `scheduler.reschedule` (every 15 s) names what a lost signal left (`vmnames.follow_all`).
+The device state (`sessions[].vm`) and the answer to a registration (`child_vm`, §8.3) send the name.
 The sessions placed without one reserve on their device, per workgroup and program, the new VMs that hold them (`sessionroom.vms_for`: a new VM of 4 cores and 8 GiB takes 7 sessions before any of them is measured).
 The former `AGENT_HUB_VMS_PER_WG` is ignored.
 Each placement of
@@ -6885,7 +6895,10 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     the child's device still drops a listed binding for a child whose `subagent.request` named a `model_id`, also one to that model, as its safeguard);
     a session of a further agent program is bound by its first transition alone, and its binding here names `program.model_id`, so no field of the entry names another model than the hub's decision;
     the runner serves it only from that family and on that model, whatever the preferences say)`,resume_from?,context?:{object_id,session_id,created_at,size,family?},context_refused?:{object_id,reason?},overflowed_sessions?,vm_id_pref?` (the VM an operator chose, else the running session VM the hub named with the placement, `session.join_vm_id`, ADR-3028:
-    a preference, the runner measures the VM before it takes it; none in a test workgroup)`,vm_new_allowed?` (no longer sent, ADR-075 addendum 2)`,vm_dedicated?,vm_cpus` (the size of the workgroup's session VM in packages, `session_vm_cpus` of §4.5;
+    a preference, the runner measures the VM before it takes it; none in a test workgroup)`,vm:{id,create:{cpus,memory_mib,disk_gib,image}|null}|null` (ADR-5880: the VM the hub names for the session, `session.named_vm_id`;
+    `create` null for a VM the hub knows, else the size and the image - `session`, the newest session golden the device holds - of the one to make under this ID;
+    null only without a decision: on a device without a class, for a session placed without a VM before the migration, and while the named VM is deleted or another device's or workgroup's and the hub has not named the next one yet;
+    a runner that still chooses itself reads past the field)`,vm_new_allowed?` (no longer sent, ADR-075 addendum 2)`,vm_dedicated?,vm_cpus` (the size of the workgroup's session VM in packages, `session_vm_cpus` of §4.5;
     a new workgroup VM gets exactly that many cores, a running one keeps its size until it is replaced, ADR-1085 D5)`,vm_class` (the class of the device, M6 or M5;
     a new VM gets the RAM and disk per core of it, and the answer names it once more at its top, §4.11)`,task_closed?,orchestrator_kept?,orchestrator_gate?,rest_at_limit?,pull_repos?,logs_read?,interrupt_at?,github_identity,task_github_identity,access?` (the **access order** of the session, KONZEPT E-73, ADR-818 §5:
     the model access the hub decided for it - `{seq,kind:"subscription"|"api_key"|"platform"|null,source?:"own"|"shared"|"file",subscription_id?,file?,wait:{until,dfx_choice}|null,cause:{trigger,reason,former?:{access,why,until}}}`; `seq` grows with every new order of the session;
@@ -8283,7 +8296,9 @@ Outbox item kinds and their effect at the hub (closed list `contracts/enums/outb
   - `agent_version` and `model_id`: a value replaces the stored one, null (only to a hub whose device state sends `transition_resets`) clears it - the session has none any more - and a field left out keeps it; `bound_model_id` keeps the model of the first report.
   - `reason` with the state `idle` (ADR-4581, `contracts/common.json#/$defs/model_stop_reason`): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed` or `model_billing_error` when the turn ended because the model provider refused the request, else null.
     A runner before that change sends null there, and the hub then shows a plain `idle`.
-  - Effect: session row + transition + task derivation + SSE; `vm_id` (from `vm_ready` on, ADR-075) sets `session.vm_id`; `restored_object` (only with state `failed` and reason `sandbox_failed` or `agent_start_failed`, only to a hub whose device state sends `restore_reports`):
+  - Effect: session row + transition + task derivation + SSE; `vm_id` (from `vm_ready` on, ADR-075) sets `session.vm_id`: a report after the fact, no order;
+    from a device that announced `vm.named` another VM than the ordered one - the one a platform operator chose while the session has no VM, else the one the hub named - is a defect the hub shows once per session and VM as the audit row `session.vm_not_ordered` (ADR-5880);
+    `restored_object` (only with state `failed` and reason `sandbox_failed` or `agent_start_failed`, only to a hub whose device state sends `restore_reports`):
     the checkpoint the failed start had restored before the restored agent ran - the hub records it in `context_start_failure` (`agent_hub.contexts.start_failures`).
     A failure at the step `model` (`details.step` of its `session.status` event) names none, also after a start set up again: it is decided before the request reaches the guest (decisions/CLI-355.md decision 9, amendment of 2026-12-23).
     ADR-631 (only to a hub that sends `capacity_move`, or `queue_move` for a release the hub asked for a stuck work VM start, ADR-953): reason `device_short` with `stopping`/`stopped` for a session the device released or cut for a move;
@@ -9365,6 +9380,7 @@ The runner starts the
 child on that model, as a required one where the hub says so.
 A child that names no model, of a task whose program the hub chose (`task_combination.by_hub`), takes part in the hub's choice across both programs (ADR-1027 §5) and may run another program than its task; one with the profile `review` runs the implementer's program instead (ADR-4487).
 `child_program {agent_program, program}` names the program of a child of another program than the first one that stays on its parent's device, in the form of `sessions[].agent_program` and `sessions[].program` (§6.1), only to a device that announced `child.program`; from any other device such a child goes elsewhere.
+`child_vm {id, create}` names the VM of a child that stays on its parent's device, in the form of `sessions[].vm` (§6.1, ADR-5880), only to a device that announced `vm.named`.
 Only a device whose
 runner announced the feature `model.access_order` gets the field: the parser of an older runner refuses unknown fields
 of this answer, and for such a runner the order is recorded as not applied.

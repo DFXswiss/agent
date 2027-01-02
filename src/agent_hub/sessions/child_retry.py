@@ -138,7 +138,7 @@ from agent_hub.device.features import (
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT
 from agent_hub.models import access
 from agent_hub.operations import placement
-from agent_hub.scheduler import load, sessionvms, settings
+from agent_hub.scheduler import load, sessionvms, settings, vmnames
 from agent_hub.scheduler.core import Candidate
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -743,21 +743,22 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
     device = found if isinstance(found, UUID) else None
     waits = None if isinstance(found, UUID) else found
     hold = now + timedelta(seconds=settings.refusal_hold_seconds()) if plan.held else None
-    joins = None
+    vm = None
     if device is not None:
-        # the running session VM of its workgroup and program the attempt joins there (ADR-3028): the refused child's
-        # program, or its task's for a fallback and for an ordinary child of the task
+        # the VM the device runs the attempt in (rule E-113), by the refused child's program, or its task's for a
+        # fallback and for an ordinary child of the task
         own = plan.refused if fallback is None and not ordinary else None
         program = sessionvms.program_of(connection, task.id, own) if first is None else first.program
-        joins = sessionvms.join(connection, task.wg_id, device, program, now)
+        vm = vmnames.name(connection, task.wg_id, device, program, now, task_id=task.id)
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
         " requested_model, requested_by_role, subagent_setting_model, retry_of, not_before, placed_at, join_vm_id,"
-        " state_reason)"
+        " named_vm_id, state_reason)"
         " SELECT %s, task_id, org_id, wg_id, owner_id, %s, NULL, parent_session_id, origin_operation_id, depth,"
         " 'requested', agent_kind, %s, triggered_by, github_identity, agent_profile, COALESCE(%s, requested_model),"
-        " requested_by_role, subagent_setting_model, %s, %s, %s, %s, %s FROM hub.session WHERE id = %s",
+        " requested_by_role, subagent_setting_model, %s, %s, %s, %s, %s, %s FROM hub.session"
+        " WHERE id = %s",
         (
             child,
             device,
@@ -766,7 +767,8 @@ def start(connection: Connection, task: TaskRow, plan: Plan, now: datetime, effe
             plan.first,
             hold,
             None if device is None else now,
-            joins,
+            None if vm is None else vm.joins,
+            None if vm is None else vm.vm_id,
             waits,
             plan.refused,
         ),
@@ -1047,11 +1049,12 @@ def place(
     (the switch `child_anywhere` on); None while it is off, and the parent's device of the
     attempt is read here as `develop` reads it (`parent_device`)."""
     program = sessionvms.program_of(connection, task.id, session_id)
-    joins = sessionvms.join(connection, task.wg_id, device, program, now)  # ADR-3028: the running VM it joins there
+    vm = vmnames.name(connection, task.wg_id, device, program, now, task_id=task.id)  # the VM it runs in (rule E-113)
     # why it waited (`state_reason`) ends with the wait
     connection.execute(
-        "UPDATE hub.session SET device_id = %s, placed_at = %s, join_vm_id = %s, state_reason = NULL WHERE id = %s",
-        (device, now, joins, session_id),
+        "UPDATE hub.session SET device_id = %s, placed_at = %s, join_vm_id = %s, named_vm_id = %s, state_reason = NULL"
+        " WHERE id = %s",
+        (device, now, vm.joins, vm.vm_id, session_id),
     )
     access.decide_placed(connection, session_id, now, trigger=access.CHILD, effects=effects)
     found = parent if parent is not None else cast(str, parent_device(connection, session_id))  # an attempt has one

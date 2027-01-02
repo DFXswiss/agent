@@ -1,3 +1,0 @@
-0296cd84,2026-12-31T23:57:50.798Z,1.3,,GET /o/{org}/t/{task}/ci/waiting
-0296cd84,2026-12-31T23:57:33.733Z,17.8,,GET /v1/tasks/{task}/ci-runs
-0296cd84,2026-12-31T23:58:08.808Z,14.2,,POST /v1/device/ci-placements/report

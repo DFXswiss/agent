@@ -5245,6 +5245,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["reason", "model_access", "model_id"],
     },
+    "session.vm_not_ordered": {
+        "properties": {
+            "ordered_vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}],
+            "reported_vm_id": [{"type": "string", "pattern": "^vm-[0-9a-f]{8}$"}],
+        },
+        "required": ["ordered_vm_id", "reported_vm_id"],
+    },
     "session.vm_ready": {
         "properties": {
             "reason": [{"type": "string", "pattern": "^[a-z][a-z0-9_]{0,63}$"}, {"type": "null"}],
