@@ -746,6 +746,20 @@ def test_a_task_whose_agent_is_being_woken_has_not_settled(
     assert (waited["timed_out"], waited["agent_state"]) == (False, "failed")
 
 
+def test_a_repair_that_waits_for_its_place_has_not_settled(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-5456: the hub starts the task once a place is free; a wait for it goes on and names the reason."""
+    task, _write = working_task(tool, hub, account)
+    hub.tasks[task]["task"] |= {"state": "idle", "state_reason": None}
+    record(hub, task, "pending", "repair_place")
+    queue(hub, task, [[]] * 8)
+    clocked(monkeypatch, [])
+    waited = tool.run("task", "wait", "--task", task, "--timeout", "4")[1]
+    assert (waited["state"], waited["timed_out"]) == ("idle", True)
+    assert (waited["agent_state"], waited["agent_reason"]) == ("waits", "repair_place")
+
+
 def _refused_and_unanswered(tool: Tool, hub: HubFake, account: User, reason: str = "model_rate_limit") -> str:
     """A task whose main session's last turn was refused (`state_reason` of the task and `main_stop` of the answer),
     with an earlier text and an accepted prompt whose final message never came: a wait that read the turn as ended

@@ -677,6 +677,127 @@ def test_two_commits_that_fail_at_once_take_no_missing_frame_away(
         assert (watch(scene), marked(scene, frames)) == (0, 1)
 
 
+def _after_the_answer(
+    monkeypatch: pytest.MonkeyPatch, statement: str, then: Callable[[psycopg.Connection[Any]], None]
+) -> None:
+    """Right after the answer of the next `statement` while an error is kept, and before that look goes on, something
+    else happens, once; it gets the connection of that look."""
+    keep = standstill._keep_code
+
+    @contextmanager
+    def watched(pool: Any) -> Iterator[Any]:
+        with transaction(pool) as connection:
+
+            def execute(query: Any, given: Any = None) -> Any:
+                done = connection.execute(query, given)
+                if query.startswith(statement):
+                    monkeypatch.setattr(standstill, "transaction", transaction)
+                    then(connection)
+                return done
+
+            yield SimpleNamespace(execute=execute)
+
+    def armed(*given: Any, tells: bool) -> bool:
+        monkeypatch.setattr(standstill, "_keep_code", keep)
+        monkeypatch.setattr(standstill, "transaction", watched)
+        return keep(*given, tells=tells)
+
+    monkeypatch.setattr(standstill, "_keep_code", armed)
+
+
+def _ends(scene: Moves, connection: psycopg.Connection[Any]) -> None:
+    """The backend of the connection is gone, and the lock of the run with it; its look does not know yet."""
+    [(gone,)] = scene.desk.rows("SELECT pg_terminate_backend(%s, 10000)", connection.info.backend_pid)
+    assert gone
+
+
+@pytest.mark.parametrize(
+    "statement", [standstill._SENT, "SELECT pg_notify"], ids=["after the status", "after its frame"]
+)
+def test_a_look_that_lost_its_connection_brings_no_settled_mark_back(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch, statement: str
+) -> None:
+    """The commit that was to send the frame failed. The next look loses its connection before it replaces the mark it
+    read, and meanwhile another one sends the frame and settles that mark."""
+    _untold(scene, monkeypatch)
+
+    def breaks() -> None:
+        raise RuntimeError("no commit")
+
+    _around_the_next_error(monkeypatch, before=breaks)
+    with pytest.raises(RuntimeError, match="no commit"):
+        _another_look_keeps(scene, "check_violation", tells=True)
+    assert marked(scene, frames) == 0
+    monkeypatch.setattr(standstill, "transaction", transaction)
+    kept = list[bool]()
+
+    def overtaken(connection: psycopg.Connection[Any]) -> None:
+        _ends(scene, connection)
+        kept.append(_another_look_keeps(scene, "check_violation", tells=True))
+
+    _after_the_answer(monkeypatch, statement, overtaken)
+    for _look in range(3):
+        assert (watch(scene), kept, marked(scene, frames)) == (0, [True], 1)
+
+
+def test_a_look_that_lost_its_connection_marks_no_error_another_one_told(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No frame is missing when it reads the marks, and none once the other look kept the same error and told it: that
+    there was a mark in between still holds it back."""
+    run_of(scene, vm(4, UNIT))
+    later(scene, rules.STANDS)
+    online(scene)
+    monkeypatch.setattr(standstill, "standstill_rule", _unwritten)
+    assert (watch(scene), marked(scene, frames)) == (0, 1)
+    code, kept = "numeric_value_out_of_range", list[bool]()
+
+    def overtaken(connection: psycopg.Connection[Any]) -> None:
+        _ends(scene, connection)
+        kept.extend(_another_look_keeps(scene, code, tells=tells) for tells in (False, True))
+
+    _after_the_answer(monkeypatch, "UPDATE", overtaken)
+    with pytest.raises(standstill.Overtaken):
+        _another_look_keeps(scene, code, tells=False)
+    assert (kept, marked(scene, frames)) == ([True, True], 2)
+    monkeypatch.setattr(standstill, "standstill_rule", _unfit)
+    for _look in range(2):
+        assert (watch(scene), marked(scene, frames)) == (0, 2)
+
+
+def test_a_look_goes_on_while_the_one_before_settles_its_frame(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It holds the run and read the mark right after the commit that sent the frame; that the other look then takes
+    the mark away is what it finds itself, so its own error is kept and told at once."""
+    _untold(scene, monkeypatch)
+    asked, goes, kept = threading.Event(), threading.Event(), list[bool]()
+
+    def waits(_connection: psycopg.Connection[Any]) -> None:
+        asked.set()
+        assert goes.wait(20)
+
+    def beside() -> None:
+        kept.append(_another_look_keeps(scene, "numeric_value_out_of_range", tells=True))
+
+    other = threading.Thread(target=beside)
+
+    def begins() -> None:
+        _after_the_answer(monkeypatch, standstill._SENT, waits)
+        other.start()
+        assert asked.wait(20)
+
+    _around_the_next_error(monkeypatch, after=begins)
+    try:
+        assert watch(scene) == 0
+    finally:
+        goes.set()
+        other.join(20)
+    assert (kept, marked(scene, frames)) == ([True], 2)
+    monkeypatch.setattr(standstill, "standstill_rule", _unfit)
+    assert (watch(scene), marked(scene, frames)) == (0, 2)
+
+
 @pytest.mark.parametrize("works", [False, True], ids=["its frame fails", "its frame works"])
 def test_an_error_covers_no_newer_one_that_reads_like_the_one_before(
     scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch, works: bool
