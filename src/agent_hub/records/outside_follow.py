@@ -9,12 +9,13 @@ changed holds after their commit (`agent_hub.records.outside_hold`). A setting t
 `settle`, so that it stays within its maximum response time.
 
 What else changes it, or ends the hold `held:opt_out` (`agent_hub.merging.requests.RELEASE`) or `held:not_admin`
-(`ADMIT`) - a name of a link, a mark, a task that worked on the pull request, a merged or removed link, a person who
-became an admin - is written by `settle` right after: each of these writers wakes the job `outside_hold.FOLLOW_JOB`
-after its commit (`outside_hold.wake`), and so do every setting and every change of the admins, whether or not they
-moved a hold themselves. So the open page shows it within a second (KONZEPT E-105) and no request waits for it. `settle`
-goes on until nothing is left, one transaction of at most `FOLLOW_ROWS` and `requests.RELEASE_ROWS` rows after the
-other, so what a setting or a role left beyond these follows at once as well.
+(`ADMIT`) - a name of a link, a mark, a task that worked on the pull request, a merged or removed link, a watch row or
+a title that ties a link to another pull request, a person who became an admin - is written by `settle` right after:
+each of these writers wakes the job `outside_hold.FOLLOW_JOB` after its commit (`outside_hold.wake`), and so do every
+setting and every change of the admins, whether or not they moved a hold themselves. So the open page shows it within a
+second (KONZEPT E-105) and no request waits for it. `settle` goes on until nothing is left, one transaction of at most
+`FOLLOW_ROWS` and `requests.RELEASE_ROWS` rows after the other, so what a setting or a role left beyond these follows
+at once as well.
 
 No statement here waits for a row another transaction holds (`SKIP LOCKED`). `settle` says whether such a row is left
 (`LEFT`), and the job looks again until it is free (`agent_hub.records.outside_merge.follow`). Its timed pass is only

@@ -143,6 +143,8 @@ def _plan(hub: Any, device: str, named: list[str]) -> None:
     values = {"held": named, "source": device, "due": now - store.FORGOTTEN_AFTER, "step": store.HELD_STEP}
     with hub.pool.connection() as connection:
         plan = "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + store.HELD_SQL, values))
+        asked = (named, device, list(store.STARTING), ["stopped"])
+        plan += "\n" + "\n".join(str(row[0]) for row in connection.execute("EXPLAIN " + store.STANDING_SQL, asked))
     print(f"ML-18 held: plan\n{plan}")
     assert "Seq Scan on work_placement" not in plan, plan
     assert "Seq Scan on work_start" not in plan, plan

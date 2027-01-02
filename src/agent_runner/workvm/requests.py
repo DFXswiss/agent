@@ -15,9 +15,9 @@
    - `{ok: true, result, file?}`, followed by the bytes of `file` (a download or a screenshot), or
      `{ok: false, error: {code, message}}`.
 
-   Every step goes through the same code as a session's call: the argument rules of `workvm.journal`, the gate of a task
-   that moves (ADR-631), `Browsers` with its lock, its person rule and its records. `browser_type` takes a `secret`
-   instead of `text`: a value sealed to the browser helper's key (`key`), which this process cannot open.
+   Every step goes through the same code as a session's call: the argument rules of `workvm.browser_rules`, the gate of
+   a task that moves (ADR-631), `Browsers` with its lock, its person rule and its records. `browser_type` takes a
+   `secret` instead of `text`: a value sealed to the browser helper's key (`key`), which this process cannot open.
 4. The conversation ends when the tool leaves (`closed`), after `idle` seconds without a step (`idle`), or with the
    request's time (`timeout`); the other reasons are those of `vnc.open`. The browser stays open: its own idle time,
    which every step starts again, ends it.
@@ -28,7 +28,6 @@ Nothing of a step is logged here; the record of an action is its `browser.action
 from __future__ import annotations
 
 import asyncio
-import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -41,7 +40,6 @@ from agent_runner import bulkio
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.errors import RunnerError
 from agent_runner.operations.extensions import OperationFailed
-from agent_runner.operations.journal import storable
 from agent_runner.requests.service import Flow
 from agent_runner.sessions import records
 from agent_runner.sessions.moving import MOVING, effect_of, moves_of, session_moving, watch
@@ -60,7 +58,7 @@ from agent_runner.vnc.requests import (
 )
 from agent_runner.vnc.tunnel import DEVICE, Connect, SocketClosed, Tunnel, TunnelBroken, new_key
 from agent_runner.workvm.browser import UPLOAD_BYTES, Browsers, Exchange
-from agent_runner.workvm.journal import BROWSER_RULES, arguments_valid
+from agent_runner.workvm.browser_rules import CLOSE, KEY, OPEN, step_valid
 from agent_runner.workvm.manager import CallFailed
 from agent_runner.workvm.service import browsers_for
 
@@ -70,31 +68,9 @@ IDLE_SECONDS = 120.0
 SESSION_SECONDS = 60.0
 """How long the device waits for a session the hub placed here a moment ago."""
 POLL_SECONDS = 0.5
-SECRET_RE = re.compile(r"[A-Za-z0-9_-]{64,32768}")
-OPEN, CLOSE, KEY = "open", "close", "key"
 ENDED = "The session has ended."
 INVALID = "The step is not valid."
 TOO_LARGE = "The files are larger than the browser accepts (100 MiB)."
-
-
-def _idle(value: object) -> bool:
-    return type(value) is int and 60 <= value <= 3600
-
-
-def _secret(value: object) -> bool:
-    return isinstance(value, str) and SECRET_RE.fullmatch(value) is not None
-
-
-_TYPE_FIELDS = BROWSER_RULES["browser_type"][0]
-OPERATE_RULES: Mapping[str, Any] = {
-    **BROWSER_RULES,
-    "browser_type": ({**_TYPE_FIELDS, "secret": _secret}, frozenset({"target"})),
-    OPEN: ({"url": BROWSER_RULES["browser_navigate"][0]["url"], "idle_seconds": _idle}, frozenset()),
-    CLOSE: ({}, frozenset()),
-    KEY: ({}, frozenset()),
-}
-"""The steps of a person's tool: the tools of a session with their rules, the sealed `secret` of `browser_type`, and the
-opening, the closing and the key of the browser."""
 
 
 @dataclass(frozen=True)
@@ -146,13 +122,9 @@ def _names(tool: str, arguments: Mapping[str, Any]) -> list[str]:
 def parse_step(message: Mapping[str, Any]) -> Step:
     """The checked step of a message (`StepInvalid` otherwise, module docstring)."""
     tool, arguments, files = message.get("tool"), message.get("arguments"), message.get("files", [])
-    if set(message) - {"files"} != {"tool", "arguments"} or not isinstance(tool, str) or tool not in OPERATE_RULES:
+    if set(message) - {"files"} != {"tool", "arguments"} or not isinstance(tool, str):
         raise StepInvalid(INVALID)
-    if not isinstance(arguments, dict) or not storable(arguments):
-        raise StepInvalid(INVALID)
-    if not arguments_valid(tool, arguments, OPERATE_RULES):
-        raise StepInvalid(INVALID)
-    if tool == "browser_type" and ("text" in arguments) == ("secret" in arguments):
+    if not isinstance(arguments, dict) or not step_valid(tool, arguments):
         raise StepInvalid(INVALID)
     sizes: list[int] = []
     names: list[object] = []
@@ -262,12 +234,13 @@ async def _step(flow: Flow, browsers: Browsers, session: LocalSession, channel: 
         return False
     async with bulkio.scratch_dir(browsers.workvms.deps.scratch, session.task_id) as scratch:
         exchange = Exchange(Path(scratch))
-        exchange.sent = await _take_files(channel, step, exchange.scratch, idle)
-        current = await session_of(flow.context, session.id, flow.user)
-        if current is None:
-            await channel.send(_refusal("not_found", ENDED))
-            return False
-        answer = await perform(flow.context, browsers, current, step, exchange)
+        with browsers.receiving(session.id):  # the browser stays open until the step itself renewed its idle time
+            exchange.sent = await _take_files(channel, step, exchange.scratch, idle)
+            current = await session_of(flow.context, session.id, flow.user)
+            if current is None:
+                await channel.send(_refusal("not_found", ENDED))
+                return False
+            answer = await perform(flow.context, browsers, current, step, exchange)
         file = answer["result"].get("file") if answer["ok"] else None
         if exchange.brought is None or file is None:
             await channel.send(answer)

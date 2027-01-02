@@ -9,10 +9,13 @@ they always were."""
 from __future__ import annotations
 
 import itertools
+import threading
+import time
 from typing import Any
 
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.http import timing
 from agent_hub.outbox import handlers_audit, process
 from agent_hub.sessions import transitions
@@ -110,6 +113,54 @@ def test_the_sessions_and_open_pings_of_a_part_are_read_once(outbox: Outbox, sel
     assert len(selects) == 2, selects
     rows = outbox.desk.rows("SELECT session_id, actor_id, actor_kind FROM hub.audit WHERE action = %s", READ)
     assert {(str(row[0]), str(row[1]), row[2]) for row in rows} == {(each, each, "main_agent") for each in sessions}
+
+
+def _ping(outbox: Outbox, session: str) -> str:
+    """An open ping of an ended step of the session."""
+    ping, now = new_id(), outbox.hub.clock()
+    outbox.desk.execute(
+        "INSERT INTO hub.session_ping (id, session_id, kind, ref, created_at, attempts, next_at)"
+        " VALUES (%s, %s, %s, %s, %s, 1, %s)",
+        ping,
+        session,
+        STEP,
+        new_id(),
+        now,
+        now,
+    )
+    return ping
+
+
+def test_a_person_removed_while_a_delivery_waits_for_the_audit_lock_is_not_named(outbox: Outbox) -> None:
+    """Another transaction holds the audit lock and removes the person the session acts for, while the delivery of a
+    ping waits for that lock: the row behind the removal names nobody, and neither do those of the later items."""
+    _task, session = outbox.session()
+    pings = [_ping(outbox, session) for _ in range(2)]
+    outbox.desk.execute("UPDATE hub.session SET triggered_by = owner_id WHERE id = %s", session)
+    org, person = outbox.desk.rows("SELECT org_id, triggered_by FROM hub.session WHERE id = %s", session)[0]
+    items = [
+        outbox.audit(seq, PING, {"ping_id": ping, "kind": STEP, "via": "hook"}, session_id=session)
+        for seq, ping in enumerate(pings, 1)
+    ]
+    answers: list[Any] = []
+    waiting = "SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype = 'advisory'"
+    with outbox.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+        push = threading.Thread(target=lambda: answers.append(outbox.push(*items)))
+        push.start()
+        until = time.monotonic() + 10
+        while int(outbox.desk.rows(waiting)[0][0]) == 0:
+            assert time.monotonic() < until, "the push never waited for the audit lock"
+            time.sleep(0.005)
+        removed = holder.execute(
+            "UPDATE hub.org_member SET removed_seq = joined_seq + 1 WHERE org_id = %s AND principal_id = %s",
+            (org, person),
+        )
+        assert removed.rowcount == 1
+    push.join(30)
+    assert [result["status"] for result in answers[0].json()["results"]] == ["ok"] * 2
+    rows = outbox.desk.rows("SELECT actor_id, on_behalf_of FROM hub.audit WHERE action = %s ORDER BY seq", PING)
+    assert [(str(actor), person) for actor, person in rows] == [(session, None)] * 2
 
 
 def test_an_unknown_session_among_known_ones_is_refused_alone(outbox: Outbox) -> None:

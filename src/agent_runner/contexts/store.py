@@ -180,10 +180,12 @@ async def turn_ended(conn: AsyncConnection[Any], session_id: str, *, rests: bool
 
 async def forget_rest(conn: AsyncConnection[Any], session_id: str) -> None:
     """A person's terminal was attached to the resting session and is gone (`terminal_open` ends): nothing known of its
-    workspace holds any more, and a session that could never be checkpointed is asked again as well (`_SETTLED`)."""
+    workspace holds any more, and a session that could never be checkpointed is asked again as well (`_SETTLED`). A
+    checkpoint under way may have read the files before the person changed them, so its answer does not count (the next
+    `due_seq`), also for an orchestrator's session, which `mark_due` leaves out."""
     await conn.execute(
         "UPDATE runner.context_session SET rest_reported = NULL, workspace_state = NULL, impossible_turns = NULL,"
-        " terminal_open = false WHERE session_id = %s",
+        " due_seq = due_seq + 1, terminal_open = false WHERE session_id = %s",
         (session_id,),
     )
 
@@ -192,15 +194,27 @@ async def terminal_attached(conn: AsyncConnection[Any], session_id: str) -> int 
     """A person's terminal is about to be granted on the session: counts it (`terminal_attaches`) and keeps that one is
     open (`terminal_open`) until `contexts.rest` saw that it is gone. In the store and not in memory, so neither a
     restart of the daemon nor a full round forgets it. Returns its number, which the hub holds the session's task open
-    for until a report names it (ADR-4681 section 8); None for a session that is never reported: a subagent's, or the
-    orchestrator's."""
+    for until a report names it (ADR-4681 section 8); None for a subagent's session.
+
+    An orchestrator's session is counted too, but no checkpoint ever answers for its workspace (module docstring). So
+    what is known of it, maybe from before it became the orchestrator, ends here, also the answer of a checkpoint under
+    way (the next `due_seq`), and the next report says `unknown`. `terminal_open` stays false: its end would ask for a
+    checkpoint (`contexts.rest`), which a session that is no orchestrator any more would get."""
     cur = await conn.execute(
         "INSERT INTO runner.context_session AS c"
-        " (session_id, task_id, org_id, wg_id, terminal_attaches, terminal_open)"
-        " SELECT s.id, s.task_id, s.org_id, s.wg_id, 1, true FROM runner.session s"
-        f" WHERE s.id = %s AND s.depth = 0 AND {_NOT_ORCHESTRATOR.format(column='s.id')}"
-        " ON CONFLICT (session_id) DO UPDATE SET terminal_open = true,"
-        " terminal_attaches = c.terminal_attaches + 1 RETURNING c.terminal_attaches",
+        " (session_id, task_id, org_id, wg_id, terminal_attaches, terminal_open, turn_ended)"
+        " SELECT s.id, s.task_id, s.org_id, s.wg_id, 1, k.saved,"
+        # no end of a turn was noted for an orchestrator without a row (`turn_ended`): it may rest already
+        " NOT k.saved AND s.state IN ('idle', 'suspended', 'stopped', 'failed')"
+        f" FROM runner.session s CROSS JOIN LATERAL (SELECT {_NOT_ORCHESTRATOR.format(column='s.id')} AS saved) k"
+        " WHERE s.id = %s AND s.depth = 0"
+        " ON CONFLICT (session_id) DO UPDATE SET terminal_open = EXCLUDED.terminal_open,"
+        " terminal_attaches = c.terminal_attaches + 1,"
+        " workspace_state = CASE WHEN EXCLUDED.terminal_open THEN c.workspace_state END,"
+        " rest_reported = CASE WHEN EXCLUDED.terminal_open THEN c.rest_reported END,"
+        " due_at = CASE WHEN EXCLUDED.terminal_open THEN c.due_at END,"
+        " due_seq = CASE WHEN EXCLUDED.terminal_open THEN c.due_seq ELSE c.due_seq + 1 END"
+        " RETURNING c.terminal_attaches",
         (session_id,),
     )
     row = await cur.fetchone()
@@ -1106,12 +1120,14 @@ def _openings(rows: list[_Known]) -> list[_Known]:
 def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
     """The pull requests of the rows of one number by their facts, in the order they began, and the rows `_pulls`
     places by time (`_joined`): the parts between the creations that did not find their pull request open, each split
-    by its facts."""
+    by its facts. Those that began at the same moment follow each other by what identifies them (`_known_by`), then by
+    their last proof, then by their facts, which no two of them share: never by the order the store gave the rows in,
+    which no statement defines."""
     opening = _openings(rows)
     parts: dict[int, list[_Known]] = {}
     for row in rows:
         parts.setdefault(sum(1 for made in opening if made.at <= row.at), []).append(row)
-    spans: list[_Span] = []
+    found: list[tuple[int, list[tuple[str, ...]], _Span]] = []
     bare: list[_Known] = []
     for part in parts.values():
         joined, loose = _joined(part)
@@ -1120,9 +1136,23 @@ def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
             proving = [row for row in members if _facts(row) != _NOTHING] or members
             begun = min(row.at for row in proving)
             opened = any(row.at == begun and row in opening for row in proving)
-            spans.append((begun, opened, max(row.at for row in proving), members if sound else None))
-    spans.sort(key=lambda span: span[0])
-    return spans, bare
+            facts = sorted({tuple(fact or "" for fact in _facts(row)) for row in proving})
+            span = (begun, opened, max(row.at for row in proving), members if sound else None)
+            found.append((_known_by(members), facts, span))
+    found.sort(key=lambda pull: (pull[2][0], pull[0], pull[2][2], pull[1]))
+    return [span for _by, _named, span in found], bare
+
+
+def _known_by(members: list[_Known]) -> int:
+    """What identifies a pull request of `_joined`, for the order of those that began at the same moment (`_spans`): 0
+    its creations or adoptions alone, 1 an observation with an ID as well, 2 a creation by its branch alone, 3 an
+    observation by its branch alone. The next pull request of the number ends only its neighbour (`_pulls`), so a read
+    of another branch at the moment of an adoption, which may be stale, stands between the adoption and what follows."""
+    identified = [row for row in members if _facts(row)[0] is not None or None not in _facts(row)[1:]]
+    creations = [row.kind == "github.create_pull_request" for row in identified or members]
+    if identified:
+        return 0 if all(creations) else 1
+    return 2 if any(creations) else 3
 
 
 def _moments(rows: list[_Known]) -> list[datetime]:
@@ -1494,6 +1524,7 @@ async def pull_of_branch(
     | order, open | first those that could be open at `at`: the newest row of the scope at or before `at`, then |
     | | the first row of the device after it that names it with the branch |
     | order, later | then those opened (or opened again) after `at`, by that moment alone: the first one |
+    | order, equal | the lower number, then of one number the one that began first (`_spans`), never the ID of a row |
 
     "Opened it again": its own reopening (`github.update_issue` with `open`) after `at`; a read, which may come from the
     cache, a creation that found it open or a merge preparation proves it open, never since when. "Opened after": a
@@ -1556,8 +1587,8 @@ async def proof_of_branch(
 
     head_id = None if head_repo_id is None else str(head_repo_id)
     own = head_repo is not None and head_repo.lower() == repo.lower()
-    fitting: list[tuple[_Place, int, tuple[str, ...]]] = []
-    unknown: list[tuple[_Place, int, tuple[str, ...]]] = []
+    fitting: list[tuple[_Place, int, int, tuple[str, ...]]] = []
+    unknown: list[tuple[_Place, int, int, tuple[str, ...]]] = []
     for number, rows in by_number.items():
         try:
             value = int(number)
@@ -1565,20 +1596,20 @@ async def proof_of_branch(
             continue
         if value < 1:
             continue
-        for pull, over, after in _pulls(rows):
+        for turn, (pull, over, after) in enumerate(_pulls(rows)):  # of one number in the order they began (`_spans`)
             place = _judged(pull, (over, after), branch, at, in_scope)
             if place is None:
                 continue
             fits = _fits(pull, head_repo, head_id, head_repo_kept, own)
             proof = tuple(sorted(row.id for row in pull))
             if fits is True:
-                fitting.append((place, value, proof))
+                fitting.append((place, value, turn, proof))
             elif fits is None:
-                unknown.append((place, value, proof))
+                unknown.append((place, value, turn, proof))
     chosen = fitting or unknown
     if not chosen:
         return None
-    place, value, proof = min(chosen)
+    place, value, _turn, proof = min(chosen)
     return value, proof, place
 
 

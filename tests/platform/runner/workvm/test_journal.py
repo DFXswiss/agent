@@ -28,6 +28,7 @@ from agent_runner.sessions.moving import MOVING
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vm.records import VmRow
 from agent_runner.workvm import journal, runfiles
+from agent_runner.workvm.browser_rules import BROWSER_RULES
 from agent_runner.workvm.journal import Calls
 from agent_runner.workvm.manager import NOT_ENABLED, CallFailed, WorkVms
 
@@ -78,13 +79,11 @@ def test_rules_match_the_contracts() -> None:
     tools = workvm_tools()
     assert "workvm_browse" in tools
     assert "browser_navigate" in tools
-    assert set(tools) == set(journal.TOOL_RULES) == set(journal.RULES) | set(journal.BROWSER_RULES)
+    assert set(tools) == set(journal.TOOL_RULES) == set(journal.RULES) | set(BROWSER_RULES)
     path = ROOT / "contracts" / "mcp" / "objects.json"
     defs = json.loads(path.read_text(encoding="utf-8"))["$defs"]
     assert {name.removeprefix("input_") for name in defs if name.startswith("input_workvm_")} == set(journal.RULES)
-    assert {name.removeprefix("input_") for name in defs if name.startswith("input_browser_")} == set(
-        journal.BROWSER_RULES
-    )
+    assert {name.removeprefix("input_") for name in defs if name.startswith("input_browser_")} == set(BROWSER_RULES)
     for tool, (fields, required) in journal.TOOL_RULES.items():
         schema = resolve(json.loads(tools[tool].read_text(encoding="utf-8")), tools[tool])
         assert schema == resolve(defs[f"input_{tool}"], path), tool

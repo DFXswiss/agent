@@ -574,7 +574,7 @@
 
 ### CT-36  Holding back and dropping metric samples
 - where: `src/agent_runner/metrics/outbox.py` `OutboxSink.offer` (195)
-- names: `agent_runner.metrics.outbox:MAX_AGE_S`, `agent_runner.metrics.outbox:BACKLOG_LIMIT`, `agent_runner.metrics.outbox:MOVE_SAMPLES`, `agent_runner.metrics.outbox:MOVE_ROWS`, `agent_runner.metrics.outbox:MAX_SAMPLES`, `agent_runner.metrics.outbox:OutboxSink.offer`
+- names: `agent_runner.metrics.outbox:MAX_AGE_S`, `agent_runner.metrics.outbox:BACKLOG_LIMIT`, `agent_runner.metrics.outbox:MOVE_SAMPLES`, `agent_runner.metrics.outbox:HELD_SAMPLES`, `agent_runner.metrics.outbox:MOVE_ROWS`, `agent_runner.metrics.outbox:MAX_SAMPLES`, `agent_runner.metrics.outbox:OutboxSink.offer`
 - kind: admit, threshold, schedule
 - decides: that samples wait while the WebSocket is closed or the outbox backlog is 1000 or more (other items go first), and that samples older than 48 h are deleted.
 - inputs: connection state, outbox backlog, sample age.
