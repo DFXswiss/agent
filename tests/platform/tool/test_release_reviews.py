@@ -1,6 +1,8 @@
 """`agent-platform release reviews` and `release review-start` (ADR-4749 B6, `agent_platform.release_reviews`) as the
 user's agent runs them against the hub double: the state is the hub's own, the start is one task with the fixed order
 and the hub's values, wrong options send nothing, each refusal says what to do, and a hub that fails is no refusal.
+An answer of the hub counts only with every field of its contract and commits in the form of a commit hash, a refusal
+only with its HTTP status, and a workgroup named with `--wg` only when the hub names it.
 
 The orders are held to the files the web client's twin is held to (`web/tests/core/release/orders/`). The hub's own
 side of the start: `tests/platform/hub/release/test_release_reviews.py`; both together:
@@ -10,6 +12,7 @@ Red on the old state: the tool knows neither command."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -173,6 +176,74 @@ def test_an_answer_out_of_form_is_not_shown_and_starts_nothing(scene: Scene, cha
     assert scene.sent() == []
 
 
+def without(kind: str, *names: str, **change: Any) -> Json:
+    """A review of the hub's answer that lacks the named fields."""
+    return {name: value for name, value in review(kind, **change).items() if name not in names}
+
+
+def adding(**change: Any) -> Json:
+    """A security review that adds to an earlier run, the fields of that run changed."""
+    built = {"task_id": EARLIER_TASK, "head_sha": EARLIER, **change}
+    return review(SECURITY_REVIEW, from_sha=EARLIER, builds_on=built)
+
+
+@pytest.mark.parametrize(
+    "reviews",
+    [
+        [without(RELEASE_REVIEW, "from_sha"), review(SECURITY_REVIEW)],
+        [without(RELEASE_REVIEW, "builds_on"), review(SECURITY_REVIEW)],
+        [review(RELEASE_REVIEW), without(SECURITY_REVIEW, "from_sha", "builds_on")],
+        [review(RELEASE_REVIEW), without(SECURITY_REVIEW, "findings")],
+        [without(RELEASE_REVIEW, "head_sha"), review(SECURITY_REVIEW)],
+        [review(RELEASE_REVIEW), review(SECURITY_REVIEW, from_sha=EARLIER, builds_on={"head_sha": EARLIER})],
+    ],
+    ids=["from_sha", "builds_on", "both", "findings", "shown-head", "earlier-task"],
+)
+def test_a_review_without_a_field_of_the_contract_is_not_shown_and_starts_nothing(
+    scene: Scene, reviews: list[Json]
+) -> None:
+    """Every field of a review in the hub's contract is there before the answer is shown or a task is sealed. Red
+    without that check: a missing field was read as null, or the start ended in a KeyError."""
+    scene.keeps(view(scene.wg, reviews=reviews))
+    assert scene.tool.run("release", "reviews", *PULL)[1]["reason"] == "response_invalid"
+    for kind in (RELEASE_REVIEW, SECURITY_REVIEW):
+        code, refused = scene.start(kind)
+        assert (code != 0, refused["error"], refused["reason"]) == (True, "hub_refused", "response_invalid")
+    assert scene.sent() == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"head_sha": "a" * 39},
+        {"head_sha": "A" * 40},
+        {"head_sha": "staging"},
+        {"base_sha": "main"},
+        {"base_sha": "c" * 41},
+        {"reviews": [review(RELEASE_REVIEW, from_sha="g" * 40), review(SECURITY_REVIEW)]},
+        {"reviews": [review(RELEASE_REVIEW, head_sha="abc"), review(SECURITY_REVIEW)]},
+        {"reviews": [review(RELEASE_REVIEW), adding(head_sha="b" * 12)]},
+    ],
+    ids=["head-short", "head-upper", "head-name", "base-name", "base-long", "from", "shown-head", "earlier-head"],
+)
+def test_a_commit_out_of_form_is_not_shown_and_starts_nothing(scene: Scene, change: Json) -> None:
+    """Every commit of the hub's answer has the form of a commit hash (40 or 64 lower-case hex digits) before it is
+    shown or put into an order. Red without that check: any text passed as a commit."""
+    scene.keeps({**view(scene.wg), **change})
+    assert scene.tool.run("release", "reviews", *PULL)[1]["reason"] == "response_invalid"
+    for kind in (RELEASE_REVIEW, SECURITY_REVIEW):
+        assert scene.start(kind)[1]["reason"] == "response_invalid"
+    assert scene.sent() == []
+
+
+def test_commits_of_64_digits_and_an_earlier_run_in_form_are_shown(scene: Scene) -> None:
+    long = {"head_sha": "a" * 64, "base_sha": "c" * 64}
+    kept = {**view(scene.wg), **long, "reviews": [review(RELEASE_REVIEW, from_sha="c" * 64), adding()]}
+    scene.keeps(kept)
+    code, found = scene.tool.run("release", "reviews", *PULL)
+    assert (code, found["orgs"]) == (0, [{"org_id": scene.org, **kept}])
+
+
 def test_an_answer_without_a_field_or_a_list_out_of_form_is_not_shown(scene: Scene) -> None:
     part = {name: value for name, value in view(scene.wg).items() if name != "start_in"}
     scene.keeps(part)
@@ -237,10 +308,23 @@ def test_a_security_review_adds_to_the_earlier_run_the_hub_names(scene: Scene) -
 
 def test_the_start_goes_to_the_named_workgroup_and_organization(scene: Scene) -> None:
     other = uuid7()
-    scene.keeps(view(other))  # the hub names another workgroup first
+    scene.keeps(view(other, start_in=[other, scene.wg]))  # the hub names another workgroup first
     started = scene.start(RELEASE_REVIEW, "--wg", scene.wg)[1]
     assert (started["ok"], started["wg_id"]) == (True, scene.wg)
     assert len(scene.sent(f"/v1/orgs/{scene.org}/release-reviews")) == 1  # the organization of the workgroup
+
+
+@pytest.mark.parametrize("others", [0, 1], ids=["no-workgroup", "another-workgroup"])
+def test_a_named_workgroup_the_hub_does_not_name_creates_no_task(scene: Scene, others: int) -> None:
+    """`--wg` is one of `start_in`, checked before the task is created. Red without that check: the task was
+    sealed and sent for a workgroup without the grant."""
+    scene.keeps(view(scene.wg, start_in=[uuid7() for _ in range(others)]))
+    known = set(scene.hub.tasks)
+    code, refused = scene.start(RELEASE_REVIEW, "--wg", scene.wg)
+    assert (code != 0, refused["error"], refused["reason"]) == (True, "hub_refused", "no_grant")
+    assert refused["next"] == NEXT_FOR_REASON[("hub_refused", "release_review_no_grant")]
+    assert (scene.sent(), set(scene.hub.tasks)) == ([], known)
+    assert len(scene.sent(f"/v1/orgs/{scene.org}/release-reviews")) == 1  # refused after the one read of the state
 
 
 def test_several_organizations_need_a_name(scene: Scene) -> None:
@@ -350,7 +434,7 @@ def test_the_hubs_refusal_comes_with_its_reason_and_what_to_do(
 
 def test_every_reason_has_its_own_next_step() -> None:
     named = [*release_reviews.REASONS, *release_reviews.FORBIDDEN, *release_reviews.CODES.values()]
-    named += [release_reviews.NOT_KEPT, release_reviews.NOT_OFFERED]
+    named += [release_reviews.NOT_KEPT, release_reviews.NOT_OFFERED, release_reviews.NOT_TAKEN]
     keys = [("hub_refused", f"release_review_{name.removeprefix('release_review_')}") for name in named]
     assert len({NEXT_FOR_REASON[key] for key in keys}) == len(named)
 
@@ -373,6 +457,70 @@ def test_every_reason_has_its_own_next_step() -> None:
 )
 def test_a_failure_that_is_no_refusal_of_the_start_is_passed_on(error: PlatformError) -> None:
     assert release_reviews.refusal(error) is error
+
+
+REFUSALS = [
+    ("conflict", {"reason": "exists"}),
+    ("conflict", {"reason": "stale_head"}),
+    ("forbidden", {"reason": "no_grant"}),
+    ("mode_needs_instruction", {}),
+]
+"""Bodies of the hub that name a refusal of a start."""
+NOT_TAKEN = NEXT_FOR_REASON[("hub_refused", release_reviews.NOT_TAKEN)]
+
+
+@pytest.mark.parametrize("status", [429, 500, 502, 503, 504])
+@pytest.mark.parametrize(("code", "detail"), REFUSALS, ids=["exists", "stale-head", "no-grant", "session"])
+def test_a_refusal_in_the_body_of_a_429_or_5xx_is_no_refusal(status: int, code: str, detail: Json) -> None:
+    """A code is a refusal only with its HTTP status. Red without that rule: the body of a failing hub ended the start
+    as refused for good, and the task ID of the send was dropped."""
+    error = PlatformError("hub_refused", hub_error=code, status=status, task_id=EARLIER_TASK)
+    error.detail = dict(detail)
+    passed = release_reviews.refusal(error)
+    assert passed is error
+    shown = passed.to_json()
+    assert (shown["error"], shown["hub_error"], shown["status"]) == ("hub_refused", code, status)
+    assert ("reason" in shown, shown["task_id"], shown["next"]) == (False, EARLIER_TASK, NOT_TAKEN)
+
+
+@pytest.mark.parametrize(
+    ("code", "status", "detail"),
+    [
+        ("conflict", 403, {"reason": "exists"}),
+        ("conflict", 400, {"reason": "not_open"}),
+        ("forbidden", 409, {"reason": "no_grant"}),
+        ("forbidden", 401, {"reason": "no_grant"}),
+        ("mode_needs_instruction", 409, {}),
+        ("conflict", None, {"reason": "exists"}),
+    ],
+)
+def test_a_refusal_with_another_status_than_its_own_is_passed_on(code: str, status: int | None, detail: Json) -> None:
+    """Red without the rule of the status: the code and the reason alone made the refusal."""
+    error = PlatformError("hub_refused", hub_error=code, status=status, task_id=EARLIER_TASK)
+    error.detail = dict(detail)
+    assert release_reviews.refusal(error) is error
+    assert ("reason" in error.fields, error.fields["task_id"]) == (False, EARLIER_TASK)
+
+
+def test_the_next_step_of_a_start_the_hub_did_not_take_names_the_task_and_the_way_on() -> None:
+    assert all(word in NOT_TAKEN for word in ("`task_id`", "`status`", "release reviews --pull", "again"))
+    rate = PlatformError("hub_refused", hub_error="rate_limited", status=429, retry_after=3, task_id=EARLIER_TASK)
+    shown = release_reviews.refusal(rate).to_json()
+    assert (shown["next"], shown["retry_after"], shown["task_id"]) == (NOT_TAKEN, 3, EARLIER_TASK)
+    lost = PlatformError("hub_timeout", task_id=EARLIER_TASK)  # no answer at all keeps its own next step
+    assert release_reviews.refusal(lost).to_json()["next"] != NOT_TAKEN
+
+
+@pytest.mark.parametrize("status", [500, 503])
+def test_a_failing_hub_that_names_a_refusal_keeps_the_task_id_of_the_send(scene: Scene, status: int) -> None:
+    """Red without the rule of the status: the command answered `exists` and named no task."""
+    scene.keeps(view(scene.wg))
+    scene.serve("POST", TASKS, status, {"error": "conflict", "detail": {"reason": "exists"}})
+    code, failed = scene.start()
+    assert (code != 0, failed["ok"], failed["error"], "reason" in failed) == (True, False, "hub_refused", False)
+    assert (failed["hub_error"], failed["status"], failed["next"]) == ("conflict", status, NOT_TAKEN)
+    sent = [json.loads(request.raw)["task_id"] for request in scene.sent()]
+    assert sent and set(sent) == {failed["task_id"]}  # the ID every send of the start used
 
 
 @pytest.mark.parametrize(("method", "path"), [("POST", TASKS), ("GET", ME)])
