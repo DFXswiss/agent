@@ -175,7 +175,7 @@ class JudgedRules(Rules):
         found = super().modules()
         rules = self
 
-        async def light_passes(*_: Any, **named: Any) -> bool:
+        async def light_passes(*_: Any, proven: set[str], **named: Any) -> bool:
             rules.light_calls.append(named)
             return rules.light
 

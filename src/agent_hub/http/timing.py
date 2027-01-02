@@ -47,10 +47,11 @@ own (08-monitoring.md section 3.1).
 `hub.slow` (WARNING) that says where its time went: its statements (`db_ms`), the wait for a connection of the pool
 (`pool_wait_ms`, `HubPool.getconn` of `agent_hub.db.pool`, the pool's check of the lent connection included), the wait
 of its work for a worker thread (`thread_wait_ms`, `TimedExecutor`, the default executor of the served hub's loop), the
-wait for its turn among the device calls that take the audit lock (`turn_wait_ms`, `agent_hub.audit.turns`) and
-its outbound calls (`outbound_ms`, `outbound`, `outbound_call`), and how many requests were in flight. A `long_poll`
-holds on purpose and writes no such line. The requests still in flight are kept (`in_flight`) for the watch of the
-served hub (`agent_hub.http.loadwatch`), which names a request that has not answered yet.
+wait for its turn among the device calls that take the audit lock (`turn_wait_ms`, `agent_hub.audit.turns`; of a
+request cancelled while its work still waits, the wait so far: `turn_waiting`) and its outbound calls (`outbound_ms`,
+`outbound`, `outbound_call`), and how many requests were in flight. A `long_poll` holds on purpose and writes no such
+line. The requests still in flight are kept (`in_flight`) for the watch of the served hub (`agent_hub.http.loadwatch`),
+which names a request that has not answered yet.
 
 **Rules.** No parameter value, path ID, query string, token or client address reaches a line or a figure. An
 exception inside the measurement never reaches the request or the statement: it is counted (`Timings.failures`) and
@@ -135,6 +136,8 @@ class Shape:
 
     digest: str
     text: str
+    session: bool = field(default=False, compare=False)
+    """Whether the statement may change a setting of its session beyond its transaction (`changes_session`)."""
 
 
 OVERFLOW = Shape("overflow", "(more statement shapes than the hub keeps)")
@@ -164,11 +167,14 @@ class Owner:
     thread_wait_seconds: float = 0.0
     """Time its work waited in the queue of the worker threads (`TimedExecutor`)."""
     turn_wait_seconds: float = 0.0
-    """Time it waited for its turn before its work was handed to a thread (`agent_hub.audit.turns`)."""
+    """Time it waited for its turn before its work was handed to a thread (`agent_hub.audit.turns`, `turn_waiting`)."""
     outbound_seconds: float = 0.0
     """Time of its outbound calls (`outbound_call`)."""
     outbound_calls: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
+    _turn_waits: list[TurnWait] | None = field(default=None, repr=False)
+    """Its waits for a turn that still run (`turn_waiting`): the request's line counts them as far as they are. None
+    until it waits for one, which nearly no owner does; made and changed only under `_lock`."""
 
     @property
     def name(self) -> str:
@@ -188,23 +194,77 @@ class Owner:
             self.statement_seconds += seconds
 
     def waited(self, what: str, seconds: float) -> None:
-        """Count a wait of this owner: `pool` for a connection, `thread` for a worker thread, `turn` for its turn
-        among the calls that take the audit lock, `outbound` for one outbound call."""
+        """Count a wait of this owner: `pool` for a connection, `thread` for a worker thread, `outbound` for one
+        outbound call. Its wait for a turn is counted while it runs (`turn_waiting`)."""
         with self._lock:
             if what == "pool":
                 self.pool_wait_seconds += seconds
             elif what == "thread":
                 self.thread_wait_seconds += seconds
-            elif what == "turn":
-                self.turn_wait_seconds += seconds
             elif what == "outbound":
                 self.outbound_seconds += seconds
                 self.outbound_calls += 1
             else:
                 raise ValueError(f"a wait is one of {WAITS}")
 
+    def turn_waits_so_far(self, now: float) -> None:
+        """Count its waits for a turn that still run up to `now`; each goes on from there, so the time it has later is
+        counted when it ends and no part of it twice."""
+        if not self._turn_waits:  # nearly every request: it waits for no turn when its line is written
+            return
+        with self._lock:
+            for wait in self._turn_waits:
+                self.turn_wait_seconds += max(0.0, now - wait.since)
+                wait.since = max(wait.since, now)
 
-WAITS = ("pool", "thread", "turn", "outbound")
+    def turn_wait_begun(self, wait: TurnWait) -> None:
+        """`wait` runs from now on, until `turn_wait_ended` or `turn_wait_dropped`."""
+        with self._lock:
+            if self._turn_waits is None:
+                self._turn_waits = []
+            self._turn_waits.append(wait)
+
+    def turn_wait_ended(self, wait: TurnWait, now: float) -> None:
+        """`wait` has its turn, or ended without one: count what of it is not counted yet. A wait ends once."""
+        with self._lock:
+            if self._turn_waits and wait in self._turn_waits:
+                self._turn_waits.remove(wait)
+                self.turn_wait_seconds += max(0.0, now - wait.since)
+
+    def turn_wait_dropped(self, wait: TurnWait) -> None:
+        """`wait` runs no more and what of it is not counted yet stays uncounted: its end could not be measured."""
+        with self._lock:
+            if self._turn_waits and wait in self._turn_waits:
+                self._turn_waits.remove(wait)
+
+
+class TurnWait:
+    """One wait for a turn (`turn_waiting`). `since`: from when it is not counted under its owner yet."""
+
+    __slots__ = ("owner", "since")
+
+    def __init__(self, owner: Owner | None, since: float) -> None:
+        self.owner = owner
+        self.since = since
+
+    def ended(self) -> None:
+        """The wait is over: with its turn, without one, or with its task, whatever ended that (`Turns.run` calls this
+        at each of them, and only the first call counts). Never raises (the work goes on unmeasured): a wait whose end
+        cannot be measured is dropped, so the request's line never counts the work behind it as waiting."""
+        owner = self.owner
+        if owner is None:
+            return
+        try:
+            owner.turn_wait_ended(self, time.perf_counter())
+        except Exception:
+            TIMINGS.failed()
+            try:
+                owner.turn_wait_dropped(self)
+            except Exception:
+                TIMINGS.failed()
+
+
+WAITS = ("pool", "thread", "outbound")
 """The waits an owner counts (`Owner.waited`)."""
 
 
@@ -467,6 +527,7 @@ class RequestClock:
             )
         if seconds > SLOW_SECONDS and owner.kind != "long_poll":
             try:  # a failure of the slow line never changes how the request's later work is named
+                owner.turn_waits_so_far(now)  # a cancelled request whose kept work still waits for its turn
                 _slow(owner, self.status, seconds)
             except Exception:
                 TIMINGS.failed()
@@ -583,16 +644,22 @@ def pool_waited(seconds: float) -> None:
     waited(owner, "pool", seconds)
 
 
-def turn_waited(seconds: float) -> None:
-    """The work of this context waited `seconds` for its turn among the device calls that take the audit lock
-    (`agent_hub.audit.turns.Turns.run`): no thread, no connection and no statement ran meanwhile, so no other part of
-    the line `hub.slow` holds this time."""
+def turn_waiting() -> TurnWait:
+    """The work of this context waits from now on for its turn among the device calls that take the audit lock
+    (`agent_hub.audit.turns.Turns.run`), until `ended` of the answer: no thread, no connection and no statement runs
+    meanwhile, so no other part of the line `hub.slow` holds this time. It counts under the request once: what the wait
+    had when the request's line `hub.slow` is written is in that line, also of a request that was cancelled while its
+    kept work still waits, and only the rest counts when the wait ends. Never raises: a wait that cannot be counted is
+    one without an owner."""
     try:
         owner = CURRENT.get()
+        wait = TurnWait(owner, time.perf_counter())
+        if owner is not None:
+            owner.turn_wait_begun(wait)
+        return wait
     except Exception:
         TIMINGS.failed()
-        return
-    waited(owner, "turn", seconds)
+        return TurnWait(None, 0.0)
 
 
 @contextlib.contextmanager
@@ -613,8 +680,9 @@ def outbound_call() -> Iterator[None]:
 
 DEVICE_ROUTES = "/v1/device/"
 """The route prefix of the device calls (outbox push, pull, GitHub events, work starts, ...): their work runs on the
-device lane of `TimedExecutor`, that of the outbox push and of the registrations on its report lane (`REPORT_ROUTE`,
-`REGISTRATION_ROUTE`) and that of the work starts on its start lane (`START_ROUTE`)."""
+device lane of `TimedExecutor`, that of the outbox push, of the registrations and of the other writers behind the
+audit lock on its report lane (`REPORT_ROUTE`, `REGISTRATION_ROUTE`, `WRITER_ROUTES`) and that of the work starts on
+its start lane (`START_ROUTE`)."""
 
 
 def device_work(owner: Owner | None) -> bool:
@@ -632,13 +700,28 @@ REGISTRATION_ROUTE = "/v1/device/operations"
 """The route of the registrations of operations: their work runs on the report lane as well. Like the pushes they wait
 for their turn without a thread (`agent_hub.audit.turns`), so few run at once; on the device lane one that had its turn
 held it while it waited for a thread behind the polls."""
+WRITER_ROUTES = frozenset(
+    {
+        "/v1/device/contexts/{object}/commit",
+        "/v1/device/pr-involvement",
+        "/v1/device/pr-links",
+        "/v1/device/pr-outcomes",
+        "/v1/device/pr-watch",
+    }
+)
+"""The routes whose `POST` takes the audit lock on its way and waits for its turn without a thread
+(`agent_hub.audit.turns.WRITERS`): their work runs on the report lane as well, for the same reason."""
 
 
 def report_work(owner: Owner | None) -> bool:
     """Whether work handed over in the context of `owner` belongs to the report lane: a request of `REPORT_ROUTE` or
-    `REGISTRATION_ROUTE`, also after its answer (what the push hands over after its commit). It is device work as well
-    (`device_work`): its connections are those of the device calls."""
-    return owner is not None and bool(owner.method) and owner.route in (REPORT_ROUTE, REGISTRATION_ROUTE)
+    `REGISTRATION_ROUTE` or a `POST` of one of `WRITER_ROUTES`, also after its answer (what the push hands over after
+    its commit). It is device work as well (`device_work`): its connections are those of the device calls."""
+    if owner is None or not owner.method:
+        return False
+    if owner.route in (REPORT_ROUTE, REGISTRATION_ROUTE):
+        return True
+    return owner.method == "POST" and owner.route in WRITER_ROUTES
 
 
 START_ROUTE = "/v1/device/work-start"
@@ -661,23 +744,22 @@ class TimedExecutor(ThreadPoolExecutor):
     Four lanes. The work of the device calls (`device_work`) runs on a lane of `device_workers` threads of its own
     (`agent-hub-device`), everything else on the `max_workers` threads of this executor (`agent-hub-worker`), so no
     other call waits for a thread a device call holds (ADR-1191). Of the device calls, the reports of the devices
-    (`report_work`: the outbox push, and beside it the registrations of operations) run on a lane of `report_workers`
-    threads of their own (`agent-hub-report`): the
-    hub learns the state of every session from them, and a push hands its work to a thread several times, so behind
-    the polls of the other device calls (pulls, the device state) the states arrived late while those were many. The
-    work starts (`start_work`) run on a lane of `start_workers` threads of their own (`agent-hub-start`): every start
-    that waits asks again every few seconds, so hundreds of waiting starts filled the device lane, and the calls with
-    which a device reads and confirms the VMs placed on it waited behind them while the lease of those ran.
-    The connections follow the first two lanes (`agent_hub.db.pool.HubPool`): a report and a work start borrow from
-    the device calls' pool, so the hub opens no more connections. The device lane has as many threads as the one lane
-    had before (`device_workers` defaults to `max_workers`), and the report lane as many again (`report_workers`): the
-    pushes of one device run one after the other, so it is used by as many devices as push at once. The start lane has
-    half as many (`start_workers`), fewer than the device calls' pool has connections on a host of up to 14 cores: a
-    poll that waits costs its start a moment, a device call behind it costs a placement.
-    `queued` and `busy` count all lanes; `device_queued` and `device_busy` the device lane alone, `report_queued` and
-    `report_busy` the report lane alone; `start_queued` and `start_busy` the start lane alone; `threads` is the
-    threads of all. The periodic jobs do not run here (`agent_hub.jobs.runner`): their passes never take a thread of a
-    request."""
+    (`report_work`: the outbox push, and beside it the registrations of operations and `WRITER_ROUTES`) run on a lane
+    of `report_workers` threads of their own (`agent-hub-report`): the hub learns the state of every session from
+    them, and a push hands its work to a thread several times, so behind the polls of the other device calls (pulls,
+    the device state) the states arrived late while those were many. The work starts (`start_work`) run on a lane of
+    `start_workers` threads of their own (`agent-hub-start`): every start that waits asks again every few seconds, so
+    hundreds of waiting starts filled the device lane, and the calls with which a device reads and confirms the VMs
+    placed on it waited behind them while the lease of those ran. The connections follow the first two lanes
+    (`agent_hub.db.pool.HubPool`): a report and a work start borrow from the device calls' pool, so the hub opens no
+    more connections. The device lane has as many threads as the one lane had before (`device_workers` defaults to
+    `max_workers`), and the report lane as many again (`report_workers`): the pushes of one device run one after the
+    other, so it is used by as many devices as push at once. The start lane has half as many (`start_workers`), fewer
+    than the device calls' pool has connections on a host of up to 14 cores: a poll that waits costs its start a
+    moment, a device call behind it costs a placement. `queued` and `busy` count all lanes; `device_queued` and
+    `device_busy` the device lane alone, `report_queued` and `report_busy` the report lane alone; `start_queued` and
+    `start_busy` the start lane alone; `threads` is the threads of all. The periodic jobs do not run here
+    (`agent_hub.jobs.runner`): their passes never take a thread of a request."""
 
     def __init__(
         self,
@@ -927,13 +1009,31 @@ def _composed_key_of(query: sql.Composable) -> object:
     return None
 
 
+_SETS = re.compile(
+    r"(?:^|;|\*/)\s*(?:SET\s+(?!(?:LOCAL|TRANSACTION|CONSTRAINTS)\b)|(?:RESET|DISCARD|DO|CALL|LISTEN|LOAD)\b|SET/\*|--)"
+    r"|^\(\w+\)$",  # a query `query_text` names by its type alone
+    re.IGNORECASE,
+)
+_CONFIG = re.compile(r"\bset_config\s*\(", re.IGNORECASE)
+_CONFIG_LOCAL = re.compile(r"\bset_config\s*\((?:[^()]|\([^()]*\))*,\s*true\s*\)", re.IGNORECASE)
+
+
+def changes_session(text: str) -> bool:
+    """Whether the statements of `text` may change a setting or the role of the session beyond their transaction: a
+    `SET` other than `SET LOCAL`, `SET TRANSACTION` and `SET CONSTRAINTS`, a `set_config` whose last argument is not
+    the word `true`, or a command or query whose work the text does not show (`DO`, `CALL`). In doubt it says
+    yes: the pool then sets the connection up again after its borrower (`agent_hub.db.pool.reset`)."""
+    return _SETS.search(text) is not None or len(_CONFIG.findall(text)) != len(_CONFIG_LOCAL.findall(text))
+
+
 def _shape(text: str) -> Shape:
     # `split` folds the spaces `_SPACE` names, in a quarter of its time: right after a restart of the hub a request
     # shapes the text of each of its statements for the first time (ADR-1191)
     folded = " ".join(_LITERALS.sub("?", text).split()) or EMPTY_STATEMENT
     digest = hashlib.blake2b(folded.encode("utf-8"), digest_size=6).hexdigest()
     # a constant the pattern did not recognise could carry a value: such a statement is named by its hash alone
-    return Shape(digest, f"(statement {digest})" if _LEFTOVER.search(folded) else folded[:SQL_SHOWN])
+    shown = f"(statement {digest})" if _LEFTOVER.search(folded) else folded[:SQL_SHOWN]
+    return Shape(digest, shown, changes_session(text))
 
 
 def shape_of(query: object) -> Shape:
@@ -1015,6 +1115,16 @@ def command_shape(command: object) -> Shape:
     return shape
 
 
+def _note_session(connection: TimedConnection, query: Any) -> None:
+    """Note on `connection` that a statement it ran may have changed its session (`TimedConnection.altered`), also one
+    nobody could judge; never raises."""
+    try:
+        if shape_of(query).session:
+            connection.altered = True
+    except Exception:
+        connection.altered = True
+
+
 def statement_done(query: Any, seconds: float, *, command: bool = False, fixed: Shape | None = None) -> None:
     """Add one statement (a command of the connection itself with `command`, a wait of a pipeline with `fixed`) that
     took `seconds` to the figures of its shape and owner; never raises."""
@@ -1058,6 +1168,7 @@ class TimedCursor(psycopg.Cursor[Any]):
         finally:
             if timed is not None:
                 timed.inside_statement -= 1
+                _note_session(timed, query)
             statement_done(query, time.perf_counter() - begun)
         return self
 
@@ -1071,6 +1182,7 @@ class TimedCursor(psycopg.Cursor[Any]):
         finally:
             if timed is not None:
                 timed.inside_statement -= 1
+                _note_session(timed, query)
             statement_done(query, time.perf_counter() - begun)
 
 
@@ -1082,6 +1194,9 @@ class TimedConnection(psycopg.Connection[Any]):
     `test_timing.test_a_slow_statement_in_a_pipeline_counts_under_the_pipeline_wait` when a pipeline no longer waits
     through `wait`."""
 
+    altered = False
+    """Whether a statement since the pool last set the session up may have changed it (`changes_session`): only then the
+    pool sets it up again before it lends the connection to the next borrower (`agent_hub.db.pool.reset`)."""
     inside_statement = 0
     """How many statements of a `TimedCursor` or timed waits of a pipeline run on the connection now: a command sent
     inside one is timed as part of it (the `BEGIN` psycopg sends before a statement outside a transaction, the commands

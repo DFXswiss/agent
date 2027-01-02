@@ -36,13 +36,14 @@ that the placement ended.
 - **End** (`end`): every end of the VM - release, session, task - tells the hub (`CANCEL`), which has the
   target delete the VM. A hub that does not answer leaves the record `deleting`, and `settle` tells it again.
   A start given up before its VM had a record keeps that end in `runner.workvm_placement_end` instead (`_give_up`).
-- **Pass** (`settle`, the daemon task `workvm_placed`): tells the hub again what it did not take, finds the placed VMs
-  of the record again after a restart, asks the hub how each placement stands (the poll of its closed ticket) and ends a
-  VM whose placement ended, a stopped one as well (its keep time passed, for example). A VM that runs here and whose
-  target reported it stopped, after a restart there, is stopped here too (`_follow_stop`). Then it reports every
-  placement this device still holds (`_report`), one call per device: the hub ends a running placement this device no
-  longer knows, after a crash before its record was written or after the loss of its store. Only a device that
-  announces `work.placed` reports.
+- **Pass** (`settle`, the daemon task `workvm_placed`): tells the hub again what it did not take. Then it reports every
+  placement this device holds (`_report`), one call per device: the hub ends a running placement this device no longer
+  knows, after a crash before its record was written or after the loss of its store, and answers how the others stand.
+  Only a device that announces `work.placed` reports. Then it finds the placed VMs of the record again after a restart
+  and ends a VM whose placement ended, a stopped one as well (its keep time passed, for example). A VM that runs here
+  and whose target reported it stopped, after a restart there, is stopped here too (`_follow_stop`). It asks the hub by
+  itself (the poll of the closed ticket) only about a placement the answer left out, or whose VM changed since the
+  report (`_word`, ADR-1191).
 
 A hub without the switch `work_vm_anywhere`, or before it, never answers `placed`, and nothing here runs."""
 
@@ -340,6 +341,16 @@ def _ended() -> OperationFailed:
     return OperationFailed("workvm_unavailable", retryable=True, retry_after=ASK_AGAIN_S, message=START_ENDED)
 
 
+@dataclass(frozen=True)
+class Told:
+    """What the hub answered to the report of a round about one placed VM (`PlacedSource._report`)."""
+
+    vm: WorkVm
+    """The record the report was made from."""
+    state: str
+    reason: str | None
+
+
 @dataclass
 class PlacedSource:
     """The placed work VMs of this device's sessions (module docstring); `Deps.placed` of the manager."""
@@ -365,6 +376,8 @@ class PlacedSource:
     over: dict[str, str] = field(default_factory=dict)
     """How the hub said that a placement ended, by its ID, as a call of its VM (`lost`) or the pass (`_over`) heard it;
     `settle` drops the ones held no more."""
+    told: dict[str, Told] = field(default_factory=dict)
+    """The hub's word on the placements of this round of the pass, by their ID (`settle`, `_word`)."""
     names_scope: Callable[[], bool] = lambda: False
     """Whether the hub takes the scope of a work start (`work_cap.names_scope`): the poll of a placement's ticket names
     it then (`_standing`), as the polls of its start did, so the test VM of a `test.run` is asked about as one. A hub
@@ -687,28 +700,43 @@ class PlacedSource:
         self.given_up -= before - {vm.id for vm in listed}
         held = {str(vm.remote_placement) for vm in listed}
         self.over = {placement: state for placement, state in self.over.items() if placement in held}
+        self.told = await self._report(listed)
         for vm in listed:
             if not vms.vm_lock(vm.id).locked():
                 await vms._step("placed_pass", f"workvm_id={vm.id}", self._settle_one(vms, vm, ended))
-        await self._report()
+        self.told = {}
         return ended
 
-    async def _report(self) -> None:
+    async def _report(self, listed: Sequence[WorkVm]) -> dict[str, Told]:
         """Report every placement this device holds, also none, so the hub ends a running one it no longer knows (module
         docstring, "Pass"). A VM that starts or whose end the hub has not taken yet is held as well: its own way ends
         it, with its reason. The hub decides what a missing placement means (rule E-76); a report that fails is
-        followed by the next round's."""
+        followed by the next round's. Returns what the hub said of the `listed` VMs (`standing` of the answer; an older
+        hub says nothing), each with the record it was said of."""
         if not self.announced():
-            return
-        held = [str(vm.remote_placement) for vm in await records.placed(self.db)]
+            return {}
+        rows = {str(vm.remote_placement): vm for vm in listed}
         try:
-            answer = await self.post(CANCEL, {"held": held})
+            answer = await self.post(CANCEL, {"held": list(rows)})
         except Exception as error:
             status = f" status={error.status}" if isinstance(error, HubRefusal) else ""
             self.log(f"runner.workvm placed_report_failed error={type(error).__name__}{status}")
-            return
+            return {}
         for placement in answer.get("ended", ()):
             self.log(f"runner.workvm placed_orphan_ended placement={placement}")
+        return {
+            placement: Told(rows[placement], str(item.get("placement_state")), item.get("reason"))
+            for item in answer.get("standing", ())
+            if (placement := str(item.get("placement_id"))) in rows
+        }
+
+    async def _word(self, vms: WorkVms, vm: WorkVm) -> tuple[str, str | None] | None:
+        """How the hub says the VM's placement stands, in the pass: what it answered to this round's report while the
+        record is still the one reported - a VM stopped or resumed since has another word - else its own poll."""
+        told = self.told.get(str(vm.remote_placement))
+        if told is not None and (told.vm.state, told.vm.remote_resumed_at) == (vm.state, vm.remote_resumed_at):
+            return told.state, told.reason
+        return await self._standing(vms.deps.start_request, vm)
 
     async def _settle_one(self, vms: WorkVms, listed: WorkVm, ended: list[str]) -> None:
         """The turn of a listed VM, as it is now: an earlier VM of the round may have taken long. Without the listed
@@ -751,7 +779,7 @@ class PlacedSource:
             if current.state == STOPPED:
                 if not await records.session_live(self.db, current.requested_by):
                     return await vms._remove(current, reason="session_ended")
-                standing = await self._standing(vms.deps.start_request, current)
+                standing = await self._word(vms, current)
                 if standing is None or standing[0] == STOPPED:
                     return False
             if vms._resumed(current):
@@ -770,8 +798,10 @@ class PlacedSource:
             self.known.add(vm.id)
             self.log(f"runner.workvm placed_adopted workvm_id={vm.id} placement={vm.remote_placement}")
         if not await records.session_live(self.db, vm.requested_by):
-            return "session_ended"  # the hub ends a placement with the session it was made for
-        standing = await self._standing(vms.deps.start_request, vm)
+            # the hub ends a placement with the session it was made for, and nothing here could keep its job: also not
+            # the hold of an end for a move (`WorkVms.ending`), which never is the end of that session for a task VM
+            return "session_ended"
+        standing = await self._word(vms, vm)
         state = self._end_of(standing)
         if state is None:
             if standing is not None and standing[0] == STOPPED:
@@ -845,4 +875,4 @@ class PlacedSource:
             await vms._settle_runs(vm, ended=None)
         if vms.deps.now() - vms._last_use(vm) < timedelta(seconds=vms.deps.settings.idle_seconds):
             return False
-        return await vms.stop(vm, reason="idle", unless_busy=True)
+        return await vms.retire(vm, reason="idle", unless_busy=True)

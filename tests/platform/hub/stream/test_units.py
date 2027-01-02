@@ -9,7 +9,7 @@ import contextvars
 import json
 import threading
 import uuid
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime
@@ -793,6 +793,178 @@ def test_a_shutdown_during_the_connect_refuses_the_socket(
 
     assert wait_for(lambda: present() == (0,))
     assert live.service.devices == {}
+
+
+CAME, RENEWED, LEFT = ("device.presence", 1), ("device.renewed", None), ("device.presence", 0)
+Emitted = list[tuple[str, dict[str, Any]]]
+
+
+class _Upgrade:
+    """The upgrade of one device: its accept runs `accepting` first; the codes it was closed with."""
+
+    def __init__(self, accepting: Callable[[], Awaitable[object]] | None = None) -> None:
+        self.accepting = accepting
+        self.closed: list[int] = []
+
+    async def accept(self) -> None:
+        if self.accepting is not None:
+            await self.accepting()
+
+    async def close(self, code: int) -> None:
+        self.closed.append(code)
+
+
+class _Door:
+    """A service without a server, whose sockets are served until `leave`."""
+
+    def __init__(self, hub: HubHarness, emitted: Emitted, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.hub, self.emitted, self.leave = hub, emitted, asyncio.Event()
+        self.service = StreamService(hub.app.state.hub)
+        device = hub.keys.device().principal.principal_id
+        assert device is not None
+        self.device: uuid.UUID = device
+
+        async def serve(*_args: object) -> None:
+            await self.leave.wait()
+
+        monkeypatch.setattr(self.service, "_serve", serve)
+
+    def connect(self, upgrade: _Upgrade) -> asyncio.Task[None]:
+        return asyncio.create_task(self.service.run_device(cast(Any, upgrade), self.device))
+
+    def was_online(self) -> None:
+        with self.hub.pool.connection() as connection, connection.transaction():
+            presence.connect(connection, self.device, "other", self.hub.clock(), 30)
+
+    def online(self) -> bool:
+        with self.hub.pool.connection() as connection:
+            return presence.is_online(connection, self.device, self.hub.clock(), 30)
+
+    def told(self) -> list[tuple[str, Any]]:
+        return [(name, ids.get("online")) for name, ids in self.emitted]
+
+
+async def _cancelled(task: asyncio.Task[None], times: int) -> None:
+    for _ in range(times):
+        task.cancel()
+        for _turn in range(3):  # the cancel reaches the work the task waits for
+            await asyncio.sleep(0)
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+
+@pytest.mark.parametrize("online", [False, True], ids=["new", "replaced"])
+@pytest.mark.parametrize("cut", ["cancel", "cancel_twice", "shutdown", "accept"])
+def test_a_stored_connection_that_is_cut_short_is_announced_and_ended(
+    hub: HubHarness, emitted: Emitted, monkeypatch: pytest.MonkeyPatch, cut: str, online: bool
+) -> None:
+    """A cancel during the write - the worker commits it all the same -, a second one during the cleanup, a shutdown
+    during the write and a failed accept: the connection is announced, ended and announced, and a shutdown waits for
+    it."""
+
+    async def body() -> None:
+        door = _Door(hub, emitted, monkeypatch)
+        if online:
+            door.was_online()
+        writing, commit, original = threading.Event(), threading.Event(), presence.connect
+
+        def held(*args: Any, **named: Any) -> bool | None:
+            found = original(*args, **named)
+            writing.set()
+            assert commit.wait(20)
+            return found
+
+        async def refused() -> None:
+            raise ConnectionError("gone")
+
+        monkeypatch.setattr(presence, "connect", held)
+        upgrade = _Upgrade(refused if cut == "accept" else None)
+        task = door.connect(upgrade)
+        assert await asyncio.to_thread(writing.wait, 20)
+        if cut.startswith("cancel"):
+            stopping = asyncio.create_task(_cancelled(task, 2 if cut == "cancel_twice" else 1))
+            await asyncio.sleep(0.05)
+            commit.set()
+            await stopping
+        elif cut == "shutdown":
+            door.service.close_all()
+            commit.set()
+            await task
+            assert upgrade.closed == [1012]
+        else:
+            commit.set()
+            with pytest.raises(ConnectionError):
+                await task
+        await door.service.end_channels()
+        assert door.told() == [RENEWED if online else CAME, LEFT]
+        assert not door.online()
+        assert door.service.devices == {}
+
+    asyncio.run(body())
+
+
+def test_the_connections_of_a_device_are_announced_in_the_order_of_their_commits(
+    hub: HubHarness, emitted: Emitted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The first connection is held in its announcement alone and cancelled there; its end and the second one wait for
+    their turn, so neither is announced before it."""
+
+    async def body() -> None:
+        door = _Door(hub, emitted, monkeypatch)
+        telling, tell, original = threading.Event(), threading.Event(), presence.announce_presence
+
+        def held(device: uuid.UUID, online: bool) -> None:
+            if not telling.is_set():
+                telling.set()
+                assert tell.wait(20)
+            original(device, online)
+
+        monkeypatch.setattr(presence, "announce_presence", held)
+        first = door.connect(_Upgrade())
+        assert await asyncio.to_thread(telling.wait, 20)
+        await _cancelled(first, 2)
+        second = door.connect(_Upgrade())
+        await asyncio.sleep(0.2)  # time enough for whoever does not wait for its turn
+        assert door.told() == []
+        tell.set()
+        assert await asyncio.to_thread(wait_for, lambda: door.device in door.service.devices)
+        assert door.told() == [CAME, LEFT, CAME]
+        assert door.online()
+        door.leave.set()
+        await second
+        assert door.told() == [CAME, LEFT, CAME, LEFT]
+
+    asyncio.run(body())
+
+
+def test_an_older_connection_that_is_accepted_late_ends_itself_and_not_the_newer_one(
+    hub: HubHarness, emitted: Emitted, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body() -> None:
+        door = _Door(hub, emitted, monkeypatch)
+        accepting, accepted = asyncio.Event(), asyncio.Event()
+
+        async def late() -> None:
+            accepting.set()
+            await accepted.wait()
+
+        older, newer = _Upgrade(late), _Upgrade()
+        first = door.connect(older)
+        await accepting.wait()
+        second = door.connect(newer)
+        assert await asyncio.to_thread(wait_for, lambda: door.device in door.service.devices)
+        socket = door.service.devices[door.device]
+        accepted.set()
+        await first
+        assert (older.closed, newer.closed, socket.close_code) == ([1008], [], None)
+        assert door.service.devices == {door.device: socket}
+        assert door.told() == [CAME, RENEWED]
+        assert door.online()
+        door.leave.set()
+        await second
+        assert door.told() == [CAME, RENEWED, LEFT]
+
+    asyncio.run(body())
 
 
 def test_a_device_that_became_unusable_after_the_gate_is_refused(

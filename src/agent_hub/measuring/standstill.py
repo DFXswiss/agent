@@ -46,12 +46,13 @@ tool; the next write that works empties both, as does a look that finds nothing 
 
 from __future__ import annotations
 
+import itertools
 import logging
 import re
 import threading
 import time
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
@@ -95,12 +96,12 @@ _MOVED = (
     " CASE WHEN r.created_at > %(since)s THEN r.created_at WHEN org.at > %(since)s THEN org.at"
     " ELSE greatest(r.created_at, org.at, (SELECT greatest(max(j.waits_since),"
     " max(j.ended_at) FILTER (WHERE j.started_at IS NOT NULL OR r.state = 'publishing'))"
-    " FROM hub.measuring_job j WHERE j.run_id = r.id)) END"
+    " FROM hub.measuring_job j WHERE j.run_id = r.id)) END, r.xmin::text"
     f" FROM hub.measuring_run r, LATERAL (SELECT CASE WHEN r.state IN ('measuring', 'entering') THEN {_ORG_MOVED} END"
     " AS at) org WHERE r.ended_at IS NULL"
 )
-"""The runs under way, at most one per repository (`measuring_run_active`), and when something moved each last. Only
-where nothing of the organization did within `rules.STANDS` are the VMs of the run read."""
+"""The runs under way, at most one per repository (`measuring_run_active`), when something moved each last and the
+version of its row. Only where nothing of the organization did within `rules.STANDS` are the VMs of the run read."""
 _UNDER_WAY = _MOVED + " ORDER BY r.created_at, r.id"
 _STANDING = (
     _MOVED + " AND r.org_id = %(org)s AND (r.stands_since IS NOT NULL OR r.stands_failed IS NOT NULL)"
@@ -127,38 +128,56 @@ _REFUSED = (
     "SELECT coalesce(j.refused_why, j.reason), j.run_id = %(run)s FROM hub.measuring_job j"
     " JOIN hub.measuring_run r ON r.id = j.run_id WHERE r.org_id = %(org)s AND r.ended_at IS NULL"
     " AND j.ended_at IS NULL AND j.refused_at > %(moved)s"
-    f" AND (j.run_id = %(run)s OR coalesce(j.refused_why, j.reason) IS DISTINCT FROM '{rules.NO_ORDER}')"
+    f" AND (j.run_id = %(run)s OR coalesce(j.refused_why, j.reason) <> '{rules.NO_ORDER}')"
     " ORDER BY j.run_id <> %(run)s, j.refused_at DESC, j.id LIMIT 1"
 )
 """Why a VM of the run was given back last since something moved the run, and True; else why a device gave back one of
 another run of the organization, and False: that the hub has no order for another repository says nothing about this
 run. A refusal from before the column `refused_why` has its code in `reason` alone, until the next placement empties
-it."""
+it; then nobody knows who gave the VM back, and it says nothing about another run."""
 _CAMEL = re.compile(r"(?<=[a-z0-9])(?=[A-Z])")
 
 
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True)
 class Untold:
-    """An error this process kept without its frame, by its code and since when. Each is one of its own (`eq`), so
-    whoever told one never takes a later one for it."""
+    """An error this process kept without its frame, by its code and since when; `sender` is the transaction that was to
+    send the frame, while its answer is not there."""
 
     code: str | None
     since: datetime | None
+    sender: str | None = None
 
 
-_UNTOLD: dict[UUID, tuple[Untold, ...]] = {}
+_SENT = (
+    "SELECT CASE WHEN %(sender)s::xid8 < pg_catalog.pg_snapshot_xmax(pg_catalog.pg_current_snapshot())"
+    " THEN pg_catalog.pg_xact_status(%(sender)s::xid8) END"
+)
+"""Whether a transaction that is over was committed; null for one the database does not know (any more)."""
+UNMARKED: tuple[int, tuple[Untold, ...]] = (0, ())
+_UNTOLD: dict[UUID, tuple[int, tuple[Untold, ...]]] = {}
 """The errors of each run under way whose frame is missing (`_failing`): the one in its row, and one whose commit gave
-no answer. It is set and read while the run is held. An error another hub replaced and put back reads as the one kept
-here, so the page may hear of that one twice. A restart ends the open connections of its browsers, which then read the
-page anew, so nothing of it is stored."""
+no answer. It is read and set while the run is held (`_keep_code`); without that lock a look only takes away the marks
+it sent the frame of, after its commit, and `watch` those of a run that ended. A look whose connection ended holds the
+run no more and does not know it, so each look that sets the marks gives them a new generation and replaces only the
+one it read (`_mark`); the generation stays also when no mark is left. So no two looks send the frame of the same
+error, and none loses it. An error another hub replaced and put back reads as the one kept here, so the page may hear
+of that one twice. A restart ends the open connections of its browsers, which then read the page anew, so nothing of it
+is stored."""
+_GENERATIONS = itertools.count(1)
 _MARKS = threading.Lock()
-"""Held for every change of `_UNTOLD`."""
+"""Held for every read and every change of `_UNTOLD`."""
+
+
+class Overtaken(Exception):
+    """Another look set the marks of the run since this one read them: one of the two holds the run no more. This one
+    is rolled back and left to a later look."""
 
 
 @dataclass(frozen=True)
 class Run:
     """A run under way as a pass read it; `failed` is the error that keeps the hub from writing its standstill, since
-    `failed_at`."""
+    `failed_at`. `version` is the one of its row (`xmin`): another look may have replaced the error and put it back,
+    with the same time, and then only the version tells that it is newer."""
 
     id: UUID
     org_id: UUID
@@ -167,6 +186,7 @@ class Run:
     failed: str | None
     failed_at: datetime | None
     moved_at: datetime
+    version: str
 
 
 def _why(connection: store.Connection, run: Run, setting: settings.Setting | None, now: datetime, online: int) -> str:
@@ -271,37 +291,62 @@ def _keep_code(context: Any, run: Run, code: str | None, times: dict[str, Any], 
     """Write the code of `_failing`, and with `tells` the frame of the page in the same transaction, also for the same
     code while its frame is missing (`_UNTOLD`). Nothing is written, and False returned, while another transaction holds
     the run or once anything of it changed since this look read it: what another look kept is newer, and a movement may
-    have ended what this one could not write."""
+    have ended what this one could not write. The marks of the missing frames name the transaction that sends this one
+    before its commit and stay until its answer: whether that commit held, the next look that holds the run asks
+    (`_marks`). `Overtaken`, which rolls the write back, where another look set the marks meanwhile."""
     with transaction(context.pool) as connection:
         held = connection.execute(_HELD, {**times, "run": run.id}).fetchone()
         if held is None or Run(*held) != run:
             return False
-        marks = _UNTOLD.get(run.id, ())
+        generation, marks = _marks(connection, run.id)
         missing = tuple(mark for mark in marks if (mark.code, mark.since) == (run.failed, run.failed_at))
         if run.failed == code and not (tells and missing):
             return True
-        [(since,)] = connection.execute(
+        [(since, sender)] = connection.execute(
             "UPDATE hub.measuring_run SET stands_failed = %(code)s, stands_failed_at = CASE WHEN %(code)s::text IS"
             " NOT NULL THEN coalesce(stands_failed_at, %(now)s::timestamptz) END WHERE id = %(run)s"
-            " RETURNING stands_failed_at",
+            " RETURNING stands_failed_at, pg_catalog.pg_current_xact_id()::text",
             {"code": code, "now": times["now"], "run": run.id},
         ).fetchall()
         if tells:
             store.page_changed(connection, run.org_id)
+            marks = tuple(replace(mark, sender=sender) for mark in marks)
         else:  # before the commit, which may fail or lose its answer: then the error of before is still in the row
-            with _MARKS:
-                _UNTOLD[run.id] = (*missing, Untold(code, since))
-    if tells:
-        _forget(run.id, marks)
+            marks = (*missing, Untold(code, since))
+        _mark(run.id, generation, marks)
+    if tells and marks:
+        # another look may have set its own since the commit, or have read these: it finds that this commit held and
+        # takes the same marks away, so their generation stays and that look goes on
+        with _MARKS:
+            if run.id in _UNTOLD:
+                generation, marks = _UNTOLD[run.id]
+                _UNTOLD[run.id] = (generation, tuple(mark for mark in marks if mark.sender != sender))
     return True
 
 
-def _forget(run: UUID, told: tuple[Untold, ...]) -> None:
-    """The page was told of `told`, or that they are over; one that another look set since then stays."""
+def _mark(run: UUID, generation: int, marks: tuple[Untold, ...]) -> int:
+    """Replace the marks of the run a look read as `generation`, and return the new one. `Overtaken` where another look
+    set them since: what that one settled never comes back, and what it marked is not lost."""
     with _MARKS:
-        left = tuple(mark for mark in _UNTOLD.pop(run, ()) if mark not in told)
-        if left:
-            _UNTOLD[run] = left
+        if _UNTOLD.get(run, UNMARKED)[0] != generation:
+            raise Overtaken
+        new = next(_GENERATIONS)
+        _UNTOLD[run] = (new, marks)
+    return new
+
+
+def _marks(connection: store.Connection, run: UUID) -> tuple[int, tuple[Untold, ...]]:
+    """The errors of the run whose frame is missing, while it is held, and their generation. One whose frame a
+    transaction was to send is missing unless that commit held, also where its answer was lost: the transaction held
+    the run, so it is over."""
+    with _MARKS:
+        generation, marks = _UNTOLD.get(run, UNMARKED)
+    senders = {mark.sender for mark in marks if mark.sender is not None}
+    if not senders:
+        return generation, marks
+    sent = {sender for sender in senders if connection.execute(_SENT, {"sender": sender}).fetchone() == ("committed",)}
+    marks = tuple(replace(mark, sender=None) for mark in marks if mark.sender not in sent)
+    return _mark(run, generation, marks), marks
 
 
 def _failing(context: Any, run: Run, code: str | None, times: dict[str, Any]) -> bool:
@@ -309,16 +354,20 @@ def _failing(context: Any, run: Run, code: str | None, times: dict[str, Any]) ->
     can again, and tell its page with the same commit. Nothing is written while the code stays the same, another
     transaction holds the run or it changed meanwhile: the next pass comes again. Where that transaction fails, None is
     left to the next pass, which finds the code still there. A code is then kept without the frame, since the frame may
-    be what fails; the next look with the same code sends the frame, once. An error here is logged and no more.
+    be what fails; the next look with the same code sends the frame, one alone. An error here is logged and no more.
 
     A movement that commits while the error of a begin is kept finds no error to take back, so the hub looks once more
-    after that commit (`moved`), as it does after a begin. True when the run was left because it was held or changed."""
+    after that commit (`moved`), as it does after a begin. True when the run was left because it was held or changed, or
+    because another look set its marks meanwhile (`Overtaken`)."""
     for tells in (True, False) if code is not None else (True,):
         try:
             kept = _keep_code(context, run, code, times, tells=tells)
             if code is not None and run.stands_since is None:
                 moved(context, run=run.id)
             return not kept
+        except Overtaken:
+            LOG.info("measuring: another look overtook the error of the standstill of run %s", run.id)
+            return True
         except Exception:
             LOG.exception("measuring: the error of the standstill of run %s could not be kept or told", run.id)
     return False

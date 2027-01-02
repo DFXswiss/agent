@@ -22,10 +22,15 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
    A cause that changes its commit or its checks is the same row, so it gets no second order.
    Every decision of a repository runs under one advisory lock, which is tried and never waited for; two hubs at once therefore order once.
 2. **The job `redrepair.sweep` decides** (`agent_hub.redrepair`).
-   The judge of the branches wakes it after each change of a cause.
+   The judge of the branches wakes it after each change of a cause and names the causes.
+   What else a repair waits for wakes it as well, after its commit: the start of the session of an order, a re-run that GitHub did not take, a step or the end of a measuring run, and a new owner of the tasks.
+   The start of a session may fall between the read of its state and the commit that names the wait for it, so the hub looks at the session once more after that commit.
+   A look at the started sessions that fails is tried again after 5, 10, 20, 40 and 60 seconds, and a session that starts later is looked at on its own and never waits for that.
+   Each further try halves the sessions that failed together, so the healthy ones get through and a failing one is alone in the end.
+   After the last try one error says how many were given up; the look of every minute and the device's own question remain for them.
    Every minute it looks at the open causes again, because an attempt fails and a pause ends by time alone.
-   A cause it finds there although no event announced it is logged as a defect of the event's path.
-   A branch that leaves the list gets no order from that moment on; the judge ends its causes within a minute, and their repairs end with them.
+   A cause it finds there and no event announces within ten seconds is logged as a defect of the event's path; the announcement of another cause explains nothing.
+   A branch that leaves the list gets no order from that moment on, and an open one is handed to nobody any more; the judge ends its causes within a minute, and their repairs end with them.
 3. **Who gets the order.**
    The first attempt goes to the task of the causing pull request when exactly one is named, every commit is known, and that task is open and no person stopped it.
    Its owner must still have the right to write in the workgroup, at every attempt, because the work runs on the accounts of that person; else a new task gets the order.
@@ -84,7 +89,7 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
     There are three attempts with 30 minutes between them; then the cause shows `gave_up`, and a person is needed.
     A task that only rested is asked again; one that ended or did not take the order is not.
 11. **The end.**
-    When the cause ends, the repair ends, undelivered orders with it, and a task that got the order is told once.
+    When the cause ends, the repair ends, undelivered orders with it, and a task that got the order is told once, also when its device reports the order only after that end.
     A task the hub created whose order reached nobody, because the cause ended first or the attempt failed, is closed with its session, audited `task.close` with the reason `order_undelivered`.
     One with a prompt, an act of a person, an operation, a pull request or a turn stays open; who only looked at it did not use it.
 12. **No order for `cancelled`:** a person or a newer run stopped it, and nothing is broken.
@@ -95,7 +100,7 @@ Nobody acted on it: on 2026-12-31 `develop` of DFXswiss/agent stayed red for hou
 
 ## Consequences
 
-- An ordered attempt starts one turn of a model, so a cause costs at most three; a branch that stays green or unchanged costs none.
+- An ordered attempt starts one turn of a model, and the message that the cause is over one more, so a cause costs at most four; a branch that stays green or unchanged costs none.
 - A cause without a pull request, such as an expired row or a broken runner, runs on the accounts of the person whose task brought the newest merged pull request; the setting names somebody else.
 - While all devices are busy an order waits for its session without a limit, and the page says so.
 - A causing task that works for more than an hour does not take the order in that time; the next attempt then goes to a new task.

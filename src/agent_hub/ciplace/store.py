@@ -36,7 +36,9 @@ sample (`SAMPLED_SQL`): the target claims a check before its VM exists (below, "
 VM only from the device's next report after the claim, and until then the claim keeps its room (Review 1 pass 4,
 defect 1). The caller's own device is one candidate like every other: no device is preferred.
 
-**Order** (ADR-1452): the smallest occupancy once it takes the check (the placed checks count, `occupancy.counts`),
+**Order** (ADR-1452): a device whose runner is delayed after every other one (`core.delayed`: prompts wait too long
+there, or its reports run behind; it still takes the check when no other device has room), then the smallest
+occupancy once it takes the check (the placed checks count, `occupancy.counts`),
 then the lowest load score - or, while every device with room has a stored free figure, the highest figure (ADR-2020
 D-2020-15, ML-22, owner decision E-71: one free figure, the disk included, that placement goes by; `core.free_ordered`,
 `core.free_key`, as `agent_hub.operations.placement` and `agent_hub.centralbuilds.store.device_for` order) -, then the
@@ -50,9 +52,11 @@ state, `device_orders`), `running` (the target claimed it), `ended` (the target 
 **The claim** (Review 1 pass 3, defect 1): the target reports `running` before it obtains the VM, and obtains the VM and
 starts the command only once the hub acknowledged the claim (`report` answers `claimed`: the row is `running` on the
 caller). A claim of a row that is no longer placed on the caller is refused (`claimed` false), and the target starts
-nothing. So a `placed` row never ran anywhere - which is what lets the job place it anew and the source run it itself
-after `lost` - and a `running` row may have run: the job never places it anew or ends it `lost`, only `vm_lost` after
-`RUNNING_LOST`, and a restarted target ends a listed `running` row it does not know without a VM.
+nothing; so is one of a check of the hub's own queue that has the link of its head without that of its merge base, as
+only a hub from before the merge base left it (`cicontrol.store.replace_former`). So a `placed` row never ran
+anywhere - which is what lets the job place it anew and the source run it itself after `lost` - and a `running` row may
+have run: the job never places it anew or ends it `lost`, only `vm_lost` after `RUNNING_LOST`, and a
+restarted target ends a listed `running` row it does not know without a VM.
 
 Every decision is the job's (`decide`, the job `ciplace.place`, `agent_hub.ciplace.jobs`), never a request's. Three
 ends of a check of the hub's own queue come from its controller instead: the head is over (`cicontrol.store.end_head`),
@@ -405,6 +409,7 @@ def judge(
 
     def key(item: Any) -> tuple[Any, ...]:
         return (
+            core.delayed(item),
             occupancy.after(item.occupancy, weights[item.device_id]),
             core.free_key(item, LOAD_UNKNOWN_SCORE if item.load is None else item.load.score, by_free=by_free),
             occupancy.turn(turns, round_, item.device_id),
@@ -825,7 +830,12 @@ def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime)
     told: list[str] = []
     if found.target == caller and found.state in OPEN:
         if state == "running" and found.state == "placed":
-            db.execute("UPDATE hub.ci_placement SET state = 'running', started_at = %s WHERE id = %s", (now, ident))
+            # never by an order from before the merge base, which `cicontrol.store.replace_former` replaces
+            db.execute(
+                "UPDATE hub.ci_placement p SET state = 'running', started_at = %s WHERE p.id = %s AND NOT EXISTS ("
+                "SELECT 1 FROM hub.ci_check c WHERE c.id = p.check_id AND c.url IS NOT NULL AND c.base_url IS NULL)",
+                (now, ident),
+            )
         elif state == "ended":
             sealed, result = body.get("result_sealed"), body.get("result")
             if (sealed is None) != (found.check is not None):

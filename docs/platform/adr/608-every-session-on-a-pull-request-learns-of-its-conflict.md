@@ -541,10 +541,16 @@ The decision is now:
    (`session.pr_linked`).
    The watch then assigns it like any link.
    A tag already linked to any task stays as it is.
-   Since the follow-up of #5050 a row of `adopted` links nothing: it comes at once (ADR-650), and a tag keeps its first
-   link, so it would take the place of the creator's.
-   The link of an adoption comes from the device (`POST /v1/device/pr-links`), 30 minutes after its operation at the
-   earliest (spec 16 §18.6); until then the watch of such a pull request does not assign it to the adopting task.
+   An `adopted` row comes at once (ADR-650), often before the creator's, and its link is the watch's from then on.
+   Since the follow-up of #5101 the place of that link is still the creator's: a `created` row of another session takes
+   it over in its transaction, with the task, the session and the body, audited `pr.linked {epoch, replaced: true}`, and
+   both tasks get their attention record and their `task` frame (`agent_hub.contexts.store.take_adopted`).
+   A person's link, and one of a session that created the pull request, stays.
+   Since #5745 the link of a session that only brought the base in (`resolved_conflicts`) is the creator's in the same
+   way: its row may come first where the creator's device could not reach the hub.
+   The link of an adopter is the creator's also where the adopter worked on the pull request, before or after, and
+   where the adopter registered its link under a newer key than its row.
+   (From the follow-up of #5050 to that one an `adopted` row linked nothing, so the adopting task waited 30 minutes.)
    No device reports the outcome of a link made from a `github.merge_base` row to `POST /v1/device/pr-outcomes` (a
    device reports only the links of its own `github.create_pull_request`), so its task would wait for its merge
    without end.

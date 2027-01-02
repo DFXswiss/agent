@@ -43,7 +43,7 @@ from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.work_cap import Cap
 
-from .kit import ORG, SESSION, START, TASK, WG, World, session
+from .kit import CHILD, ORG, SESSION, START, TASK, WG, World, session
 from .test_remote_calls_stream import PLACEMENT, A, B
 from .test_remote_calls_stream import Hub as Sockets
 from .test_remote_processes import ECHO, Program
@@ -907,13 +907,13 @@ def test_a_runner_without_placements_keeps_the_record_of_a_placed_vm(world: Worl
     assert rows(world) == [("deleting", "released", PLACEMENT, True)]
 
 
-def test_a_stop_ends_only_a_running_vm_nobody_uses(world: World) -> None:
+def test_an_idle_end_leaves_a_vm_in_use_and_a_stop_ends_only_a_running_one(world: World) -> None:
     async def body(vms: WorkVms) -> HubSide:
         hub = HubSide()
         wire(world, vms, hub)
         vm = await recorded(vms)
         vms.calls[vm.id] = 1
-        assert not await vms.stop(vm, reason="idle")
+        assert not await vms.retire(vm, reason="idle")
         vms.calls[vm.id] = 0
         assert (await vms.ensure_running(vm)).state == "running"
         assert hub.cancelled == []
@@ -922,6 +922,18 @@ def test_a_stop_ends_only_a_running_vm_nobody_uses(world: World) -> None:
         return hub
 
     assert world.run(body).cancelled == [(PLACEMENT, "stopped")]
+
+
+def test_a_stop_that_ends_the_vm_leaves_one_in_use(world: World) -> None:
+    """Without the source's side of the placement a stop deletes the VM (`_stop_placed`): a call keeps it."""
+
+    async def body(vms: WorkVms) -> None:
+        vm = await recorded(vms)
+        vms.calls[vm.id] = 1
+        assert await vms.stop(vm, reason="idle") is False
+        assert (await vms.ensure_running(vm)).state == "running"
+
+    world.run(body)
 
 
 # -- the pass of the daemon ------------------------------------------------------------------------------------------
@@ -1010,6 +1022,32 @@ def test_a_vm_whose_session_ended_ends_with_it(world: World) -> None:
     assert (ended, hub.asked, hub.cancelled) == ([ID], [], [(PLACEMENT, "session_ended")])
 
 
+def test_a_hold_for_a_job_keeps_no_placed_vm_whose_session_ended(world: World) -> None:
+    """ADR-093 addendum PR-5764: a child of the task ends for a move and a job runs in the task VM elsewhere. The hub
+    ends the placement with the session that requested it, so the pass ends the VM all the same, and the hold ends with
+    the next slot pass."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> tuple[list[str], HubSide]:
+        hub = HubSide()
+        placed = wire(world, vms, hub)
+        await recorded(vms)
+        arguments = {"cpus": 4, "command": "sleep 600", "sync": "none", "wait_seconds": 0}
+        await vms.call(None, session(), "workvm_exec", arguments)
+        vms.end_begins(TASK, {CHILD})
+        await vms.end_marks(TASK, {CHILD})
+        live_session(world, "stopped")
+        ended = await placed.settle(vms)
+        assert vms.ending == {CHILD: TASK}
+        await vms.slot_pass()
+        assert vms.ending == {}
+        return ended, hub
+
+    ended, hub = world.run(body)
+    assert (ended, hub.cancelled) == ([ID], [(PLACEMENT, "session_ended")])
+    assert rows(world) == [("deleted", "session_ended", PLACEMENT, False)]
+
+
 def test_after_a_restart_a_start_and_a_run_vm_of_the_old_daemon_end(world: World) -> None:
     """The start was never finished; a run's VM ends once the old daemon's runs were closed (their log goes first)."""
     live_session(world)
@@ -1093,10 +1131,10 @@ def test_a_placed_vm_used_since_the_pass_looked_does_not_end_idle(
         idle = timedelta(seconds=vms.deps.settings.idle_seconds + 1)
         real_busy, used = vms._busy, [True]
 
-        async def busy(current: WorkVm) -> bool:
+        async def busy(current: WorkVm, *, listed: bool = False) -> bool:
             if used and used.pop():
                 vms.last_call[current.id] = world.now  # a whole call while the jobs are looked at
-            return await real_busy(current)
+            return await real_busy(current, listed=listed)
 
         monkeypatch.setattr(vms, "_busy", busy)
         world.now += idle

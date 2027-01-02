@@ -91,3 +91,13 @@ export async function verifyCredential(record: unknown, authorSigPublic: Uint8Ar
 export function openCredential(credKey: Secret, record: unknown, authorSigPublic: Uint8Array): Promise<Uint8Array> {
   return signed.open(FORMAT, credKey, record, authorSigPublic);
 }
+
+/** `openCredential` for a reader who finds the key by the checked header (its epoch): that header and the body, with
+ *  one check of the signature instead of one for each. */
+export function openCredentialWith(
+  keyOf: (header: F.Fields) => Secret,
+  record: unknown,
+  authorSigPublic: Uint8Array,
+): Promise<{ header: F.Fields; plaintext: Uint8Array }> {
+  return signed.openWith(FORMAT, keyOf, record, authorSigPublic);
+}

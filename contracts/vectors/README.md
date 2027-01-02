@@ -212,7 +212,9 @@ Private keys are passed as raw bytes (`*_sk`), public keys as raw bytes
 - File: `agent.json`
   - Content (positive part): delegated agent access (11-agent-access.md section 3); `own_identity` (ADR-082): the delegation certificate (`cert.text` = `P‖"agent-cert\0"‖canonical({agent, gen, pub{kem,sig}, user, v})`, `cert.cert` = the user's signature, `cert.v` = 2, the current form of ADR-432;
     `cert_replacing` the same certificate in the form of ADR-082 with `v` = 1, still verified) and the user's anchor `user_anchor` (`info` = `P‖"agent-user\0"‖canonical({agent, user})`, inner AES-GCM under the bundle key of `r` with AAD = `info`, `plaintext` = `canonical({cert, kem, sig})`, `sealed`);
-    negative ops `verify_cert` (`signer`, `cert`, `agent_id`, `pub`, `user_id`, `gen`, optional `versions`, default both) and `open_user` (`agent_kem_sk`, `secret`, `agent_id`, `user_id`, `sealed`).
+    negative ops `verify_cert` (`signer`, `cert`, `agent_id`, `pub`, `user_id`, `gen`, optional `versions`, default both) and `open_user` (`agent_kem_sk`, `secret`, `agent_id`, `user_id`, `sealed`);
+    `own_identity.cert_access` (ADR-4880): the certificate with `v` = 3, whose text also carries `access` (`full` or `session`), for both kinds; negative op `cert_access` (the fields of `verify_cert`; it answers the kind the signed bytes name);
+    `act` (ADR-4880): the statement an agent signs for one act (`P‖"agent-act\0"‖canonical(...)`) with its signature; negative op `verify_act`, one negative per changed field; `act.in_org`: the target `<org>/<name>` of an act that belongs to an organization, negative op `act_target` (`org`, `name`).
 
 ## Log vectors (CRY-02)
 
@@ -244,6 +246,8 @@ Implementations: `agent_hub.log` (reference), `agent_runner.crypto` (copy, CRY-0
     `other`: `logs.alongside_other`, a second org of the same user with its `heads` and the `revoked_agents` over both logs; `returning`: `logs.alongside_returning`, an agent of the older form that returns `alongside` with its user keeps its mark, so the agent it replaced stays in `revoked_agents`, with its `heads` and `revoked_agents`;
     `rejoining`: `logs.alongside_rejoining`, two agents added `alongside` come back `alongside` with their user and neither supersedes the other, with its `heads` and its empty `revoked_agents`).
     The negatives `alongside_*` include a `v: 2` certificate without `alongside`, an agent adding itself below a sibling, and an agent removed in one log adding itself in another below a sibling.
+    `access_valid` (ADR-4880): `logs.access`, a log that names the kind of access of agents (the comments of `access_builder` give each `seq`), with its `heads` and `projections`; an agent whose kind is proven carries `access` in its projection, every other one carries none.
+    The negatives `access_*` include an entry that states another kind than its certificate, a kind without a certificate that names it, and an `agent_access` that the agent itself, another agent of the same user or an admin wrote.
 - File: `platform-log.json`
   - Positive part: `logs.platform`: every platform entry type incl. a decertification; `valid.heads`, `valid.projections`, `valid.platform_access` (ADR-026).
 - File: `log-rotation.json`

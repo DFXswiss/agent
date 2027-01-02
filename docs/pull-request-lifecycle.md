@@ -40,7 +40,7 @@ It stays a draft, without a review comment, Ready or merge, until the lower pull
 Its own change is written and pushed as usual; once only its closing process is left, the work on it stops with a note that the pull request waits for `<repo>#<n>`, and resumes once the lower one is merged.
 After the lower pull request's (squash) merge the upper branch is brought over by merging the base branch into it with a signed merge commit (on agent.dfx.swiss `github.merge_base`), never by a rebase; in each conflict the base side wins for the lower pull request's content, and the diff against the base must then show only the pull request's own change.
 `mergeable` is read right after the draft is opened and after every push; only `true` passes, and a conflict is resolved before further work.
-A task that only reads or researches opens no pull request.
+A task that only reads or researches opens no pull request, except in `DFXswiss/agent` when it looks for the cause of a red test run: there the draft comes first ([a38.md](a38.md#draft-and-lifecycle)).
 That initial commit is the task's **first signed task commit**: where another document says the draft is published immediately after the first signed task commit (for example `AGENTS.md` and the agent-base line of `CONTRIBUTING.md`), it means this initial commit, made before any code.
 
 Waiting for the first commit is not enough: sessions that committed late wrote code for 30 to 60 minutes without a pull request (observed 2026-12-02), so the draft comes first.
@@ -360,6 +360,7 @@ A rules pull request declares no class; the hub merges it on an admin's release 
 Finished means, on exactly its current head: [the reviews a merge needs](a38.md#which-reviews-ready-and-a-merge-need) without an open merge blocker, checks that ran on it and all passed (the light checks among them), no conflict, no draft and no draft hold, no current change request, a pull request text that keeps the rule of CONTRIBUTING.md, and every other condition of ADR-695 §3.
 Those reviews name exactly that head; every check run and status of the head and of GitHub's merge commit ran and concluded success, so a skipped, neutral or cancelled check fails.
 A pull request that changes a rules document is finished for the merge only when it changes no file that is no rules document and an admin of the repository released exactly that head ([Rules documents](a38.md#rules-documents)); Ready does not wait for the release.
+A review the hub carried over to that head names it as well ([Review records](a38.md#review-records)).
 The one exception to the head they name is the visual baseline carry ([Visual review of screenshot baselines](#visual-review-of-screenshot-baselines)): the reviews name the reviewed head, and the approved visual review names the merged head.
 Left out are only the runs of the workflows the trusted `.github/pr-guard.json` lists in `lifecycle.ignored_workflows` (matched by check suite, whatever their conclusion) and, for a run without a check suite, the cancellers' skipped `nothing to run` job, plus the unexpanded matrix placeholder.
 A run of an ignored workflow is left out also when GitHub links it only to another pull request, such as one stacked on this branch.
@@ -407,10 +408,14 @@ While it is off, the rules above hold as written.
   Every other condition of "Finished" above holds unchanged, on exactly the current head.
 - **At once.**
   The pass of the hub's reader that sees the last condition fulfilled decides the pull request and hands it to the merge executor; a sweep every few seconds only catches what no such pass brings, for example the end of a freeze.
+  Where the hub has to take the base in first, it does so at once and merges as soon as the light checks of the new head are green; the reviews stay valid over that merge, and none is asked for again.
+  No merge request waits in a queue until the base has moved and its head is stale.
+  Every wait inside the merge process is a priority 1 defect: the Agent API reports it, and it is repaired, never accepted.
+  The running light checks and a merge condition that is not fulfilled are no such wait.
 - **The reviews finish a draft.**
   "Draft" alone holds nothing: once the reviews Ready needs are recorded at the head without a merge blocker, the hub takes the draft out of draft itself.
   Neither a session that still works on the pull request nor a prompt that is not delivered yet holds it (the owner's decision of 2026-12-26).
-  A new commit starts the conditions anew, since a review names exactly one head.
+  A new commit of the branch's own starts the conditions anew; a clean merge of the base keeps the reviews and needs only its checks.
 - **When the hub merges is a setting** per repository and target branch: which reviews the hub waits for, and where the live value is read, is in [Which reviews Ready and a merge need](a38.md#which-reviews-ready-and-a-merge-need) alone.
   An admin changes it on the page "When the hub merges" or with `agent-platform repo merge-rule set`, and the hub's next decision follows it.
   A rule of `main` can only demand that the release gate passed, and it counts from the next build of the pull request's facts on, within minutes.

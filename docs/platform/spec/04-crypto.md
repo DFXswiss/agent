@@ -311,6 +311,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**.
 `deploy-target-sig\0` (§4.4b) and `deploy-entry\0` (the HPKE `info` of a mailbox box, §4.4c) **(new, ADR-849)**.
+`browser-secret\0` (the HPKE `info` of a vault value typed into a browser, §4.13a) **(new, ADR-5285)**.
 `subscription-address\0` (the AAD of a sealed address, §4.4d) **(new, ADR-1892 §6c)**.
 `owner-subscription-address\0` (the AAD of the address a record carries for its owner, §4.4d) **(new, ADR-1892 §6e)**.
 With ADR-563 the agent labels `agent-account\0` and
@@ -833,7 +834,12 @@ Entry hash = `b64u(SHA-256(canonical(entry)))` (whole entry including signatures
   - Body fields: `subject` (agent ID), `user`, `pub{kem,sig}`, `gen`, `cert`
   - Who may append (checked against the state before the entry): the user or the agent itself (`by == subject`, signed with `pub.sig`); `user` an active user; `cert = Ed25519_user(P‖"agent-cert\0"‖canonical({agent,gen,pub,user,v:1}))` valid under the user's key; `subject` never a principal of the org except the same agent returning with its user and its own `gen`;
     `gen` greater than every other agent generation of that user in the log; an active agent of the user with a lower `gen` is removed by this entry (its R owed in the batch); otherwise `log_agent`.
-    ADR-432: with `alongside: true` `gen` only differs from every other agent's of the user and is above that of every agent added without it, and nobody is removed; `cert` with `v:2` (every certificate issued since ADR-432) is valid only with `alongside`, with `v:1` in both forms; written by the agent itself with `alongside`, `gen` is above that of every agent of the user in the log
+    ADR-432: with `alongside: true` `gen` only differs from every other agent's of the user and is above that of every agent added without it, and nobody is removed; `cert` with `v:2` (every certificate issued since ADR-432) is valid only with `alongside`, with `v:1` in both forms; written by the agent itself with `alongside`, `gen` is above that of every agent of the user in the log.
+    [ADR-4880](../adr/4880-a-full-access-agent-proves-an-act-with-its-own-key.md): an optional `access` (`full` or `session`) states the kind of access, only together with `alongside`; `cert` is then the form `v:3`, whose text carries the same `access`, and that form is valid in no other entry (`log_agent` otherwise).
+    An agent that returns with its user keeps the kind the log states for it
+- Type: `agent_access` **(new, ADR-4880)**
+  - Body fields: `subject` (agent ID), `access` full|session
+  - Who may append (checked against the state before the entry): the user of the active agent `subject` with its own key only, never an agent and never an admin (`log_rights`); `access` differs from the kind the log states (`log_agent`); the hub also requires that every active device member announced `log.agent_access` (`409 peer_outdated`)
 - Type: `rotate`
   - Body fields: `scope` org|wg, `scope_id`, `epoch` (= current + 1)
   - Who may append (checked against the state before the entry): org: admin; wg: admin or wg writer
@@ -878,8 +884,13 @@ Everything else (reading, writing, leaving with `remove`) is the same as for any
 **Agents (ADR-082):** `genesis` and `accept` (user) may carry `agent{id,pub,gen,cert}`; the entry is then signed by the
 agent's key and adds the agent with the `agent_add` rule.
 An agent principal has exactly the rights of its active user
-(`acting(by)` for every right of an author; never for `subject`), is a reader of every scope its user reads and of the
+(`acting(by)` for every right of an author; never for `subject`; the one exception is `agent_access`, which only the user's own key writes), is a reader of every scope its user reads and of the
 user's `cred` scope, and never has a role, access or assignment of its own.
+A receiver that verifies an act of an agent with full access itself takes the verified log of the one organization it decides for, which it names from its own configuration (`require_full_agent` in `log/wraps`, ADR-4880): in that log the agent is active and acts for this active user with `access` `full`, and no verified log of the user revokes it (`log_rights` otherwise).
+The log of another organization never stands in for it; other logs of the user only ever take an agent away.
+No time and no sign-in of the user ends the agent; a revocation ends it there once that log shows it, which is later than at the hub (ADR-4880 O2).
+`require_full_act` then takes the agent's signature over the statement the receiver builds itself with the target `<org>/<name>` of its organization (`act_target`).
+It takes it only while `now < expires <= now + window` on the receiver's own clock with its own maximum of at most five minutes, and once per challenge, which the one who drew it or the receiver remembers until the statement ends (`signature_invalid` otherwise).
 `revoked_agents(states)` – superseded by a
 higher generation in any log, or removed other than with its user – are no credential readers, and an org whose user
 entry was signed by such an agent gives no consent – until the user confirms that org explicitly: `trust {subject}`
@@ -1248,6 +1259,18 @@ event, a log chunk or a checkpoint chunk.
 Implementations: `agent_hub.crypto.browserframe`, the runner's copy
 `agent_runner.crypto.browserframe`, the web's `src/core/crypto/browserframe.ts`; vectors
 `contracts/vectors/browserframe.json`.
+
+### 4.13a Vault value typed into a browser **(new, ADR-5285)**
+
+A person's tool that types a field of a vault item into a sandbox browser seals it to the browser's helper, so that the device carries ciphertext and no record holds the value:
+
+- the helper draws an X25519 key pair at its start and keeps it in its process only; the step `key` of `browser.operate` answers the public half (b64u, 32 B);
+- `sealed = b64u(HPKE(pk_helper, info=P‖"browser-secret\0", {"url","value"}))`, mode base with the suite of §1, empty AAD; `url` is the item's `url`, an `https` address whose origin the helper alone reads (as its browser does), `value` 1 to 4096 characters;
+- the helper opens it, types the value only into a field of a frame of exactly that origin, covers that field and masks the value everywhere else in every later answer.
+
+The public key has no signature.
+It comes through the encrypted tunnel from the session's device, which runs the browser's VM: whoever controls that device could give a key of its own and read the value, as it could read the page it is typed into.
+Implementations: `agent_platform.operate.seal_secret`, the helper `workvm-browser`; `tests/platform/images/test_workvm_browser.py` runs one against the other.
 
 ### 4.14 Attachment of a prompt **(new, ATT-01)**
 
@@ -2384,8 +2407,8 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: each responsible person hears once that a branch is red and once that it is green again
 - Data: What happens next on an open pull request of a core repository (ADR-3368, `hub.core_pull_shown`; `hub.core_pull_next` of the release before): the kind of its state, the step, the ID of the session or operation that has it, the times since when and until when, and the workgroups it names
   - Purpose: the list of every open pull request, which reads the stored answer
-- Data: What the next step of an own open pull request waits for (ADR-1517 section 10, `hub.core_pull_wait`): the head commit, one word for the step or the ID of the session or operation that has it, and since when the hub sees that; never a title or a text
-  - Purpose: the guard of open pull requests, which counts a wait of more than an hour as lost
+- Data: What the next step of an own open pull request waits for (ADR-1517 section 10, `hub.core_pull_wait`): the head commit, one word for the step or the ID of the session or operation that has it, since when the hub sees that, and for how many seconds the newest notice was on offer before; never a title or a text
+  - Purpose: the guard of open pull requests, which counts a wait of more than an hour as lost and calls a device silent only after its notice was on offer for ten minutes
 - Data: What the page "Pull Requests" shows of the open pull requests (ADR-1516 sections 13 and 16, `hub.core_pull_shown`, `hub.core_pull_counted`, `hub.core_repo_worked`, `hub.core_pull_figure`, `hub.core_pull_person_figure`, `hub.core_pull_open_slot`, `hub.core_pull_open_point`, `hub.core_pull_open_window`):
   state, blockers, the condition word of the merge that holds one with what was found, next actor, age class, the IDs of the responsible task, its workgroup and person, the names of the setting's repositories, and counts per workgroup and person, also per person over the workgroups a member reads; never a title or a text
   - Purpose: the lists, figures and charts of that page, which reads the stored values
@@ -2463,7 +2486,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   per link of the conflict watch of the core organization the core pull request it opens to, as the watching device names it (`hub.pr_link_watch.repo_id` and `number`, ADR-1316 P3; the link's tag and sealed body stay as §4.11a says, and a link of any other repository or organization stays sealed);
   per tag a device of the core organization or a member named, whatever repository, the pull request it opens to (`hub.pr_link_pull`: repository in lower case and number, who named it and when; ADR-1316 D-2, contracts/changes/PR-LINK-PULLS.md)
   and the hub's own read of it (open, merged or closed with GitHub's `updated_at`, the time and code of a failed read); the tag and sealed body stay as §4.11a says, and a tag nobody named stays sealed;
-  per organization with an installation of the hub the names of the repositories that installation reaches as GitHub last answered (`hub.installation_reach`, ADR-1316 D-2);
+  per organization with an installation of the hub the names of the repositories that installation reaches as GitHub last answered, and which of them it may only read (`hub.installation_reach`, ADR-1316 D-2);
   per listed branch its name, head SHA, CI state and counts, the time of its read, when it was listed and unlisted;
   per pull request its number, title (at most 300 characters), author login, the names of its labels, GitHub's review decision (`reviewDecision`), draft, state, base and head branch, head SHA;
   its merge state with the SHAs it was computed for, the CI of the head with its counts, the A38 review state (count, newest result, the head it names, whether it is current), the count of comments and the newest one's ID, author and time, who merged it, GitHub's times, `release`, `counted`, `merge_ready`, its class, and what wrote the row when;
@@ -2533,7 +2556,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   - Purpose: one bot per user, the status in the settings
 - Data: Rights profiles (ADR-094): names of the own profiles of an organization or workgroup, the operation types they allow, their read reach, who changed them and when; the profile snapshot of a task or a child session (name, types, reach); the profile name a subagent request names (`child_profile`)
   - Purpose: checks H2b of the hub, the device state, the session tree
-- Data: Working modes (ADR-098, KOR-75; `hub.task_mode`): the names and catalogue versions of the modes of a task, on or off, who chose them (`chosen_by`), how (`web`, `tool`, `sentence`, `inherited`), the `task.mode` operation and the originating task, who changed them when and why (`person`, `session`, `chooser_left`); the driver state as metadata (step name, counters, times).
+- Data: Working modes (ADR-098, KOR-75; `hub.task_mode`): the names and catalogue versions of the modes of a task, on or off, who chose them (`chosen_by`), how (`web`, `tool`, `sentence`, `inherited`), the `task.mode` operation and the originating task, who changed them when and why (`person`, `session`, `chooser_left`, `hub_leads_off`); the driver state as metadata (step name, counters, times).
   The quote of a sentence never reaches the hub (sealed in `operation.params`); settings only sealed under the workgroup key (`settings_sealed`)
   - Purpose: the device state `task_modes`, the task row, audit `task.mode_on`/`task.mode_off`, revocation when the chooser loses write access
 - Data: Monitors (ADR-940; `hub.monitor`, `hub.monitor_run`, `hub.monitor_hit`, `hub.monitor_wake`, `hub.monitor_tell`): a monitor's state and reason, interval and the bounds of its brakes, the version of its check, the times of its runs, successes, hits and wakes, the error codes and the number of hits and operations of each run,
@@ -2678,6 +2701,12 @@ Log: `seq_conflict`, `log_empty`, `log_chain`, `log_genesis`, `log_accept`, `log
   - Protection: release only by a signed entry of an admin or writer; wraps only to the root-certified keys of the current roster for a released workgroup, never `OK`/`CK`; support writes only prompts and the whiteboard under a `write` release; revocation rotates in the same batch;
     a role end makes the hub refuse the person at once and owes the rotation of the workgroups whose current epoch it held
   - Residual risk: what support read stays read; a hub that withholds a role end from clients and still serves the former person keeps it reading until the next rotation (as for decertified devices, hardening with KOR-55); support sees the org log's IDs and public keys
+- Attacker: Holder of the key of a revoked agent with full access, alone or together with an active hub, at a receiver that verifies an act itself (ADR-4880)
+  - Protection: at the hub the revocation works at once; the hub alone signs no act and states no kind of access; a receiver counts only the log of its own organization and, once it has verified the revocation, refuses a log that goes back or forks; each signature of the agent holds for one organization, act, target and content, once and within the receiver's own time
+  - Residual risk: such a receiver goes on accepting the agent until the log it verifies shows the revocation, which a client of the user writes after the hub revoked the agent, and for as long as an active hub keeps that log from it.
+    Whoever controls that log can also add the agent to it with the agent's own key while no log the receiver has verified shows its removal.
+    A copy of the user's identity key, held by an agent paired before ADR-082 or by one that registered or recovered an account without a passkey, stays able to sign in the user's name and to certify a new agent.
+    None of this has an end of its own short of the receiver's operator removing the user's key; accepted, because an end by time would refuse an agent nobody revoked (ADR-4749); the hub's own signed statement of a revocation is the planned follow-up for the first part (ADR-4880 O2)
 - Attacker: Community (`14-community.md`, ADR-069)
   - Protection: messages end-to-end encrypted under the community key, signed by the author; authors pinned on first sight
   - Residual risk: Not confidential: every user (and an active hub, which can obtain the key like a new user) reads them; an active hub serving other author keys can forge messages for readers who have not pinned that author yet

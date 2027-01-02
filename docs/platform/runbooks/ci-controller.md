@@ -780,6 +780,9 @@ What to expect and to look for:
   Look at the space and the rights of the spool.
   While it cannot be written no new check run is created (`ci.github_failed … error=hub_awaited`), and each goes out with the first write that succeeds; a run that stands still gets its result.
   Do not delete the file: the runs of closed pull requests it names would stay unfinished for up to 14 days.
+- **`ci.check_runs_full places=<count>`**, once until there is room again: every name in `check-runs.json` waits for the hub or for GitHub, so a new name gets no check run (`error=hub_awaited`).
+  Its report is made again and goes out once a name is settled or its pull request closes.
+  Look at why the hub does not answer (`runner.ci reports_failed`), and do not delete the file.
 - **`ci.github_failed … error=hub_awaited`**: the answer to the creation of a check run never came, and the controller waits for the hub's decision.
   The hub names the run once GitHub delivered it, or lets the controller send the creation again once its record proves the run missing; that takes about two minutes, and the check itself goes on.
   - **`ci.check_run_given_up`**: after ten minutes without a proof the hub granted one more creation, once and for good for this state of the check.
@@ -845,7 +848,7 @@ To switch off, remove the repository's entry (no new `agent/ci`; a head that alr
 The controller follows the CI start rule of the owner (2026-12-10, CONTRIBUTING.md "CI start rule"):
 
 - Every check of a repository's `.agent/ci.json` names its kind: `"kind": "light"` (format, lint, types, build, unit
-  tests without a service, database, browser or Docker build, normally under about five minutes) or `"kind": "heavy"`
+  tests without a service, database, browser or Docker build, in a run of at most 3 minutes, ADR-3816) or `"kind": "heavy"`
   (everything else; a check without `kind` is heavy).
   A controller older than this rule refuses `kind` (the status
   `agent/ci` reads "invalid at /checks/0"): deploy the controller before a repository's file names kinds.

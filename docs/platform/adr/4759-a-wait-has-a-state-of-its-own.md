@@ -158,6 +158,7 @@ The names `pending` and `unknown` are chosen because installed command line clie
 ### 5. The attention record
 
 - The category `pending` holds the waits the platform or an outside system ends: `queued`, `starting`, `operation`, `test_vm`, `work_vm`, `github_wait`, `checks`, `mail`, `host`, `subagent`, `quota_wait`, `urgency_hold`, `device`.
+  `device` is also the record of a resting task, which stays `idle`, whose computer has not handed a waiting prompt to the agent yet ([ADR-4783](4783-a-task-says-why-it-stands-still.md) section 2).
 - The wait `model_retry` keeps the attention record of [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md): `blocked/model_retry` with `wait_until` and `since`, state word `paused`.
   The task itself is `pending` with the reason `model_retry`, so no reader takes it for finished; once nothing continues the turn it is `idle` with the class of its stop as its reason.
   The continuation of ADR-4686 does not depend on that public state: it finds a task that stands still in both forms (`agent_hub.sessions.derive.stands_still`), by the partial indexes `task_model_stopped` and `task_active`, and reads the class of the stop from the transitions of the session.
@@ -177,6 +178,7 @@ The names `pending` and `unknown` are chosen because installed command line clie
 - The category `unknown` has the reasons `device_silent` and `test_unreported`.
 - `working` keeps `working`, `operation` and `subagents`, each only for something that runs.
 - `since` of a record of `pending` or `unknown` is the `state_at` of the task: the beginning of the wait its reason names, not the time of a write, and `wait_until` is the end of that same wait.
+  The record of a resting task with a waiting prompt begins with that prompt instead (ADR-4783 section 2).
 - `subagents_active` counts the subagents whose turn runs by their stored meaning, no longer every one that is not `stopped` or `failed`.
   One that waits, rests or is `stopping` does not count, so a closed task has none as soon as the close stopped its sessions.
   One whose device is offline or retired does not count either, whatever its stored meaning says: a meaning that could not be written because another transaction held the session never counts a subagent on a silent device as active.
@@ -198,18 +200,28 @@ The state is derived at every write that can change it, and its frame is sent at
 - the word of a runner about the VM of its test (`operation.test_vm`), in the transaction that stores it;
 - the beginning of a hold for a confirmation and the decision of the person, each in the transaction that stores it (`agent_hub.vault.hold.waits_changed`);
 - the placement, the start, the end and the cancellation of a test attempt (`run.placement`), after the commit that stores it;
-- the presence of a device (`device.presence`, `device.retired`), for every task with a working session or a running operation on it, or a test attempt that runs there.
+- the presence of a device (`device.presence`, `device.retired`), for every task with a working session or a running operation on it, or a test attempt that runs there, and after a retirement for every task with an open session on it.
 
-The job of the operations compares the stored states every 30 seconds beside this path in batches, logs each difference as a defect of the path and repairs it.
+The job of the operations compares the stored states every 30 seconds beside this path, repairs each difference and logs it as a lag it corrected, whose signal was still queued or lost by the path (ADR-4581 section 1).
+It finds the differences without a lock and repairs them in parts, each at once in a transaction of its own.
+The first part has one task, and each further one as many as fit into a hold of the audit lock of 50 ms by the time the part before took, at least one and at most ten (`HOLD_SECONDS`, `BATCH`).
+The 50 ms are a target and no limit: a part whose tasks are slower than those of the part before holds the lock longer, and the next part is smaller then.
+Between two parts the lock is free for 10 ms, so another writer waits for one part and not for the whole repair.
+The pass goes on until no difference it found is left or its time to try for the audit lock runs out (`RETRY_SECONDS`, one second).
+That time counts from the end of the search and begins anew after each part, and after each look at the next ten tasks that finds none left to correct.
+While the lock is held, the pass tries again every 10 ms; once the time is over, the next try that finds the lock held ends the pass and leaves the rest to the next one.
+It does not matter whether one writer held the lock all that time or several took it in turn and it was free between two tries.
 Only the known end of a wait for GitHub, for a continued turn or for a confirmation nobody gave passes without an event, so the same job ends that wait without the log entry.
 It leaves the entry out only when that passed end is the whole difference: the same rows, derived just before it, give exactly what is stored.
 A lost change beside a passed end is logged.
-A heartbeat that clears an offline time left on the row of its device sends no signal (ADR-4581 section 1), so the comparison brings the tasks of that device along, with the log entry.
+A heartbeat that clears an offline time left on the row of its device announces the device through `device.presence` as a connect does (ADR-4581 section 1), so the tasks of that device follow by the event.
 The return of a device alone makes no task work: its parts are derived again, so an operation the runner carries out right now works again, and one that is only `accepted` or waits for its VM is a wait as before.
-An attempt whose lease ends before its start sends no signal either; the comparison brings its task along, which matters only for a runner that does not say itself that its test waits.
+An attempt whose lease ends before its start sends no signal; the comparison brings its task along, which matters only for a runner that does not say itself that its test waits.
 The job that cancels the attempts after a switch-off of the placement of test runs sends `run.placement` for each of their tasks after its commit.
 The comparison also finds a resting task by its sessions (the partial index `session_unsettled`): one whose session waits although no hub derived it yet, and one of which a meaning could not be written because another transaction held the session.
 In both cases the row of the session itself keeps the task in the comparison until the derivation is stored.
+A session at rest on a retired device has ended, but its own row does not show that the stored meaning is outdated.
+So the retirement and the comparison also look for the open sessions of retired devices whose stored meaning is not `end`, from the devices by the partial index `session_device_open` (`agent_hub.sessions.work.RETIRED_SQL`).
 The first passes after the release bring the stored tasks to the new states, and `attention.recheck` derives every record again whose category and reason only an earlier hub stored.
 
 ### 7. Compatibility

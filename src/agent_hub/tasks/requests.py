@@ -13,8 +13,9 @@ as `POST /v1/tasks` with one `task.meta` does (ADR-107): in the workgroup of the
 owner (ADR-636: the registration's `triggered_by` decides nothing here and is named in the audit only), state `idle`,
 status `todo`, no session and no assignee; `request_operation_id` names the operation. Audit `task.create {origin:
 device, captured: true}` (ADR-455 section 1) by the session on behalf of the owner. A subagent may ask too: nobody is
-asked or told. While `work_management` is on the owner watches the task as its creator (ADR-906 section 9,
-`agent_hub.watchers.changes.requested`).
+asked. It takes the rights profile of the asking session, so nothing it runs has more rights than that session. The hub
+starts the task after the commit (`agent_hub.tasks.repair_starts`, ADR-5456). While `work_management` is
+on the owner watches the task as its creator (ADR-906 section 9, `agent_hub.watchers.changes.requested`).
 
 The captured task takes its agent program like every new task (ADR-1027 section 5): while `multi_agent` is on, it is
 pinned to the workgroup's admin-set default with its model, else to what the hub chooses among the accesses of its owner
@@ -42,6 +43,8 @@ from agent_hub.errors import HubError
 from agent_hub.features import ADMIN_PRIVATE_ACCESSES, MULTI_AGENT, Switches
 from agent_hub.handling.settings import TODO
 from agent_hub.operations.types import PERSON_REQUEST
+from agent_hub.profiles.model import Profile
+from agent_hub.profiles.store import snapshot
 from agent_hub.scheduler import settings
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import IDLE
@@ -114,9 +117,11 @@ def create(
     switches: Switches,
     depth: int = 0,
     chosen: tuple[Combination | None, str | None] = (None, None),
+    profile: Profile | None = None,
 ) -> UUID:
     """Capture the task of an accepted request (module docstring; its `task.meta` is stored already); its ID. `depth`
-    is the asking session's: a `task.capture` may come of a subagent; `chosen`: what the task runs (`combination`)."""
+    is the asking session's: a `task.capture` may come of a subagent; `chosen`: what the task runs (`combination`);
+    `profile`: the rights profile its sessions run with, None for every right."""
     pinned, model = chosen
     task_id = UUID(request.task_id)
     actor = Actor(agent_kind(depth), session)
@@ -128,8 +133,8 @@ def create(
     with ranks.inserting():
         connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, status,"
-            " urgency, request_operation_id, handling, model_id)"
-            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'normal', %s, %s, %s)",
+            " urgency, request_operation_id, handling, model_id, agent_profile)"
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'normal', %s, %s, %s, %s)",
             (
                 task_id,
                 task.org_id,
@@ -143,6 +148,7 @@ def create(
                 operation,
                 TODO,  # a captured task is a to-do (ADR-1012 section 1); its first prompt makes it a session
                 model,
+                snapshot(profile),
             ),
         )
     if pinned is not None:

@@ -44,6 +44,7 @@
 - `src/agent_guest/screenshots.py` | none - records the path a screenshot tool's answer names as written (observation); which tools' files an export into the hub's storage leaves out is the hub's `contexts.exclude` (ADR-072 addendum 2026-12-12)
 - `src/agent_guest/server.py` | GU-14
 - `src/agent_guest/sessions.py` | GU-15, GU-20, GU-22, GU-24, GU-25, GU-30, RV-08
+- `src/agent_guest/shown.py` | none - carries out the restore: the session directory a restored session's program is shown comes from the `cwd` of its archive (one form, no choice), and paths of that form are mapped back to the directory on disk (ADR-072 amendment of 2027-01-02)
 - `src/agent_guest/state.py` | none - carries out assignment
 - `src/agent_guest/ticker.py` | none - thread scheduling mechanic
 - `src/agent_guest/tmux.py` | none - tmux mechanics

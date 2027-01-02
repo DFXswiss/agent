@@ -45,6 +45,22 @@ Each of these is such a finding:
 Not a defect: "working" for a task of which only one part really runs, as long as the user still sees which other parts wait, why and from what time on.
 Not a defect of a change either: a path the target branch already has and the change leaves as it is; it stays a defect of the platform ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)).
 
+## Hard rule: reviews survive develop, and a merge never waits
+
+This is a rule of priority 1 ([CONTRIBUTING.md](CONTRIBUTING.md#hard-rule-reviews-survive-develop-and-a-merge-never-waits)), and every review has to check it.
+It says what a change must do, not what is built everywhere: the hub still drops some reviews after a clean merge of `develop`, and some merge requests still wait for another one.
+Where a path the diff adds or changes breaks the rule, report a finding of the class `merge_blocker` with the harm `rule`.
+Each of these is such a finding:
+
+- The change voids a review, or asks for a new one, because `develop` moved or was merged into the branch without a change made by hand.
+- The change asks for more than a review of the resolved hunks where the only new content of a head is a conflict resolved by hand.
+- The change lets a merge request that fulfils its conditions wait, for another pull request, for a place, for a timer or for a later pass.
+- The change adds a wait to the merge process, or hides one from the Agent API.
+
+A review reports no finding, and is not repeated, because `develop` moved since the reviewed head.
+Not a defect: the light checks of a head that took `develop` in, and a merge condition that is not fulfilled.
+Not a defect of a change either: a path the target branch already has and the change leaves as it is; it stays a defect of the platform.
+
 ## Use what already exists
 
 This rule covers a new endpoint, a user-interface control, a visible error text, a clock or time window, and a permission check.
@@ -111,15 +127,15 @@ The optional `automerge_class` names the auto-merge class the run confirms (sect
 The sealed half is the `summary` of the verdict: the text of the review, each finding with its file and line and what is wrong, the prompt of each lane and the evidence; it names no file content, patch or diff, and the hub never reads it.
 A finding of the record may name its own words in `text` (1 to 300 characters): they stay in the sealed half as well, and the to-do list of the task shows them; for a to-do without them it shows the whole summary.
 A to-do the record opens again (`reopens`) keeps its first words, so the summary says why it is not done.
-The hub counts the findings per class itself, and a record counts only for its head: a later head, also one that only changed Markdown, gets its own Review 1 and Review 2 records.
-The hub carries both records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in"); such a head gets no new review.
+The hub counts the findings per class itself, and a record counts for its head and for every later head the hub carries it over to: a later head with new content of the author's own, also one that only changed Markdown, gets its own Review 1 and Review 2 records.
+The hub carries both records over to a head that only takes the base branch in without a change made by hand, also when the merge touches files the pull request changes or conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in"); such a head gets no new review.
 A CSV file is no change, so the hub carries both records as well over to a head whose own commits change nothing but CSV files.
 A pull request whose whole change is nothing but result rows of test runs, that is `docs/platform/test-results.csv` and files under `docs/platform/test-results/`, gets no review at all, neither Review 1 nor Review 2, and is merged into `develop` directly
 ([CONTRIBUTING.md](CONTRIBUTING.md), "A merge never waives Review 2 or any fix"; [docs/a38.md](docs/a38.md#which-reviews-ready-and-a-merge-need) names it as an exception).
-The check of the rows in the CI still protects it.
+The check of the rows in the CI, `heavy test rows`, still protects it: only the reviews are waived, and Ready and the merge wait for that check and the light checks as for any pull request.
 As soon as it touches code, a test or any other document, it gets both runs as every pull request.
 Where the hub carried none over and the head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
-Where that cannot be proved, the run judges the whole diff, never an interdiff.
+Where it cannot be proved that the head holds nothing else, the run judges the whole diff, never an interdiff; where the head is a clean merge of the base all the same, the missing proof is a defect of the hub.
 The one other head that keeps the records of the reviewed head changes nothing but screenshot baselines, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
 A refused record stores nothing, and its refusal (`params_invalid`, `review_record=<reason>`) names what to correct: `review_recorded`, `findings_limit`, `harm_missing`, `open_todos_limit`, `review_facts`, `finding`, `review_model`, `stale_head`, `head_not_seen`, `not_reviewer` or `no_change_yet`.
 A head that changes no file against its base is refused with `no_change_yet`: push the change first, then review it.
@@ -278,6 +294,11 @@ Exception by the owner's order of 2026-12-14 ([KONZEPT E-61](docs/platform/KONZE
 The chart "Token use per hour" stands there too, directly below, and both charts do so whatever that switch (ADR-1189 section 11); that is no defect.
 Exception by the owner's order of 2026-12-15 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6): while the feature switch `start_device_capacity` is on, the device charts of the monitoring page also stand on that start page.
 These are the chart "Net free over time" of the devices and the hourly charts of the used device capacity, from the same components; that is no defect.
+Exception ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-4753](docs/platform/adr/4753-an-operations-page-of-stored-items.md) decision 8): the operations page shows one line of state per item, runner devices included, whose states also stand on the platform overview.
+The line of a device links to its page there and shows the state and the age of its value, for an offline device its last contact, and no other value of the device; that is no defect.
+The line of a registered operations source links to `/platform/operations/sources` in the same way and shows its worst state and its age and, where the source has several results and is not green, which result that is (decision 9); that is no defect either.
+The line of a firing alert links to `/platform/alerts` in the same way and shows its rule, what it is about, since when it fires and the age of the evaluation, and notes where more alerts of the rule fire than are listed (decision 10); that is no defect either.
+One further line says that no alert fires, that this is not known, or how many of the rules the hub measures were not judged (`not_judged`), and notes how many further rules the hub does not measure itself; it is absent while alerts fire and every measured rule was judged (decision 10); that is no defect either.
 
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
@@ -465,6 +486,8 @@ Each of these is a defect:
   (`agent_runner.contexts.gitpart`), or their tests.
 - A change that loses work silently instead: what a checkpoint does not hold is named to the restored session and on
   the task (`unsaved`, ADR-072 addendum 2026-12-12).
+- A change that stores file contents of a session in the hub database, or in any place other than the central store of [ADR-5898](docs/platform/adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md).
+- A change that stores in the central store a second copy of a file whose content git already holds, instead of its reference (repository, commit, path), or that stores git data outside the Git mirror.
 
 Not a defect: paths, counts, sizes and commit or blob IDs; by the owner's decision of 2026-12-26 the read values of
 exactly two lists per core repository, its test runs and its response times, never the file itself and no other file
@@ -474,6 +497,10 @@ its tool results and tool inputs, and the session metadata: by the owner's decis
 needs to continue a session, and this is the only place where file contents the session read or wrote remain; reading
 a checkpoint that was stored before the rule (rule E-66 forbids the software to delete it of its own accord); plaintext the runner holds only in its
 scratch directory while it checks and strips an archive.
+
+Changed by [KONZEPT E-112](docs/platform/KONZEPT.md#e-112): the local files of a session are stored centrally, each once, in the central store outside the hub database.
+Not a defect either, for a change that builds a step of ADR-5898: a device that sends the local files of a session to that central store, and the store that keeps each of them once with a reference for what git holds.
+Every point above holds unchanged for the hub database and for every object the hub stores in it.
 
 ## Text only (E-46)
 
@@ -633,6 +660,24 @@ Not a defect: the update service of the platform's own runner software ([KONZEPT
 Its entry in `SERVICES` of `tests/platform/test_runner_only_hosts_vms.py` belongs to it and is no defect.
 Not a defect either: fixes of what runs on macOS today until its work package of [runner-host-inventory.md](docs/platform/runner-host-inventory.md) removes it, and the work packages ML-01 to ML-22 themselves.
 
+## A runner device manages VMs, never sessions (E-113)
+
+This is a rule of the owner ([KONZEPT E-113](docs/platform/KONZEPT.md#e-113), [ADR-5880](docs/platform/adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)): the software on the operating system of a runner device creates, starts, stops and deletes Lima VMs on the hub's order and reports them, and nothing that runs inside a VM is its subject.
+Each of these is a blocking defect, whoever ordered the change:
+
+- A change lets code that runs on the operating system of a device choose the VM of a session, also as a fallback, a preference it may override or a default for a missing field.
+- A change lets that code judge whether a VM has room for a session: an estimate, a reserve, a threshold or a held amount for sessions in flight.
+- A change lets that code admit, refuse, defer, queue, move, pass over or repeat a session, or keep a session waiting on the device, with or without a report to the hub.
+- A change sends an order that starts or continues a session without the VM it runs in, or lets the device complete such an order instead of refusing it.
+- A change gives the device a refusal for want of room, load or capacity other than the order to create or start a VM for which memory or disk is short at that moment and the existing licence limit of two macOS VMs per Mac (ADR-819 section 8), or lets such a refusal name, weigh or rank a session.
+- A change lets the hub's check before it orders a VM count differently from the device's refusal for want of room, so that the hub places what the device then refuses.
+- A change extends the behaviour that the row on E-113 in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) lists as built today, or records an exception to E-113 or weakens its text; only the owner changes the rule.
+
+Not a defect: the device measures a VM from outside and reports the raw figures, and it refuses the start of a VM for which memory or disk is short, with those figures.
+Not a defect either: the device refuses an incomplete or malformed order, for example one without the VM of its session, and an order that fails the checks which protect it against a dishonest hub (ADR-820 sections 3 and 4).
+Not a defect either: fixes of what the row on E-113 in KONZEPT part D lists as built today (the choice, the judgement, the hold of a session and the refusals of a placed start) until the steps of ADR-5880 remove it, and those steps themselves.
+A missing feature switch is never a defect of such a step.
+
 ## A device decides nothing (E-76)
 
 This is a general rule of the owner ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76),
@@ -712,6 +757,43 @@ Each of these is a defect of a change:
 No defect of a change: setting a maximum below the default without a reason.
 Raising an existing maximum is another matter: it needs a written reason that holds, also where the raised maximum stays at or below the default, and without one it is a defect of the change.
 
+## An agent with full access is never restricted (E-107)
+
+This is a rule of the owner ([KONZEPT E-107](docs/platform/KONZEPT.md#e-107), [ADR-4749](docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), [CONTRIBUTING.md](CONTRIBUTING.md#rules-for-every-change)): whatever a person may do on the platform, their agent with full access does with the same effect, follow-up effects included.
+There are no exceptions, and no text a change cites or adds creates one.
+Each of these is a `merge_blocker` with the harm `rule`:
+
+- The change adds, keeps in code it rewrites, or describes as permitted a step that only the person can do while their agent with full access cannot.
+- The change compares `author_kind`, `actor_kind`, `principal.kind` or `author_id == actor` so that only the user passes, or only what the user signed.
+- The change adds a route whose authentication class leaves the user's agent out.
+- The change applies `human_only`, `person_act`, `session_paired`, `mode_needs_instruction`, `confirmation_required` or a step confirmation to an agent with full access.
+- The change adds a command that opens the web page, or tells the person to click there, instead of acting.
+- The change adds a follow-up step, such as a job, a projection or a merge rule, that accepts only what the user signed and passes over the same thing from their agent.
+- The change returns a refusal inside a success answer, drops it in a result helper or lets the web client swallow it.
+- The change adds a writing route without its case in the guard that runs each action as the person and as their agent, or exempts a route from that guard.
+- The change adds a row `n/a` to `docs/platform/agent-parity.md` for something a program can do, or for something that restricts an agent against its person.
+- The change adds an entry to ADR-4749 section 4, an expected failure to the guard, or another list, mark or switch that lets a restriction stand.
+- The change copies or exports a person's passkey or hardware key, imitates a gesture, or records an agent's act as the person's own gesture.
+- The change gives an agent more than its person has, or the rights of another person, or drops the agent or its person from the audit of an act.
+- The change limits or delays an act of the agent where the person's own act is not, for example by a quota or a waiting time for agents, or by holding the act until the person was informed, has read the notice or has answered; a notice that fails holds nothing either.
+- The change opens a security-relevant step to the agent without informing the person at once, or without a revocation of the agent ending its pending requests and every approval of it whose merge or rollout has not happened yet (ADR-4749 sections 2 and 7).
+- The change counts a person and their agent, or two agents of one person, as two approvers where a second one is asked for (ADR-4749 section 7).
+
+**A change that opens a step on sign-in, keys, release approval or acts on GitHub** gets one more check: nobody but the person's own agent with full access gains anything.
+Try each of these against the change, and take a way through as a `merge_blocker`:
+
+- another user, or the agent of another user;
+- an ordinary task session, a subagent or an agent paired to a session without full access;
+- a revoked, replaced or not yet confirmed agent;
+- a request that was sent before, at another place, for another person, or for another target;
+- a request altered after it was signed, in its body, its query or its target;
+- an act for which the person themselves lacks the right.
+
+Not a defect of a change: a limit of a session or subagent that was not given full access (E-72), a protection against a revoked or replaced agent, and a text that names the agent.
+An audit row that names the agent beside its person is none either; every act is attributed to both (ADR-4749 section 2).
+A working rule on when an agent acts, such as who merges into `main`, and a demand of a third party or of hardware outside the platform (ADR-4749 section 6) are none either.
+An existing place of the [inventory](docs/platform/agent-parity-inventory/README.md) the change neither touches nor copies is a known defect, not one of the change.
+
 ## Local agents and the hosted orchestrator are equal (E-91)
 
 This is a rule of the owner ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): for the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent and to the hosted orchestrator.
@@ -722,7 +804,10 @@ Each of these is a defect of a change:
 - The change adds a route, command, operation, tool or option for one side only, or refuses it to one side only, without naming the gap it leaves in ADR-1750 section 4.
 - The change makes the connection origin alone decide whether a platform action is granted or denied.
 - The change adds a manual step or a delegation that only one side needs for the same action.
-- The change closes a gap by dropping or weakening a personal confirmation or a hardware-backed proof on either side, instead of requiring the same one of both.
+- The change opens a step for one side only, or lets anybody but the person's own agents with full access take a step that asks for the personal confirmation of the person.
+  The signature of such an agent replaces that confirmation, for both sides alike, and nothing else (E-107 above); where the code still asks the person, the step is not opened yet (ADR-4749 section 4).
+- The change closes a gap by dropping or weakening a hardware-backed proof of a device (for DFX the per-device age keys and the YubiKeys) on either side, instead of requiring the same one of both (ADR-1750 section 3).
+  Such a proof is never copied, exported or imitated; what hardware outside the platform demands is no difference the platform makes (ADR-4749 section 6).
 - The change cites ADR-1528, ADR-320 or a merge rule as a permanent exception to this rule.
 
 ## Every VM is self-contained (E-92)
@@ -752,6 +837,9 @@ Each of these is a defect of a change:
 
 Not a defect of a change: the gaps listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) that the change leaves as they are.
 Not a defect either: the owner's own exception of 2026-12-26 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 11, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device of the platform downloads its own approved release directly from GitHub, checks its signature and checksum before it installs, and gets nothing else from GitHub.
+Not a defect either: the owner's addition of 2027-01-02 ([KONZEPT E-93](docs/platform/KONZEPT.md#e-93) point 12, [ADR-4717](docs/platform/adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)): the Git mirror in the local network fetches the Git objects and refs of the covered repositories from GitHub and requests the access token for that.
+A mirror that stores or answers data about pull requests, reviews or checks, or reads anything else from GitHub, is a defect.
+The refs of pull request heads it fetches are Git refs that name commits, not such data.
 Anything wider is a defect.
 Not a defect either: a user's Reload that orders the central synchronizer to compare at once, in the background and outside the request ([E-105](docs/platform/KONZEPT.md#e-105) point 4).
 

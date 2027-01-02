@@ -224,7 +224,8 @@ SPEC_AUDIT_FIXED = (
 SPEC_AUDIT_PATTERNS = {
     # 04-crypto.md section 4.7
     "log": "genesis invite invite_revoke accept role wg_create wg_archive grant ungrant device_assign device_unassign"
-    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke trust",
+    " device_assign_org device_unassign_org remove rotate admit agent_add support_grant support_revoke trust"
+    " agent_access",  # ADR-4880
     # 02-data-model.md section 2.4.1
     "session": "requested vm_assigning vm_ready sandbox_ready agent_starting prompt_delivering working idle suspended"
     " resuming stopping stopped failed",
@@ -394,6 +395,8 @@ KOR76_AUDIT = "auth.session_renew"
 ATT01_AUDIT = "attachment.stored"
 # ADR-106 section 5: a VNC tunnel joined and ended (metadata only).
 ADR106_AUDIT = "vnc.connect vnc.close"
+# ADR-5285: the conversation of a person's agent with a session's browser joined and ended (metadata only).
+ADR5285_AUDIT = "browser_operate.connect browser_operate.close"
 # ADR-113 section 2 (contracts/changes/ADR-113.md): an admin set the workgroups of a company GitHub account.
 ADR113_AUDIT = "github.enablement"
 # spec 16 section 18.1 (CI-01): one step of the platform's own checks of a pull request head (or, ADR-865, of the
@@ -472,7 +475,8 @@ SPEC_ATTENTION = {
     "pending": (
         "since_desc",
         "queued starting operation test_vm work_vm github_wait checks mail host subagent quota_wait"
-        " urgency_hold device",
+        " urgency_hold device"
+        " repair_place",  # ADR-5456 (contracts/changes/ADR-5456.md)
     ),
     "unknown": ("since_desc", "device_silent test_unreported"),
     "done": (
@@ -781,6 +785,8 @@ ORG_KAS_AUDIT = "credential.reveal"
 2026-12-23, contracts/changes/ORG-KAS.md)."""
 ADR940_TAKEOVER_AUDIT = "agent.takeover"
 """The takeover of a parked hosted orchestrator by the next main session of its task (ADR-940 section 7, 2026-12-22)."""
+ADR4880_AUDIT = "agent.proof"
+"""An agent with full access proved an act with its own key, in place of a passkey (contracts/changes/ADR-4880.md)."""
 FOLLOW_RETRY_AUDIT = "task.follow_retry"
 """A person took a task's failed sub-task follow up again (ADR-906 section 2, contracts/changes/FOLLOW-RETRY.md)."""
 TOPIC_MOVE_AUDIT = "topic.move_retry"

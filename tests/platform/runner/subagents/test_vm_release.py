@@ -6,6 +6,9 @@ afterwards."""
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -152,14 +155,14 @@ def test_every_other_child_is_left_alone(rig: Rig) -> None:
 
 
 async def grandchild(found: SKit, child: str) -> str:
-    """A `suspended` child of `child` on the same VM (depth 2)."""
+    """A `suspended` child of `child` on the same VM, one level deeper."""
     row = await found.stored(child)
     grand = uuid7()
     async with found.env.pool.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, parent_id, depth, state, created_at)"
-            " VALUES (%s, %s, %s, %s, %s, %s, 2, 'suspended', now())",
-            (grand, row.task_id, row.org_id, row.wg_id, row.vm_id, child),
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, 'suspended', now())",
+            (grand, row.task_id, row.org_id, row.wg_id, row.vm_id, child, row.depth + 1),
         )
     return grand
 
@@ -515,9 +518,9 @@ def test_a_stop_the_guest_does_not_confirm_answers_false(rig: Rig) -> None:
 
 
 class _Vms:
-    """The work VMs of the daemon as `Turns._jobs` asks them: a `WorkVms` without VMs. `ending_with` and
-    `jobs_running` are the real ones; the rows of the VMs (`records.for_scope`) and the answer of each VM (`_jobs`) are
-    set by the test."""
+    """The work VMs of the daemon as `Turns._ends_with` asks them: a `WorkVms` without VMs. `ending_with`, `under_way`
+    and `jobs_running` are the real ones; the rows of the VMs (`records.for_scope`) and the answer of each VM (`_jobs`)
+    are set by the test, and `on_read` runs with every read of such a row."""
 
     def __init__(self, env: Any, monkeypatch: pytest.MonkeyPatch) -> None:
         from agent_runner.workvm import records as workvm_records  # noqa: PLC0415
@@ -529,11 +532,16 @@ class _Vms:
         # VM ID -> its jobs, a coroutine function that answers them, an error to raise, or None: it never answers
         self.answers: dict[str, Any] = {}
         self.asked: list[str] = []
+        self.logs: list[str] = []
+        self.on_read: Callable[[], None] = lambda: None
         vms = object.__new__(WorkVms)
-        vms.runs = {}
-        vms.deps = SimpleNamespace(db=env.pool)  # type: ignore[assignment]
+        vms.runs, vms.starting, vms.queue, vms.hub_calls = {}, {}, [], {}
+        vms.job_calls, vms.calls, vms.ending, vms.unsure = Counter(), Counter(), {}, {}
+        vms.marking = asyncio.Lock()
+        vms.deps = SimpleNamespace(db=env.pool, log=self.logs.append)  # type: ignore[assignment]
 
         async def for_scope(_db: Any, *, task_id: str, session_id: str | None) -> Any:
+            self.on_read()
             return self.task if session_id is None else self.session.get(session_id)
 
         async def jobs(vm: Any) -> list[dict[str, Any]]:
@@ -550,9 +558,14 @@ class _Vms:
         workvm_service.install(env.context, vms)
         self.vms = vms
 
-    def vm(self, vm_id: str, answer: Any, state: str = "running") -> Any:
+    def vm(self, vm_id: str, answer: Any, state: str = "running", task_id: str | None = None) -> Any:
         self.answers[vm_id] = answer
-        return SimpleNamespace(id=vm_id, state=state)
+        return SimpleNamespace(id=vm_id, state=state, task_id=task_id)
+
+
+def job_of(session_id: str, workvm_id: str = "wvm-elsewhere") -> Any:
+    """A job of this daemon as `WorkVms.runs` holds it."""
+    return SimpleNamespace(identity=SimpleNamespace(session_id=session_id), workvm_id=workvm_id)
 
 
 RUNNING = [{"state": "running"}]
@@ -638,7 +651,7 @@ def test_only_a_job_the_end_of_the_child_would_end_keeps_it(
         work = _Vms(env, monkeypatch)
         monkeypatch.setattr(turns, "JOBS_S", 0.2)
         if case == "daemon_job":
-            work.vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
+            work.vms.runs = {"job-1": job_of(child)}
         elif case == "unreadable":
             work.session[child] = work.vm("wvm-own", WorkVmError("workvm_unreachable"))
         elif case == "no_answer":
@@ -665,12 +678,18 @@ def test_only_a_job_the_end_of_the_child_would_end_keeps_it(
 
 
 async def teardown(found: SKit, work: _Vms, sid: str) -> list[str]:
-    """The real teardown of an ended session (`WorkVms.session_ended`): the IDs of the VMs it deletes."""
+    """The real teardown of an ended session (`WorkVms.session_ended`): the IDs of the VMs it deletes. A deletion that
+    spares a running job (`unless_busy`) is refused as the real one refuses it."""
+    from agent_runner.workvm.manager import InUse  # noqa: PLC0415
+
     deleted: list[str] = []
     vms: Any = work.vms
 
-    async def delete(vm: Any, *, reason: str) -> None:
+    async def delete(vm: Any, *, reason: str, unless_busy: bool = False) -> bool:
+        if unless_busy and work.answers[vm.id] == RUNNING:
+            raise InUse
         deleted.append(vm.id)
+        return True
 
     async def leave(_session: Any) -> None:
         return None
@@ -738,7 +757,7 @@ def test_a_job_below_a_child_seen_only_at_the_end_keeps_the_child_and_its_own(
         assert await turns_of.rests(vm_id, [child, grand]) == {child: True, grand: True}
 
         if where == "daemon_job":
-            work.vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=grand))}  # type: ignore[dict-item]
+            work.vms.runs = {"job-1": job_of(grand)}
         else:
             work.answers["wvm-job"] = RUNNING
         released = await turns_of.release(vm_id, [child, grand])
@@ -754,6 +773,373 @@ def test_a_job_below_a_child_seen_only_at_the_end_keeps_the_child_and_its_own(
 
         work.vms.runs, work.answers["wvm-job"] = {}, ENDED
         assert (await turns_of.release(vm_id, [child]))[child] is True
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("where", ["own_vm", "task_vm", "daemon_job"])
+def test_a_job_two_levels_below_a_child_keeps_it(rig: Rig, monkeypatch: pytest.MonkeyPatch, where: str) -> None:
+    """The sessions below the child are followed down to any depth (`store.below`), not only to its own children."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        great = await grandchild(found, await grandchild(found, child))
+        assert (await found.stored(great)).depth == 3
+        work = _Vms(env, monkeypatch)
+        if where == "own_vm":
+            work.session[great] = work.vm("wvm-job", RUNNING)
+        elif where == "task_vm":
+            work.task = work.vm("wvm-job", RUNNING)
+            await set_state(found, parent, "stopped")
+        else:
+            work.vms.runs = {"job-1": job_of(great)}
+        turns_of = found.controller.turns
+        assert await turns_of.rests(vm_id, [child]) == {child: False}
+        assert await turns_of.release(vm_id, [child]) == {child: False}
+        assert (await found.stored(child)).state == "suspended"
+
+        work.vms.runs, work.answers["wvm-job"] = {}, ENDED
+        assert await turns_of.release(vm_id, [child]) == {child: True}
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize(
+    ("work_vms", "seen"),
+    [(True, "before"), (True, "at_the_last_look"), (False, "before")],  # without work VMs there is one look only
+)
+def test_a_job_below_a_child_on_another_device_keeps_it(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, work_vms: bool, seen: str
+) -> None:
+    """ADR-093 addendum PR-5503: this device has no row of a session below the child elsewhere; the hub names the child
+    with `jobs_below` while a job runs there, also when the word arrives while the child is judged."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        turns_of, told = found.controller.turns, found.ops.kit.session_env
+        word = {"sessions": [{"session_id": child, "jobs_below": True}]}
+        if work_vms:
+            work = _Vms(env, monkeypatch)
+            if seen == "at_the_last_look":
+                work.on_read = lambda: setattr(told, "desired", word)
+        if seen == "before":
+            told.desired = word
+            assert await turns_of.rests(vm_id, [child]) == {child: False}
+        assert await turns_of.release(vm_id, [child]) == {child: False}
+        assert (await found.stored(child)).state == "suspended"
+
+        if work_vms:
+            work.on_read = lambda: None
+        told.desired = {"sessions": [{"session_id": child}]}
+        assert await turns_of.rests(vm_id, [child]) == {child: True}
+        assert await turns_of.release(vm_id, [child]) == {child: True}
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("what", ["call", "job", "start", "request"])
+def test_a_job_that_starts_after_the_work_vm_answered_keeps_the_child(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """The work VM of the grandchild answered that no job runs and is not asked again. What begins while the device
+    reads for the last time which VMs go - a call, its job, a start or a request in flight - still counts."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        grand = await grandchild(found, child)
+        work = _Vms(env, monkeypatch)
+        work.session[grand] = work.vm("wvm-job", ENDED)
+        vms: Any = work.vms
+
+        def begins() -> None:
+            if not work.asked:
+                return
+            if what == "call":
+                vms.job_calls[grand] = 1
+            elif what == "job":
+                vms.runs = {"job-1": job_of(grand, "wvm-job")}
+            elif what == "start":
+                vms.starting = {("session", grand): object()}
+            else:
+                vms.queue = [SimpleNamespace(session_id=grand)]
+
+        work.on_read = begins
+        calls = len(controls(found))
+        assert await found.controller.turns.release(vm_id, [child]) == {child: False}
+        assert work.asked == ["wvm-job"]
+        assert controls(found)[calls:] == []
+        assert (await found.stored(child)).state == "suspended"
+        assert vms.ending == {}
+
+    run(rig, body)
+
+
+def test_no_job_starts_for_a_session_that_goes_and_a_job_of_a_session_that_left_stays(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The other session of the task rests when the child is judged, so the task VM seems to stay, and ends while the
+    child is being stopped: its own teardown sees the child, and the child's teardown is then the last one. The task VM
+    nobody asked stays with its job. Meanwhile no call of a session that goes starts one."""
+    from agent_runner.sessions import stop  # noqa: PLC0415
+    from agent_runner.workvm.manager import SESSION_ENDING, CallFailed  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        other, child, _first = await resting(found)
+        row = await found.stored(child)
+        grand = await grandchild(found, child)
+        work = _Vms(env, monkeypatch)
+        work.task = work.vm("wvm-task", RUNNING, task_id=row.task_id)
+        control_stop = stop._control_stop
+        deleted: list[str] = []
+        refused: list[tuple[str, str]] = []
+
+        async def while_it_stops(stop_env: Any, session_id: str, vm_id: str | None = None) -> tuple[str, str | None]:
+            for sid in (child, grand):
+                with pytest.raises(CallFailed) as failed:
+                    await work.vms.call(None, await found.stored(sid), "workvm_exec", {"command": "true"})
+                refused.append((failed.value.error, failed.value.message))
+            await set_state(found, other, "stopped")
+            deleted.extend(await teardown(found, work, other))
+            return await control_stop(stop_env, session_id, vm_id)
+
+        monkeypatch.setattr(stop, "_control_stop", while_it_stops)
+        assert await found.controller.turns.release(str(row.vm_id), [child]) == {child: True}
+        assert work.asked == []  # at the only look the other session kept the task VM
+        assert refused == [("unavailable", SESSION_ENDING)] * 2
+        monkeypatch.setattr(stop, "_control_stop", control_stop)
+        await found.tick()  # the end of the child ends the grandchild
+        assert (await found.stored(grand)).state == "stopped"
+        for sid in (child, grand):
+            deleted += await teardown(found, work, sid)
+        assert deleted == []
+        assert work.vms.ending == {}
+        assert f"runner.workvm kept_for_job workvm_id=wvm-task task_id={row.task_id}" in work.logs
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("outcome", ["refused", "raises", "unconfirmed"])
+def test_the_sessions_of_an_end_that_did_not_begin_may_start_jobs_again(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, outcome: str
+) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        row = await found.stored(child)
+        work = _Vms(env, monkeypatch)
+        release = found.controller.turns.release
+
+        async def no_stop(_env: Any, _session_id: str) -> bool:
+            assert work.vms.ending == {child: row.task_id}
+            if outcome == "raises":
+                raise RuntimeError("store")
+            return False
+
+        if outcome == "unconfirmed":
+            found.guest.fail["control"] = GuestUnreachable("x")
+        else:
+            monkeypatch.setattr(turns, "stop_session", no_stop)
+        if outcome == "raises":
+            with pytest.raises(RuntimeError, match="store"):
+                await release(str(row.vm_id), [child])
+        else:
+            assert await release(str(row.vm_id), [child]) == {child: False}
+        # one that is `stopping` ends all the same
+        assert work.vms.ending == ({child: row.task_id} if outcome == "unconfirmed" else {})
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("written", [True, False])
+def test_the_work_vms_keep_the_hold_before_anything_is_stopped(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, written: bool
+) -> None:
+    """ADR-093 addendum PR-5764: a daemon that restarts after the stop finds the hold on the rows of the work VMs. When
+    the store does not take it, nothing is stopped and the sessions may start jobs again."""
+    from agent_runner.workvm import records  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        row = await found.stored(child)
+        grand = await grandchild(found, child)
+        work = _Vms(env, monkeypatch)
+        marked: list[tuple[str, set[str], str]] = []
+
+        async def mark(_db: Any, task_id: str, session_ids: Any) -> None:
+            marked.append((task_id, set(session_ids), (await found.stored(child)).state))
+            if not written:
+                raise RuntimeError("store")
+
+        monkeypatch.setattr(records, "mark", mark)
+        release = found.controller.turns.release
+        if written:
+            assert await release(str(row.vm_id), [child]) == {child: True}
+        else:
+            with pytest.raises(RuntimeError, match="store"):
+                await release(str(row.vm_id), [child])
+            assert work.vms.ending == {}
+        assert marked == [(row.task_id, {child, grand}, "suspended")]
+        assert (await found.stored(child)).state == ("stopped" if written else "suspended")
+
+    run(rig, body)
+
+
+def test_a_job_below_a_child_reported_while_the_hold_is_written_keeps_the_child(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-093 addendum PR-5764: the hub's word on a job below the child on another device arrives while the rows of the
+    work VMs take the hold. Nothing is stopped, the parent is told nothing and the sessions may start jobs again."""
+    from agent_runner.workvm import records  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        told, release = found.ops.kit.session_env, found.controller.turns.release
+        work = _Vms(env, monkeypatch)
+        mark = records.mark
+
+        async def told_meanwhile(db: Any, task_id: str, session_ids: Any) -> None:
+            await mark(db, task_id, session_ids)
+            told.desired = {"sessions": [{"session_id": child, "jobs_below": True}]}
+
+        monkeypatch.setattr(records, "mark", told_meanwhile)
+        calls, pinged = len(controls(found)), len(found.pinged)
+        assert await release(vm_id, [child]) == {child: False}
+        assert (await found.stored(child)).state == "suspended"
+        assert controls(found)[calls:] == []
+        assert len(found.pinged) == pinged
+        assert work.vms.ending == {}
+        assert any(f"release_kept child_session_id={child} vm_id={vm_id} reason=job" in line for line in found.lines)
+        assert not any(f"released child_session_id={child}" in line for line in found.lines)
+
+        monkeypatch.setattr(records, "mark", mark)
+        told.desired = {"sessions": [{"session_id": child}]}
+        assert await release(vm_id, [child]) == {child: True}
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("stays", [False, True])
+@pytest.mark.parametrize("reread", ["fails", "is_cancelled"])
+def test_an_end_nobody_could_read_starts_no_job_until_the_row_of_the_child_says_that_it_stays(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, reread: str, stays: bool
+) -> None:
+    """The stop committed `stopping`, or never began, and the read of the row after it gives no answer: the sessions
+    below the child start no job meanwhile, and the slot pass of the work VMs reads the row (`_settle_unsure`)."""
+    from agent_runner.workvm import records  # noqa: PLC0415
+    from agent_runner.workvm.manager import SESSION_ENDING, CallFailed  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        row = await found.stored(child)
+        grand = await grandchild(found, child)
+        below = await found.stored(grand)
+        work = _Vms(env, monkeypatch)
+        staying, asked = records.staying, asyncio.Event()
+
+        @asynccontextmanager
+        async def unread(*_args: Any, **_kwargs: Any) -> AsyncIterator[Any]:
+            asked.set()
+            if reread == "fails":
+                raise RuntimeError("store")
+            await asyncio.sleep(3600)
+            yield None
+
+        async def stop(_env: Any, session_id: str) -> bool:
+            if not stays:
+                await set_state(found, session_id, "stopping")
+            monkeypatch.setattr(records, "staying", unread)
+            return False
+
+        monkeypatch.setattr(turns, "stop_session", stop)
+        release = asyncio.ensure_future(found.controller.turns.release(str(row.vm_id), [child]))
+        await asked.wait()
+        if reread == "is_cancelled":
+            release.cancel()
+        with pytest.raises(RuntimeError if reread == "fails" else asyncio.CancelledError):
+            await release
+        monkeypatch.setattr(records, "staying", staying)
+
+        both = {child: row.task_id, grand: row.task_id}
+        assert work.vms.ending == both
+        with pytest.raises(CallFailed) as failed:
+            await work.vms.call(None, below, "workvm_exec", {"command": "true"})
+        assert (failed.value.error, failed.value.message) == ("unavailable", SESSION_ENDING)
+        await work.vms._settle_unsure()
+        assert work.vms.ending == ({} if stays else both)
+        assert work.vms.unsure == {}
+
+    run(rig, body)
+
+
+def test_an_end_under_way_is_waited_for_before_jobs_may_start_again(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The stop answers while the child's change to `stopping` is not committed yet: the release waits for it, and the
+    sessions that end with the child start no job."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        row = await found.stored(child)
+        grand = await grandchild(found, child)
+        work = _Vms(env, monkeypatch)
+        stopped, commit = asyncio.Event(), asyncio.Event()
+
+        async def ends() -> None:
+            async with env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.session SET state = 'stopping' WHERE id = %s", (child,))
+                stopped.set()
+                await commit.wait()
+
+        ending = asyncio.ensure_future(ends())
+
+        async def stop(_env: Any, _session_id: str) -> bool:
+            await stopped.wait()
+            return False
+
+        monkeypatch.setattr(turns, "stop_session", stop)
+        going = {child, grand}
+        end = asyncio.ensure_future(found.controller.turns._end(row, going))
+        await stopped.wait()
+        await asyncio.sleep(0.3)
+        waited = not end.done()
+        commit.set()
+        await ending
+        assert await asyncio.wait_for(end, 5) is False
+        assert waited
+        assert work.vms.ending == dict.fromkeys(going, row.task_id)
+        assert work.vms.unsure == {}
+
+    run(rig, body)
+
+
+def test_all_work_vms_share_one_bound(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A work VM that comes in after the first answer is asked within what is left of `JOBS_S`."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        other, child, _first = await resting(found)
+        vm_id = str((await found.stored(child)).vm_id)
+        monkeypatch.setattr(turns, "JOBS_S", 1.0)
+        work = _Vms(env, monkeypatch)
+
+        async def slow() -> list[dict[str, Any]]:
+            await asyncio.sleep(0.6)
+            await set_state(found, other, "stopped")
+            return ENDED
+
+        work.session[child], work.task = work.vm("wvm-own", slow), work.vm("wvm-task", slow)
+        assert await found.controller.turns.release(vm_id, [child]) == {child: False}
+        assert work.asked == ["wvm-own", "wvm-task"]
 
     run(rig, body)
 

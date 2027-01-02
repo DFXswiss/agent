@@ -207,6 +207,34 @@ def test_among_equally_occupied_devices_the_free_figure_orders_while_every_one_h
         connection.rollback()
 
 
+@pytest.mark.parametrize("delay", [{"reports_behind": 301.0}, {"prompts_waiting": 3}], ids=["reports", "prompts"])
+def test_a_device_whose_runner_is_delayed_takes_a_check_last(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, delay: dict[str, Any]
+) -> None:
+    """A delayed device (`core.delayed`) comes after every other one whatever its occupancy and its score, and still
+    takes the check when it is the only one with room."""
+    announce(scene)
+    room = Capacity(vm_memory_budget_mib=16384)
+    idle = Load(score=10, measured_at=scene.now())
+    late = Candidate(device_id=scene.short.id, online=True, capacity=room, load=idle, **delay)
+    busy = Candidate(
+        device_id=scene.room.id, online=True, capacity=room, load=dataclasses.replace(idle, score=80), occupancy=3
+    )
+    found: list[Candidate] = []
+    monkeypatch.setattr(load, "candidates", lambda db, wg, now, seconds, reserved_now: found)
+    with scene.desk.hub.pool.connection() as connection:
+
+        def order() -> list[str]:
+            chosen = store.eligible(connection, scene.desk.wg, 2, scene.now(), 90, locked=False)
+            return [device for device, _class in chosen]
+
+        found[:] = [late, busy]
+        assert order() == [scene.room.id, scene.short.id]
+        found[:] = [late, dataclasses.replace(busy, online=False)]
+        assert order() == [scene.short.id]
+        connection.rollback()
+
+
 def test_without_room_anywhere_the_request_ends_no_room(scene: Moves) -> None:
     """The job finds no device with room: the request ends `gone` with `no_room`, and its source runs the check."""
     session = linked(scene)

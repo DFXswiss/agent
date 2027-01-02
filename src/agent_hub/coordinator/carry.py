@@ -190,6 +190,11 @@ _CARRIED_NAMED = (
 merged pull requests names it, with its position (from 1); a name of no listed core repository has none. `OFFSET 0`
 keeps the lookup of one pull request a query of its own, so the planner neither joins nine relations at once nor reads
 the driver states of other tasks (ADR-1191)."""
+_CARRIED_OF = (
+    "SELECT k.n, c.carry FROM unnest(%s::uuid[], %s::int[]) WITH ORDINALITY AS k(repo_id, number, n)"
+    f" CROSS JOIN LATERAL ({_carried('k.repo_id', 'k.number')} OFFSET 0) c"
+)
+"""`_CARRIED` of several core pull requests by their repository and number, each with its position (from 1)."""
 
 
 @dataclass(frozen=True)
@@ -494,6 +499,21 @@ def carried_runs(connection: Connection, repo_id: UUID, number: int) -> frozense
     `others` (module docstring, "Counted")."""
     rows = connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall()
     return frozenset(run for (carry,) in rows for run in _runs(carry))
+
+
+def carried_runs_of(
+    connection: Connection, pulls: Sequence[tuple[UUID, int]]
+) -> dict[tuple[UUID, int], frozenset[int]]:
+    """`carried_runs` of the core pull requests `pulls`, those without a carried run left out: one statement for all of
+    them (`_CARRIED_OF`), none without a pull request."""
+    if not pulls:
+        return {}
+    found: dict[tuple[UUID, int], set[int]] = {}
+    columns = ([pull[0] for pull in pulls], [pull[1] for pull in pulls])
+    for position, carry in connection.execute(_CARRIED_OF, (*columns, store.MODE)).fetchall():
+        for run in _runs(carry):
+            found.setdefault(pulls[int(position) - 1], set()).add(run)
+    return {pull: frozenset(runs) for pull, runs in found.items()}
 
 
 def carried_at(connection: Connection, repo_id: UUID, number: int) -> tuple[tuple[int, datetime], ...]:

@@ -299,6 +299,11 @@ describe('parseFleet', () => {
       held_vms: { count: 3, bytes: null, reasons: [{ reason: 'unknown', count: 5, since: oldest }, reason] },
       low_disk: null,
     });
+    // whichever of them the hub names first
+    expect(judged({ held_vms: { ...held, reasons: reasons.toReversed() }, low_disk: null }).storage_notice).toEqual({
+      held_vms: { ...shown, reasons: [{ reason: 'unknown', count: 5, since: oldest }, reason] },
+      low_disk: null,
+    });
     for (const bad of [
       undefined,
       null,

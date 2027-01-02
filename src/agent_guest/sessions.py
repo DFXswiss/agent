@@ -5,7 +5,11 @@
 * user ``unit.user_name(id)`` (``s-`` and 30 hex digits of the ID) with the lowest free UID of 20000-29999 (neither a
   user nor a group ID), its own group with the same ID, shell ``/usr/sbin/nologin``, no home created by ``useradd``
 * ``/srv/sessions/<id>/{work,home,home/.claude}`` owned by the session user, 0700, and a pre-seeded
-  ``home/.claude/.claude.json`` (onboarding done, ``work`` trusted); ``/srv/sessions/<id>`` itself stays root's
+  ``home/.claude/.claude.json`` (onboarding done, ``work`` trusted); ``/srv/sessions/<id>`` itself stays root's.
+  A session created from a context archive is shown to its program under the session directory its conversation was
+  written with (``agent_guest.shown``, ``conversation-root`` in the session directory): the directory on disk and
+  ``Session.workspace`` stay the session's own, the unit binds it under both names (``_spec``), and ``work`` is
+  trusted under the shown one
   (0711), so the session cannot swap ``work``/``home`` for links that root code (transcript, scanner) would follow
 * the session token: 32 random bytes b64u; only its SHA-256 goes into the journal database and the session cache
   (``State.save_session``); the token itself stays in memory until the unit gets it as environment (through the
@@ -91,14 +95,17 @@ control process finishes it as ``suspended`` (``reattach``; KOR-09, AUD-02 NA-03
 A request with ``restore {claude_session_id, object_id}`` (ADR-072 section 7) creates the sandbox from the context
 staged before with ``POST /v1/contexts/{id}/stage`` (``contexts.py``): without a staging of this session ID whose
 ``context.json`` names the same Claude session the request is ``state_conflict`` and nothing is created. The stage
-already rewrote the transcript for this session's directory and wrote the record keys of the restored transcript;
-the create only moves the staged transcript, workspace and ``transcript-baseline.json`` into the new directories and
+already prepared the transcript (left as it is where the new sandbox can be shown under the directory the conversation
+names, rewritten for the directory its program will name otherwise) and wrote the record keys of the restored
+transcript; the create only moves the staged transcript, workspace, ``transcript-baseline.json`` and the record of the
+shown directory into the new directories and
 hands them to the session user (``contexts.restore``, KOR-33 review no. 9: no heavy work under the manager's lock or
 inside the runner's create timeout) - before ``sandbox_ready``, so the workspace scanner takes the restored files as
 its baseline and the transcript follower does not journal the earlier turns again -, removes the staging and starts
 the agent with ``--resume <claude_session_id>``. A ``suspended`` session of this ID (it ran here before, moved to
 another VM and comes back, review no. 14) is resumed the same way: its conversation files and workspace are replaced
-by the staged ones first. ``restore`` and ``resume_claude_session_id`` together are ``request_invalid``.
+by the staged ones first; a staging that names another directory than that sandbox is shown under is
+``state_conflict`` (``_same_path``). ``restore`` and ``resume_claude_session_id`` together are ``request_invalid``.
 
 A ``suspended`` session is started again by a new ``POST /v1/sessions`` with the same ID (resume, normally with
 ``resume_claude_session_id``): same user and directories, a new token and harness file. It continues the conversation
@@ -187,6 +194,7 @@ from agent_guest import (
     relay,
     rules_notice,
     screenshots,
+    shown,
     skills,
     terminal_pane,
     tmux,
@@ -654,7 +662,7 @@ def _drain_and_end(prompts: queue.Queue[tuple[str, str] | Typed | None]) -> list
     step under the queue's own mutex, as ``_put_first`` does: the stopped worker's ``get`` takes either the old head
     before the drain or the end mark after it, never a prompt from between two steps of it, so the order of the
     prompts stays (Review 2 of #1138 at d882cd2a). An end mark already waiting is dropped, as the drain never hands
-    one over. What a person typed goes with the terminal it came from, which ends with the worker."""
+    one over. What a person typed is refused in the terminal it came from (``SessionManager._refuse_typed``)."""
     with prompts.mutex:
         waiting = [prompt for prompt in prompts.queue if isinstance(prompt, tuple)]
         prompts.queue.clear()
@@ -662,12 +670,6 @@ def _drain_and_end(prompts: queue.Queue[tuple[str, str] | Typed | None]) -> list
         prompts.unfinished_tasks += 1
         prompts.not_empty.notify()
     return waiting
-
-
-def _typed_waits(prompts: queue.Queue[tuple[str, str] | Typed | None]) -> bool:
-    """Whether what a person asked for in the terminal still waits in the queue."""
-    with prompts.mutex:
-        return any(isinstance(prompt, Typed) for prompt in prompts.queue)
 
 
 @dataclass
@@ -691,6 +693,9 @@ class _CodexRunning:
     prompts: queue.Queue[tuple[str, str] | Typed | None] = field(default_factory=queue.Queue)
     queued: set[str] = field(default_factory=set)
     """The registered prompts handed to this worker that are not decided yet (``_codex_turn``)."""
+    typed: list[Typed] | None = field(default_factory=list)
+    """(Under the manager's lock.) What a person asked for in the terminal and has no answer to yet, in the queue or
+    taken by the worker; no other copy of it exists. None once this worker takes nothing more (``_refuse_typed``)."""
     settle_until: float | None = None
     """(Under the manager's lock, ``monotonic``.) A control ``interrupt`` was sent: the next registered prompt is held
     until then, counted from the end of the interrupted turn (``_settle``), because a credit or model pause interrupts
@@ -802,6 +807,14 @@ class SessionManager:
         if found is None or found.context["claude_session_id"] != restore["claude_session_id"]:
             raise SessionError("state_conflict")
         return found
+
+    def _same_path(self, session_id: str, staged: contexts.Staged | None) -> None:
+        """``state_conflict`` for a staged context whose conversation names another session directory than the
+        existing sandbox of ``session_id`` is shown under (``contexts.keeps_path``): a sandbox keeps the text its
+        program was started with, and ``contexts.stage`` writes a staging for it while the sandbox exists - only a
+        staging from before the sandbox can differ. Nothing is moved then."""
+        if staged is not None and not contexts.keeps_path(staged, self.paths.session_dir(session_id)):
+            raise SessionError("state_conflict")
 
     def _further_check(self, data: Mapping[str, Any], agent: AgentRuntime) -> None:
         """The checks of a start of a further program (ADR-1027): what it does not run yet (``further_limit``,
@@ -1016,7 +1029,9 @@ class SessionManager:
         for sub in ("work", "home", *runtime):
             os.mkdir(f"{base}/{sub}", 0o700)
         owned = [f"{base}/work", f"{base}/home"]
-        self._seed_runtime(base, start.agent, owned, start.model_id, start.profile)
+        # a restored conversation names the session directory as its archive did (`agent_guest.shown`)
+        seen = base if staged is None else contexts.staged_base(staged, base)
+        self._seed_runtime(base, start.agent, owned, start.model_id, start.profile, work=f"{seen}/work")
         for path in owned:
             self.system.chown(path, uid)
         if staged is not None:
@@ -1032,10 +1047,14 @@ class SessionManager:
         owned: list[str],
         model_id: str | None = None,
         profile: Mapping[str, Any] | None = None,
+        *,
+        work: str | None = None,
     ) -> None:
+        """The runtime's own files of a new session. ``work``: the work directory as the program will name it (None:
+        ``<base>/work``), the one Claude Code is told to trust."""
         if agent == "claude":
             seeded = f"{base}/home/.claude/.claude.json"
-            Path(seeded).write_text(claude_json(f"{base}/work"), encoding="utf-8")
+            Path(seeded).write_text(claude_json(work or f"{base}/work"), encoding="utf-8")
             os.chmod(seeded, 0o600)
             owned.extend((f"{base}/home/.claude", seeded))
             return
@@ -1112,6 +1131,7 @@ class SessionManager:
         staged: contexts.Staged | None,
     ) -> None:
         folder_key = self._unlock(data) or self._meta(existing.id).get("folder_key")
+        self._same_path(existing.id, staged)
         if data.get("fs_key") is not None:
             try:
                 # the journal key again (its file opens again with the folder key; a lost one is written anew)
@@ -1210,6 +1230,7 @@ class SessionManager:
                     body[questions.ATTEMPT] = data[questions.ATTEMPT]
             if type(data.get(prompts.TURNS)) is int:
                 prompts.started(db, session.id, data[prompts.TURNS])
+            early_stop.started(db, session.id, data)
             self.context.journal.insert(db, "session.state", body, session.id)
             if repos:
                 draftpr.seed(db, data["task_id"], repos)
@@ -1242,6 +1263,8 @@ class SessionManager:
             codex=self.paths.codex,
             agy=self.paths.agy,
             launcher=self.paths.launcher,
+            # the name a restored conversation's paths carry (`agent_guest.shown`); None: the session's own
+            shown_as=shown.read_root(self.paths.session_dir(session_id)),
         )
 
     def _command(self, session_id: str, start: _Start) -> tuple[list[str], dict[str, str]]:
@@ -1392,13 +1415,6 @@ class SessionManager:
 
     def _open_terminal(self, session: Session, running: _CodexRunning) -> terminal_pane.SessionTerminal:
         """The pane of this launch, there from the start like the first program's; ``_launch_codex`` has it watched."""
-
-        def queued(typed: Typed) -> bool:
-            if running.stop.is_set():
-                return False
-            running.prompts.put(typed)
-            return True
-
         terminal = terminal_pane.SessionTerminal(
             session_id=session.id,
             base=self.paths.session_dir(session.id),
@@ -1409,10 +1425,42 @@ class SessionManager:
             sockets=self.paths.terminal_sockets,
             helper=(self.paths.helper_python, self.paths.helper),
             chown=self.system.chown,
-            queue=queued,
+            queue=partial(self._queue_typed, running),
         )
         terminal.open_pane()
         return terminal
+
+    def _queue_typed(self, running: _CodexRunning, typed: Typed) -> bool:
+        """Queue what a person asked for in the terminal; ``False`` when the worker takes nothing more. The check and
+        the queueing are one step under the lock a suspend, a stop and a reload tell the worker to stop under, so
+        nothing is queued behind them. It counts as open until its answer (``_CodexRunning.typed``)."""
+
+        def done(answer: dict[str, Any] | None) -> None:
+            with self._lock:
+                self._answered(running, tracked)
+            typed.done(answer)
+
+        tracked = Typed(typed.kind, typed.text, done)
+        with self._lock:
+            if running.stop.is_set() or running.typed is None:
+                return False
+            running.typed.append(tracked)
+            running.prompts.put(tracked)
+        return True
+
+    @staticmethod
+    def _answered(running: _CodexRunning, typed: Typed) -> None:
+        """(Under the lock.) ``typed`` is open no more."""
+        if running.typed is not None and typed in running.typed:
+            running.typed.remove(typed)
+
+    def _refuse_typed(self, running: _CodexRunning) -> None:
+        """The worker ``running`` takes nothing more from the terminal, and the terminal is told of everything still
+        open that it was not taken. Called before the terminal closes."""
+        with self._lock:
+            waiting, running.typed = running.typed or [], None
+            for typed in waiting:
+                typed.done(None)
 
     def _terminal_pass(self, session_id: str, terminal: terminal_pane.SessionTerminal) -> float | None:
         """One look at the pane of a session of the second program: a client the person left ends the session as the
@@ -1487,12 +1535,14 @@ class SessionManager:
         tap: Tap | None = None
         # the rights profile's write right decides the file changes of both further programs
         writes = profiles.writes_files(self.profile(session_id))
+        # the work directory as the program names it, which for a restored session is not the text on disk
+        seen = shown.work(session.workspace)
+        rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes, shown=seen)
         if running.start.agent == "agy":
-            rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes)
             tools = running.start.tools or {}
             protocol = antigravity_runtime.session(
                 process.transport,
-                session.workspace,
+                seen,
                 running.env["PLATFORM_SESSION_TOKEN"],
                 model_id=model_id,
                 access=running.start.access,
@@ -1507,12 +1557,11 @@ class SessionManager:
             # every session of the second program: the hub's model (none only from a hub without the family's named
             # default: then the program's own), and every file change decided by the session's policy, as the third
             # program's permission requests (ADR-1027 amendment of 2026-12-13)
-            rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes)
             tap = Tap(process.transport)
             protocol = CodexStdioSession(
                 tap,
                 # a resume names its thread only: the program finds the rollout in its state directory
-                ThreadConfig(model_id, session.workspace, instructions, resume_thread_id=running.start.resume),
+                ThreadConfig(model_id, seen, instructions, resume_thread_id=running.start.resume),
                 turn_timeout=float(running.start.limits["runtime_max_sec"]),
                 paths=antigravity_runtime.path_check(rules),
             )
@@ -1557,16 +1606,11 @@ class SessionManager:
                 return False
             try:
                 if self._orchestrator_listed(session_id, running, process):
-                    # a worker told to stop meanwhile hands the prompt on under the lock (`_codex_turn`, `_hand_over`)
-                    if isinstance(prompt, Typed):
-                        self._typed(session_id, protocol, prompt, running)
-                    else:
-                        self._settle(running)
-                        self._codex_turn(session_id, protocol, prompt, running)
+                    self._codex_take(session_id, protocol, prompt, running)
+                elif isinstance(prompt, Typed):
+                    prompt.done(None)  # the program ended before it got it
             finally:
-                if isinstance(prompt, tuple):
-                    with self._lock:
-                        running.queued.discard(prompt[0])
+                self._taken(running, prompt)
             if running.stop.is_set():
                 return False
             current_session = self.context.state.session(session_id)
@@ -1575,6 +1619,25 @@ class SessionManager:
             if process.poll() is not None:
                 return True
         return False
+
+    def _codex_take(
+        self, session_id: str, protocol: PipedSession, prompt: tuple[str, str] | Typed, running: _CodexRunning
+    ) -> None:
+        """Run what the worker took. One told to stop meanwhile hands the prompt on under the lock (``_codex_turn``,
+        ``_hand_over``)."""
+        if isinstance(prompt, Typed):
+            self._typed(session_id, protocol, prompt, running)
+        else:
+            self._settle(running)
+            self._codex_turn(session_id, protocol, prompt, running)
+
+    def _taken(self, running: _CodexRunning, prompt: tuple[str, str] | Typed) -> None:
+        """What the worker took waits no more."""
+        with self._lock:
+            if isinstance(prompt, Typed):
+                self._answered(running, prompt)
+            else:
+                running.queued.discard(prompt[0])
 
     def _orchestrator_listed(
         self, session_id: str, running: _CodexRunning, process: codex_runtime.RunningProcess
@@ -1661,8 +1724,9 @@ class SessionManager:
         told = running.stop.is_set() or session_id in self._stopping
         # outside the lock, as the first program's (`_ended`): the journal lookup may take a moment
         how = self._piped_end(session_id, running) if failed and not told else None
+        self._refuse_typed(running)
         if running.protocol is not None:
-            running.protocol.teardown()
+            running.protocol.teardown()  # closes the terminal's connections too
         if running.terminal is not None:
             running.terminal.close()
         ended = False
@@ -1835,7 +1899,7 @@ class SessionManager:
             raise OSError("Codex turn failed")
         moved: int | None = None
         early: dict[str, Any] | None = None
-        checked: tuple[int, str] | None = None
+        checked: tuple[int, str | None] | None = None
         if result.failure is None:  # an interrupted or failed turn has no final text to read
             # a successful turn's final text against the hub's rules, as the first program's `Stop` reads it, only for
             # a session whose start carried the early-stop rule: without it the turn ends as before #2194
@@ -1885,7 +1949,7 @@ class SessionManager:
         moved: int | None = None,
         early: dict[str, Any] | None = None,
         *,
-        checked: tuple[int, str] | None = None,
+        checked: tuple[int, str | None] | None = None,
         record: Record | None = None,
         ended: str | None = None,
         stop_error: str | None = None,
@@ -1913,7 +1977,7 @@ class SessionManager:
             if early is not None:
                 body["early_stop"] = early
             if checked is not None:
-                body["early_stop_checked"], body["early_stop_scope"] = checked
+                body.update(early_stop.proof(checked))
             self.context.journal.insert(db, "session.state", body, session_id)
 
     def submit_codex(self, session_id: str, prompt_id: str, text: str) -> bool:
@@ -1963,13 +2027,15 @@ class SessionManager:
         """``suspend`` of the second program (``control_routes/control.py``): from ``idle`` or ``prompt_delivering``, by
         a worker of this process; everything else is ``state_conflict``, and so is the third program, which cannot
         continue a conversation. The check and the begin of the stop are one step under the lock the worker accepts
-        (``_codex_turn``) and the routes queue (``submit_codex``) a prompt under, so no turn begins in between.
+        (``_codex_turn``) and the routes and the terminal queue (``submit_codex``, ``_queue_typed``) a prompt under, so
+        no turn begins in between and nothing is queued behind the stop.
 
-        A prompt that waits with the worker becomes the next turn, so the suspend is refused; a reload, a stop and an
-        initial prompt nobody decided yet (the runner hands that one over only once) refuse it as well. Only while an
-        ``interrupt`` settles (``settle_until``: a credit or model pause) the pause comes first, as for the first
-        program: each waiting registration is dropped (``prompts.drop``) and the runner hands it over again with the
-        resume; a text typed in the terminal goes with it."""
+        A prompt that waits with the worker becomes the next turn, so the suspend is refused, also while the worker
+        holds what a person typed before its turn (``_CodexRunning.typed``); a reload, a stop and an initial prompt
+        nobody decided yet (the runner hands that one over only once) refuse it as well. Only while an ``interrupt``
+        settles (``settle_until``: a credit or model pause) the pause comes first, as for the first program: each
+        waiting registration is dropped (``prompts.drop``) and the runner hands it over again with the resume. A text
+        typed in the terminal has no such copy: the terminal is told that it was not taken (``_refuse_typed``)."""
         with self._lock:
             session = self.context.state.session(session_id)
             running = self._codex.get(session_id)
@@ -1984,7 +2050,7 @@ class SessionManager:
             ):
                 raise SessionError("state_conflict")
             settling = running.settle_until is not None and self.monotonic() < running.settle_until
-            if not settling and (running.queued or _typed_waits(running.prompts)):
+            if not settling and (running.queued or running.typed):
                 raise SessionError("state_conflict")
             for prompt_id in sorted(running.queued):
                 prompts.drop(self.context.journal, session_id, prompt_id)
@@ -2093,9 +2159,10 @@ class SessionManager:
         server); the first prompt carries the notice with ``sentence``. Like the first program's: a new token, the
         state stays (nothing journaled), ``agent_ended`` and ``agent_starting`` are emitted. ``False`` when the session
         is neither idle nor waits for its first prompt (``waits_fresh``), has no thread yet, is being stopped or its
-        worker is unknown. A thread that has had no turn has no rollout, and the program refuses to resume it (a moved
-        orchestrator, whose prompt the runner holds until the import): the new unit then starts a new thread, whose ID
-        replaces the old one (``_codex_thread``)."""
+        worker is unknown. What a person typed and no turn has yet is refused in the terminal, which closes. A thread
+        that has had no turn has no rollout, and the program refuses to resume it (a moved orchestrator, whose prompt
+        the runner holds until the import): the new unit then starts a new thread, whose ID replaces the old one
+        (``_codex_thread``)."""
         with self._lock:
             session = self.context.state.session(session_id)
             running = self._codex.get(session_id)
@@ -2124,6 +2191,7 @@ class SessionManager:
             running.begin.set()
             # the prompts it has not taken yet go to the next worker (`_hand_over`), never lost with the old one
             running.handed.extend(_drain_and_end(running.prompts))
+            self._refuse_typed(running)
             protocol = running.protocol
         try:
             if protocol is not None:
@@ -2590,6 +2658,7 @@ class SessionManager:
                 codex.stop.set()
                 codex.begin.set()
                 codex.prompts.put(None)
+                self._refuse_typed(codex)
                 if codex.protocol is not None:
                     codex.protocol.teardown()
             self._starts.pop(session_id, None)
@@ -3087,6 +3156,7 @@ class SessionManager:
                 db.execute(f"DELETE FROM {table} WHERE session_id = ?", (session_id,))
             screenshots.forget(db, session_id)
             prompts.forget(db, session_id)
+            early_stop.forget(db, session_id)
             if task_id is not None:
                 db.execute("DELETE FROM guest_meta WHERE key = ?", (f"draft_pr:{task_id}",))
             self.context.state.forget_session(session_id, db)

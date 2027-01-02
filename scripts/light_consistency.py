@@ -1,6 +1,7 @@
 """The fast consistency tests of the light check `platform-pr-check` (CONTRIBUTING.md "Heavy test suites").
 
     python3 -I scripts/light_consistency.py platform|web|ui|launcher
+    python3 -I scripts/light_consistency.py platform guards|1/2|2/2
 
 A consistency test checks files of the repository - closed lists, contracts, ADR anchors, documentation, hygiene, pins -
 alone, together with the code they describe or through a double on the loopback interface, and needs no PostgreSQL,
@@ -11,8 +12,12 @@ part on a runner of its own (ADR-1998, amendment on runners of their own).
 
 - `platform`: the listed pytest paths or node IDs of `tests/platform`, with the configuration of the suite
   (`tests/platform/pytest.ini`) and four workers; run it in a checkout without `web/node_modules`, since the hygiene
-  scan walks `web/` and skips `node_modules` only after reading its tree (the part `platform` runs no `npm ci`; the
-  part `web` runs it in its own checkout).
+  scan walks `web/` and skips `node_modules` only after reading its tree (no part that runs these tests runs
+  `npm ci`; the part `web` runs it in its own checkout).
+- `platform guards`, `platform 1/2` and `platform 2/2`: the same run in three pieces, each in a job of its own, so that
+  no job comes near its time limit (ADR-1998, amendment of 2027-01-02). `guards` runs the guards below and the tests
+  that read develop's history (`HISTORY_TESTS`), which the guard of the runner raises fetches; the other two share the
+  rest of the list by file and by measured seconds (`dealt`). The three together run exactly what `platform` runs.
 - `web`: the listed Vitest files of `web/tests` in the project `node` (no jsdom), after `npm ci` in `web/`.
 - `ui`: both selected jsdom tests; a dispatch on a feature branch runs them only when the branch changed `web/`
   against develop or the comparison fails, every other run runs both (`ui_tests`). The part `web` runs `web` and
@@ -21,8 +26,8 @@ part on a runner of its own (ADR-1998, amendment on runners of their own).
   needs its fresh row (ADR-2559).
 - `launcher`: the one guard of `tests/platform/launcher` that reads the launcher's build (`LAUNCHER_GUARD`), alone.
   The heavy run `web/static checks of the end-to-end tests` runs it right after `make launcher-check`
-  wrote that build; no light job builds the launcher (ADR-1998, amendment on runners of their own), so the part
-  `platform` skips that guard in its tests (`LAUNCHER_CHECK=skipped`) and waits for no build.
+  wrote that build; no light job builds the launcher (ADR-1998, amendment on runners of their own), so the parts that
+  run `platform` skip that guard in their tests (`LAUNCHER_CHECK=skipped`) and wait for no build.
 
 Every listed file must exist (a renamed test would otherwise drop out of the run unnoticed); the exit code is the one of
 the test run, 2 for a missing file, a wrong argument or an unfit environment. `tests/platform/test_light_consistency.py`
@@ -35,10 +40,11 @@ same, or some tests fail for the setup alone (`unfit`): `test_hygiene` and `rele
 `test_skeleton` runs the console scripts through `PATH`. So `platform` first checks these three and, when one differs,
 names it with its remedy and ends with 2 before any test runs; it changes no test and skips none.
 
-Before its tests `platform` runs the guard of the runner raises, `scripts/runner_raises.py` (`raise_guard`, ADR-1299
-amendment of 2026-12-22): only in GitHub Actions (`GITHUB_ACTIONS` "true") with `--fetch`, which fetches develop's
-history without file contents into the job's shallow checkout, so every pull request and release head is checked;
-elsewhere it checks the clone as it is and fetches nothing. Its findings fail the run.
+Before its tests `platform`, and in the jobs its piece `guards`, runs the guard of the runner raises,
+`scripts/runner_raises.py` (`raise_guard`, ADR-1299 amendment of 2026-12-22): only in GitHub Actions (`GITHUB_ACTIONS`
+"true") with `--fetch`, which fetches develop's history without file contents into the job's shallow checkout, so every
+pull request and release head is checked; elsewhere it checks the clone as it is and fetches nothing. Its findings fail
+the run.
 
 After that guard `platform` runs `scripts/response_times_touched.py` and `scripts/due_tests.py check` (`touched_guard`)
 against the same history: an endpoint the change touches and did not measure again fails the run. A heavy test run it
@@ -47,6 +53,8 @@ touches that is not renewed or did not pass fails it on develop, staging and mai
 `scripts/inventory_additions.py` runs with them: an existing entry of the hub call inventory the change makes longer
 fails the run (ADR-3427). So does `scripts/page_times.py --touched`: a change of the held pages or of the list of the
 page times fails the run while a row of that list is due or over its bound and not ignored (ADR-3753).
+`scripts/ci_workflow_table.py check` fails the run for an error of the CI workflow table and a limit of it the change
+itself brings; what develop already has is an open defect it names (ADR-3816).
 """
 
 from __future__ import annotations
@@ -61,6 +69,7 @@ import sysconfig
 import tomllib
 from importlib.util import find_spec
 from pathlib import Path
+from types import ModuleType
 from typing import cast
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +78,15 @@ SCHEMA = "light-consistency/v1"
 SUITES = ("platform", "web")
 WEB = ROOT / "web"
 PYTEST_WORKERS = "4"
+GUARDS = "guards"
+"""The piece of `platform` that runs the guards and `HISTORY_TESTS`: a step of the job `platform` of platform-pr-check,
+whose two lists read the history these guards fetch."""
+PIECES = ("1/2", "2/2")
+"""The pieces of `platform` that share the other listed tests (`dealt`), each a job of platform-pr-check."""
+HISTORY_TESTS = ("tests/platform/test_ci_workflows.py", "tests/platform/test_runner_raises_guard.py")
+"""The listed tests that read develop's history of this checkout. The jobs of `PIECES` check out one commit and fetch
+nothing, so these run with the guards, which fetch it; where it is missing in GitHub Actions, the test of the runner
+raises fails, and that of the recorded starts holds a change for errors develop already has."""
 UI_TESTS = ("tests/ui/open-pulls.test.tsx", "tests/ui/release-keys.test.tsx")
 """A fixed pair. Both tests import the shared router and harness, so any web change can affect either one."""
 RAISE_GUARD = ("scripts/runner_raises.py",)
@@ -79,6 +97,7 @@ TOUCHED_GUARDS = {
     "heavy test runs": ("scripts/due_tests.py", "check"),
     "inventory entries": ("scripts/inventory_additions.py",),
     "page times": ("scripts/page_times.py", "--touched"),
+    "CI workflow table": ("scripts/ci_workflow_table.py", "check", "--base", "origin/develop"),
 }
 """The checks of what the change touches that `platform` runs after it (`touched_guard`)."""
 PUSHED = frozenset({"refs/heads/develop", "refs/heads/staging", "refs/heads/main"})
@@ -88,7 +107,7 @@ LAUNCHER_GUARD = (
 )
 """The one guard that reads the launcher's build. `launcher` runs it alone, right after `make launcher-check` wrote
 the build (the heavy run
-`web/static checks of the end-to-end tests`); the part `platform` skips it in its tests (`LAUNCHER_CHECK`)."""
+`web/static checks of the end-to-end tests`); the light jobs skip it in their tests (`LAUNCHER_CHECK`)."""
 LAUNCHER_SKIP = "LAUNCHER_CHECK"
 """The variable by which the job tells its platform tests to skip that guard; `launcher` runs the guard without it."""
 INSTALL = 'python3 -m pip install -e ".[platform,platform-test,login]"'
@@ -168,9 +187,8 @@ def unfit(root: Path) -> list[str]:
     return problems
 
 
-def _shard_seconds(table: Path) -> dict[str, float]:
-    """The measured seconds per test file of the shard table `table`, read by `scripts/pytest_shard.py` (`scripts/` is
-    no package and not on mypy's path)."""
+def _shards() -> ModuleType:
+    """`scripts/pytest_shard.py` as a module (`scripts/` is no package and not on mypy's path)."""
     spec = importlib.util.spec_from_file_location(
         "light_consistency_pytest_shard", Path(__file__).with_name("pytest_shard.py")
     )
@@ -178,7 +196,25 @@ def _shard_seconds(table: Path) -> dict[str, float]:
     assert spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return cast(dict[str, float], module.load_seconds(table))
+    return module
+
+
+def _shard_seconds(table: Path) -> dict[str, float]:
+    """The measured seconds per test file of the shard table `table`."""
+    return cast(dict[str, float], _shards().load_seconds(table))
+
+
+def dealt(tests: list[str], piece: str) -> list[str]:
+    """The tests of `tests` that `piece` of `platform` runs, in their order: `HISTORY_TESTS` for `GUARDS`, and for each
+    of `PIECES` its share of the rest. A file goes whole to one piece, the longest first and each to the piece with the
+    fewest measured seconds so far, as the shards of a suite are dealt out (`assign` of scripts/pytest_shard.py); it
+    reads nothing but the list and the committed table, so every job computes the same pieces."""
+    if piece == GUARDS:
+        return [test for test in tests if file_of(test) in HISTORY_TESTS]
+    rest = [test for test in tests if file_of(test) not in HISTORY_TESTS]
+    seconds = {f"tests/platform/{name}": took for name, took in _shard_seconds(LIST.parent / "shard_seconds").items()}
+    shards = _shards().assign([file_of(test) for test in rest], len(PIECES), seconds)
+    return [test for test in rest if shards[file_of(test)] == PIECES.index(piece) + 1]
 
 
 def command(suite: str, tests: list[str]) -> list[str]:
@@ -199,6 +235,10 @@ def command(suite: str, tests: list[str]) -> list[str]:
             "--import-mode=importlib",
             "-p",
             "no:cacheprovider",
+            # No listed test times a statement of a hub, for which tests/platform/heap.py collects the whole heap before
+            # every test: 48 s of worker time over the 24,377 tests of the list
+            "-p",
+            "no:heap",
             "-n",
             PYTEST_WORKERS,
             "--dist=loadfile",
@@ -278,8 +318,10 @@ def main(argv: list[str]) -> int:
         return run_ui()
     if argv == ["launcher"]:
         return run_launcher()
-    if len(argv) != 1 or argv[0] not in SUITES:
+    piece = argv[1] if len(argv) == 2 and argv[0] == "platform" else ""
+    if argv[:1] not in [[suite] for suite in SUITES] or (argv[1:] and piece not in (GUARDS, *PIECES)):
         print(f"usage: light_consistency.py {'|'.join(SUITES)}|ui|launcher", file=sys.stderr)
+        print(f"       light_consistency.py platform {'|'.join((GUARDS, *PIECES))}", file=sys.stderr)
         return 2
     suite = argv[0]
     tests = listed()[suite]
@@ -294,8 +336,9 @@ def main(argv: list[str]) -> int:
         for problem in problems:
             print(f"- {problem}", file=sys.stderr)
         return 2
-    guarded = (raise_guard(), *map(touched_guard, TOUCHED_GUARDS)) if suite == "platform" else ()
-    run = command(suite, tests)
+    guards = suite == "platform" and piece not in PIECES
+    guarded = (raise_guard(), *map(touched_guard, TOUCHED_GUARDS)) if guards else ()
+    run = command(suite, dealt(tests, piece) if piece else tests)
     print("+ " + " ".join(run), flush=True)
     return subprocess.run(run, cwd=base(suite), check=False).returncode or next((code for code in guarded if code), 0)
 

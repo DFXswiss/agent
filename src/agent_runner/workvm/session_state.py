@@ -4,9 +4,9 @@ ADR-080 section 4). Runs in the journal page's transaction, so the work itself r
 - a session in a final state: its session work VM is torn down, and the task work VM when no other session of the
   task is active; its test runs end `cancelled` and its platform browser session closes (`session_ended`, or
   `task_closed` when its task was closed);
-- a session that was suspended (paused): the VMs it works in are stopped (`WorkVms.pause`, no RAM and no runtime
-  while they stand) unless a job still runs in them - a long build the session waits for keeps running and the idle
-  pass decides as before. The credit stop is the reconcile step `workvm`.
+- a session that was suspended (paused): the VMs it works in are deleted (`WorkVms.pause`, ADR-5782: none is kept
+  stopped) unless a job still runs in them - a long build the session waits for keeps running and the idle pass
+  decides as before. The end without credit is the reconcile step `workvm`.
 """
 
 from __future__ import annotations
