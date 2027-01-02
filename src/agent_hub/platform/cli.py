@@ -128,6 +128,8 @@ MAX_ATTEMPTS = 3
 ENROLLMENTS = "/v1/platform/enrollments"
 LOG_PAGE = 1000
 """Platform log entries per page of `GET /v1/platform/enrollments` (the maximum of the contract)."""
+WRAP_PAGE = 1000
+"""Wraps per request of `POST /v1/platform/key` (the maximum of the contract)."""
 HOURS = 3600
 
 
@@ -137,6 +139,10 @@ class Refused(Exception):
     def __init__(self, code: str) -> None:
         super().__init__(code)
         self.code = code
+
+
+FAILURES = (Refused, httpx.HTTPError, ValueError, KeyError, TypeError)
+"""What a request to the hub ends with when it fails: a refusal, no connection, or an answer of another form."""
 
 
 @dataclass(frozen=True)
@@ -454,7 +460,7 @@ def certify_pending(operator: Operator, devices: Sequence[str], out: TextIO) -> 
     """Certify pending enrollments; the enrollment signatures are verified locally before signing. More than the hub
     takes in one append (`MAX_CERTIFICATIONS`) go in several, each on the head the one before it made. With named
     devices the command ends with the last of them. When a later append fails, the devices certified before it still
-    get the platform key (`sync_key`)."""
+    get the platform key (`sync_key`), and the command ends with the failure of that append."""
     left = set(devices)
     certified, more = _certify_batch(operator, devices, out)
     if not certified:
@@ -465,8 +471,11 @@ def certify_pending(operator: Operator, devices: Sequence[str], out: TextIO) -> 
             return
         try:
             certified, more = _certify_batch(operator, sorted(left), out)
-        except (Refused, httpx.HTTPError):
-            sync_key(operator, out)
+        except FAILURES:
+            try:
+                sync_key(operator, out)
+            except FAILURES:
+                print("platform key not written; the command key writes it", file=out)
             raise
 
 
@@ -550,7 +559,8 @@ def key_bodies(
 def sync_key(operator: Operator, out: TextIO) -> None:
     """`key`: create the epoch of the platform key the verified log calls for (one more than its device
     decertifications) when the hub does not list it, and wrap it for every certified platform device that has no wrap
-    of it (ADR-470). Run by itself after `certify-pending` and `decertify`; repeating it changes nothing."""
+    of it (ADR-470), at most `WRAP_PAGE` wraps per request and the certificate with the first. Run by itself after
+    `certify-pending` and `decertify`; repeating it changes nothing."""
     log, _pending = operator.snapshot()
     if log is None:
         raise Refused("log_empty")
@@ -562,9 +572,14 @@ def sync_key(operator: Operator, out: TextIO) -> None:
     if certificate is None and not wraps:
         print(f"platform key epoch {epoch}: every certified device holds it", file=out)
         return
-    answer = operator.request("POST", "/v1/platform/key", {"certificate": certificate, "wraps": wraps})
     made = "created" if certificate is not None else "kept"
-    print(f"platform key epoch {epoch} {made}; wraps stored {answer['stored']} ignored {answer['ignored']}", file=out)
+    stored = ignored = 0
+    for start in range(0, max(len(wraps), 1), WRAP_PAGE):
+        body = {"certificate": certificate if start == 0 else None, "wraps": wraps[start : start + WRAP_PAGE]}
+        answer = operator.request("POST", "/v1/platform/key", body)
+        stored += answer["stored"]
+        ignored += answer["ignored"]
+    print(f"platform key epoch {epoch} {made}; wraps stored {stored} ignored {ignored}", file=out)
 
 
 def central_certificate(log: VerifiedPlatformLog, key: Ed25519PrivateKey, device: str) -> dict[str, object]:
