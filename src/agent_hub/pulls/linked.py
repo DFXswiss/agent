@@ -369,19 +369,32 @@ _TAKE: LiteralString = (
 `checking` again. Every one of `ends` is returned, with whether it was: one another transaction holds is not waited
 for."""
 _TAKEN_BACK: LiteralString = (
-    "WITH ends AS MATERIALIZED (SELECT DISTINCT w.wg_id, w.epoch, w.tag, w.state, w.checked_at"
+    # the old names, once for each group, name and read state and not for each renamed link: `links` renamed links
+    # have it, and `(epoch, tag)` is that link where it is one alone
+    "WITH old AS MATERIALIZED (SELECT p.wg_id, coalesce(s.same_epoch, s.epoch) AS root_epoch,"
+    " coalesce(s.same_tag, s.tag) AS root_tag, p.org_id, p.repo, p.number, p.state,"
+    ' count(DISTINCT (p.epoch, p.tag)) AS links, min(p.epoch) AS epoch, min(p.tag COLLATE "C") AS tag'
     " FROM unnest(%s::int[], %s::text[]) k(e, t)"
     " JOIN hub.pr_link_pull p ON p.wg_id = %s AND p.epoch = k.e AND p.tag = k.t"
-    " JOIN hub.pr_link s ON s.wg_id = p.wg_id AND s.epoch = p.epoch AND s.tag = p.tag CROSS JOIN LATERAL "
-    + held.MEMBERS.format(wg="s.wg_id", root="(coalesce(s.same_epoch, s.epoch), coalesce(s.same_tag, s.tag))")
+    " JOIN hub.pr_link s ON s.wg_id = p.wg_id AND s.epoch = p.epoch AND s.tag = p.tag"
+    " GROUP BY p.wg_id, coalesce(s.same_epoch, s.epoch), coalesce(s.same_tag, s.tag), p.org_id, p.repo, p.number,"
+    " p.state),"
+    # the other links of each group that keep the end of such a name: the group is read once for each of `old` (read
+    # for each of 50 renamed links of one pull request of 400 links, with the tie of every link each time, it took
+    # 330 to 390 ms)
+    " found AS MATERIALIZED (SELECT DISTINCT g.wg_id, g.epoch, g.tag, g.task_id, w.state, w.checked_at FROM old o"
+    " CROSS JOIN LATERAL "
+    + held.MEMBERS.format(wg="o.wg_id", root="(o.root_epoch, o.root_tag)")
     + " JOIN hub.pr_link_watch w ON w.wg_id = g.wg_id AND w.epoch = g.epoch AND w.tag = g.tag"
     " AND w.state IN ('merged', 'closed')"
     " LEFT JOIN hub.pr_link_pull q ON q.wg_id = g.wg_id AND q.epoch = g.epoch AND q.tag = g.tag"
-    " WHERE (g.epoch, g.tag) <> (p.epoch, p.tag)"
-    " AND (q.tag IS NULL OR (q.org_id, q.repo, q.number) = (p.org_id, p.repo, p.number))"
-    " AND (w.state = p.state OR EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id"
-    " WHERE r.org_id = p.org_id AND r.full_name = p.repo AND c.number = p.number AND c.state = w.state))"
-    " AND NOT EXISTS (" + held.TIE.format() + "))," + _TAKE
+    " WHERE (o.links > 1 OR (g.epoch, g.tag) <> (o.epoch, o.tag))"
+    " AND (q.tag IS NULL OR (q.org_id, q.repo, q.number) = (o.org_id, o.repo, o.number))"
+    " AND (w.state = o.state OR EXISTS (SELECT 1 FROM hub.core_repo r JOIN hub.core_pull c ON c.repo_id = r.id"
+    " WHERE r.org_id = o.org_id AND r.full_name = o.repo AND c.number = o.number AND c.state = w.state))),"
+    # and the tie of each of these links, read once
+    " ends AS MATERIALIZED (SELECT g.wg_id, g.epoch, g.tag, g.state, g.checked_at FROM found g"
+    " WHERE NOT EXISTS (" + held.TIE.format() + "))," + _TAKE
 )
 """Before links are renamed: the ends their old names put on other links of their groups are taken back (`checking`).
 Such a link has no tie and no other name than the old one, and its watch keeps the end the hub holds of the old pull
