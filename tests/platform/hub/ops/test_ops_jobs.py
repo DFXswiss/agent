@@ -416,6 +416,36 @@ def test_a_state_that_comes_back_after_nothing_was_known_is_no_silent_one(
     assert lost(caplog) == ["backup"]
 
 
+def test_a_backup_read_so_slowly_that_the_one_before_ended_comes_back_at_once(
+    hub: HubHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """A pass shows meanwhile that nothing is known. The read finds the state of before, wakes the collection, and the
+    page is green again without a lost event in the log."""
+    monkeypatch.setattr(backup, "STATES", backup.StateStore())
+    context, good = context_of(hub, backup_status_dir=tmp_path), BackupState("ok", (), hub.clock(), None, None)
+    wakes: list[int] = []
+
+    def collected() -> str:
+        jobs.collect_items(context)
+        wakes.append(wakes_of(COLLECT_JOB))
+        return colours(hub)["backup"]
+
+    def slow(_directory: Path, clock: Callable[[], datetime]) -> tuple[datetime, BackupState]:
+        began = clock()
+        hub.clock.advance(backup.CACHE_SECONDS)
+        assert collected() == GREY
+        return clock(), replace(good, read_from=began)
+
+    backup.STATES.put(tmp_path, (hub.clock(), good))
+    assert collected() == GREEN
+    hub.clock.advance(1)
+    monkeypatch.setattr(backup, "compute", slow)
+    assert health_jobs.refresh_backup_state(context) is True
+    assert wakes_of(COLLECT_JOB) == wakes[-1] + 1
+    assert [collected(), collected()] == [GREEN, GREEN]
+    assert lost(caplog) == []
+
+
 @pytest.mark.parametrize("ahead", [-0.5, 0.5])
 def test_a_database_clock_half_a_second_off_hides_and_loses_nothing(
     watch: Watch, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture, ahead: float
@@ -717,6 +747,26 @@ def test_a_result_that_does_not_decide_the_line_of_its_source_is_judged_too(
     for _ in range(3):
         assert line() == ("failed", "log_access")
     assert lost(caplog) == []
+
+
+def test_an_unknown_a_probe_reports_without_an_event_is_logged(
+    watch: Watch, network: Network, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Time brings `unknown` to every other line; of a source it is a result, and its lost event is a defect."""
+    line = line_of("probed sources", watch, monkeypatch, network)
+    context, (key,) = context_of(watch.hub), line.states[0]
+    assert line.unknown is not None
+    steps: list[tuple[Callable[[], object], str, list[str]]] = [
+        (lambda: line.says(True), "ok", []),
+        (line.unknown, "unknown", []),  # its event could still be on the way
+        (lambda: None, "unknown", [key]),
+        (lambda: None, "unknown", []),
+    ]
+    for says, shown, logged in steps:
+        says()
+        jobs.store_sources(context)
+        assert {found["key"]: found["state"] for found in read(watch.hub)["items"]} == {key: shown}
+        assert lost(caplog) == logged
 
 
 def test_the_same_result_of_a_source_after_its_end_is_no_other_one(
