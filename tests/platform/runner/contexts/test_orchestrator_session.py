@@ -6,7 +6,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_runner.contexts import store, vm_retire
+import pytest
+
+from agent_runner.contexts import rest, store, vm_retire
 from agent_runner.contexts.checkpoint import Checkpointer
 from agent_runner.orchestrator import store as orchestrator_store
 
@@ -19,6 +21,38 @@ from .test_checkpoint import AT, due_rows, objects, objects_due, observe, prepar
 async def make_orchestrator(env: Any, sid: str, at: Any) -> None:
     async with env.pool.connection() as conn:
         await orchestrator_store.register(conn, sid, session_id(9), at)
+
+
+@pytest.mark.parametrize(("way", "asked"), [("never", 1), ("forget", 0), ("move", 0)])
+def test_a_request_dropped_before_the_pairing_is_not_made_again(rig: Rig, way: str, asked: int) -> None:
+    """The row of an orchestrator ends with its session (`forget`) or goes over to the next one (`move`). Red before for
+    `move`: the old `dropped` stayed, and an ended session with it is asked again while its VM runs."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        await observe(ck, sid, state="idle", at=AT)
+        vm = await ck.pk.vm()
+        now = ck.contexts.now()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (vm.id,))
+            await conn.execute(
+                "UPDATE runner.context_session SET due_at = NULL, workspace_state = NULL, checkpoint_state = 'dropped',"
+                " last_at = %s WHERE session_id = %s",
+                (now - rest.AGAIN, sid),
+            )
+        if way != "never":
+            await make_orchestrator(env, sid, now)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'stopped' WHERE id = %s", (sid,))
+            if way == "forget":
+                await orchestrator_store.forget(conn, sid)
+            elif way == "move":
+                parked = orchestrator_store.Pairing(sid, session_id(9), "handed_over")
+                await orchestrator_store.move(conn, parked, session_id(8), now)
+            assert await store.mark_unanswered(conn, at=now, after=rest.AGAIN) == asked
+        assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
+
+    run(rig, body)
 
 
 def test_an_orchestrator_session_is_never_checkpointed(rig: Rig) -> None:

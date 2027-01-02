@@ -190,8 +190,9 @@ async def parked_of(conn: AsyncConnection[Any], pairing_id: str) -> Pairing | No
 
 async def move(conn: AsyncConnection[Any], parked: Pairing, session_id: str, at: datetime) -> None:
     """The parked row goes over to the new session `session_id` (`moves.adopt`): the old row and its kept state are
-    deleted (the caller keeps the state again for the new session), the new one is `handed_over` with no claim."""
-    await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (parked.session_id,))
+    deleted (the caller keeps the state again for the new session), the new one is `handed_over` with no claim. The old
+    session is never checkpointed afterwards either (`forget`)."""
+    await forget(conn, parked.session_id)
     await conn.execute(
         "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at, handed_over_at)"
         " VALUES (%s, %s, 'handed_over', %s, %s)",
