@@ -147,9 +147,9 @@ that leads them, with a kept state of 20 further pull requests, links to 40 ende
 with 20 state changes each and 200 operations, one of which ended in each of the last minutes, so nearly each row of a
 page is another task. Every second main session and one subagent of most tasks run. Every second task has a delivered
 fix job, which the machine orders again when nobody works on it, so its ended work and the 60 check runs of its head
-are read too; every fourth one waits for a delivered Review 2, so the time of the result of Review 1 is read. The main
-session created the pull request before it got the job, so a subagent that runs since the job works on it
-(`agent_hub.coordinator.store.Touches.fixes`) and the job waits for that subagent."""
+are read too; every fourth one waits for a delivered Review 2, so the time of the result of Review 1 is read. Each main
+session created its pull request before its job was delivered and its subagents after it, so a running subagent counts
+as started for a fix job, which waits for it (`agent_hub.coordinator.store.Touches.fixes`, ADR-4700 point 8)."""
 RESULTS = (
     "CROSS JOIN LATERAL (VALUES (1, p.review1_result), (2, p.review2_result)) v(run, result) WHERE p.org_id = %(org)s"
 )
@@ -447,6 +447,7 @@ def test_every_request_of_every_open_pull_request_stays_below_the_maximum(
     # the field `work` is read for real: tasks that run a test or a session, that rest, and none at all
     assert {row["work"]["kind"] for row in whole} >= {"running", "waiting", "idle"}
     assert {row["work"]["step"] for row in whole if row["work"]["kind"] == "idle"} >= {"fix_review"}
+    assert {row["work"]["step"] for row in whole if row["work"]["kind"] == "waiting"} >= {"work_running"}
     assert {(row["work"]["by"] or {}).get("kind") for row in whole} >= {"test_run", "session", None}
     for query in queries:
         rows, found, _took = pages(query)

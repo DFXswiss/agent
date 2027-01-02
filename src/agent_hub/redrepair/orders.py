@@ -248,9 +248,9 @@ def _new(connection: Connection, case: Case, now: datetime, hub: Hub) -> Placed 
 
 def _created(connection: Connection, org_id: UUID, owner: UUID, wg_id: UUID, *, now: datetime, hub: Hub) -> TaskRow:
     """The row of a new task as `POST /v1/tasks` stores it for this person, with the program and model the hub chooses
-    for them, and without an event. The caller holds the audit lock, so the choice never takes the lock of the choices
-    of new tasks (`choice.Asked.starts` stays false, as in `agent_hub.sessions.rechoice`): `POST /v1/tasks` takes the
-    audit lock while it holds that one, so the two could wait for each other."""
+    for them, and without an event. The caller holds the audit lock, under which `POST /v1/tasks` chooses as well, so
+    the two count each other. The choice takes no access lock (`choice.Asked.starts` stays false, as in
+    `agent_hub.sessions.rechoice`): the caller places the session next, and the placement lock comes before that one."""
     pinned, model = None, None
     if hub.features.enabled(MULTI_AGENT):
         admin_on = hub.features.enabled(ADMIN_PRIVATE_ACCESSES)

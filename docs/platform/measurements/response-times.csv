@@ -1809,7 +1809,15 @@ WORK coordinator.standstill,0,0,,500,
 
 WORK core_heads.routes_beside_holders,0,0,,500,
 
+WORK covered.created_job,0,0,,500,
+
+WORK covered.pass_beside_requests,0,0,,500,
+
 WORK covered.release_kept,0,0,,500,
+
+WORK covered.release_request,0,0,,500,
+
+WORK covered.statements_at_size,0,0,,500,
 
 WORK decisions.STORED_SQL,0,0,,500,
 
@@ -1917,6 +1925,8 @@ WORK ops.sources,0,0,,500,
 
 WORK opssources.probe,0,0,,500,
 
+WORK outbox.workvm_contested,0,0,,500,
+
 WORK outcomes.of_former,0,0,,500,
 
 WORK outside_hold.follow,0,0,,500,
@@ -1947,6 +1957,8 @@ WORK pulls.open_history,0,0,,500,
 
 WORK pulls.red_notices,0,0,,500,
 
+WORK pulls_done.candidates,0,0,,500,
+
 WORK read_log.admit_sweep_flush,0,0,,500,
 
 WORK readying.long_outage,0,0,,500,
@@ -1968,6 +1980,8 @@ WORK store.executed,0,0,,500,
 WORK stream.heartbeat,0,0,,500,
 
 WORK subscriptions.overview,0,0,,500,
+
+WORK supervision_todos.candidates,0,0,,500,
 
 WORK support.tell_people,0,0,,500,
 

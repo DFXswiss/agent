@@ -30,7 +30,7 @@ import socket as stdsocket
 import ssl
 import struct
 import time
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from types import TracebackType
 from typing import NoReturn
 from urllib.parse import SplitResult, urlsplit
@@ -166,14 +166,18 @@ class ClientSocket:
 
 
 @contextlib.asynccontextmanager
-async def connect(url: str, headers: Mapping[str, str]) -> AsyncIterator[ClientSocket]:
-    """The open WebSocket of `url` (module docstring)."""
+async def connect(
+    url: str, headers: Mapping[str, str], *, start: Callable[[], None] = lambda: None
+) -> AsyncIterator[ClientSocket]:
+    """The open WebSocket of `url` (module docstring); `start` is called right before its connection begins, and what it
+    raises leaves it closed."""
     parts = urlsplit(url)
     secure = parts.scheme == "wss"
     if parts.scheme not in ("ws", "wss") or not parts.hostname:
         raise ValueError("a ws:// or wss:// URL")
     port = parts.port or (443 if secure else 80)
     context = ssl.create_default_context() if secure else None
+    start()
     opening = asyncio.open_connection(
         parts.hostname, port, ssl=context, server_hostname=parts.hostname if secure else None, limit=HEAD_BYTES
     )
