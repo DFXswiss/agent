@@ -2767,6 +2767,10 @@
       "tests/platform/atk/test_program_counterparts.py",
       "tests/platform/runner/relay/test_grants.py"
     ],
+    "src/agent_guest/bundles.py": [
+      "tests/platform/guest/test_bundles.py",
+      "tests/platform/guest/sessions/test_codex_session_kinds.py"
+    ],
     "src/agent_guest/capacity.py": [
       "tests/platform/guest/test_capacity.py",
       "tests/platform/guest/hooks/test_late_decision.py"

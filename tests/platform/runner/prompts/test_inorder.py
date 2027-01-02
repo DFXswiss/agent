@@ -59,6 +59,7 @@ def test_an_error_reaches_its_own_sender_only() -> None:
         done: list[str] = []
 
         async def broken() -> bool:
+            await asyncio.sleep(0)  # the second one queues behind it
             raise RuntimeError("bug")
 
         first = asyncio.create_task(inorder.hand(holder, "s", broken))

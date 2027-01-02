@@ -16,12 +16,14 @@ from typing import Any
 import pytest
 
 from agent_runner.contexts import obligations
+from agent_runner.credentials import session_state as acting_state
 from agent_runner.github import watch
 from agent_runner.guestlink.errors import GuestUnreachable
 from agent_runner.modes import drivers
 from agent_runner.pings.send import stable_ping_id
-from agent_runner.prompts import queue, wake
+from agent_runner.prompts import queue, session_state, wake
 from agent_runner.sessions import journal, records
+from agent_runner.sessions.consume import VmJournal
 from agent_runner.sessions.start import StartFailed
 
 from ..reconcile.rig import Rig
@@ -77,7 +79,7 @@ def test_an_instruction_wakes_a_paused_session_while_the_platform_hands_a_notice
     run(rig, body)
 
 
-def test_each_notice_of_one_turn_is_settled_for_itself(rig: Rig) -> None:
+def test_each_notice_of_one_turn_is_settled_for_itself(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-5761: the guest accepts two notices in one turn and journals one `prompt_accepted` for each. Each is settled
     by its own record, also when the runner started again in between (every record here meets a new reader), a third
     one stays open, and the hub is told of one turn."""
@@ -85,6 +87,13 @@ def test_each_notice_of_one_turn_is_settled_for_itself(rig: Rig) -> None:
 
     async def body(env: Any) -> None:
         pk = await setup(env)
+        # the observer that settles a prompt of the platform runs before the delivery's, as in the daemon
+        observers = [*acting_state.OBSERVERS, *session_state.OBSERVERS]
+        monkeypatch.setattr(
+            pk,
+            "reader",
+            lambda row: VmJournal(pk.kit.session_env, row, handlers=journal.HANDLERS, observers=observers),
+        )
         sid = await pk.add_session(state="idle")
         for notice in (NOTICE, other, third):
             assert await watch._hand(pk.deliverer, sid, notice, CONFLICT, None)
