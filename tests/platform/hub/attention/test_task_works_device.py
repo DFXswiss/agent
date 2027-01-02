@@ -2,11 +2,11 @@
 device socket that connects, sends a heartbeat and goes away (`agent_hub.stream.service`) and the route that retires a
 device (`agent_hub.platform.retire`) -, in batches, with a batch that fails; the comparison of the job of the
 operations runs in every pass of `operations.expire`, corrects every task in transactions bounded by the time they hold
-the audit lock and logs only what it corrected, once and outside the audit lock; a session row keeps the stop of its last turn through a pause and a resume
-without a turn; and `GET /v1/tasks/{task}` names the continuation the runner scheduled whichever record wins, and the
-refused last turn of the task's main session whatever its row names. A heartbeat that clears an offline time announces
-the device as a connect does, and the tasks that depend on the device follow at once, also one that has no running
-operation and whose session is being woken."""
+the audit lock and logs only what it corrected, once and outside the audit lock; a session row keeps the stop of its
+last turn through a pause and a resume without a turn; and `GET /v1/tasks/{task}` names the continuation the
+runner scheduled whichever record wins, and the refused last turn of the task's main session whatever its row names. A
+heartbeat that clears an offline time announces the device as a connect does, and the tasks that depend on the device
+follow at once, also one that has no running operation and whose session is being woken."""
 
 from __future__ import annotations
 
@@ -588,13 +588,11 @@ def _timed(monkeypatch: pytest.MonkeyPatch, seconds: float) -> tuple[Clock, list
     their order."""
     clock = Clock()
     seen: list[str] = []
-    real = operation_jobs.settle_all
 
     def settled(connection: Any, tasks: Any, now: datetime, actor: Any, effects: Effects) -> list[UUID]:
         seen.extend(str(task) for task in tasks)
         clock.now += seconds
-        found: list[UUID] = real(connection, tasks, now, actor, effects)
-        return found
+        return settle_all(connection, tasks, now, actor, effects)
 
     monkeypatch.setattr(operation_jobs, "time", clock)
     monkeypatch.setattr(operation_jobs, "settle_all", settled)
