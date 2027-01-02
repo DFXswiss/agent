@@ -544,7 +544,7 @@ A change that gives a runner device of the platform - by its role: the code, ins
 to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)).
 So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file.
 
-[KONZEPT E-109](docs/platform/KONZEPT.md#e-109) changes this for the login that renews a subscription, and for nothing else ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a): a runner device carries it out, in an ordinary work VM.
+[KONZEPT E-110](docs/platform/KONZEPT.md#e-110) changes this for the login that renews a subscription, and for nothing else ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a): a runner device carries it out, in an ordinary work VM.
 Each of these is a defect:
 
 - A change runs the browser of a login anywhere but in an ordinary work VM of a runner device, of the kind every task session gets, or lets a login pass over the queue of its device.
@@ -624,7 +624,7 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   It allows new runner devices of the platform before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`, everything else as for a runner device, stripped by P6.
   Recording or applying exactly this exception is no defect; anything wider is.
   The owner's own exception to point 6 of 2026-12-25 is none either ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78), [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 13): the one canary task of a production rollout stays bound to the canary device it checks, and it runs in a Lima VM.
-  The change of E-62 for the subscription login is the owner's own as well ([KONZEPT E-109](docs/platform/KONZEPT.md#e-109), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a).
+  The change of E-62 for the subscription login is the owner's own as well ([KONZEPT E-110](docs/platform/KONZEPT.md#e-110), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a).
   Recording or applying it as the section on E-62 above describes it is no defect; anything wider is.
   Not a defect: a row in part D and its `DEVIATIONS` entry for a contradiction that already exists
   on the base branch, when the pull request names the base commit and the place.

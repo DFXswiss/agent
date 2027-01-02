@@ -102,7 +102,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
 - **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device.
   Never build something that keeps it only on one device, only in one browser or only with one local agent.
   "Centrally" means at the central executor of the platform, never on a runner device ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), next point).
-  Only the login that renews a subscription runs elsewhere, in an ordinary work VM of a runner device ([KONZEPT E-109](docs/platform/KONZEPT.md#e-109)); its result is stored centrally like everything else.
+  Only the login that renews a subscription runs elsewhere, in an ordinary work VM of a runner device ([KONZEPT E-110](docs/platform/KONZEPT.md#e-110)); its result is stored centrally like everything else.
 - **Local agents and the hosted orchestrator have the same platform actions** ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): for the same user, every action available on agent.dfx.swiss to a locally connected agent is equally available to the hosted platform orchestrator, and vice versa.
   With the same user rights, resource, state and inputs, both have the same effective capabilities, scope, approval requirements and results.
   Connection origin alone never grants or denies a platform action.
@@ -117,7 +117,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it.
   Never build anything that makes a runner device hold, store, open, renew, measure or log in a subscription or credential, run an operation with a credential, or need Claude Code or another login program on its host.
   Such functions belong to the central executor of the platform, never to a runner device; this applies to devices that run today as well.
-  [KONZEPT E-109](docs/platform/KONZEPT.md#e-109) changes this for the subscription login alone ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a): a runner device carries it out, in an ordinary work VM of the kind every task session gets, from the same devices and through their queue.
+  [KONZEPT E-110](docs/platform/KONZEPT.md#e-110) changes this for the subscription login alone ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a): a runner device carries it out, in an ordinary work VM of the kind every task session gets, from the same devices and through their queue.
   The hub host runs no login, neither in a container nor in a VM nor as a process.
   Never build a separate kind of login VM, a login container, or a proxy or a list of destinations for logins alone.
   A login takes its room from the existing pool and queue of the work VMs: never build a capacity bound for logins alone, such as a limit of their memory, a limit of how many run at the same time, or a pool or queue of their own.
