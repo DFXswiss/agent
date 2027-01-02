@@ -452,6 +452,9 @@
   "src/agent_hub/automerge/readied.py": {
    "DRAFTED_MAX": "size"
   },
+  "src/agent_hub/automerge/recorddecide.py": {
+   "ASKED_MAX": "size"
+  },
   "src/agent_hub/automerge/rules/gate.py": {
    "BRANCH_MAX": "size",
    "COMMAND_MAX": "size",

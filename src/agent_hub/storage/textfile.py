@@ -42,6 +42,8 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_pull_facts_lag_seconds` | histogram | - (from a change of an open head to its kept facts) |
 | `agent_hub_pull_facts_late_total` | counter | - (facts kept more than 120 s after the change) |
 | `agent_hub_pull_facts_failing` | gauge | - (open heads whose last build failed, nothing changed since) |
+| `agent_auto_merge_condition_seconds` | histogram | - (from a head's last merge condition to its merge) |
+| `agent_auto_merge_late_total` | counter | - (merges of the hub more than 30 s after the last condition) |
 | `agent_hub_request_duration_seconds` | histogram | `method`, `route` (template), `kind` (`agent_hub.http.timing`) |
 | `agent_hub_requests_over_budget_total` | counter | `method`, `route`, `kind` (requests over their maximum) |
 | `agent_hub_request_duration_seconds_max` | gauge | `method`, `route`, `kind` (longest since the copy before) |
@@ -207,6 +209,7 @@ from typing import Any
 
 import psycopg
 
+from agent_hub.automerge import metrics as merge_metrics
 from agent_hub.ghmirror import figures
 from agent_hub.github_budgets import defects, hub_meter, view
 from agent_hub.github_budgets import store as budget_store
@@ -592,6 +595,7 @@ def write(
                 *pull_metrics.READ_SECONDS.lines(),
                 *pull_metrics.READ_FAILURES.lines(),
                 *pull_metrics.FACTS.lines(),
+                *merge_metrics.LAG.lines(),
             ],
             timings=taken,
             holds=urgency_holds(connection),
