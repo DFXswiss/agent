@@ -33,6 +33,7 @@ Where the built state still depends on such an interval, the ADR describes a def
 
 [ADR-5856](5856-no-warm-vm-pool.md) (2027-01-02) amends every ADR that has a device keep, take, refill or count a warm VM, a pool VM or a reserve VM: no such VM exists, and every VM is created on demand.
 Such a passage is a record of its time; the ADRs that decided something about the pool carry an amendment line of their own.
+Where an ADR names the runner task `vm-pool` or the pool task, that task is `vm-upkeep` now and does the same work without a refill.
 
 Rule [E-107](../KONZEPT.md#e-107) (2026-12-31, [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)) amends every ADR that refuses, limits or delays an agent with full access where its person may act, or that sends the person to the web page for it.
 There are no exceptions: such a passage describes a defect to be opened (ADR-4749 section 4) and no permission.

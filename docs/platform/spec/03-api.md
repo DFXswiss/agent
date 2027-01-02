@@ -2464,6 +2464,8 @@ short figure is `memory`).
 `vm_memory_used_mib` is the memory the host really uses.
 A device has no number of VMs it could hold: its capacity is its RAM, CPU and disk, and the hub drops the counters of VM
 slots an older runner still sends (`contracts/changes/VM-SLOTS.md`).
+It checks the counters `pool_ready`, `vm_pool_cpus` and `workvm_disk_pool_mib` of an older runner as counters, drops them and serves none (`contracts/changes/ADR-5856.md`).
+`workvm_disk_reclaim_mib` stays: it counts the disks of stopped work VMs.
 The metric of the same warning (alert
 rule, `08-monitoring.md`) is the runner's own.
 Every device row of every device list (`GET /v1/workgroups/{wg}`, `…/device-candidates`, `GET /v1/orgs/{org}/devices`,
@@ -4978,6 +4980,7 @@ row a reader does not see.
     every sample with the figures of `GET /v1/monitoring/overview`; `summary` counted over the whole platform before any cap; `agent_hub.platform.fleet`):
     every device that is not removed - a retired device is removed, ADR-1006 - (platform and org devices of every org, newest enrolment first, at most 10 000), the VMs of these devices (`kind` `agent` = workgroup VM, `work` = work VM sampled within 15 min;
     `ci` = such a work VM the hub knows as a CI VM of 16-ci-runners.md (`hub.ci_vm`, or a `runtime` item of `vm_kind` `ci`), never listed or counted as `work` as well;
+    a VM an older runner reports in the state `pool` is a running VM of kind and group `agent` with no organization, no workgroup and 0 sessions, and is never active (ADR-5856);
     `broken` = set aside after a failed restart, its newest sample carries the state `broken`; `sessions` = occupying sessions, null for a work VM, whose session is `session_id`; at most 10 000) and the orgs they name (`owner_id`: the founder of a private org, else null; at most 30 000 in the answer's order, `orgs_truncated`; per device at most 100 `org_ids`, `org_ids_truncated`).
     The central executor's host, a VM on the hub host, is in no list and no total of the answer: a device whose runner announced `host.central_executor`, or that a stored central certificate names (the owner's words of 2026-12-21: "in der geräteliste hat eine vm nichts verloren").
     The inventory and the work are apart: `group_counts` and `summary.vms` count every listed VM, also stopped and set-aside ones; `summary.groups` counts the VMs of the whole platform per group, each VM in exactly one group, so they add up to `summary.vms`.
@@ -5113,6 +5116,9 @@ row a reader does not see.
     It names no `warm_pool` any more: a device creates every VM on demand, and a runner from before #5856 reads the absent field as off (ADR-5856, 05-runner.md §3.2, 13-work-vm.md §7).
     It also names `decisions` (ADR-820, rule E-76, work package WP-00): what a device used to decide from its own settings - `vm_size`, `idle`, `queue`, `pool`, `workvm`, `context`, `log_max_mib`, `browser`, `guest_operator_root` -, stored by the hub per field as the platform default, a default per device kind and an override per device (`hub.device_decision`, `agent_hub.device.decisions`);
     a leaf without a value is left out, and the runner then refuses the work that needs it (`decision_missing <field>`) instead of a default of its own; an older runner reads past it (`contracts/changes/ADR-820-DECISIONS.md`).
+    The group `pool` stays in the answer only for older runners: the hub always sends `{session: 0, workvm: 0}` (`agent_hub.device.decisions.NO_RESERVE`, ADR-5856, `contracts/changes/ADR-5856.md`).
+    A released runner sets up no work VM service without `pool.workvm` and keeps its leftover reserve VMs without `pool.session`; a runner since #5856 does not read the group.
+    The hub reads past a stored value of `pool`, and none can be written any more (`400`).
     While sessions wait for room in a workgroup the device serves, `idle.session_s` and `idle.vm_s` are at most 300 seconds, only for a device that announced `idle.live` (ADR-4588, `contracts/changes/IDLE-LIVE.md`).
     `decisions` also names `default_models` `{opus, sonnet}`, the same for every device: the models Claude Code takes for its own Opus and Sonnet choice, the model catalog's `first_program_defaults` (`agent_hub.models.decisions`, no statement; decisions/CLI-355.md decision 9);
     the runner passes them to every start of that program on `subscription` or `api_key` access (05-runner.md §10.3) and refuses such a start without them (`contracts/changes/CLI-355.md`).
@@ -5135,6 +5141,7 @@ row a reader does not see.
     kind (`"kind"` with `kind` `platform` or `org`) or the override of one device (`"device"` with `device_id`);
     `value` null withdraws a kind default or a device override, never the platform default nor the kind default of a
     field that has no platform default (`guest_operator_root`).
+    A field of the group `pool` is refused with `400` (ADR-5856).
     The value has the form of its leaf
     (`agent_hub.device.decisions.LEAVES`); `vm_size.memory_mib` and `vm_size.disk_gib` follow from the cores and the
     class and are never stored.
@@ -7368,7 +7375,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     The hint `github_events` (§6.2) says that there is more
 - Endpoint: `POST /v1/device/work-start` **(WORK-START)**
   - Right: device, `device` (a session of the device; for `ci` also a session of a workgroup the device is assigned to with a pull-request link, else `403 forbidden`)
-  - Request → Response: body `{session_id, ticket, cpus, kind, action}` (`ticket` 16 hex digits chosen by the runner, `cpus` an offered size of the device's class else `400 request_invalid`, `kind` `work` or `ci`, `action` `poll`, `refuse` or `close`) → `{state}` (`waiting`, `moving`, `grant`, `grant_yield` or `closed`) or the final `impossible` (**WORK-DISK**).
+  - Request → Response: body `{session_id, ticket, cpus, kind, action}` (`ticket` 16 hex digits chosen by the runner, `cpus` an offered size of the device's class else `400 request_invalid`, `kind` `work` or `ci`, `action` `poll`, `refuse` or `close`) → `{state}` (`waiting`, `moving`, `grant` or `closed`) or the final `impossible` (**WORK-DISK**).
     The kind `run` (a `test.run`, ADR-1776) adds `operation_id` and `declared` (the command's resource declaration `{cpus, memory_mib, disk_gib}` or null): `cpus` is a size some class offers, and the hub places the run by itself on the least loaded eligible device whose class's table holds the declaration, the session's own device judged like every other.
     Only while the feature `placed_test_runs` is on; off, a ticket of the kind `run` is `400 request_invalid` but its `close`, and no device state names `run_placements`, so runners run their test runs as before.
     Its answer is `{state: placed, placement_id, device_id, placement_state, duplicate, reason, outcome}` or `{state: unplaced, reason}` (`pending`, `turn`, `busy`, `disk`, `refused`, `ineligible`); it is never granted on its caller, and the run's order, workspace and result pass between the devices on their sockets (§6.2).
@@ -7380,7 +7387,6 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     A ticket of the kind `run` whose operation names vault items names their IDs as `vault` (1 to 16 different ones, never a value; ADR-1776 section 5).
     The first ticket binds them to the operation (`hub.work_start.vault_items`; other ones later, none included, are `409 id_conflict`), and the hub places the run on own devices of the task's organization only, because a platform device never opens a credential (rule E-62).
     A ticket that a runner without the field opened is answered when the updated runner goes on with it and names them, and stays without items: a target on another device opens none for it.
-    `grant_yield` is a grant whose disk fits only with the device's ready agent pool VMs, which the runner then gives back.
     **ML-16** (contracts/changes/ML-16-WORK-START-HELD-BACK.md): the answer `waiting` of a judgement of the kinds `work` and `ci` adds `held_back` `{reason, short, disk: {need_mib, free_mib}, memory: {need_mib, free_mib}, cores: {need, device}, message}`.
     It names the ticket's reason, the figures of the caller's device the judgement read, the resources below the need and one sentence for the session; the polls after that judgement carry it (ML-19), and an older runner ignores it.
     Where the judgement found room on another device for a start that may take only its caller's device, the sentence says so (`held.ELSEWHERE`).
@@ -7409,7 +7415,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     It never answers a grant it could not renew, nor a placement whose lease or transfer window ran out.
     Except for that closed ticket, it never answers a live placement either while another transaction holds the task or the session (perhaps the stop of the session).
     In these cases that `poll` answers `waiting` (kind `run`: `unplaced`) with `poll_after_ms`.
-    The hub right after that transaction, or the next `poll`, then renews the grant (`grant_yield` again as `grant_yield`), renews or settles the placement, or ends the ticket of a session that is over.
+    The hub right after that transaction, or the next `poll`, then renews the grant, renews or settles the placement, or ends the ticket of a session that is over.
     That answer needs a request that names the ticket's own operation and size, else the refusal of the judged path (kind `run`: `409 id_conflict`, else `400 request_invalid`).
     When the session or its task is over it is no grant or placement but `waiting` (kind `run`: `unplaced`) with `poll_after_ms`, and the hub ends the ticket right after that transaction.
     The `poll` of a run ticket that places nothing - a closed ticket, one with a live attempt, one before its retry time - answers without that lock the same way (`starts._unjudged_run`); a new run ticket and a due one without a live attempt are judged under it.

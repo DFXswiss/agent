@@ -410,7 +410,7 @@
 - kind: fallback, schedule, local-state
 - decides: that a fresh VM is made for the workgroup when its instance vanished, unless another VM exists; the list of VMs to rebuild is in memory.
   Since the ADR-093 addendum of 2026-12-22 no VM is made either when no session of the lost VM waits to continue (`vm.rebuild_unneeded`).
-  A stopped VM whose instance is gone takes the same way within one `vm-pool` pass (`missing_pass`, ADR-093 addendum PR-4761).
+  A stopped VM whose instance is gone takes the same way within one `vm-upkeep` round (`missing_pass`, ADR-093 addendum PR-4761).
 - inputs: Lima's answer, in-memory `_rebuild`.
 - hub knows today: the outcome (`deleted`, a new VM).
 - two devices differ: after a restart the rebuild is forgotten.
@@ -556,10 +556,10 @@
 - risk: low
 
 ### VM-37  Intervals of the VM passes
-- where: `src/agent_runner/vm/tasks.py` `run_pool` (181), constants (50-52)
-- names: `agent_runner.vm.tasks:POOL_INTERVAL_S`, `agent_runner.vm.tasks:run_pool`, `agent_runner.vm.tasks:run_idle`
+- where: `src/agent_runner/vm/tasks.py` `run_upkeep`, `UPKEEP_INTERVAL_S` (until #5856 `run_pool`, `POOL_INTERVAL_S`)
+- names: `agent_runner.vm.tasks:UPKEEP_INTERVAL_S`, `agent_runner.vm.tasks:run_upkeep`, `agent_runner.vm.tasks:run_idle`
 - kind: schedule
-- decides: that refill, switch, clean-up, test-VM deletion, replace and rebuild run every 60 s and after each assignment, in this order.
+- decides: that the deletion of leftover reserve VMs, switch, clean-up, test-VM deletion, replace and rebuild run every 60 s and when the task is woken, in this order.
 - inputs: device clock.
 - hub knows today: nothing.
 - two devices differ: timing only.

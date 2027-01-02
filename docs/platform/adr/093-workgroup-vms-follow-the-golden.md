@@ -7,6 +7,7 @@ The Context (its list of the checkpoint's work, the table "What a checkpoint car
 Amended by [ADR-820](820-a-device-decides-nothing.md) (2026-12-21, rule E-76, work package WP-00): the idle time of a session (`SESSION_IDLE_SECONDS`) is the hub's `idle.session_s` and the checkpoint limit (`CONTEXT_WORKSPACE_MIB`) the hub's `context.workspace_mib`, sent in the device state's `decisions`.
 Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): §1: once no agent rests, no paused session moves with a VM and the hold reason `subagent` falls away ([addendum PR-5806](#addendum-pr-5806-2027-01-02-once-nothing-rests-a-switch-carries-nothing-over)).
 Amended by [ADR-5856](5856-no-warm-vm-pool.md) (2027-01-02): the new VM of a switch is always a clone of the newest golden, never a pool VM, and no refill precedes the passes named below.
+The task `vm-pool` of this text is `vm-upkeep` now: its round runs every 60 s and when it is woken.
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 32](../KONZEPT.md#k-idee-32), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no

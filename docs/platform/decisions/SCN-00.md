@@ -1,5 +1,7 @@
 # SCN-00 – E2E orchestrator, topologies T1/T2, virtual authenticator, traceability
 
+Amended by [ADR-5856](../adr/5856-no-warm-vm-pool.md) (2027-01-02): there is no warm pool, so the orchestrator has no `E2E_POOL_SIZE` and no route `POST /pool/drain`.
+
 Decisions taken where `07-testing.md` sections 1–9, `01-requirements.md`, `10-work-packages.md` sections 5 and 7 and
 ADR-027 sections 4 and 7 were silent or ambiguous.
 

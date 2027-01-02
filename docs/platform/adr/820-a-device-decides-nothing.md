@@ -8,7 +8,7 @@ Amended by [ADR-1085](1085-vm-sizes-are-cpu-packages.md) (2026-12-14, rule E-84)
 Amended by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (2026-12-15, rule E-88): the split "the hub decides, the device carries out" holds for execution only; coordination the hub decides and carries out itself (sections 4 and 7; the branch keeper's round leaves the runner as a whole).
 Sharpened by [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (2026-12-22, rule [E-96](../KONZEPT.md#e-96)): the physical necessities of section 3 stay in the launcher of ADR-2020 or inside a VM, never in a further program on the macOS of a runner device.
 Amended by [ADR-4588](4588-resting-sessions-give-way-and-a-start-waits-for-room.md) (2026-12-30): the hub names shorter idle times of sessions and session VMs while other sessions wait for room.
-Amended by [ADR-5856](5856-no-warm-vm-pool.md) (2027-01-02): the hub's decisions `pool.session` and `pool.workvm` of work package WP-00 have no use any more, because no device keeps a warm VM.
+Amended by [ADR-5856](5856-no-warm-vm-pool.md) (2027-01-02): the hub's decisions `pool.session` and `pool.workvm` of work package WP-00 are fixed at 0 for older runners and can no longer be set, because no device keeps a warm VM.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no

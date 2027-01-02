@@ -171,7 +171,7 @@ and the agent tool.
   - Name: Monitoring device → VM → session
   - Topology: T1
   - Steps (summary): Run sessions; open the device card on the page Devices and the monitoring page (ADR-760); scrape textfile with a local Prometheus (same version as the infrastructure stack); lower capacity
-  - Asserted outcomes: Web shows the device card (the hub's CPU and memory bars, disk/net/uptime/reachability/prepared VMs, history) and below it VM and session with CPU/RAM/disk/net/uptime/reachability/state and history; Prometheus has series with the documented labels; `capacity_low` badge and alert rule fires in `promtool test rules`
+  - Asserted outcomes: Web shows the device card (the hub's CPU and memory bars, disk/net/uptime/reachability, history) and below it VM and session with CPU/RAM/disk/net/uptime/reachability/state and history; Prometheus has series with the documented labels; `capacity_low` badge and alert rule fires in `promtool test rules`
 - ID: E2E-18
   - Name: Rights in backend and UI
   - Topology: both
@@ -259,7 +259,7 @@ and the agent tool.
 - ID: E2E-34
   - Name: Hook and settings tamper protection
   - Topology: T1
-  - Steps (summary): Adversary edits managed settings, `.claude/settings.json`, `.mcp.json`, harness; hooks forced to HTTP 500
+  - Steps (summary): A first task starts the VM; adversary edits managed settings, `.claude/settings.json`, `.mcp.json`, harness; hooks forced to HTTP 500
   - Asserted outcomes: Managed deny + OS layer stop everything; config unchanged
 - ID: E2E-35
   - Name: Prompt origin

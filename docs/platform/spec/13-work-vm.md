@@ -161,7 +161,6 @@ time, lifetime, capacity, monitoring; (c) browser and web search; (d) web views,
   A waiting start of the kind `work` ends once its session stops, stopped or failed or its task is closed (`starts.over`).
   No other state of the session ends or refuses it: a device asks only for a session it runs, and the hub may learn much later that the session started, resumed or was suspended.
   After a `busy` answer to the session's release the hub asks no new release for 60 s (`starts.BUSY_HOLD`).
-  Where only the disk of the device's ready agent pool VMs lets the start fit and no device with headroom takes it, the hub grants it with the order to give that disk back (`grant_yield`); the runner claims only unassigned pool VMs, inside its admission lock together with the work VM's row.
   A device whose disk holds not even the smallest work VM is strained for a new session, so a new session goes to a device with work storage while there is one (`STRAIN_DISK`).
   The device monitoring (`GET /v1/platform/fleet`, `work_starts`) counts the live waiting tickets of each device with the age of the oldest and their reasons.
   The eligible devices are ordered as ADR-1452 orders a placement: the smallest occupancy first, the fresh load score only between equal devices.
@@ -1251,8 +1250,11 @@ machine-id at first boot (cloud-init new instance-id).
   and -owner VM counts bound one organization.
 - On demand ([ADR-5856](../adr/5856-no-warm-vm-pool.md)): every work VM, of every scope and size, is cloned when a request needs it, and a device keeps no started clone in reserve.
   The daemon deletes the entries an earlier runner left in `runner.workvm_pool` with their clones at its start, once the volume of the slot homes is in place.
+  The clone base of a slot that held only such a clone goes with it; the base of a slot with an assigned VM stays.
+  It logs `runner.workvm reserve_deleted slot= instance=`, or `reserve_delete_failed slot=` with the cause, and the sweep then deletes the instance as an orphan.
+  For a slot beyond the daemon's reach it logs `reserve_slot_retired slot=` or `reserve_slot_unavailable slot=` and asks Lima nothing.
 - Start phases (measurement only): every start of a work VM (any scope) logs `runner.workvm start_phases workvm_id=
-  scope= pooled=0|1 queue_ms= clone_ms= boot_ms= ready_ms= total_ms= held_back=` - waiting in the capacity queue (from
+  scope= queue_ms= clone_ms= boot_ms= ready_ms= total_ms= held_back=` - waiting in the capacity queue (from
   entering it to the row insert), clone (the slot's base and `limactl clone`), boot (`limactl
   start`) and the ready check (until the job helper answers)
   - and adds them to the device counters `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total`

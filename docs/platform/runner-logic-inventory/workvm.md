@@ -649,7 +649,7 @@
 - names: `agent_runner.workvm.tasks:run_workvm`, `agent_runner.workvm.tasks:run_workvm_guard`, `agent_runner.workvm.tasks:run_workvm_health`, `agent_runner.workvm.tasks:INTERVAL`, `agent_runner.workvm.tasks:HEALTH_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_disk`, `agent_runner.workvm.tasks:DISK_INTERVAL`, `agent_runner.workvm.tasks:run_workvm_placed`,
   `agent_runner.workvm.tasks:run_workvm_untaken`, `agent_runner.workvm.tasks:UNTAKEN_INTERVAL`, `agent_runner.workvm.tasks:PROOF_INTERVAL`
 - kind: schedule
-- decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs (`workvm_placed`, ML-18) every 60 s beside them,
+- decides: that browser idle, idle, pressure, slot and sweep passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs (`workvm_placed`, ML-18) every 60 s beside them,
   the look for placed test runs nobody took up (`workvm_untaken`) every 5 s, health every 30 s, the slots' disk answers (`workvm_disk`, #1855) every 15 s, a look every 5 s for a proof an update asks for (`workvm/proof.py`).
 - inputs: constants.
 - hub knows today: nothing.

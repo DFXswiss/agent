@@ -1006,7 +1006,10 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
   Cold boot from the cloud image is
   never in the hot path.
 - Clean-up at the start: the daemon deletes the reserve VMs an earlier runner left, which are session VMs in the state `pool` and entries of the former work VM pool, and frees their disk.
-  Goldens, work VM bases and every assigned VM stay.
+  Goldens and every assigned VM stay.
+  For the session VMs this is the first step of each round of task `vm-upkeep` (`VmManager.reserve_pass`), right after the start reconciliation: the row becomes `deleted`, then the instance goes.
+  It logs `vm.reserve_deleted {vm_id, lima_name}`, or `vm.reserve_delete_failed {vm_id, lima_name, code}` and tries again in the next round; after a restart the reconciliation deletes such an instance.
+  The work VMs follow in [13-work-vm.md](13-work-vm.md) §7.
 
 ### 3.3 VM states and failure handling
 

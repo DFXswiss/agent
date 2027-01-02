@@ -4193,8 +4193,8 @@ covers that.
   - Risk: low
   - Verdict: removed
   - Kind: schedule
-  - Where: `src/agent_runner/vm/tasks.py` `run_pool` (181), constants (50-52)
-  - Decides: that refill, switch, clean-up, test-VM deletion, replace and rebuild run every 60 s and after each assignment, in this order.
+  - Where: `src/agent_runner/vm/tasks.py` `run_upkeep`, `UPKEEP_INTERVAL_S` (until #5856 `run_pool`, `POOL_INTERVAL_S`)
+  - Decides: that the deletion of leftover reserve VMs, switch, clean-up, test-VM deletion, replace and rebuild run every 60 s and when the task is woken, in this order.
   - Package: WP-01
 - ID: VM-57
   - Risk: low
@@ -4827,7 +4827,7 @@ covers that.
   - Verdict: stays
   - Kind: schedule
   - Where: `src/agent_runner/workvm/tasks.py` `run_workvm` (65), `run_workvm_guard`, `run_workvm_health` (106), `INTERVAL` (34), `HEALTH_INTERVAL` (103), `run_workvm_disk` (123), `DISK_INTERVAL` (119), `run_workvm_placed` (136), `run_workvm_untaken`, `UNTAKEN_INTERVAL`, `run_workvm_proof`, `PROOF_INTERVAL`
-  - Decides: that browser idle, idle, pressure, slot, sweep and pool passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs every 60 s beside them, the look for placed test runs nobody took up every 5 s, health every 30 s, and a look every 5 s for a proof an update asked for (`workvm/proof.py`).
+  - Decides: that browser idle, idle, pressure, slot and sweep passes run every 60 s in that order, the boundary guard every 60 s beside them (#3224), the pass of the placed work VMs every 60 s beside them, the look for placed test runs nobody took up every 5 s, health every 30 s, and a look every 5 s for a proof an update asked for (`workvm/proof.py`).
   - Package: -
 - ID: WV-47
   - Risk: low
