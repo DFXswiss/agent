@@ -7,11 +7,12 @@ The estate: `AUDIT_ROWS` audit rows; on this branch also `RULES` build rules (th
 builds of `ROWS` rows each, a build of each rule running at the executor and placed on the runner device, so both
 lists are long. Measured, each single request at the hub as ADR-1191 section 2 says (`HubTime`), `RUNS` warm requests
 each: the state of a central executor that announced `central.builds`, of a runner device that announced
-`ci.central_build` and of a platform device that announced neither. That last one runs `RESTING` `suspended` children
+`ci.central_build` and of a workgroup's device that announced neither. That last one runs `RESTING` `suspended` children
 with sessions below them elsewhere, beside the ended jobs the hub keeps (`_resting`, ADR-093 addendum PR-5608): its
 answer is the last one of the test, so the one `scripts/measure_response_time.py` enters. The figures and the number of
-SQL statements of one request of each device are printed (`pytest -s`) for the comparison with the base. The device state is held to no bound
-here: it is violation V1, near or over the maximum on a hub from before the change as well, and its repair is a pull
+SQL statements of one request of each device are printed (`pytest -s`) for the comparison with the base.
+The device state is held to no bound here: it is violation V1,
+near or over the maximum on a hub from before the change as well, and its repair is a pull
 request of its own (ADR-1191 section 6, as `tests/platform/hub/scheduler/test_runner_version_timing.py` records it);
 the change must only not make it slower.
 
@@ -89,13 +90,13 @@ RESTING, JOBS = 40, 50
 """`suspended` children the plain device runs, and the ended jobs of each of the `FIXED_SESSIONS` (`_resting`)."""
 SEED_RESTING_TASKS = f"""
 INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)
-SELECT {UUID7.format("'resting-task-' || r")}, %(task)s, %(task)s, %(task)s, 'idle', now(), now(), now()
+SELECT {UUID7.format("'resting-task-' || r")}, %(org)s, %(wg)s, %(owner)s, 'idle', now(), now(), now()
 FROM generate_series(1, %(resting)s) r
 """
 SEED_RESTING = f"""
 INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state, created_at)
-SELECT {UUID7.format("'resting-' || r || '-' || d")}, {UUID7.format("'resting-task-' || r")}, %(task)s, %(task)s,
-  %(task)s, CASE WHEN d = 1 THEN %(device)s::uuid END,
+SELECT {UUID7.format("'resting-' || r || '-' || d")}, {UUID7.format("'resting-task-' || r")}, %(org)s, %(wg)s,
+  %(owner)s, CASE WHEN d = 1 THEN %(device)s::uuid END,
   CASE WHEN d > 0 THEN {UUID7.format("'resting-' || r || '-' || (d - 1)")} END, d, 'suspended', now()
 FROM generate_series(1, %(resting)s) r CROSS JOIN generate_series(0, 3) d
 """
@@ -219,7 +220,11 @@ def _builds(desk: Desk, executor: Actor, runner: Actor, monkeypatch: pytest.Monk
 def _resting(desk: Desk, device: Actor) -> None:
     """The plain device's `suspended` children (module docstring), each in a task of its own: its parent rests
     elsewhere, and two sessions below it run elsewhere, the lower one of every second child with a running job."""
-    values = {"task": FIXED_TASK, "resting": RESTING, "device": device.id, "sessions": FIXED_SESSIONS, "jobs": JOBS}
+    scene = desk.scene
+    values = {
+        **{"org": scene.org, "wg": scene.wg, "owner": scene.writer.id, "device": device.id},
+        **{"resting": RESTING, "sessions": FIXED_SESSIONS, "jobs": JOBS},
+    }
     with desk.hub.pool.connection() as connection, connection.transaction():
         for statement in (SEED_RESTING_TASKS, SEED_RESTING, SEED_ENDED_JOBS, SEED_RUNNING_JOBS):
             connection.execute(statement, values)
@@ -245,7 +250,7 @@ def devices(desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatc
     post(desk, certificate(desk, executor))
     online(desk, executor)
     runner: Actor = desk.fleet.platform_device()[0]
-    plain: Actor = desk.fleet.platform_device()[0]
+    plain: Actor = desk.scene.device  # assigned to a workgroup: the hub lists a device no session of another one
     with statement_budget.fixture_setup("devices"):
         _audit(desk)
     if not BASE:
