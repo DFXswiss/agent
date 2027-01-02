@@ -89,7 +89,7 @@ Decisions taken where `02-data-model.md` sections 1, 2 and 6 were silent or open
     the newest checkpoint of the key already covers the head; a concurrent duplicate is dropped (`ON CONFLICT DO
     NOTHING`).
     Scheduling stays with HUB-16.
-12. **Pool sessions** run `SET ROLE NONE`, `search_path = pg_catalog, hub, pg_temp` and `TIME ZONE 'UTC'`; a returned
+12. **Pool sessions** run `SET ROLE NONE`, `search_path = pg_catalog, hub, pg_temp` and `TIME ZONE 'UTC'`, without JIT compilation (`jit = off`); a returned
     connection is reset (`RESET ALL` + the same statements) when a statement may have changed its session, and every one
     is checked before it is lent again.
 13. **CLI registration convention** (until HUB-02 adds the discovery): `register(subparsers)` adds a subparser and sets

@@ -26,11 +26,12 @@ def test_pooled_connections_act_as_the_writer_in_utc(migrated_db: HubDatabase) -
     try:
         with transaction(pool) as connection:
             row = connection.execute(
-                "SELECT current_user, session_user, current_setting('search_path'), current_setting('TimeZone')"
+                "SELECT current_user, session_user, current_setting('search_path'), current_setting('TimeZone'),"
+                " current_setting('jit')"
             ).fetchone()
             # Unqualified names resolve in schema hub.
             assert connection.execute("SELECT count(*) FROM principal").fetchone() == (0,)
-        assert row == (migrated_db.writer_role, migrated_db.writer_role, "pg_catalog, hub, pg_temp", "UTC")
+        assert row == (migrated_db.writer_role, migrated_db.writer_role, "pg_catalog, hub, pg_temp", "UTC", "off")
     finally:
         pool.close()
 
@@ -81,10 +82,13 @@ def test_a_returned_connection_is_reset(migrated_db: HubDatabase) -> None:
         with pool.connection() as connection:
             connection.execute("SET search_path = public")
             connection.execute("SET TIME ZONE 'Europe/Zurich'")
+            connection.execute("SET jit = on")
             connection.commit()
         with pool.connection() as connection:
-            row = connection.execute("SELECT current_setting('search_path'), current_setting('TimeZone')").fetchone()
-        assert row == ("pg_catalog, hub, pg_temp", "UTC")
+            row = connection.execute(
+                "SELECT current_setting('search_path'), current_setting('TimeZone'), current_setting('jit')"
+            ).fetchone()
+        assert row == ("pg_catalog, hub, pg_temp", "UTC", "off")
     finally:
         pool.close()
 
