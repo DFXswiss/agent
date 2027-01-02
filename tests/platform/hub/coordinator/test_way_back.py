@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -1670,7 +1671,7 @@ def _named(fields: dict[str, Any]) -> str:
         pytest.param({}, True, True, id="whole"),
         *(pytest.param(fields, False, False, id=_named(fields)) for fields in NO_PULL),
         *(pytest.param(fields, True, False, id=_named(fields)) for fields in NO_WAIT),
-        *(pytest.param(fields, True, True, id=_named(fields)) for fields in NO_COUNT),
+        *(pytest.param(fields, True, False, id=_named(fields)) for fields in NO_COUNT),
     ],
 )
 def test_a_malformed_kept_state_undoes_no_switch_and_hides_no_other_row(
@@ -1681,20 +1682,51 @@ def test_a_malformed_kept_state_undoes_no_switch_and_hides_no_other_row(
     _off_and_on(ops, _keep(ops, fields, own=own), own=own, ended=ended, waits=waits)
 
 
+@pytest.mark.parametrize("fields", NO_COUNT, ids=_named)
+def test_a_job_no_session_got_ends_although_its_round_cannot_be_counted_back(fields: dict[str, Any]) -> None:
+    """`store.resumed`: red before, the job stayed on offer as it was ordered before the end. A delivered one stays."""
+    stored, key = {**_checking(BROKEN, BROKEN_HEAD), **fields}, store.key_of(REPO, BROKEN)
+    after = store.resumed({**stored, store.OTHERS: {key: stored}}, SWITCHED)
+    assert after.pop(store.OTHERS) == {key: after}
+    assert after == {**stored, "step": machine.OBSERVE, "order": None, "wait_reason": None}
+    given = {**stored, "order": {**UNGIVEN, "delivered_at": format_time(SWITCHED)}}
+    assert store.resumed(given, SWITCHED) == given
+
+
+DEEP = "[" * 5000 + "]" * 5000
+
+
 @pytest.mark.parametrize("own", [True, False], ids=["the newest", "beside"])
-@pytest.mark.parametrize("digits", ["1e5000", "1" + "0" * 400 + ".5"], ids=["too many digits", "no finite fraction"])
-def test_a_number_python_cannot_read_or_keep_undoes_no_switch(ops: Ops, digits: str, *, own: bool) -> None:
-    """Red before: `jsonb` takes both numbers, but reading the first one failed, and the second one came back as
-    infinity, which the database refuses."""
+@pytest.mark.parametrize(
+    "value",
+    ["1e5000", "1" + "0" * 400 + ".5", DEEP],
+    ids=["too many digits", "no finite fraction", "too deep"],
+)
+def test_a_value_python_cannot_read_or_keep_undoes_no_switch(ops: Ops, value: str, *, own: bool) -> None:
+    """Red before: `jsonb` takes all three, but reading the first and the last one failed, and the second one came back
+    as infinity, which the database refuses."""
     task = _keep(ops, {}, own=own)
     path = ["rounds"] if own else [store.OTHERS, store.key_of(REPO, BROKEN), "rounds"]
     ops.desk.execute(
         "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, %s::text[], %s::jsonb) WHERE task_id = %s",
         path,
-        digits,
+        value,
         task,
     )
     _off_and_on(ops, task, own=own, ended=False, waits=False)
+
+
+def test_only_what_lies_too_deep_is_left_out() -> None:
+    """`store.stored_of`: brackets and quotes inside a text are none, and what stands beside a deep value stays."""
+    deepest: Any = None
+    for _level in range(store._DEEPEST - 1):
+        deepest = [deepest]
+    state = {"text": 'a "[{\\" ]}', "deepest": deepest, "after": {"a": [1, 2.5, None, True]}}
+    text = json.dumps(state)
+    assert store.stored_of(text) == state
+    assert store.stored_of(f'{{"deep": {DEEP}, {text[1:]}') == {**store.stored_of(f'{{"deep": {DEEP}}}'), **state}
+    assert store.stored_of(f'{{"deep": [1, [{"[" * 60}{"]" * 60}, 2]]}}')["deep"][0] == 1
+    assert store.stored_of(f'{{"deep": [1, [{"[" * 60}{"]" * 60}, 2]]}}')["deep"][1][1] == 2
 
 
 @pytest.mark.parametrize("others", ["no object", ["a", "list"], 7, {"a": "no state"}, {"b": None}])

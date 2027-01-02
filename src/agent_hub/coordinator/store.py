@@ -2611,9 +2611,32 @@ def _others_of(stored: dict[str, Any]) -> tuple[Kept, Kept, Kept]:
 def stored_of(text: str) -> dict[str, Any]:
     """The driver state from its JSON `text` in the database (an object by the check of `hub.task_mode`), for a switch
     of the mode. A number of `jsonb` may have more digits than Python reads, which would fail the whole state, or be a
-    fraction Python reads as infinity, which the database refuses when the state is kept again: each is None here, so it
-    costs at most the state it is in."""
-    return cast(dict[str, Any], json.loads(text, parse_int=_integer, parse_float=_fraction))
+    fraction Python reads as infinity, which the database refuses when the state is kept again: each is None here, and
+    so is what lies deeper than `_DEEPEST`, so it costs at most the state it is in."""
+    return cast(dict[str, Any], json.loads(_shallow(text), parse_int=_integer, parse_float=_fraction))
+
+
+_DEEPEST = 50
+"""How many objects and arrays of a driver state may lie in each other: the hub writes fewer than ten, `jsonb` takes
+thousands, and Python fails on those with a `RecursionError` for the whole state."""
+_STRING_OR_BRACKET = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"|[\[\]{}]')
+
+
+def _shallow(text: str) -> str:
+    """The JSON `text` with null for each object and array that lies deeper than `_DEEPEST`."""
+    parts: list[str] = []
+    depth = begun = 0
+    for found in _STRING_OR_BRACKET.finditer(text):
+        sign = found[0]
+        if sign in ("{", "["):
+            depth += 1
+            if depth == _DEEPEST + 1:
+                parts += [text[begun : found.start()], "null"]
+        elif sign in ("}", "]"):
+            if depth == _DEEPEST + 1:
+                begun = found.end()
+            depth -= 1
+    return "".join([*parts, text[begun:]])
 
 
 def _integer(text: str) -> int | None:
@@ -2633,17 +2656,23 @@ def resumed(stored: dict[str, Any], now: datetime) -> dict[str, Any]:
     the mode itself (`agent_hub.modes.store.switch_on`): what it knows of each pull request stays, so a review that
     still runs is not ordered a second time, and only a job no session got yet is withdrawn (`machine.handed_over`,
     `same`). Each state keeps its time (`_kept_at`), so one another task drove further meanwhile is still the newer one
-    (`_taken_from`). The hand-backs stay as they are, and so does a state the machine cannot read or go on from (a count
-    that is no number reads, and fails where a round is taken back), which stops no other one and not the mode; the
-    failures are counted anew (`failing`)."""
+    (`_taken_from`). The hand-backs stay as they are, and so does a state the machine cannot read; one it cannot go on
+    from (a count that is no number reads, and fails where a round is taken back) loses only its job no session got.
+    Neither stops another one or the mode; the failures are counted anew (`failing`)."""
 
     def again(value: dict[str, Any]) -> dict[str, Any]:
+        state = failing.readable(value)
+        if state is None:
+            return value
         try:
-            state = machine.State.of(value)
             after = machine.handed_over(state, now, same=True)
             return value if after == state else {**after.json(now), "at": _kept_at(value)}
-        except Exception:  # whatever is wrong with it, as `failing.readable`; nothing in here asks the database
+        except Exception as failed:  # whatever is wrong with it, as `failing.readable`; nothing here asks the database
+            LOG.warning("coordinator kept state not gone on from: %s", type(failed).__name__)  # its text names values
+        if state.order is None or state.order.delivered_at is not None:
             return value
+        # no session may get the job of before (`agent_hub.notices.coordinator.listed`): the head is observed again
+        return {**value, "step": machine.OBSERVE, "order": None, "wait_reason": None}
 
     own = {key: value for key, value in stored.items() if key != FAILED}
     others_kept, pulls, _handed_backs = _others_of(own)
