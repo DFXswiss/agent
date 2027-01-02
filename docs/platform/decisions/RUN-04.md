@@ -142,6 +142,8 @@ a start transition waits at most for the current page's commit.
     Without an open instruction an `idle` child rests and stays, and so does a `working` one whose newest instruction has ended: it ran a turn a person typed into its pane (KONZEPT E-56).
     The parent of both still reads the answer of the ended instruction; of a failed child it would read only the failure.
     A `working` child whose parent could read no answer fails `guest_unreachable` too: a later instruction waits for the end of its turn, no instruction of it is recorded, or its guest is older than ADR-088, whose children answer only with their end.
+    An instruction of a parent on another device waits while the hub lists it for the child (`child_prompts`, ADR-631 section 7) and this device has neither handed it over nor answered it (`Remote.instruction_waits`).
+    When the child fails, this device refuses that instruction `not_found`, and the hub lists the refusal and the failed child to the parent's device.
     A `suspended` or `resuming` child stays.
     Each child is decided on the state read under its row lock, and one with a running start or stop task is left to that task.
     One still `suspended` or `resuming` stays; a resume that does not get through is tried again at most ten times and then fails, and the hub's watchdog ends a `resuming` session, also a child's, after 20 minutes.

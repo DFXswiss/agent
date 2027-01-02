@@ -55,7 +55,8 @@ of `sessions.extensions`.
   child rests like a `suspended` one, and a `working` one ran a turn a person typed into its pane after its newest
   instruction had ended (KONZEPT E-56): both are left alone, so the parent still reads the answer of that instruction.
   A `working` child without an answer its parent could read fails `guest_unreachable` as well: a later instruction
-  waits for the end of its turn, no instruction of it is recorded, or its guest is older than ADR-088, whose children
+  waits for the end of its turn - of a parent here, or of one on another device as the hub lists it (ADR-631 section
+  7) -, no instruction of it is recorded, or its guest is older than ADR-088, whose children
   answer only with their end. Sessions with
   a start or stop task are left to it, and those of an unhealthy VM being handled to `vm_unreachable`. That handling
   is known in memory only: after a restart of the daemon in the middle of it, its sessions are ended here.
@@ -413,7 +414,17 @@ class SessionService:
         # and only on a guest that knows instructions (`turns.Turns.view`)
         newest = (await instructions.newest(conn, [child.id])).get(child.id)
         answered = newest is not None and newest.ended_at is not None and await current_guest(conn, child.vm_id)
-        return None if answered else "guest_unreachable"
+        if not answered or await self._instruction_waits(conn, child.id):
+            return "guest_unreachable"
+        return None
+
+    async def _instruction_waits(self, conn: Any, child_id: str) -> bool:
+        """An instruction of a parent on another device waits for the child's turn to end: `instructions.newest` passes
+        it over, as its operation is not in this store (`remote.Remote.instruction_waits`)."""
+        from agent_runner.subagents.controller import existing  # noqa: PLC0415 - its area imports this service's
+
+        controller = existing(self.env.context)
+        return controller is not None and await controller.remote.instruction_waits(conn, child_id)
 
     # -- journal loops -------------------------------------------------------------------------------------------
 

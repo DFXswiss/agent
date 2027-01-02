@@ -409,6 +409,53 @@ def test_an_instruction_to_an_ended_or_foreign_remote_child_fails_not_found(rig:
     run(rig, body)
 
 
+def test_a_remote_child_that_fails_with_a_waiting_instruction_ends_it_on_the_parents_device(rig: Rig) -> None:
+    """The parent's device while its child runs a typed turn elsewhere: it answers the ended instruction's result; a
+    further instruction waits for the child's device until the hub lists the child failed. Then that instruction fails
+    `not_found`, the parent is pinged, and the child is answered failed."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        state(found, remote_children=[listed(child, parent)])
+        remote_ = found.controller.remote
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+
+        async def view() -> dict[str, Any]:
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["status"] == "ok", answer
+            return dict(answer["result"])
+
+        await events.mark(child, request)
+        await events.output(child, "Answer.", "msg_a", turn=1)
+        await events.end(child, request)
+        await events.output(child, "Typed, still running.", "msg_b", turn=2)
+        await settle_remote(found)
+        # the hub lists the child `working` for its typed turn all the time
+        kept = await view()
+        assert (kept["state"], kept["final_text"], kept["instruction_id"]) == ("idle", "Answer.", request)
+        found.pinged.clear()
+        op_id, task = await _instruct(found, parent, child)
+
+        async def sent() -> bool:
+            return any(item["operation_id"] == op_id for item in await routed(found))
+
+        await until(sent, "the routed instruction")
+        assert await view() == {"session_id": child, "state": "working", "instruction_id": op_id}
+        assert not task.done()
+        state(found, remote_children=[listed(child, parent, "failed")])
+        await remote_.reconcile(found.ops.kit.session_env.desired)
+        await task
+        op = await found.ops.op(op_id)
+        assert (op.state, op.error_code) == ("failed", "not_found")
+        await remote_.tick()
+        assert [(ping.parent_session_id, ping.child_session_id) for ping in found.pinged] == [(parent, child)]
+        assert (await view())["state"] == "failed"
+
+    run(rig, body)
+
+
 def test_a_stop_of_a_remote_child_goes_through_the_hub(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -2105,6 +2152,95 @@ def test_a_hand_over_is_retried_only_when_it_may_succeed_and_refused_for_good_ot
         assert answered[1:] == [(op, "refused", "not_found"), (later, "refused", "not_found")]
         for item in await routed(found):
             assert SCHEMAS.errors("outbox/child_prompt.json", item) == []
+
+    run(rig, body)
+
+
+async def typed_turn(found: SKit) -> tuple[Events, str, str]:
+    """A child placed here whose request was answered and into whose pane a person typed another turn, still running."""
+    events, child, request = await placed_here(found)
+    await found.state(child, "prompt_delivering")
+    await found.state(child, "prompt_accepted", prompt_id=request)
+    await found.output(child, "Answer.", "msg_a", turn=1)
+    await turn_ends(found, child)
+    await settle_turn(found)
+    await found.state(child, "prompt_accepted", prompt_id=uuid7())
+    assert (await found.stored(child)).state == "working"
+    return events, child, request
+
+
+async def follow_up(events: Events, child: str) -> tuple[str, list[dict[str, Any]]]:
+    """A further instruction of the parent elsewhere: its ID and the hub's list that names it."""
+    op = uuid7()
+    params = {"session_id": child, "prompt": "Check the tests too."}
+    event = await events.params(op, "subagent.instruct", params, parent=ELSEWHERE_PARENT)
+    return op, [{"operation_id": op, "params_event_id": event, "triggered_by": OWNER}]
+
+
+@pytest.mark.parametrize("taken", [True, False], ids=["its hand-over waits", "only listed yet"])
+def test_an_instruction_routed_here_that_waits_for_a_typed_turn_ends_with_the_stopped_vm(rig: Rig, taken: bool) -> None:
+    """The VM stops under a typed turn while an instruction of the parent elsewhere waits for that turn's end: it could
+    never be handed over, so the child fails, and the hub gets the failure and the refusal of the instruction, which
+    the parent's device reads
+    (`test_a_remote_child_that_fails_with_a_waiting_instruction_ends_it_on_the_parents_device`)."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events, child, request = await typed_turn(found)
+        op, prompts = await follow_up(events, child)
+        wanted = placed_state(found, child, prompts, "working")
+        placing = found.controller.remote.placing
+
+        async def recorded() -> bool:
+            return bool(await env.rows("SELECT 1 FROM runner.subagent_instruction WHERE operation_id = %s", op))
+
+        if taken:
+            await found.controller.reconcile(wanted, Book())
+            await until(recorded, "the waiting instruction")
+            assert not placing[child].done()
+        await sql(env, "UPDATE runner.vm SET state = 'stopped'")
+        assert await found.service.vms_stopped() == 1
+        ended = await found.stored(child)
+        assert (ended.state, ended.failure_reason) == ("failed", "guest_unreachable")
+        assert (await found.ops.kit.transitions(child))[-1] == ("failed", "guest_unreachable")
+        if not taken:
+            await found.controller.reconcile(wanted, Book())  # the hub's list does not know of the failure yet
+        await until(placing[child].done, "the end of the hand-over")
+        answered = [(item["operation_id"], item["step"], item.get("code")) for item in await routed(found)]
+        assert answered == [(request, "accepted", None), (op, "refused", "not_found")]
+        assert guest(found).registered() == []
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("later", ["none", "refused for good", "no longer listed"])
+def test_a_typed_turn_of_a_child_placed_here_leaves_it_when_no_instruction_waits(rig: Rig, later: str) -> None:
+    """The VM stops under a typed turn and nothing waits for its end: the child stays, so the parent elsewhere keeps the
+    answer of its ended instruction. The row of an instruction this device refused, or whose operation ended, stays
+    undelivered here and counts for nothing."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events, child, request = await typed_turn(found)
+        op, prompts = await follow_up(events, child)
+        if later != "none":
+            async with env.pool.connection() as conn:
+                await instructions.add(
+                    conn,
+                    operation_id=op,
+                    child_id=child,
+                    parent_id=ELSEWHERE_PARENT,
+                    actor_id=OWNER,
+                    created_at=datetime.now(UTC),
+                )
+        placed_state(found, child, prompts if later == "refused for good" else [], "working")
+        if later == "refused for good":
+            await found.controller.remote._answer(op, child, remote.REFUSED_STEP, code="upstream_error")
+        await sql(env, "UPDATE runner.vm SET state = 'stopped'")
+        assert await found.service.vms_stopped() == 0
+        assert (await found.stored(child)).state == "working"
+        # the end of the answered turn is what the parent's device closes it by
+        assert await ends(found, child) == [(request, None)]
 
     run(rig, body)
 

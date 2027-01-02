@@ -2836,6 +2836,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   Its parent gets the `subagent.finished` ping.
   Without an open instruction an `idle` child stays as it is, and so does a `working` one whose newest instruction has ended (a turn typed into its pane was cut off): its parent still reads the answer of that instruction.
   A `working` child whose parent could read no answer fails `guest_unreachable` as well: a later instruction waits for the end of its turn, no instruction of it is recorded, or its guest is older than ADR-088.
+  This holds for a parent on this device and for one on another device, whose waiting instructions the hub lists (`child_prompts`).
 - Task closed → all sessions `stopping` → `stopped`; then the device removes what the task left on it (§6.8,
   ADR-776).
 - What of an ended session stays on the guest (ADR-539, since the full disks of 2026-12-03): the directories, harness
