@@ -363,9 +363,9 @@ def follow(checkpoints: Checkpoints, hub: Hub, row: Mapping[Any, Any], end: str)
     kept, turn, held = KeptAnswers(), TURN[end], judged().answers[LIGHT]
     hub.row = {**row, LIGHT: LOST}
     # the time begins with the first build that holds a failure back: the first one where the other list has the check
-    begins = times(0 if isinstance(row.get(MERGED), dict) and SKIP in row[MERGED]["check_runs"] else 60)
+    first = row.get(MERGED) == found(SKIP)
     moved(checkpoints, handed(checkpoints))
-    for number, after in enumerate(begins[: turn + 2]):
+    for number, after in enumerate(times(0 if first else 60)[: turn + 2]):
         seen, _ = built_at(hub, kept, after)
         if number == turn and end.startswith("left out"):
             assert (seen["checks"], checks.UNREAD in seen) == ("success", False)
