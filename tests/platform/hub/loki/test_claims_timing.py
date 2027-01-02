@@ -44,10 +44,10 @@ HELD = f"{FIND} FOR NO KEY UPDATE SKIP LOCKED"
 """The lookup #2513 adds under the audit lock."""
 ROWS = "SELECT reltuples::bigint FROM pg_catalog.pg_class WHERE oid = 'hub.session'::regclass"
 HUB_LINE = re.compile(
-    r"hub\.request method=POST route=/v1/device/loki/claim kind=plain status=\d+ ms=([0-9.]+) budget=\w+"
-    r" statements=(\d+) db_ms=([0-9.]+)"
+    r"hub\.request method=POST route=/v1/device/loki/claim kind=plain status=\d+ ms=([0-9.]+) max_ms=[0-9.]+"
+    r" budget=(?P<budget>\w+) statements=(\d+) db_ms=([0-9.]+)"
 )
-"""The hub's line of one request (`agent_hub.http.timing.RequestClock`)."""
+"""The hub's line of one request (`agent_hub.http.timing.RequestClock`); `budget` is `ok` or `over`."""
 
 
 def _probe(logs: Logs, session: str, statement: str) -> list[float]:
@@ -97,11 +97,8 @@ def test_a_claim_answers_within_the_maximum_at_production_volume(
             answer = claim(logs, session, logs.ops.device, position)
             found.append(time.perf_counter() - started)
         assert (answer.status_code, answer.json()) == (200, {"granted": True})
-    hub = [
-        (float(line.group(1)), int(line.group(2)), float(line.group(3)))
-        for record in caplog.records
-        if (line := HUB_LINE.search(record.getMessage())) is not None
-    ]
+    lines = [line for record in caplog.records if (line := HUB_LINE.search(record.getMessage())) is not None]
+    hub = [(float(line.group(1)), int(line.group(3)), float(line.group(4))) for line in lines]
     # the planner's count after the volume's `ANALYZE`: a `count(*)` of the table would itself be a slow statement
     [(sessions,)] = owner.execute(ROWS).fetchall()
     probes = {"unlocked lookup": _probe(logs, session, FIND), "held lookup": _probe(logs, session, HELD)}
@@ -115,6 +112,7 @@ def test_a_claim_answers_within_the_maximum_at_production_volume(
         + f"\nE-87 plan of the held lookup:\n{_plan(logs, session)}"
     )
     assert len(hub) == TRIES
+    assert [line["budget"] for line in lines] == ["ok"] * TRIES, [line.group(0) for line in lines]
     assert all(item[0] < BOUND * 1000 for item in hub), hub
     assert max(found) < BOUND, found
     assert all(max(times) < BOUND for times in probes.values()), probes

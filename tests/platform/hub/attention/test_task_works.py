@@ -23,7 +23,7 @@ from agent_hub.notifications import signals as notification_signals
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, lock_task, refresh_task
-from agent_hub.sessions.work import RETRY_STARTS, STOP_REPORT_WAIT, WAITS_MAX
+from agent_hub.sessions.work import RETIRED_SQL, RETRY_STARTS, STOP_REPORT_WAIT, WAITS_MAX
 from agent_hub.stream import presence
 from agent_hub.tasks import completion
 from tests.platform.hub.attention.support import Situation
@@ -485,6 +485,31 @@ def test_the_comparison_finds_the_wait_of_a_resting_task_no_hub_derived(situatio
     assert operation_jobs.settle_lagging(context) == 0
 
 
+def test_the_comparison_counts_and_logs_a_held_session_only_once_its_meaning_is_written(
+    situation: Situation, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The comparison runs while another transaction still holds the session whose meaning is all that is outdated: it
+    changes nothing of the task, so it neither counts nor logs it. The comparison after that transaction does both."""
+    task, _session, child = _helped(situation)
+    meaning = "SELECT meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    context = situation.hub.app.state.hub
+    with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+        with situation.hub.pool.connection() as holder, holder.transaction():
+            situation.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", child)
+            holder.execute("SELECT 1 FROM hub.session WHERE id = %s FOR NO KEY UPDATE", (child,))
+            _derive(situation, task)
+            assert _state(situation, task) == ("idle", None)
+            assert operation_jobs.settle_lagging(context) == 0
+            assert situation.desk.rows(meaning, child) == [("work",)]
+        assert operation_jobs.LAGGING_METRIC not in caplog.text
+        assert operation_jobs.settle_lagging(context) == 1
+        assert situation.desk.rows(meaning, child) == [("rest",)]
+        assert operation_jobs.settle_lagging(context) == 0
+    lines = [line for line in caplog.messages if operation_jobs.LAGGING_METRIC in line]
+    assert len(lines) == 1
+    assert f"tasks={task}:" in lines[0]
+
+
 def test_a_meaning_skipped_for_a_held_session_is_written_by_the_comparison(situation: Situation) -> None:
     """Another transaction holds the session's row while its task is derived: the task is committed as resting, and the
     outdated meaning itself brings the task back to the comparison until it is written."""
@@ -530,6 +555,49 @@ def test_a_resting_session_of_a_retired_device_skipped_while_held_is_ended_by_th
     assert operation_jobs.settle_lagging(context) == 1
     assert situation.desk.rows(meaning, session) == [("end",)]
     assert operation_jobs.settle_lagging(context) == 0
+
+
+@pytest.mark.parametrize("retired_first", [True, False])
+def test_a_closed_task_is_no_longer_read_for_its_retired_device(situation: Situation, retired_first: bool) -> None:
+    """The comparison never derives a closed task, and it does not read one again and again either: the close takes
+    every live session of the task to `stopping` in its own transaction, so a session at rest whose end was never stored
+    leaves the read of the retired devices, whichever of the two came first."""
+    task, session = situation.working()
+    situation.step(session, "idle")
+
+    def retire() -> None:
+        situation.desk.execute(
+            "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'broken'"
+            " WHERE id = %s",
+            *(situation.hub.clock(), situation.scene.writer.id, situation.scene.device.id),
+        )
+
+    if retired_first:
+        retire()
+        assert situation.desk.rows(RETIRED_SQL) == [(UUID(task),)]
+    response = situation.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert response.status_code == 200, response.text
+    if not retired_first:
+        retire()
+    stored = "SELECT state, meaning ->> 'kind' FROM hub.session WHERE id = %s"
+    assert situation.desk.rows(stored, session) == [("stopping", "rest")]  # its end is still not stored
+    assert situation.desk.rows(RETIRED_SQL) == []
+    with situation.hub.pool.connection() as connection:
+        assert operation_jobs._active(connection, None) == []
+
+
+def test_the_search_of_the_comparison_runs_without_jit(situation: Situation) -> None:
+    """Many retired devices take its estimate past the server's threshold (`jobs.NO_JIT`), for its own transaction
+    alone: what the connection runs next has the setting from before."""
+    with situation.hub.pool.connection() as connection:
+        with connection.transaction():
+            connection.execute("SET LOCAL jit = on")  # whatever the server's setting is
+            operation_jobs._active(connection, None)
+            assert connection.execute("SHOW jit").fetchone() == ("off",)
+        default = connection.execute("SELECT reset_val FROM pg_settings WHERE name = 'jit'").fetchone()
+        connection.commit()
+        operation_jobs._active(connection, None)
+        assert connection.execute("SELECT setting FROM pg_settings WHERE name = 'jit'").fetchone() == default
 
 
 def test_a_held_subagent_whose_device_went_silent_is_not_counted_as_active(situation: Situation) -> None:
