@@ -865,9 +865,10 @@ INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at
 SELECT gen_random_uuid(), %(org)s, %(repo)s, 1000 + n, md5('led-' || n)::uuid, 'title', now()
   FROM generate_series(1, %(count)s) n;
 INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
-SELECT gen_random_uuid(), %(org)s, %(repo)s, {NUMBER}, md5('led-' || n)::uuid, 'title', now()
+SELECT gen_random_uuid(), %(org)s, %(repo)s, {NUMBER}, md5('led-' || n)::uuid, 'title', now() - interval '1 hour'
   FROM generate_series(1, {JOBS}) n
 """
+"""The links of the measured pull request are older than its own task's, so that task stays the responsible one."""
 
 
 def _led_beside(ops: Ops, migrated_db: HubDatabase, task: str, repo: str) -> tuple[datetime, machine.State]:
