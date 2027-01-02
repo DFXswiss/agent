@@ -373,7 +373,10 @@ Size limits from `04-crypto.md` E8.
     While it is set the session reserves no VM on its device (`agent_hub.scheduler.diskroom`, `agent_hub.operations.placement.BOOKED_SQL`).
   - Column `named_vm_id` text NULL, no default and no FK (ADR-5880, hub migration `20270102163000_session_named_vm`): the VM the hub names for the session in every order that starts or continues it (`agent_hub.scheduler.vmnames`, `03-api.md` §4.6.2).
     It is a row of `vm`, or the ID the hub made for a VM that does not exist yet.
-    It is written with the device by the same writers as `join_vm_id`, follows the VM the session's device reports (`agent_hub.outbox.handlers_session`), and is named anew when that VM is deleted (`agent_hub.vmswitch.outbox`).
+    It is written with the device by the same writers as `join_vm_id` and named anew when that VM is deleted (`agent_hub.vmswitch.outbox`).
+    The VM a device reports with `vm_ready` and the later steps is a report after the fact and goes to `vm_id`.
+    A runner that announced `vm.named` only confirms `named_vm_id` with it; another VM leaves the name and writes the audit row `session.vm_not_ordered` (`agent_hub.outbox.handlers_session`).
+    An older runner chose the VM itself, so the name follows its report.
     The migration fills it for the open sessions that have a VM or join one; NULL for a session that waits for a device and for one that ended before the migration.
   - Partial index `session_named_open` (`named_vm_id`) for the open sessions (built concurrently, hub migration `20270102163001_session_named_vm_indexes`): the sessions that need the next VM when theirs is deleted (`vmnames.follow`).
   - Partial index `session_named_failed` (`named_vm_id`, `ended_at`) for the failed sessions (built concurrently, the same migration): whether a VM could not be used for a session within the last two minutes (`agent_hub.scheduler.sessionvms.STATEMENT`).
@@ -4414,6 +4417,7 @@ closed a device for new sessions or opened it again, ADR-075 addendum 11; the re
 `replaced` in the detail of `device.pause`: the release request whose pause the operator took over;
 with the actor `hub` and `release` and `commit` in the detail: the platform did so for a production release, addendum 12),
 `whiteboard.notify`, `ping.delivered`, `session.wake {step,step_id,cause,attempt,attempts}` and `session.wake_undelivered {step,step_id,reason,attempts}` (ADR-4685: the hub told a main session the end of a step, or gave that up),
+`session.vm_not_ordered {ordered_vm_id,reported_vm_id}` (ADR-5880: a runner that announced `vm.named` reported another VM for a session than the hub ordered),
 `hook.denied` (metadata only: session, tool name), `request.refused`, `request.write`, `audit.repeat` (ADR-072), `event.append_batch` (the session's own events of one session and scope, summarised by the audit job;
 `event_audit_cover` (`scope_id` PK, `covered_seq`) keeps its progress, migration 0012), `session.prompt_refused`, `model.provider_outside_allowlist`, `runner.inbound_rejected`, `runner.log_rollback`, `runner.log_fork`, `runner.alert`, `runner.task_wiped {rows,entries,bytes,guest,guest_left,attempts,reason}` (ADR-776: a device wiped a closed task, result `ok`, or an attempt failed, result `failed`;
 counts and a closed code only), context checkpoints (ADR-072: `session.context_saved {chunks,size,pruned}` and `session.context_refused {reason,scope,limit,used,requested,piece,declared?}` (`piece`: the position of the refused chunk; `declared`:

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/session.vm_not_ordered.json",
+  "title": "audit detail session.vm_not_ordered",
+  "description": "detail of audit rows with action session.vm_not_ordered (rule E-110, ADR-5880): a device whose runner announced vm.named reported a session in another VM than the hub ordered, a defect of that runner; the order stays. One row per session and reported VM. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "ordered_vm_id": {
+      "$ref": "../common.json#/$defs/vm_id"
+    },
+    "reported_vm_id": {
+      "$ref": "../common.json#/$defs/vm_id"
+    }
+  },
+  "required": [
+    "ordered_vm_id",
+    "reported_vm_id"
+  ],
+  "additionalProperties": false
+}

@@ -717,6 +717,7 @@ AUDIT_ACTIONS = frozenset(
         "session.stopping",
         "session.suspended",
         "session.vm_assigning",
+        "session.vm_not_ordered",
         "session.vm_ready",
         "session.working",
         "settings.put",

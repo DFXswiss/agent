@@ -9,7 +9,9 @@ every state that has not begun to end (`agent_hub.sessions.derive.resync_step`).
 receive time is the push's. A transition that names its VM (`vm_id`, ADR-075: a workgroup may have several VMs on
 a device) sets `session.vm_id` unless that VM is known as another device's or another workgroup's; otherwise, on a
 device without the feature `vm.choice` (one VM per workgroup), an open session without a VM takes the active VM of
-its device and workgroup (`handlers_vm.link_session_vm`). `wait_until` and `dfx_choice` (KOR-50) are stored with a
+its device and workgroup (`handlers_vm.link_session_vm`). That VM is a report of what the device did, never an order: a
+runner that announced `vm.named` confirms the VM the hub ordered with it, and another one is a defect the hub shows
+(`_reported`, rule E-110); a runner before that chose the VM itself, and the hub accepts its report. `wait_until` and `dfx_choice` (KOR-50) are stored with a
 `suspended` transition of reason `model_quota_exhausted` only. `jobs` (ADR-631 section 5) is stored for a child that
 runs on another device than its parent (`agent_hub.operations.remote.jobs`).
 
@@ -35,10 +37,13 @@ move, derives it itself (`apply`, `later`).
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Sequence
+from typing import cast
 from uuid import UUID
 
 from agent_hub.capacity import rebalance
+from agent_hub.device.features import VM_NAMED
 from agent_hub.loki import claims
 from agent_hub.operations import remote
 from agent_hub.outbox.base import ItemContext, PushContext, moment
@@ -46,26 +51,44 @@ from agent_hub.outbox.bodies import RawItem, SessionTransitionBody
 from agent_hub.outbox.handlers_vm import chooses_vms, link_session_vm
 from agent_hub.sessions import prompts, rows
 from agent_hub.sessions.derive import FINAL
+from agent_hub.sessions.taskstate import Actor, audit, read_task
 from agent_hub.sessions.transitions import apply
 
+LOG = logging.getLogger("agent_hub.outbox")
 AFTER_TURN = "after_turn"
 MOVE = "move"
 VM_READY = "vm_ready"
 """The first step of a start that names a VM."""
-SET_VM = (
-    "UPDATE hub.session s SET (vm_id, named_vm_id) = (SELECT g.id, CASE WHEN EXISTS (SELECT 1 FROM hub.vm d"
-    " WHERE d.id = g.id AND d.state = 'deleted') THEN s.named_vm_id ELSE g.id END FROM (SELECT %s::text AS id) g)"
-    " WHERE s.id = %s AND s.device_id = %s AND NOT EXISTS (SELECT 1"
-    " FROM hub.vm v WHERE v.id = %s AND (v.device_id <> s.device_id OR v.wg_id IS DISTINCT FROM s.wg_id))"
+_REPORTED = (
+    "UPDATE hub.session s SET vm_id = g.id, named_vm_id = CASE WHEN g.gone THEN s.named_vm_id"
+    " WHEN s.named_vm_id IS NULL OR NOT g.ordered OR (s.vm_id IS NULL AND s.depth = 0 AND EXISTS (SELECT 1"
+    " FROM hub.task t WHERE t.id = s.task_id AND t.placement_vm_id = g.id)) THEN g.id ELSE s.named_vm_id END"
+    " FROM (SELECT r.id, r.device_id,"
+    " EXISTS (SELECT 1 FROM hub.vm d WHERE d.id = r.id AND (d.state = 'deleted' OR d.replaced_by IS NOT NULL)) AS gone,"
+    f" EXISTS (SELECT 1 FROM hub.device f WHERE f.id = r.device_id AND '{VM_NAMED}' = ANY(f.features)) AS ordered"
+    " FROM (SELECT %s::text AS id, %s::uuid AS device_id) r) g"
+    " WHERE s.id = %s AND s.device_id = g.device_id AND NOT EXISTS (SELECT 1"
+    " FROM hub.vm v WHERE v.id = g.id AND (v.device_id <> s.device_id OR v.wg_id IS DISTINCT FROM s.wg_id))"
 )
-"""The VM the device reports for the session. The VM the hub names for it follows (`hub.session.named_vm_id`): a runner
-before ADR-5880 chooses one itself. A report that still names a deleted VM does not take back the one named after it
-(`agent_hub.scheduler.vmnames.follow`)."""
-FILL_VM = SET_VM + " AND s.vm_id IS NULL AND s.ended_at IS NULL RETURNING s.org_id"
+_ANSWER = (
+    " RETURNING s.org_id, s.task_id, CASE WHEN NOT g.gone AND s.named_vm_id <> g.id AND g.id IS DISTINCT FROM"
+    " (SELECT b.vm_id FROM hub.session b WHERE b.id = s.id) THEN s.named_vm_id END"
+)
+"""The third column is the VM the hub ordered, only where a runner that obeys the order reports another one for the first
+time (`_reported`); the subquery reads the session as it was before the statement."""
+SET_VM = _REPORTED + _ANSWER
+"""The VM the device reports for the session: a fact after the event, no order. The order is `hub.session.named_vm_id`:
+
+- a runner that announced `vm.named` only confirms it, so another VM in its report never changes it (rule E-110). The VM
+  an operator chose is the order too, while the session has no VM (`agent_hub.sessions.device_state`, `_vm_order`);
+- a runner before ADR-5880 chooses the VM itself, and the hub's name follows its report;
+- a report of a deleted or replaced VM leaves the one named after it (`agent_hub.scheduler.vmnames.follow`)."""
+FILL_VM = _REPORTED + " AND s.vm_id IS NULL AND s.ended_at IS NULL" + _ANSWER
 """`SET_VM` for a session without a VM alone, by its primary key. Nothing ever takes the VM of a session away, so a late
 copy of a step cannot bring a former one back with it."""
-CORRECT_VM = SET_VM + " AND s.vm_id IS DISTINCT FROM %s AND s.ended_at IS NULL RETURNING s.org_id"
+CORRECT_VM = _REPORTED + " AND s.vm_id IS DISTINCT FROM g.id AND s.ended_at IS NULL" + _ANSWER
 """The same for a session with another VM as well, for the newest step alone (`_fill_vm`)."""
+NOT_ORDERED = "session.vm_not_ordered"
 
 
 def session_of(raw: RawItem) -> UUID | None:
@@ -121,13 +144,37 @@ def _fill_vm(item: ItemContext, body: SessionTransitionBody, *, newest: bool) ->
     `vm_ready` has no older step that named a VM, and one ahead of the queue may be older than what the queue brings."""
     if body.vm_id is None:
         return
-    values = (body.vm_id, body.session_id, item.device, body.vm_id)
-    if newest and not item.push.ahead and body.state != VM_READY:
-        filled = item.connection.execute(CORRECT_VM, (*values, body.vm_id)).fetchone()
-    else:
-        filled = item.connection.execute(FILL_VM, values).fetchone()
-    if filled is not None:
-        item.effects.org_frame(filled[0], "session", rows.session_frame(item.connection, body.session_id))
+    correct = newest and not item.push.ahead and body.state != VM_READY
+    org = _reported(item, body, CORRECT_VM if correct else FILL_VM)
+    if org is not None:
+        item.effects.org_frame(org, "session", rows.session_frame(item.connection, body.session_id))
+
+
+def _reported(item: ItemContext, body: SessionTransitionBody, statement: str) -> UUID | None:
+    """Store the VM the device reports (`SET_VM`, `FILL_VM`, `CORRECT_VM`); the session's organization, None when the
+    statement changed nothing.
+
+    Another VM than the ordered one from a runner that obeys the order is a defect of that runner: the order stays, and
+    the hub shows it once per VM as the audit row `session.vm_not_ordered` and in its log. `apply` holds the global
+    audit lock and the task already (`lock_task`), so the row waits for nothing."""
+    row = item.connection.execute(statement, (body.vm_id, item.device, body.session_id)).fetchone()
+    if row is None:
+        return None
+    org, task_id, ordered = row
+    task = None if ordered is None else read_task(item.connection, task_id)
+    if task is not None:
+        LOG.warning("session.vm_not_ordered session=%s ordered=%s reported=%s", body.session_id, ordered, body.vm_id)
+        audit(
+            item.connection,
+            Actor("device", UUID(str(item.device))),
+            NOT_ORDERED,
+            task,
+            item.now,
+            detail={"ordered_vm_id": ordered, "reported_vm_id": body.vm_id},
+            session_id=body.session_id,
+            device_id=UUID(str(item.device)),
+        )
+    return cast(UUID, org)
 
 
 def handle(item: ItemContext, body: SessionTransitionBody) -> None:
@@ -169,7 +216,7 @@ def handle(item: ItemContext, body: SessionTransitionBody) -> None:
     if applied.changed:
         claims.answered(item.connection, item.device, body.session_id, body.state, item.origin_seq)
     if body.vm_id is not None:
-        item.connection.execute(SET_VM, (body.vm_id, body.session_id, item.device, body.vm_id))
+        _reported(item, body, SET_VM)
     elif not chooses_vms(item.connection, item.device):
         link_session_vm(item, body.session_id)
     if body.jobs is not None:

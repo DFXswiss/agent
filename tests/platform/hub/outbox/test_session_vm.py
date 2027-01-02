@@ -7,8 +7,10 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+from agent_hub.outbox.handlers_session import NOT_ORDERED
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.outbox.support import Outbox, new_vm
+from tests.platform.hub.tasks.support import audit_rows
 
 
 def _vm_of(outbox: Outbox, session: str) -> str | None:
@@ -196,6 +198,53 @@ def test_the_name_follows_a_switched_vm_to_its_successor(outbox: Outbox) -> None
     outbox.ok(outbox.vm(1, old, "running"), outbox.transition(2, session, "idle", vm_id=old))
     outbox.ok(outbox.vm(3, new, "running"), outbox.vm(4, old, "deleted", replaced_by=new))
     assert _named(outbox, session) == new
+
+
+def _ordered(outbox: Outbox, session: str) -> str:
+    """The device announced `vm.named`, and the hub ordered a VM for the session."""
+    vm = new_vm()
+    outbox.desk.execute("UPDATE hub.device SET features = '{vm.choice,vm.named}' WHERE id = %s", outbox.device.id)
+    outbox.desk.execute("UPDATE hub.session SET named_vm_id = %s WHERE id = %s", vm, session)
+    return vm
+
+
+def test_a_runner_that_obeys_the_order_only_confirms_the_vm(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    vm = _ordered(outbox, session)
+    outbox.ok(outbox.vm(1, vm, "running"), outbox.transition(2, session, "idle", vm_id=vm))
+    assert (_vm_of(outbox, session), _named(outbox, session)) == (vm, vm)
+    assert audit_rows(outbox.desk, NOT_ORDERED) == []
+
+
+def test_another_vm_than_the_ordered_one_is_shown_once_and_the_order_stays(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    vm, other = _ordered(outbox, session), new_vm()
+    outbox.ok(outbox.vm(1, other, "running"), outbox.transition(2, session, "idle", vm_id=other))
+    outbox.ok(outbox.transition(3, session, "working", vm_id=other))
+    assert (_vm_of(outbox, session), _named(outbox, session)) == (other, vm)
+    [(kind, actor, _target, detail)] = audit_rows(outbox.desk, NOT_ORDERED)
+    assert (kind, str(actor)) == ("device", str(outbox.device.id))
+    assert detail == {"ordered_vm_id": vm, "reported_vm_id": other}
+
+
+def test_a_vm_that_went_away_and_the_operators_choice_are_no_defect(outbox: Outbox) -> None:
+    _task, session = outbox.session()
+    vm, gone = _ordered(outbox, session), new_vm()
+    outbox.ok(outbox.vm(1, gone, "deleted"), outbox.transition(2, session, "idle", vm_id=gone))
+    assert (_vm_of(outbox, session), _named(outbox, session)) == (gone, vm)
+    task, second = outbox.session()
+    _ordered(outbox, second)
+    chosen = new_vm()
+    outbox.ok(outbox.vm(3, chosen, "running"))
+    outbox.desk.execute(
+        "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = %s WHERE id = %s",
+        outbox.device.id,
+        chosen,
+        task,
+    )
+    outbox.ok(outbox.transition(4, second, "idle", vm_id=chosen))
+    assert (_vm_of(outbox, second), _named(outbox, second)) == (chosen, chosen)
+    assert audit_rows(outbox.desk, NOT_ORDERED) == []
 
 
 def test_a_named_vm_of_another_device_or_workgroup_is_ignored(outbox: Outbox) -> None:
