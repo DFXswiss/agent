@@ -265,6 +265,37 @@ def test_a_subscription_with_its_own_mailbox_is_logged_in_again_by_the_platform(
 
 
 @both
+def test_the_logins_of_a_device_run_one_after_the_other(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+) -> None:
+    """Each login holds a browser of its own: several records that are due at once must not run theirs together. One
+    that fails gives its turn back."""
+
+    async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
+        items = [record(hub, kind, mailbox=MAILBOX) for _ in range(3)]
+        running: list[str] = []
+        most: list[int] = []
+
+        async def pages(_kwargs: Any) -> str:
+            running.append("login")
+            most.append(len(running))
+            for _ in range(20):
+                await asyncio.sleep(0)
+            running.pop()
+            if len(most) == 1:
+                raise AutomationFailed("unknown_page")
+            return CODE
+
+        world.pages = pages
+        found = await asyncio.gather(*(unattended.login(env.context, item) for item in items))
+        assert found == [unattended.LOGIN_FAILED, unattended.RENEWED, unattended.RENEWED]
+        assert most == [1, 1, 1]
+        assert len(world.started) == world.closed == 3
+
+    run(store_dsn, body, monkeypatch, tmp_path, kind)
+
+
+@both
 def test_a_login_the_program_reports_for_another_account_is_not_stored(
     store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
 ) -> None:

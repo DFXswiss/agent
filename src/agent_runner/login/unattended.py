@@ -31,12 +31,16 @@ it confirmed (`automation.confirm`), as an `automatic` `program.login` would:
 - any other failure (`LOGIN_AUTOMATION` off, no sandbox, a page that is not as expected, no mail in time, the program
   failed, the write refused) is `login_failed`; a missing mailbox is `mailbox_missing` before anything starts.
 
+These logins run one after the other on a device (`_turn`): each one holds a browser of its own, and several records
+may be due at once. A login a person asked for never waits for them.
+
 `login` answers `renewed` or the blocker. It logs `runner.unattended started|renewed|failed id=… reason=…`, never a
 token, code, URL, address or password. The temporary directory and the sandbox are removed on every path.
 """
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from functools import partial
@@ -60,6 +64,15 @@ from agent_runner.subscription_kinds import BY_KIND
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 RENEWED, HUMAN_CHECK, LOGIN_FAILED, MAILBOX_MISSING = "renewed", "human_check", "login_failed", "mailbox_missing"
+
+
+_TURNS: dict[int, asyncio.Lock] = {}
+"""The turn of the device's own logins (`_turn`), per event loop as `automation.mail_lock`."""
+
+
+def _turn() -> asyncio.Lock:
+    """Held by the one login of its own the device runs."""
+    return _TURNS.setdefault(id(asyncio.get_running_loop()), asyncio.Lock())
 
 
 class Job:
@@ -122,7 +135,8 @@ async def login(context: Any, item: Subscription) -> str:
     if not context.config.login_automation:
         _line(context, f"failed id={item.id} reason=disabled")
         return LOGIN_FAILED
-    outcome = await _run(context, item, plan)
+    async with _turn():
+        outcome = await _run(context, item, plan)
     _line(context, f"renewed id={item.id}" if outcome == RENEWED else f"failed id={item.id} reason={outcome}")
     return RENEWED if outcome == RENEWED else HUMAN_CHECK if outcome == HUMAN_CHECK else LOGIN_FAILED
 
