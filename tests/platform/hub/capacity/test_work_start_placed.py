@@ -1107,7 +1107,7 @@ def test_the_unlocked_poll_of_a_running_vm_sends_one_statement_after_its_look(
 
     monkeypatch.setattr(work, "_standing_closed", counted)
     assert poll(scene, session)["placement_state"] == "running"
-    assert sent == [work.STANDING_SQL]
+    assert sent == [work.CLOSED_STAND_SQL]
 
 
 @pytest.mark.parametrize("state", ["suspended", "vm_assigning", "resuming"])
