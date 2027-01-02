@@ -31,7 +31,7 @@ it confirmed (`automation.confirm`), as an `automatic` `program.login` would:
 - any other failure (`LOGIN_AUTOMATION` off, no sandbox, a page that is not as expected, no mail in time, the program
   failed, the write refused) is `login_failed`; a missing mailbox is `mailbox_missing` before anything starts;
 - a login runs in an ordinary work VM of the device (ADR-100 section 3, owner decision of 2027-01-02). The central
-  executor's host has none (`starts_none`): it starts no login of its own, and a person logs the record in
+  executor runs no login (`starts_none`): it starts none of its own, and a person logs the record in
   (`quota.own_logins`, blocker `manual`).
 
 `login` answers `renewed` or the blocker. It logs `runner.unattended started|renewed|failed id=… reason=…`, never a
@@ -47,6 +47,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import config as runner_config
+from agent_runner.central import role
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.credentials.subscriptions import Subscription
@@ -113,9 +114,10 @@ async def _quiet(_stage: str) -> None:
 
 
 def starts_none(context: Any) -> bool:
-    """The platform starts no login of its own on this device: the central executor's host has no work VMs, and no
-    login runs on the hub host (module docstring)."""
-    return bool(getattr(context.config, "container_host", False))
+    """The platform starts no login of its own on this device: no login runs on a central executor (module docstring) -
+    its Linux host (`container_host`), or any device a central certificate its own check confirms names
+    (`central.role.current`), whatever its system."""
+    return bool(getattr(context.config, "container_host", False)) or role.current(context)
 
 
 async def login(context: Any, item: Subscription) -> str:

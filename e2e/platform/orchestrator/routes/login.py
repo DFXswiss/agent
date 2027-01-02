@@ -6,8 +6,9 @@
   an address at `mail.anthropic.com`, the sender domain the runner takes a sign-in mail from) on the runner device,
   registered as doubles `mail` and `authpage` (the run's final check asserts their state), and points every runner at
   them: `AGENT_RUNNER_LOGIN_ARGV` = the login-CLI double (`setup-token` against the auth page, trusting the CA),
-  `AGENT_RUNNER_LOGIN_AUTOMATION=on`, `AGENT_RUNNER_LOGIN_SANDBOX=process` and `SSL_CERT_FILE` = the CA (IMAPS and
-  the page pin of the automation); running runners are restarted with the same home. Then it adds the mailbox account
+  `AGENT_RUNNER_LOGIN_AUTOMATION=on`, `AGENT_RUNNER_LOGIN_SANDBOX=process`, `AGENT_RUNNER_WORKVM_SLOTS_SELF=1` (the hub
+  offers a login only to a runner with work VMs) and `SSL_CERT_FILE` = the CA (IMAPS and the page pin of the
+  automation); running runners are restarted with the same home. Then it adds the mailbox account
   (if given) and loads the auth page's scenario (`seed`: the tokens it issues; `junk`: the magic-link mail lands in
   `Junk`; `fault`: a page or mail failure). Answers `{pages, imaps: {host, port}, restarted}`.
 - `POST /login/magic-link` (`{"user", "password", "folder": "INBOX" | "Junk"}`): the newest magic link in a folder of
@@ -29,6 +30,7 @@ from typing import Any
 from orchestrator.context import Context
 from orchestrator.control import Route, RouteError
 from orchestrator.routes.quota import point_runners
+from orchestrator.routes.workvm import SELF
 from orchestrator.services import READY_TIMEOUT_S, Double
 
 OFFSETS = {"pages": 12, "authpage": 15, "mail": 16, "smtp": 17, "imaps": 18, "imap": 19}
@@ -131,8 +133,10 @@ def post_doubles(ctx: Context, _params: dict[str, str], body: Any) -> tuple[int,
     settings = {
         "AGENT_RUNNER_LOGIN_ARGV": json.dumps(login_argv(ctx)),
         "AGENT_RUNNER_LOGIN_AUTOMATION": "on",
-        # the doubles run on the test host, which a login VM's boundary does not reach (ADR-100 section 3)
+        # the doubles run on the test host, which a login VM's boundary does not reach (ADR-100 section 3); only a
+        # runner in TEST_MODE takes the setting, and the hub offers a login only to a runner that reports work VMs
         "AGENT_RUNNER_LOGIN_SANDBOX": "process",
+        SELF: "1",
         "SSL_CERT_FILE": ca_file(ctx),
     }
     restarted = point_runners(ctx, settings)

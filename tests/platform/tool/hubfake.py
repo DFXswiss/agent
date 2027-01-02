@@ -854,8 +854,14 @@ class HubFake:
         status, answer = self.r_devices(request, body)
         if status != 200:
             return status, answer
+
+        def served(row: Any) -> Any:
+            """The row with `can`: every device of the fakes has work VMs, except the host of an executor."""
+            features = row.get("features") or []
+            return purposes.can(features, hosts_logins="host.central_executor" not in features)
+
         rows = [
-            {**row, "can": row.get("can", purposes.can(row.get("features") or []))} if isinstance(row, dict) else row
+            {**row, "can": row["can"] if "can" in row else served(row)} if isinstance(row, dict) else row
             for row in answer["devices"]
         ]
         purpose = request.query.get("purpose")

@@ -297,20 +297,35 @@ The owner decided on 2027-01-02 (rule [E-109](../KONZEPT.md#e-109)) that a login
 - **Where.**
   A login gets an ordinary work VM of a runner device: the image, the browser, the network boundary, the size and the native screen of every task session's work VM.
   It has no kind of VM, no proxy and no list of destinations of its own.
-- **Never on the hub host.**
-  The hub offers no login to the host of the central executor and refuses one sent there (`403 device_not_assigned`), and the executor starts none itself.
-  It knows that host by the feature `host.central_executor` (`agent_hub.requests.purposes`, `agent_hub.requests.store`).
+- **Which device.**
+  The hub offers a login only to a device whose heartbeat names its work VMs (`workvm_disk_base_mib`) and which is no central executor (`agent_hub.requests.purposes.HOSTS_LOGINS_SQL`).
+  The announced features do not tell: every runner announces the logins and `vnc`, also one without work VMs, whose login would open no native screen.
+  A runner of the release before reports its work VMs in the same way.
+  After a restart a device serves no login until a heartbeat names them again.
+- **No device qualifies.**
+  Then no device is preferred: the tool and the web say that no device serves the login, and nothing is sent.
+  The reason they show can be an older runner (`device_outdated`), also where the work VMs are what is missing.
+- **Never at a central executor.**
+  The hub knows one by its announcement `host.central_executor` or by its central certificate, whatever its system.
+  It offers it no login and refuses one sent there (`403 device_not_assigned`).
+  The executor starts none itself, and answers a login it gets all the same, from an older hub or from before its update, with the link for the person's own browser; it starts no container for it.
+- **No browser on a runner's host.**
+  A runner device without work VMs answers a login it gets all the same with that link (`no_sandbox`), which the tool and the web show already.
+  `LOGIN_SANDBOX=process` counts only in `TEST_MODE`; elsewhere it is read as `vm` and refuses no start, so an update stops no runner that still has it set.
+  One case stays unseen: a runner of the release before that has work VMs and the setting `process` reports its work VMs all the same, and runs the browser on its host until its update.
 - **Queue.**
-  The login waits in the queue of its device beside every other start, under the same admission, and takes no place before one that waits longer.
-  It waits at most until the rest of its request is as long as the wait for a sign-in mail; then the link goes to the person instead.
+  The login waits in the queue of its device (`WorkVms.queue`) under the same admission as every start, in the order of the waiting starts there.
+  On a runner connected to the hub the starts of sessions wait at the hub, not in that queue, so a login can take room that frees before a session's start that waits longer.
+  It waits at most until the rest of its request is as long as the wait for a sign-in mail; then the link goes to the person instead, and room that frees later goes to another start.
   No second bound exists.
+  This wait is by design, so it raises no alert `workvm_start_wait` and never makes the doctor's queue check fail.
 - **What differs from a session's work VM.**
   Only the owner of the row: a login has no session, task or organization, so no credit is checked and nothing is billed, and the hub's tickets, which belong to a task, do not cover it.
   It never comes from the warm pool.
 - **Secrets.**
   The login program and the token stay in the runner's process, never in the VM.
   The VM sees the sign-in page, the address, the code or link of the mail and the session of the provider; the mailbox's password never enters it.
-  It is deleted when the login ends, fails or is cancelled, never returns to the warm pool and never serves a session.
+  It is deleted when the login ends, fails or is cancelled, also before the login got it, never returns to the warm pool and never serves a session.
   No job runs in it, so the platform keeps no output of it, and the runner's log names neither address, link, code nor token.
 - **A check for humans** opens the native screen of that VM to the login's owner ([ADR-106](106-vnc-when-a-human-is-needed.md)).
   The platform never answers it, hides no automation and fakes no browser.
@@ -319,6 +334,9 @@ The owner decided on 2027-01-02 (rule [E-109](../KONZEPT.md#e-109)) that a login
   It starts no login for them and reports the need with the blocker `manual` at once, so the owner is asked.
   The gap: while a central executor measures, no subscription logs itself in again, also not with a mailbox.
   Closing it needs an order of the hub to a runner device that holds the record's key, which does not exist.
+- **The checks.**
+  `credential.check` and `mailbox.check` need no browser, and the central executor still takes both.
+  A client that asks for a device by a login purpose, as for the check of a subscription of the second program (`program_parallel`), gets a runner device, which carries the check out as well.
 - **Keys.**
   The runner device that serves a login opens the record and seals the new login, so it needs the `CK` of the person or the credential key of the organization.
   The strip of P6 and the rule that only a central executor reads an organization's key ([ADR-1892](1892-subscriptions-owned-by-an-organization.md) section 6) must therefore not be carried out for the devices that serve logins before a login can be stored without that key.
@@ -326,7 +344,7 @@ The owner decided on 2027-01-02 (rule [E-109](../KONZEPT.md#e-109)) that a login
 - **Rollout.**
   The hub goes first: from then on each new login goes to a runner device, and an older runner serves it in its own work VM already.
   A login that runs at the executor when the hub is replaced goes on there to its end.
-  An executor of a release before this one still starts its own logins in containers until it is updated.
+  An executor of a release before this one still starts its own logins in containers until it is updated; an updated one starts none, also not one that waited during its update.
   Then the runner devices and the executor follow.
 - **What a following pull request removes**, once this one is released: `agent_runner.login.container`, `src/agent_runner/login/image`, the settings `LOGIN_SANDBOX=container` and `LOGIN_CONTAINER_IMAGE` and the checks of the login image in `scripts/release/runner_update.py`.
   Until then they exist and no login reaches them.

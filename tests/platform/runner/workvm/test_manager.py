@@ -3309,6 +3309,102 @@ def test_a_login_cancelled_while_it_waits_leaves_nothing_behind(world: World) ->
     assert (rows(world), world.instances) == ([], {})
 
 
+@pytest.mark.parametrize("moment", ["boot", "hand-over"])
+def test_a_login_cancelled_before_it_has_its_work_vm_leaves_none(
+    world: World, monkeypatch: pytest.MonkeyPatch, moment: str
+) -> None:
+    """The VM exists already - it boots, or it runs and was not handed over yet - and no login knows it: it is deleted
+    with the login, as no pass takes the VM of a login."""
+
+    async def body(vms: WorkVms) -> None:
+        hub_names(vms)
+        never_asked(vms)
+        waiting = asyncio.create_task(vms.obtain_login(LOGIN, patience=300))
+        leave = vms._leave
+
+        async def base_for(_slot: int, image: str) -> str:
+            waiting.cancel()
+            return image
+
+        async def left(waiter: Any) -> None:
+            await leave(waiter)
+            assert [row["state"] for row in rows(world)] == ["running"]
+            waiting.cancel()
+            await asyncio.sleep(0)
+
+        if moment == "boot":
+            vms.deps.base_for = base_for
+        else:
+            monkeypatch.setattr(vms, "_leave", left)
+        with pytest.raises(asyncio.CancelledError):
+            await waiting
+        assert (vms.queue, vms.deps.admission.queued()) == ([], 0)
+
+    world.run(body)
+    assert [(row["scope"], row["state"]) for row in rows(world)] == [("login", "deleted")]
+    assert world.instances == {}
+
+
+def test_a_login_takes_no_room_that_comes_after_its_patience(world: World) -> None:
+    """The room comes at the very look that ends the wait: the login's request needs the time left for the link, and
+    another start gets the room."""
+    world.settings = replace(world.settings, queue_seconds=900)
+    world.free_mib = 0
+
+    async def body(vms: WorkVms) -> str:
+        hub_names(vms)
+        never_asked(vms)
+
+        def late(found: World) -> None:
+            if sum(found.sleeps) >= 60:
+                found.free_mib = 1_000_000
+
+        world.on_sleep = late
+        with pytest.raises(OperationFailed) as caught:
+            await vms.obtain_login(LOGIN, patience=60)
+        return caught.value.code
+
+    assert world.run(body) == "timeout"
+    assert world.free_mib == 1_000_000
+    assert (rows(world), world.instances) == ([], {})
+
+
+@pytest.mark.parametrize("end", ["started", "failed", "timeout", "cancelled"])
+def test_the_wait_of_a_login_is_no_alarm(world: World, monkeypatch: pytest.MonkeyPatch, end: str) -> None:
+    """A login waits up to its patience by design: however that ends, the alarm `workvm_start_wait` stays silent, and
+    the mirror the doctor judges the queue by does not name it. Both count for the release's operational check."""
+    world.settings = replace(world.settings, queue_seconds=900)
+    world.free_mib = 0
+    monkeypatch.setattr(manager_module, "SLOW_QUEUE_SECONDS", -1.0)
+    if end == "failed":
+        world.fail.add("start")
+    mirrored: list[int] = []
+
+    async def body(vms: WorkVms) -> int:
+        hub_names(vms)
+        never_asked(vms)
+        waiting = asyncio.create_task(vms.obtain_login(LOGIN, patience=60))
+
+        def look(found: World) -> None:
+            with psycopg.connect(world.dsn, autocommit=True) as conn:
+                [(count,)] = conn.execute("SELECT count(*) FROM runner.workvm_wait").fetchall()
+            mirrored.append(count)
+            if end == "cancelled":
+                waiting.cancel()
+            elif end != "timeout":
+                found.free_mib = 1_000_000
+
+        world.on_sleep = look
+        await asyncio.gather(waiting, return_exceptions=True)
+        assert not vms.alarms
+        return vms.start_times.slow
+
+    assert world.run(body) == 0
+    assert mirrored
+    assert set(mirrored) == {0}
+    assert not any("workvm_start_wait" in line for line in world.logs)
+
+
 def test_the_work_vm_of_a_login_is_no_sessions_and_is_gone_after_it(world: World) -> None:
     """It serves one login: while it runs no session finds it, and afterwards it is neither kept stopped nor put into
     the warm pool; a session's next VM is a new one. A restart of the runner deletes one whose login went with it."""

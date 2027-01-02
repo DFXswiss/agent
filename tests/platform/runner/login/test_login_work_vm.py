@@ -18,7 +18,8 @@ import psycopg
 import pytest
 
 from agent_cli.account_login import Mailbox
-from agent_runner.login import automation, requests
+from agent_runner.central import role
+from agent_runner.login import automation, container, requests
 from agent_runner.login.automation import AutomationFailed, Plan
 from agent_runner.login.pages import parse
 from agent_runner.login.relay import LoginOptions
@@ -130,6 +131,30 @@ def test_the_work_vm_of_a_login_goes_with_it_however_it_ends(
     assert outcome == CODE if end == "done" else isinstance(outcome, wanted[end])
     assert len({vm for vm, _request in world.browser.requests}) == 1  # one VM drove the whole login
     nothing_left(world, flow)
+
+
+@pytest.mark.parametrize("executor", ["container-host", "certified"])
+def test_a_central_executor_starts_no_browser_for_a_login_it_gets_all_the_same(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, executor: str
+) -> None:
+    """A login an older hub sends, or one that waited while the executor was updated: neither a login container nor a
+    work VM starts, and the login falls back to the link for the person's own browser."""
+
+    def never(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("no login's browser starts on a central executor")
+
+    monkeypatch.setattr(container, "start", never)
+    monkeypatch.setattr(requests, "workvms_for", never)
+    flow = Flow()
+    if executor == "container-host":
+        flow.context.config = SimpleNamespace(login_sandbox="container", login_container_image="sha256:" + "0" * 64)
+    else:
+        monkeypatch.setattr(role, "current", lambda context: context is flow.context)
+    run = requests._automate(flow, URL, PLAN, LoginOptions(), tmp_path, extended=True)  # type: ignore[arg-type]
+    with pytest.raises(AutomationFailed) as failed:
+        asyncio.run(run)
+    assert failed.value.reason == "no_sandbox"
+    assert flow.answers == []
 
 
 def test_a_check_for_humans_offers_the_screen_of_the_work_vm(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

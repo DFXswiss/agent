@@ -297,31 +297,18 @@ def test_the_doctor_of_the_host_checks_the_login_container_and_no_lima(
         assert absent not in out
 
 
-def test_a_login_on_the_host_gets_its_container_with_the_image_and_url(
+def test_a_login_on_the_host_starts_no_container(
     host_config: Config, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    started: dict[str, Any] = {}
+    """A login an older hub sends here, or one that waited during the update: its owner gets the link (`no_sandbox`),
+    though the image is configured and ready (owner decision of 2027-01-02, ADR-538 section 2a)."""
 
-    async def start(image: str, request_id: str, workdir: Path, url: str, **options: Any) -> str:
-        started.update(image=image, request_id=request_id, workdir=workdir, url=url, timeout=options["timeout"])
-        return "sandbox"
+    async def start(*_args: Any, **_options: Any) -> str:
+        raise AssertionError("a container was started")
 
     monkeypatch.setattr(login_container, "start", start)
-    monkeypatch.setattr(login_requests, "load_playwright", lambda factory: object)
-    opts = SimpleNamespace(sandbox=None, playwright=None, page_timeout=12.0)
+    opts = SimpleNamespace(sandbox=None, playwright=None, page_timeout=12.0, mail_wait=600.0)
     flow: Any = SimpleNamespace(id="req1", context=SimpleNamespace(config=host_config))
-    made: Any = asyncio.run(
-        login_requests._sandbox(flow, "https://claude.ai/oauth/authorize", tmp_path, cast(Any, opts))
-    )
-    assert made == "sandbox"
-    assert started == {
-        "image": IMAGE,
-        "request_id": "req1",
-        "workdir": tmp_path,
-        "url": "https://claude.ai/oauth/authorize",
-        "timeout": 12.0,
-    }
-    flow.context.config = replace(host_config, login_container_image=None)
     with pytest.raises(SandboxError) as caught:
         asyncio.run(login_requests._sandbox(flow, "https://claude.ai/", tmp_path, cast(Any, opts)))
     assert caught.value.reason == "no_sandbox"

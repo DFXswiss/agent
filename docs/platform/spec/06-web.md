@@ -5719,7 +5719,8 @@ German addresses the person as "du" and says "Session".
   The section reads again while it is open.
 - **Anthropic API key:** paste field (password type), stored as `anthropic_api_key` credential (encrypt with `CK`,
   `PUT /v1/me/credentials/anthropic_api_key`); optional "Check key" device request `credential.check`.
-- The device requests `credential.check` and `mailbox.check` below go to the central executor where one runs, and a login (`claude.login`, `program.login`) goes to a runner device, where it runs in an ordinary work VM ([ADR-538](../adr/538-a-runner-is-only-hardware.md) section 2a, rule [E-109](../KONZEPT.md#e-109)).
+- The device requests `credential.check` and `mailbox.check` below go to the central executor where one runs (the check of the second program's subscription to a runner device with `program_parallel`).
+  A login (`claude.login`, `program.login`) goes to a runner device, where it runs in an ordinary work VM ([ADR-538](../adr/538-a-runner-is-only-hardware.md) section 2a, rule [E-109](../KONZEPT.md#e-109)).
   The client chooses neither: it takes the device `GET /v1/me/devices?purpose=` prefers, and the button "Take over the screen" opens the screen of that work VM (ADR-106 section 3a).
 - **Claude subscription (setup-token relay):** the account's e-mail address (required: this login names no account, and no subscription is stored without its address, ADR-1892 §6e; the start stays off until it is valid) → device request `claude.login` → response shows the authorize link →
   user authorizes in a new tab and pastes the displayed code into the field → follow-up device request message with

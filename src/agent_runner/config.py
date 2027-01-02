@@ -414,10 +414,11 @@ class Config:
     """Users who may ask this device for a DFU restore of a box (device request `mac.restore`, ADR-325 section 6b)."""
     login_sandbox: str = "vm"
     """`LOGIN_SANDBOX`: where the mailbox automation drives its browser (ADR-100 section 3): `vm` - an ordinary work VM
-    per login, `process` - a Chromium process of the device per login (devices without work VMs, the hermetic end-to-end
-    topology), `container` - the central executor's Linux aarch64 host (`container_host`), which no login reaches any
-    more (owner decision of 2027-01-02, ADR-538 section 2); its login container (`login.container`) goes with a
-    following change."""
+    per login, `process` - a Chromium process of the device per login, only in `TEST_MODE` (the hermetic end-to-end
+    topology; anywhere else it is read as `vm`: no login's browser runs on the host of a runner device, and one without
+    work VMs answers with the link for the person's own browser), `container` - the central executor's Linux aarch64
+    host (`container_host`), which starts no login's browser any more (owner decision of 2027-01-02, ADR-538 section
+    2); its login container (`login.container`) goes with a following change."""
     login_container_image: str | None = None
     """`LOGIN_CONTAINER_IMAGE`: the local image ID (`sha256:<64 hex>`) of the login containers; required with
     `LOGIN_SANDBOX=container` and refused without it."""
@@ -690,7 +691,7 @@ def load_config(
         ),
         login_automation=automation_raw == "on",
         login_automation_set=raw("LOGIN_AUTOMATION") != "",
-        login_sandbox=sandbox,
+        login_sandbox="vm" if sandbox == "process" and not test_mode else sandbox,
         login_container_image=container_image,
         golden_template=_optional(
             raw("GOLDEN_TEMPLATE"), "GOLDEN_TEMPLATE", require, lambda v: _file(v, "GOLDEN_TEMPLATE")

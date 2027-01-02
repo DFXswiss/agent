@@ -19,6 +19,7 @@ from typing import Any, cast
 import pytest
 
 from agent_doubles.login_cli import codes
+from agent_runner.central import role
 from agent_runner.credentials.subscriptions import KIND, PROGRAM_KIND, Subscription
 from agent_runner.login import automation, full_login, program_login, unattended
 from agent_runner.login.automation import AutomationFailed, Plan
@@ -495,14 +496,19 @@ def test_every_other_failure_is_login_failed(
     run(store_dsn, body, monkeypatch, tmp_path, kind)
 
 
+@pytest.mark.parametrize("certified", [False, True])
 @both
-def test_the_host_of_the_central_executor_starts_no_own_login(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str
+def test_a_central_executor_starts_no_own_login(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, kind: str, *, certified: bool
 ) -> None:
-    """It has no work VM, where every login runs (owner decision of 2027-01-02): no program, no sandbox, no write."""
+    """A login runs in a work VM of a runner device (owner decision of 2027-01-02): no program, no sandbox, no write on
+    the executor's Linux host, nor on any other device a central certificate names."""
 
     async def body(env: Env, hub: SubscriptionHub, world: World) -> None:
-        env.context.config.container_host = True
+        if certified:
+            monkeypatch.setattr(role, "current", lambda context: context is env.context)
+        else:
+            env.context.config.container_host = True
         item = record(hub, kind, mailbox=MAILBOX)
         assert await unattended.login(env.context, item) == unattended.LOGIN_FAILED
         assert f"runner.unattended failed id={item.id} reason=no_work_vms" in env.log()

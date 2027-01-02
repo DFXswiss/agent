@@ -1628,7 +1628,7 @@ covers that.
   - Verdict: moves
   - Kind: choose, local-state
   - Where: `src/agent_runner/login/requests.py` `_sandbox` (334); `src/agent_runner/login/sandbox.py` `vm_sandbox` (137), `ProcessSandbox.start` (212)
-  - Decides: an ordinary work VM or a browser process on the host (`AGENT_RUNNER_LOGIN_SANDBOX`), and `no_sandbox` when the device has no work VMs or gives none while the request leaves time; the picture quality ladder `QUALITIES` and `CALL_TIMEOUT` of the sandbox are mechanics.
+  - Decides: an ordinary work VM, or in `TEST_MODE` a browser process on the host (`AGENT_RUNNER_LOGIN_SANDBOX`), and `no_sandbox` when the device is a central executor, has no work VMs or gives none while the request leaves time; the picture quality ladder `QUALITIES` and `CALL_TIMEOUT` of the sandbox are mechanics.
   - Package: WP-25
 - ID: CR-20
   - Risk: medium

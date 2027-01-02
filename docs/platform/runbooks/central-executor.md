@@ -589,9 +589,11 @@ Nothing in this section is switched on by a setting; there is nothing to do afte
 
 1. Before the hub: at least one runner device that takes logins is online with a work image (`agent-runner doctor` shows its work VMs) and with `LOGIN_AUTOMATION=on`.
    With `off` a login with a mailbox falls back to the link at once; a device installed under the exception of 2026-12-16 has `off`.
+   Without such a device the tool and the web find no device for a login.
+   Remove `LOGIN_SANDBOX=process` from a device with work VMs: its old runner would run the browser on its host until the update.
 2. The hub: from its start each new login goes to a runner device, and a login that runs here goes on to its end.
 3. The runner devices and this host, by the steps below.
-   Until this host is updated its old runner still starts its own logins in containers.
+   Until this host is updated its old runner still starts its own logins in containers; the updated one starts none, also not one that waited during the update.
 4. Check: §5, "Logins".
    The host keeps its login settings and image until the following pull request is released.
 

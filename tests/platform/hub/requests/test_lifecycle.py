@@ -205,15 +205,25 @@ def _announce(desk: Desk, device: Actor, *features: str) -> None:
         )
 
 
+@pytest.mark.parametrize("certified", [False, True])
 @pytest.mark.parametrize("kind", ["claude.login", "program.login"])
-def test_no_new_login_is_stored_for_the_host_of_the_central_executor(desk: Desk, kind: str) -> None:
-    """A login runs in a work VM, which that host has none of: whatever login features its runner announces, the hub
-    stores none for it, and every other request goes there as before. A login that runs there when the hub learns of the
-    host is running work: its steps still arrive."""
+def test_no_new_login_is_stored_for_a_central_executor(desk: Desk, kind: str, *, certified: bool) -> None:
+    """A login runs in a work VM of a runner device: whatever login features an executor announces, the hub stores none
+    for it, known by the announcement of its Linux host or by a central certificate alone, and every other request goes
+    there as before. A login that runs there when the hub learns of the role is running work: its steps still arrive."""
     writer, device = desk.scene.writer, desk.scene.device
     _announce(desk, device, "subscriptions", "subscriptions.parallel", "login.program", "vnc")
     running = _send(desk, writer, device, kind)
-    _announce(desk, device, CENTRAL_HOST)
+    if certified:
+        desk.world.rows(
+            "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at)"
+            " VALUES (%s, 0, %s, %s) RETURNING seq",
+            device.id,
+            bytes(64),
+            desk.hub.clock(),
+        )
+    else:
+        _announce(desk, device, CENTRAL_HOST)
     refused = desk.send(writer, desk.request(writer, device, kind))
     assert (refused.status_code, refused.json()) == (403, {"error": "device_not_assigned"})
     assert (desk.state(running), len(_requests(desk.client(device)))) == ("pending", 1)

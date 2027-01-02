@@ -39,10 +39,10 @@ authorization code typed during `claude.login`). Rules:
   that device otherwise); with a `slot` it logs in the subscription of that ID, one of the
   owner's of the second program - the organization's or the sender's own - or a new further one (`_program_slot`,
   ADR-1882 amendments of 2026-12-24 and 2026-12-27), without one the owner's primary one;
-- a new login of a subscription (`SUBSCRIPTION_LOGINS`) never goes to the host of the central executor
-  (`host.central_executor`, `403 device_not_assigned`, `_login_host`): it runs in an ordinary work VM of a runner device
-  (owner decision of 2027-01-02, ADR-538 section 2); a step that follows a login already running there is running work
-  and still reaches it;
+- a new login of a subscription (`SUBSCRIPTION_LOGINS`) never goes to a central executor - its host announces
+  `host.central_executor`, or a central certificate names it (`403 device_not_assigned`, `_login_host`): it runs in an
+  ordinary work VM of a runner device (owner decision of 2027-01-02, ADR-538 section 2); a step that follows a login
+  already running there is running work and still reaches it;
 - a `github.release_review` (the GitHub approval of a release, ADR-1821 section 7) comes only with the release
   approval that orders the merge (`APPROVAL_ONLY`, `agent_hub.release.review`), never through
   `POST /v1/device-requests`, and goes only to a valid central executor (`CENTRAL_ONLY`: `403 device_not_assigned` for
@@ -127,7 +127,7 @@ from agent_hub.device.features import (
     PROGRAM_RECORDS,
     SUBSCRIPTION_ADDRESSES,
     TELEGRAM,
-    announced,
+    central_host_sql,
     outdated_devices,
 )
 from agent_hub.device.features import PERSON_ACT as PERSON_ACT_FEATURE
@@ -679,12 +679,18 @@ def _program_login_device(connection: Connection, device_id: UUID) -> None:
         raise HubError("peer_outdated", detail={"devices": outdated})
 
 
+_CENTRAL_DEVICE = f"SELECT 1 FROM hub.device d WHERE d.id = %s AND {central_host_sql('d')}"
+
+
 def _login_host(connection: Connection, header: dict[str, object], device_id: UUID) -> None:
-    """A new login of a subscription goes to no host of a central executor (`host.central_executor`): `403
-    device_not_assigned`. The login runs in an ordinary work VM, which only a runner device has (owner decision of
-    2027-01-02, ADR-538 section 2). By the announcement alone, so it holds for the executor of every release."""
-    new_login = header["kind"] in SUBSCRIPTION_LOGINS and not header["follows"]
-    if new_login and announced(connection, device_id, CENTRAL_HOST):
+    """A new login of a subscription goes to no central executor (`central_host_sql`: by its announcement
+    `host.central_executor` or a central certificate, whatever its system or release): `403 device_not_assigned`. The
+    login runs in an ordinary work VM, which only a runner device has (owner decision of 2027-01-02, ADR-538 section 2).
+    A device that reports no work VMs at the moment is not refused: the clients are offered none
+    (`purposes.HOSTS_LOGINS_SQL`), and the device answers such a login with the link for the person's own browser."""
+    if header["kind"] not in SUBSCRIPTION_LOGINS or header["follows"]:
+        return
+    if connection.execute(_CENTRAL_DEVICE, (device_id, CENTRAL_HOST)).fetchone() is not None:
         raise HubError("device_not_assigned")
 
 

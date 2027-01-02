@@ -1310,6 +1310,7 @@ machine-id at first boot (cloud-init new instance-id).
   boot that follow are no wait); with `stuck` it reports `granted_s`, the time since the queue last granted a request
   its VM, and the runner release's preflight - not the device - lets a queue that granted within 900 s pass as normal
   load (ADR-953 decision 2).
+  The wait of a subscription login (scope `login`) is by design and in neither of them (ADR-538 §2a); `start_phases` names it.
   Both are the release's operational check (runbooks/work-vms.md §4).
 - Pace (owner, 2026-12-03): a busy CPU (too few cores really idle, 05 §3.8; before Release 44 the 1-minute load over
   the admission's bound) holds a work VM back only while

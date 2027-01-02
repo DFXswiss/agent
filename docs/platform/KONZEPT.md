@@ -5042,6 +5042,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Changes the sentence of [E-97](#e-97) that the VM of a login keeps its own cores: it has the size of every work VM.
   Keeps [E-39](#e-39).
 - **Umsetzung:** teils – [ADR-538](adr/538-a-runner-is-only-hardware.md) section 2a (pull request #5756): every login a person starts runs this way.
+  The hub offers a login only to a device that reports work VMs and is no central executor; a device without them answers with the link for the person's own browser.
   A following pull request removes the container parts.
   The gap: a login the platform starts by itself after a refused renewal does not run while a central executor measures; the person is asked instead.
 

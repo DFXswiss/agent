@@ -70,6 +70,7 @@ This goes before the note above on ADR-538; the sentences below on the container
   Login VMs and browser VMs use the same image.
 - A login sandbox without a VM (`LOGIN_SANDBOX=process`) has no screen: `needs_human` says `vnc_available: false`
   and the picture with clicks of ADR-100 stays the way.
+  Since 2027-01-02 that sandbox exists only in `TEST_MODE`, and the hub offers a login only to a device that reports work VMs (ADR-538 §2a).
 
 ### 3. The connection
 - **Request** `vnc.open {kind: "login"|"session", id}` (a new device-request kind, sealed to the device, `slot` = `id`,

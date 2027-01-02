@@ -14,9 +14,9 @@ take this class.
 - `blocker`: the blocker of the last login of this record version;
 - `stop`: cancels every running login (daemon shutdown).
 
-On the central executor's host (`unattended.starts_none`) no own login starts: a login runs in a work VM, which that
-host has none of (owner decision of 2027-01-02). A record that needs a login is reported with the blocker `manual`
-there, with or without a mailbox, so its owner is told at once and logs it in; no mailbox would change that.
+A central executor (`unattended.starts_none`: by its host or its certificate) starts no own login: a login runs in a
+work VM of a runner device (owner decision of 2027-01-02). A record that needs a login is reported with the blocker
+`manual` there, with or without a mailbox, so its owner is told at once and logs it in; no mailbox would change that.
 """
 
 from __future__ import annotations

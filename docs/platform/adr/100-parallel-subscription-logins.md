@@ -130,6 +130,7 @@ Amended on 2027-01-02 by [ADR-538](538-a-runner-is-only-hardware.md) section 2a 
     Only when set
     explicitly: it is a separate browser process, not a VM (a deviation from the package's "one VM per browser
     session", accepted for devices without work VMs and the hermetic tests).
+    Amended 2027-01-02: only the hermetic tests keep it; outside `TEST_MODE` the setting is read as `vm`, and a device without work VMs answers a login with the link (ADR-538 §2a).
     A device with `vm` but without work VMs
     gives the automation up (`no_sandbox`, the relay).
 - Both sandboxes answer the same four calls (`goto`, `evaluate`, `type`, `click` at a target or a point) with the

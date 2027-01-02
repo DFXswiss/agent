@@ -164,6 +164,7 @@ contracts/changes/ML-16-WORK-START-HELD-BACK.md), as in `runner.workvm start_pha
 with target the work VM; `agent-runner doctor` fails `workvm_queue` while a request has waited longer than 60 s, with
 `granted_s`, the time since the queue's last grant: the runner release's preflight lets a queue that granted within
 900 s pass as normal load (ADR-953).
+A subscription login waits up to its patience by design (ADR-538 §2a), so its wait writes neither this alert nor the row `workvm_queue` reads.
 The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms.md §4).
 
 ### 1.2 Device monitoring judges the physical host only

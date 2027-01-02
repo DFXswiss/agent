@@ -396,7 +396,7 @@ CPU and disk.
   - Notes: `on` runs the approval gate of ADR-871 (daemon task `github_approval_gate`) on this device; set it only on the one central executor of an environment; refused (`config_invalid`) on an organization's device
 - Name: `LOGIN_SANDBOX`
   - Default: `vm`
-  - Notes: where §11.3 drives its browser (ADR-100 §3): `vm` – an ordinary work VM per login (scope `login`); `process` – a Chromium process of the device per login (devices without work VMs, the hermetic end-to-end topology)
+  - Notes: where §11.3 drives its browser (ADR-100 §3): `vm` – an ordinary work VM per login (scope `login`); `process` – a Chromium process of the device per login, only in `TEST_MODE` (the hermetic end-to-end topology); elsewhere read as `vm` (ADR-538 §2a)
   - Container: `container` – the only setting that admits a Linux host, the central executor's aarch64 host, refused on macOS; no login runs there since 2027-01-02 (ADR-538 §2a), and a following pull request removes the container parts
 - Name: `LOGIN_CONTAINER_IMAGE`
   - Default: unset
@@ -4155,7 +4155,7 @@ Otherwise the runner provisions the direct form:
   withdrawn (the withdrawn body names the family's wire).
 - **Login.**
   `program.login {kind: "openai_subscription"}` runs on the device the hub sends it to, like `claude.login`
-  (`login.program_login`), on the devices where Claude Code's login runs, so never by a new request at the central executor's host (ADR-538 §2a; decision A
+  (`login.program_login`), on the devices where Claude Code's login runs, so never by a new request at a central executor (ADR-538 §2a; decision A
   of the ADR-1027 amendment: the login takes Claude Code's paths only): the program's device-code login
   (the pinned build at `<payload>/host/bin/codex`, an absolute path fixed in the code, `config.PROGRAM_LOGIN_ARGV`, no device setting) answers `authorize {url, user_code}`, the result is stored as the owner's record under `CK`
   (`PUT /v1/device/credentials/{owner}/openai_subscription`) - for a request that names an organization (an admin's
@@ -4666,7 +4666,7 @@ from the usage endpoint's answer (`quota/need.py`):
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
   `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (`address_unknown` and
-  `login_incomplete`: its owner logs it in; on the central executor's host every need, because no own login starts there, §11.7).
+  `login_incomplete`: its owner logs it in; at a central executor every need, because no own login starts there, §11.7).
   Every record of either provider is judged by the same rules, the primary one too (`quota.subscription`, `quota.further`, `quota.program_renewal`, `quota.own_logins`).
   Only towards a hub without `subscriptions.primary_renewal`, which takes no login of the platform for it, the primary Claude record is `manual`.
 
@@ -5251,10 +5251,10 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   A login keeps the record's `mailbox` (with name, note and use).
 - **Sandbox** (`LOGIN_SANDBOX`): every login its own browser – an ordinary work VM (`WorkVms.obtain_login`, scope `login`,
   ADR-538 §2a: the hub's size, never from the warm pool, no organization or owner limit, not billed, deleted with the login `login_ended`)
-  driven through `workvm-browser call`, or with `process` a headless Chromium process with its own profile below the
-  login's working directory.
+  driven through `workvm-browser call`, or in `TEST_MODE` with `process` a headless Chromium process with its own profile
+  below the login's working directory.
   It waits in the device's queue (§3.7) until the rest of its request is as long as the wait for a sign-in mail; the log line `admission_wait` and the device's figures of queued VMs show the wait.
-  Without a sandbox: `no_sandbox`.
+  Without a sandbox, as on a device without work VMs and at a central executor: `no_sandbox`, and the link goes to the person.
 - **Pages** are recognised by structure and address (`login/pages.py`, never the double's markers): `challenge`,
   `email`, `check_email` (link or code from the mail), `register`, `authorize`, `code`; each is handled once, then the
   runner waits `page_timeout` for another page (`unknown_page` otherwise).
@@ -5775,7 +5775,7 @@ The write is bound to the record's ID and the version the login began with: a re
 A ChatGPT record is logged in again the same way with its own program and the confirmation of §11.3 (`quota.program_renewal`, ADR-1882 as amended on 2026-12-27).
 The primary record of either provider is logged in like a further one; its login is written on `PUT /v1/device/credentials/{owner}/{kind}` with `renewal: true` and the `address`, by which the hub tells it from a renewal, for a Claude record only towards a hub with `subscriptions.primary_renewal` (`quota.subscription`, ADR-1882 as amended on 2026-12-29).
 `quota.own_logins` keeps the waits for both, also through a restart of the daemon.
-The central executor's host has no work VM and starts no such login (`login.unattended.starts_none`, ADR-538 §2a): each need it reports has the blocker `manual`, with or without a mailbox, and its owner logs the record in on a runner device.
+A central executor, known by its host or its certificate, starts no such login (`login.unattended.starts_none`, ADR-538 §2a): each need it reports has the blocker `manual`, with or without a mailbox, and its owner logs the record in on a runner device.
 While a central executor measures, no login of this section runs anywhere.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.

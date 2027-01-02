@@ -393,8 +393,9 @@ CENTRAL_FEATURES = (
     "central.revocation",
 )
 """What a central executor of this release takes (ADR-538 steps P2 and P4; the hub's
-`agent_hub.central.store.FEATURES`): the device requests that need a credential and no work VM (`credential.check`,
-`mailbox.check`; a subscription's login goes to a runner device), the measurement and renewal of subscriptions, the
+`agent_hub.central.store.FEATURES`): the device requests that need a credential and no work VM (the checks asked with
+the purpose `credential_check`; a subscription's login, and the checks the clients send where such a login would go, go
+to a runner device, `LOGIN_FEATURES`), the measurement and renewal of subscriptions, the
 pending renewals of either kind a runner device hands over
 (`agent_runner.central.renewals`; an executor without `central.program_renewal` takes every one for the
 first kind, so the hub hands it none of the second, `agent_hub.central.renewals`), the check that no older access token
@@ -425,7 +426,8 @@ vm nichts verloren"). A fact of the installation that the runner only reports (r
 LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
 """The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
 `subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
-subscription (`mailbox.check {subscription_id}`, chosen by `subscription_parallel`)."""
+subscription (`mailbox.check {subscription_id}`, chosen by `subscription_parallel`) and the check of the second
+program's subscription (`credential.check`, chosen by `program_parallel`)."""
 LOGIN_CLI_MISSING = "login.cli_missing"
 """Announced instead of `LOGIN_FEATURES` while the login program is missing (`login_ready`): the hub then chooses
 another device for a login, and the clients name the cause (`login_cli_missing`) when no device can serve it."""

@@ -11,9 +11,9 @@ last live-channel connection (`agent_hub.device.features`):
   its account (`subscriptions.addresses`, ADR-1892 section 6e; every purpose of a subscription login needs it, because
   the hub refuses the write of an older runner, which sends none), unless it announced that its login program is
   missing (`login.cli_missing`: every login there would end at once with `login_cli_failed`; it serves none of the
-  three subscription purposes then) or that it is the host of the central executor (`host.central_executor`): a login
-  runs in an ordinary work VM, which that host never has, so none of the six login purposes below is served there
-  (owner decision of 2027-01-02, ADR-538 section 2);
+  three subscription purposes then). This and the five login purposes below need a device that **hosts logins** as
+  well (`HOSTS_LOGINS_SQL`, owner decision of 2027-01-02, ADR-538 section 2): a login runs in an ordinary work VM of a
+  runner device, so a device that reports no work VMs and a central executor serve none of them;
 - `subscription_parallel`: it runs those logins side by side (`subscriptions` and `subscriptions.parallel`, KOR-73);
 - `subscription_screen`: it shows such a login on a screen (`subscriptions`, `subscriptions.parallel` and `vnc`,
   ADR-106);
@@ -77,12 +77,13 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.device.features import CENTRAL_HOST, PROGRAM_OPTIONS, SUBSCRIPTION_ADDRESSES
+from agent_hub.device.features import CENTRAL_HOST, PROGRAM_OPTIONS, SUBSCRIPTION_ADDRESSES, central_host_sql
 from agent_hub.device.features import PERSON_ACT as PERSON_ACT_FEATURE
 from agent_hub.device.features import PROGRAM_LOGIN as PROGRAM_LOGIN_FEATURE
 from agent_hub.device.features import RELEASE_REVIEW as RELEASE_REVIEW_FEATURE
 from agent_hub.errors import HubError
 from agent_hub.orgs import rights
+from agent_hub.scheduler import diskroom
 from agent_hub.sessions import rows
 
 Connection = psycopg.Connection[Any]
@@ -151,24 +152,34 @@ LOGIN_CLI_MISSING = "login.cli_missing"
 READS: dict[str, tuple[str, ...]] = {
     GITHUB_SIGN_IN: (WAYS, *sorted(SIGN_IN)),
     GITHUB_OAUTH_APP: (OAUTH_APP,),
-    SUBSCRIPTION_LOGIN: (CENTRAL_HOST, SUBSCRIPTIONS, LOGIN_CLI_MISSING, SUBSCRIPTION_ADDRESSES),
-    SUBSCRIPTION_PARALLEL: (CENTRAL_HOST, SUBSCRIPTIONS, LOGIN_CLI_MISSING, SUBSCRIPTION_ADDRESSES, PARALLEL),
-    SUBSCRIPTION_SCREEN: (CENTRAL_HOST, SUBSCRIPTIONS, LOGIN_CLI_MISSING, SUBSCRIPTION_ADDRESSES, PARALLEL, SCREEN),
-    PROGRAM_LOGIN: (CENTRAL_HOST, PROGRAM_LOGIN_FEATURE, SUBSCRIPTION_ADDRESSES),
-    PROGRAM_PARALLEL: (CENTRAL_HOST, PROGRAM_LOGIN_FEATURE, SUBSCRIPTION_ADDRESSES, PROGRAM_OPTIONS),
-    PROGRAM_SCREEN: (CENTRAL_HOST, PROGRAM_LOGIN_FEATURE, SUBSCRIPTION_ADDRESSES, PROGRAM_OPTIONS, SCREEN),
+    SUBSCRIPTION_LOGIN: (SUBSCRIPTIONS, LOGIN_CLI_MISSING, SUBSCRIPTION_ADDRESSES),
+    SUBSCRIPTION_PARALLEL: (SUBSCRIPTIONS, LOGIN_CLI_MISSING, SUBSCRIPTION_ADDRESSES, PARALLEL),
+    SUBSCRIPTION_SCREEN: (SUBSCRIPTIONS, LOGIN_CLI_MISSING, SUBSCRIPTION_ADDRESSES, PARALLEL, SCREEN),
+    PROGRAM_LOGIN: (PROGRAM_LOGIN_FEATURE, SUBSCRIPTION_ADDRESSES),
+    PROGRAM_PARALLEL: (PROGRAM_LOGIN_FEATURE, SUBSCRIPTION_ADDRESSES, PROGRAM_OPTIONS),
+    PROGRAM_SCREEN: (PROGRAM_LOGIN_FEATURE, SUBSCRIPTION_ADDRESSES, PROGRAM_OPTIONS, SCREEN),
     RELEASE_REVIEW: (RELEASE_REVIEW_FEATURE,),
     PERSON_ACT: (PERSON_ACT_FEATURE,),
 }
 """The features `can` reads for each purpose: with these alone it names that purpose as with all of a device's."""
+_CENTRAL_SQL = central_host_sql("{device}", f"'{CENTRAL_HOST}'")
+HOSTS_LOGINS_SQL = f"({{device}}.capacity ? '{diskroom.BASE}' AND NOT {_CENTRAL_SQL})"
+"""Whether the device row `device` (an alias of `hub.device` or of its columns `id`, `features` and `capacity`) hosts
+logins: its newest heartbeat names the clone base of its work VMs, which a runner of every release reports only where
+its work VMs exist (`agent_runner.workvm.capacity.figures`), and it is no central executor (`central_host_sql`: by its
+announcement or by a certificate, whatever its system). The features tell neither: every runner announces `vnc` and the
+logins, also one without work VMs, whose login would open no native screen. The figure may be 0 (the base is not asked
+yet), so its presence counts; where it is missing for a moment after a restart the device serves no login until its next
+heartbeat."""
 
 
-def can(features: list[str] | tuple[str, ...]) -> list[str]:
-    """The purposes a device with these announced features can serve, in the order of `CAPABILITIES`."""
+def can(features: list[str] | tuple[str, ...], *, hosts_logins: bool) -> list[str]:
+    """The purposes a device with these announced features can serve, in the order of `CAPABILITIES`; `hosts_logins` is
+    its `HOSTS_LOGINS_SQL`."""
     announced = set(features)
-    # a login is stored only with the address of its account (ADR-1892 section 6e), which an older runner does not send
-    # and it runs in a work VM, which the host of the central executor never has
-    stores = SUBSCRIPTION_ADDRESSES in announced and CENTRAL_HOST not in announced
+    # a login is stored only with the address of its account (ADR-1892 section 6e), which an older runner does not send,
+    # and it runs in a work VM
+    stores = SUBSCRIPTION_ADDRESSES in announced and hosts_logins
     logins = SUBSCRIPTIONS in announced and LOGIN_CLI_MISSING not in announced and stores
     program = PROGRAM_LOGIN_FEATURE in announced and stores
     served = {

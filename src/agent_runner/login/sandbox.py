@@ -7,13 +7,15 @@ Every automatic login drives its own browser, nothing is shared between logins:
   (`sudo -n workvm-browser call`, one JSON request on stdin, one untrusted answer checked by
   `browser_helper.parse_answer`). `close` deletes the VM (`login_ended`, shielded from cancellation by
   `WorkVms.delete`).
-- `ProcessSandbox` (`LOGIN_SANDBOX=process`): a headless Chromium of the device (Playwright for Python, extra `login`)
-  with its own profile directory below the login's working directory, removed with it. When `SSL_CERT_FILE` names a
-  private CA (the hermetic doubles), Chromium accepts exactly the key of the authorize origin verified against it.
+- `ProcessSandbox` (`LOGIN_SANDBOX=process`, which counts only in `TEST_MODE`: the hermetic end-to-end topology; no
+  login's browser runs on a runner device's host): a headless Chromium (Playwright for Python, extra `login`) with its
+  own profile directory below the login's working directory, removed with it. When `SSL_CERT_FILE` names a private CA
+  (the hermetic doubles), Chromium accepts exactly the key of the authorize origin verified against it.
 - `ContainerSandbox` (`LOGIN_SANDBOX=container`, `login.container`): the browser of one login in a container of its own
   on the central executor's Linux host, removed with the login; the page calls are those of `ProcessSandbox`. No login
-  reaches it any more (owner decision of 2027-01-02, ADR-538 section 2): the hub sends that host none and the executor
-  starts none itself. It stays until a following change removes it.
+  reaches it any more (owner decision of 2027-01-02, ADR-538 section 2): the hub sends that host none, the executor
+  starts none itself and answers one it gets all the same with the link (`requests._sandbox`). It stays until a
+  following change removes it.
 
 Both answer the same calls: `goto`, `evaluate` (the JSON text of a script's value), `type` and `click` at a CSS
 selector, `click_at` a viewport point, `picture` (the visual viewport without scrollbars, the `view` of
