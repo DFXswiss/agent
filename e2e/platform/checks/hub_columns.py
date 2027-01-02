@@ -686,7 +686,7 @@ coordinator_figures: modes | id:uuid org_id:uuid wg_id:uuid question:code tasks:
 core_base_move: corepulls | repo_id:uuid name:clear org_id:uuid moved:number moved_at:time
 core_branch: corepulls | id:uuid org_id:uuid repo_id:uuid name:clear listed_at:time unlisted_at:time head_sha:code
   ci:code ci_counts:json read_at:time pushed_sha:code linear_since:time lists_sha:code light_state:code
-  light_since:time delivered_pushes:number
+  light_since:time delivered_pushes:number merge_check:json
 core_branch_head: corepulls | branch_id:uuid org_id:uuid head_sha:code before_sha:code seen_at:time kinds:codes
   green_at:time unsure:codes green_kinds:codes
 core_branch_notice: corepulls | red_id:uuid side:code org_id:uuid at:time ref:clear told:uuids state:code

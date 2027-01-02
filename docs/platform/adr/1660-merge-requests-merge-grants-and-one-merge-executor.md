@@ -552,6 +552,32 @@ What existed before this decision:
   A request about to be merged costs four statements more at most, and one more where it waited for the base before; one that waits for a place or for its new head costs none, because the row it waits for leaves it out of the pass (`waits_for`).
   An ordered base merge costs one assessment and the check right before its send besides, and a pass claims at most six requests of a base, the later ones only behind some that wait.
 
+**The merge result is checked** (`agent_hub.merging.mergecheck`, amended on 2027-01-02 with #5748).
+Two pull requests can each be green and turn the base red together: their light checks never saw each other.
+So the hub's own automatic requests merge only where the light checks were green on the content the base will have.
+This holds in DFXswiss/agent first (`mergecheck.REPOSITORIES`); there it takes the place of the base merge above, so nothing is merged into the head and no new head has to be checked.
+
+- **When a request merges**: its head contains the newest base, so its own light checks saw exactly the result; or it is in a group whose merge result was green.
+  Every other request waits `queued` with `merge_check`, and the guard of open pull requests wakes no session for it.
+- **One run for several**: the job `merging.check` merges up to 30 waiting requests, the oldest first, into the branch `merge-check/<base>` at the newest base it knows, and starts the light workflows there once.
+  A fresh group begins every six minutes at most, so the wait is bounded and the number of runs does not follow the number of pull requests.
+  The branch is deleted and created, never moved by force, and its merges carry GitHub's mark that starts no workflow.
+- **The result ends when the base moves**: the hub follows the heads of the base back to the commit the group began at (`hub.core_branch_head`).
+  Only merges of the group's own members may lie between; any other head, a head it cannot follow back, or a member that ended without its merge voids the result, and the rest is checked again.
+- **Red**: the next group is the first half of the red one, and a green half merges.
+  A head is the cause only when it was red in a group and then alone, while the light checks of the base itself are green; then its request ends `refused` with `merge_check_red`, and the audit row names the run.
+  So a test that is red only sometimes holds nobody back at its first red run.
+  Where the base itself is red, no head is blamed: one group of all is tried, then each head alone, the newest first, so the repair merges.
+- **A conflict inside a group** leaves that member out for the next group; one with the base itself has its facts built again, and the existing order for a conflict follows.
+- **Nobody is held who was not before**: a person's own request, on the platform or on GitHub, is never held by this rule, and neither is a release base.
+  A merge by hand ends the result of a running group; replayed on the merges of seven days with half of them by hand, a request then waits 8 minutes as a rule and 21 minutes at most for nine of ten.
+- **What it does not see**: a merge by hand whose push event did not arrive when the write is sent, and the states between the merges of one group, of which only the last was checked.
+  The heavy runs are not part of it.
+- **Kept** in `hub.core_branch.merge_check`, one value per base, without a table or an index of its own; each write names the value it was decided on, so two processes never build the same group.
+- **Load**: one statement every ten seconds while nothing waits, and about ten for a look at a base with a group.
+  A group costs at GitHub two calls for the branch, one per member and one per light workflow, and for each of the first ones a new token; the result is read from the mirror of GitHub's deliveries ([E-93](../KONZEPT.md#e-93)).
+  A request that waits is left out of the executor's pass, so it costs none there.
+
 ### 5. The decision engine decides, the executor obeys
 
 - The executor asks one assessor (`agent_hub.merging.policy.Assessor`) whether exactly this pull request at exactly this head may merge now, and with which policy version and method.

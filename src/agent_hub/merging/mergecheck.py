@@ -1,0 +1,545 @@
+"""The light checks run on the merge result before the hub merges (ADR-1660 section 4, "The merge result is checked").
+
+**The rule** (`judge`, asked by the executor right before its merge write). The light checks of a head saw the base as
+the head contains it. So a request of the hub's own paths merges only where they were green on the content the base will
+have: its head contains the newest base (`_contains`), or it is a member of a group whose merge result was green while
+nothing but this group was merged since (`stands`). Every other one waits with `WAIT`, and here a base merge into the
+head (`basetake`) is never needed.
+
+**A group** (`choose`) is up to `MOST` waiting requests, the oldest first. The hub merges them one after the other into
+a branch of its own that begins at the newest base it knows (`check_writer`), starts the light workflows there once and
+reads their result from the mirror of GitHub's deliveries (`RUNS`); it asks GitHub nothing (KONZEPT E-93). So several
+pull requests cost one run. A fresh group begins at most every `SPACING_SECONDS`; the search below waits for nothing.
+
+**Only the hub's merges in between** (`between`). The base's heads are followed back from the newest one to the commit
+the group began at (`hub.core_branch_head`); each has to be the merge of a member. Any other one, a head the hub cannot
+follow back, or a member that ended without its merge voids the result: what was proven is the content of all of them.
+
+**Red** (`_red`). The next group is the first half of the red one; a green half merges. The cause is a head that was red
+in a group and then alone on a base whose own checks are green: its request ends `refused` with `RED`, and the audit row
+names the run. So a test that is red only sometimes holds nobody back for its first red run. Where the base itself is
+red, no head is blamed: after one group of all, each waiting head is tried alone, the newest first, so its repair merges.
+
+**Kept** in `hub.core_branch.merge_check`, one value per base, changed only from the value it was read as (`_keep`), so
+two processes never build the same group. A build that never ended, a run without a result and a green group that does
+not merge end after `BUILD_SECONDS`, `RESULT_SECONDS` and `GREEN_SECONDS`.
+
+**What it does not see**: a merge by hand the hub was not told of yet when the write is sent, and the states between the
+merges of one group, of which only the last one was checked. A person's own request and a release base are never held
+here (`basetake.applies`).
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from datetime import datetime, timedelta
+from typing import Any, LiteralString, cast
+from uuid import UUID
+
+import psycopg
+from psycopg.types.json import Jsonb
+from psycopg_pool import ConnectionPool
+
+from agent_hub.automerge import basestate
+from agent_hub.coordinator import light
+from agent_hub.crypto.ids import uuid7
+from agent_hub.jobs import wake
+from agent_hub.merging import basetake, basewait, requests
+
+Connection = psycopg.Connection[Any]
+Pool = ConnectionPool[Connection]
+LOG = logging.getLogger("agent_hub.merging")
+CHECK_JOB = "merging.check"
+"""The job that builds and judges the groups (`merging.jobs`), woken when a request begins to wait."""
+WAIT = requests.CHECK_WAIT
+RED = requests.CHECK_RED
+REPOSITORIES = ("dfxswiss/agent",)
+"""The repositories whose merge result is checked, in lower case; `light.LIGHT` names the workflows of each."""
+MOST = 30
+"""The members of one group at most."""
+SPACING_SECONDS = 360
+"""The time between two fresh groups of a base at least."""
+RETRY_SECONDS = 60
+"""The time after a build that failed."""
+BUILD_SECONDS = 300
+RESULT_SECONDS = 900
+BASE_SECONDS = 1800
+"""How long a head that was red twice waits for the result of the base itself."""
+GREEN_SECONDS = 900
+SEEN_SECONDS = 120
+"""How long a new group waits for the push event of the hub's own last merge."""
+KEPT_BLAMED = 20
+WAITING_READ = 200
+RUNS_READ = 50
+IDLE, BUILDING, RUNNING, GREEN = "idle", "building", "running", "green"
+PHASES = frozenset({IDLE, BUILDING, RUNNING, GREEN})
+OPEN, PASSED, FAILED, LOST = "open", "passed", "failed", "lost"
+"""What the runs of a commit say: no result yet, all green, one red, or one that ended without a result."""
+
+
+@dataclass(frozen=True)
+class Member:
+    """One request of a group with the pinned head."""
+
+    request: UUID
+    number: int
+    head: str
+
+
+@dataclass(frozen=True)
+class State:
+    """What the hub keeps of a base (module docstring). `suspects` are the heads of the last red group, `broken` the
+    newest base that was red itself and `passed` the heads tried alone on it, `blamed` the causes with their runs."""
+
+    phase: str = IDLE
+    group: str = ""
+    tip: str | None = None
+    members: tuple[Member, ...] = ()
+    commit: str | None = None
+    at: datetime | None = None
+    hold: datetime | None = None
+    suspects: tuple[str, ...] = ()
+    broken: str | None = None
+    passed: tuple[str, ...] = ()
+    blamed: tuple[tuple[str, int], ...] = ()
+
+
+@dataclass(frozen=True)
+class Verdict:
+    word: str = OPEN
+    run: int = 0
+
+
+@dataclass(frozen=True)
+class Seen:
+    """What the database says now: the newest base `tip` (None while it is not certain), whether the group still
+    `stands`, a member merges right now (`busy`), which members' requests are `open`, who waits, and the results."""
+
+    now: datetime
+    tip: str | None = None
+    stands: bool = True
+    busy: bool = False
+    open: frozenset[UUID] = frozenset()
+    waiting: tuple[Member, ...] = ()
+    group: Verdict = Verdict()
+    base: Verdict = Verdict()
+
+
+@dataclass(frozen=True)
+class Order:
+    """One group to build: `check_writer` merges the members into the branch of `base` and starts the workflows."""
+
+    org: str
+    repo: str
+    base: str
+    tip: str
+    members: tuple[Member, ...]
+
+
+@dataclass(frozen=True)
+class Built:
+    """The commit of the group with its members; `left` are those GitHub could not merge into it, and `conflicts` the
+    ones of them that did not merge into the base itself either."""
+
+    commit: str | None
+    members: tuple[Member, ...]
+    left: tuple[Member, ...] = ()
+    conflicts: tuple[Member, ...] = ()
+
+
+class BuildFailed(Exception):
+    """The group was not built or its workflows did not start; the message is a code."""
+
+
+Builder = Callable[[Order], Built]
+BUILDER: list[Builder | None] = [None]
+"""The hub's builder (`merging.jobs.wire`); None: this hub cannot check a merge result, and `basetake` alone holds."""
+
+
+def dump(state: State) -> dict[str, Any]:
+    """The state as the column keeps it."""
+    return {
+        "phase": state.phase,
+        "group": state.group,
+        "tip": state.tip,
+        "members": [[str(each.request), each.number, each.head] for each in state.members],
+        "commit": state.commit,
+        "at": None if state.at is None else state.at.isoformat(),
+        "hold": None if state.hold is None else state.hold.isoformat(),
+        "suspects": list(state.suspects),
+        "broken": state.broken,
+        "passed": list(state.passed),
+        "blamed": [list(each) for each in state.blamed],
+    }
+
+
+def load(kept: object) -> State:
+    """The kept state; one out of form, as of another version of the hub, counts as none and merges nobody."""
+    if not isinstance(kept, Mapping):
+        return State()
+    try:
+        state = State(
+            phase=str(kept["phase"]),
+            group=str(kept["group"]),
+            tip=kept["tip"],
+            members=tuple(Member(UUID(each[0]), int(each[1]), str(each[2])) for each in kept["members"]),
+            commit=kept["commit"],
+            at=None if kept["at"] is None else datetime.fromisoformat(kept["at"]),
+            hold=None if kept["hold"] is None else datetime.fromisoformat(kept["hold"]),
+            suspects=tuple(map(str, kept["suspects"])),
+            broken=kept["broken"],
+            passed=tuple(map(str, kept["passed"])),
+            blamed=tuple((str(each[0]), int(each[1])) for each in kept["blamed"]),
+        )
+    except (KeyError, IndexError, TypeError, ValueError):
+        return State()
+    return state if state.phase in PHASES and (state.phase == IDLE or state.at is not None) else State()
+
+
+def _idle(state: State, **changed: Any) -> State:
+    """The state without its group."""
+    return replace(state, **{"phase": IDLE, "group": "", "tip": None, "members": (), "commit": None, **changed})
+
+
+def _heads(members: Iterable[Member]) -> tuple[str, ...]:
+    return tuple(each.head for each in members)
+
+
+def settle(state: State, seen: Seen) -> State:
+    """What became of the group of `state` (module docstring)."""
+    if state.phase == IDLE or state.at is None:
+        return state
+    age = (seen.now - state.at).total_seconds()
+    if state.phase == BUILDING:
+        return state if age < BUILD_SECONDS else _idle(state, suspects=())
+    if seen.busy:  # a member merges right now: its commit may be the newest head already, without its record
+        return state
+    if not seen.stands:
+        return _idle(state)
+    if state.phase == GREEN:
+        return state if seen.open and age < GREEN_SECONDS else _idle(state)
+    if seen.group.word == PASSED:
+        proven = frozenset(_heads(state.members))
+        left = tuple(each for each in state.suspects if each not in proven)
+        return replace(state, phase=GREEN, at=seen.now, suspects=left)
+    if seen.group.word == FAILED:
+        return _red(state, seen, age)
+    return _idle(state, suspects=()) if seen.group.word == LOST or age >= RESULT_SECONDS else state
+
+
+def _red(state: State, seen: Seen, age: float) -> State:
+    """The group was red (module docstring, "Red")."""
+    heads = _heads(state.members)
+    if seen.base.word == FAILED:
+        if state.broken == state.tip:
+            return _idle(state, passed=(*state.passed, *heads), suspects=())
+        return _idle(state, broken=state.tip, passed=heads if len(heads) == 1 else (), suspects=())
+    if len(heads) > 1 or heads[0] not in state.suspects:
+        return _idle(state, suspects=heads)
+    if seen.base.word == PASSED:
+        return _idle(state, blamed=(*state.blamed, (heads[0], seen.group.run))[-KEPT_BLAMED:], suspects=())
+    return state if seen.base.word == OPEN and age < BASE_SECONDS else _idle(state, suspects=())
+
+
+def choose(state: State, seen: Seen, group: str) -> State:
+    """The state with the next group to build under the name `group`, unchanged where none begins now."""
+    blamed = {head for head, _run in state.blamed}
+    waiting = [each for each in seen.waiting if each.head not in blamed]
+    if state.phase != IDLE or seen.tip is None or not waiting:
+        return state
+    hold = state.hold
+    suspects = [each for each in waiting if each.head in state.suspects]
+    if seen.base.word == FAILED and state.broken == seen.tip:
+        members = [each for each in reversed(waiting) if each.head not in state.passed][:1]
+    elif suspects:
+        members = suspects[: (len(suspects) + 1) // 2]
+    elif hold is None or seen.now >= hold:
+        members, hold = waiting[:MOST], seen.now + timedelta(seconds=SPACING_SECONDS)
+    else:
+        members = []
+    if not members:
+        return state
+    return replace(
+        state,
+        phase=BUILDING,
+        group=group,
+        tip=seen.tip,
+        members=tuple(members),
+        commit=None,
+        at=seen.now,
+        hold=hold,
+        suspects=_heads(suspects),
+    )
+
+
+def built(state: State, found: Built | None, now: datetime) -> State:
+    """The state after the build of its group, None for one that failed."""
+    if found is None or found.commit is None or not found.members:
+        later = now + timedelta(seconds=RETRY_SECONDS)
+        return _idle(state, suspects=(), hold=later if state.hold is None else max(state.hold, later))
+    return replace(state, phase=RUNNING, commit=found.commit, members=found.members, at=now)
+
+
+def between(way: Sequence[Sequence[Any]], base: str) -> list[str] | None:
+    """The heads of the base after `base`, from the rows of `WAY` (each head with the one a plain push named before it,
+    the newest first); None where the way does not lead there."""
+    heads: list[str] = []
+    for head, before in way:
+        if head == base:
+            return heads
+        heads.append(str(head))
+        if before == base:
+            return heads
+    return None
+
+
+_BASE: LiteralString = (
+    "SELECT b.id, r.org_id, r.full_name, b.name, b.head_sha, r.github_id, r.id, b.merge_check"
+    " FROM hub.core_repo r JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL"
+)
+_COVERED: LiteralString = " r.full_name = ANY(%(repos)s) AND r.unlisted_at IS NULL AND r.coordinated"
+ONE = _BASE + " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND b.name = %(base)s AND" + _COVERED
+"""The base of one request, by the unique names of the repository and the branch."""
+BASES = (
+    "SELECT f.* FROM (" + _BASE + " WHERE" + _COVERED + ") f WHERE COALESCE(f.merge_check ->> 'phase', '" + IDLE + "')"
+    " <> '" + IDLE + "' OR EXISTS (SELECT 1 FROM hub.merge_request q WHERE q.org_id = f.org_id"
+    " AND q.repo = f.full_name AND q.base = f.name AND q.state = 'queued' AND q.reason = '" + WAIT + "')"
+)
+"""The bases with a group or a waiting request: the one statement of a pass without work."""
+WAITING: LiteralString = (
+    "SELECT q.id, q.number, q.head_sha, EXISTS (SELECT 1 FROM hub.core_pull p WHERE p.repo_id = %(repo_id)s"
+    " AND p.number = q.number AND p.state = 'open' AND NOT p.draft AND p.head_sha = q.head_sha AND p.base = q.base)"
+    " FROM hub.merge_request q WHERE q.org_id = %(org)s AND q.repo = %(repo)s AND q.base = %(base)s"
+    " AND q.state = 'queued' AND q.reason = '" + WAIT + "' AND q.looked_at IS NOT NULL"
+    " ORDER BY q.created_at, q.id LIMIT %(limit)s"
+)
+"""The requests that wait for the check, the oldest first, each with whether its pull request still has the pinned head
+and base; `merge_request_queued` and the unique key of the pull request."""
+FROZEN = "SELECT EXISTS (SELECT 1 FROM hub.merge_freeze WHERE org_id = %s AND frozen)"
+MEMBERS = "SELECT id, state, merge_sha FROM hub.merge_request WHERE id = ANY(%s)"
+WAY: LiteralString = (
+    "WITH RECURSIVE way AS (SELECT h.head_sha, h.before_sha, 0 AS step FROM hub.core_branch_head h"
+    " WHERE h.branch_id = %(branch)s AND h.head_sha = %(head)s"
+    " UNION ALL SELECT h.head_sha, h.before_sha, w.step + 1 FROM way w"
+    " JOIN hub.core_branch_head h ON h.branch_id = %(branch)s AND h.head_sha = w.before_sha"
+    " WHERE w.step < %(steps)s AND w.head_sha <> %(base)s) SELECT head_sha, before_sha FROM way ORDER BY step"
+)
+"""The newest head of the base and those before it back to `base`, at most one per member, by the key of the table."""
+LAST = (
+    "SELECT m.merge_sha, m.ended_at, EXISTS (SELECT 1 FROM hub.core_branch_head h WHERE h.branch_id = %(branch)s"
+    " AND h.head_sha = m.merge_sha) FROM hub.merge_request m WHERE m.org_id = %(org)s AND m.repo = %(repo)s"
+    " AND m.base = %(base)s AND m.state = 'merged' ORDER BY m.ended_at DESC LIMIT 1"
+)
+"""The hub's newest merge into the base (`merge_request_merged_base`) and whether its push event came."""
+RUNS = (
+    "SELECT head_sha, workflow_file, id, status, conclusion FROM hub.gh_workflow_run WHERE repository_id = %s"
+    " AND head_sha = ANY(%s) AND owner = %s AND workflow_file = ANY(%s) AND conclusion IS DISTINCT FROM 'skipped'"
+    " ORDER BY id DESC, attempt DESC LIMIT %s"
+)
+"""The runs of the light workflows, named by their whole path as GitHub does, on the group and on the base, the newest
+first (`gh_workflow_run_head`)."""
+KEEP = (
+    "UPDATE hub.core_branch SET merge_check = %s WHERE id = %s AND merge_check IS NOT DISTINCT FROM %s::jsonb"
+    " RETURNING id"
+)
+DUE = (
+    "UPDATE hub.merge_request SET looked_at = NULL WHERE id = ANY(%s) AND state = 'queued' AND reason = '" + WAIT + "'"
+    " RETURNING id"
+)
+"""Let the executor take these requests now (`left_out`)."""
+REREAD = "UPDATE hub.core_pull SET changed_at = %s WHERE repo_id = %s AND number = %s"
+"""Have the facts of a pull request built again (as `basetake.reread`), by its unique key."""
+
+
+def left_out(now: LiteralString) -> LiteralString:
+    """Whether the queued request `q` waits for the check, so no pass of the executor takes it: until the job makes it
+    due (`DUE`), and for half an hour at most, so a hub whose job stands still looks again."""
+    return (
+        "COALESCE(q.reason, '') = '" + WAIT + "' AND q.looked_at IS NOT NULL AND NOT q.cancel_requested"
+        " AND q.looked_at > " + now + " - interval '30 minutes'"
+    )
+
+
+def covers(row: tuple[Any, ...]) -> bool:
+    """Whether the rule reaches a request the base rules reach (`basetake.applies`), without a statement."""
+    return BUILDER[0] is not None and str(row[3]).lower() in REPOSITORIES
+
+
+def _stands(connection: Connection, branch: UUID, tip: str | None, state: State, found: Sequence[Sequence[Any]]) -> bool:
+    """Nothing but members of the group was merged since it began, and none of them ended without its merge (`found`,
+    the rows of `MEMBERS`)."""
+    if tip is None or state.tip is None or len(found) != len(state.members):
+        return False
+    if any(each[1] not in ("queued", "running", "merged") for each in found):
+        return False
+    if tip == state.tip:
+        return True
+    keys = {"branch": branch, "head": tip, "base": state.tip, "steps": len(state.members)}
+    since = between(connection.execute(WAY, keys).fetchall(), state.tip)
+    return since is not None and set(since) <= {each[2] for each in found if each[1] == "merged"}
+
+
+def _members(connection: Connection, state: State) -> list[tuple[Any, ...]]:
+    return connection.execute(MEMBERS, ([each.request for each in state.members],)).fetchall() if state.members else []
+
+
+def _contains(connection: Connection, row: tuple[Any, ...], tip: str | None) -> bool:
+    """The head of the request contains the newest base, by the kept facts of the head (`basestate`): its own light
+    checks saw exactly what the base will have."""
+    found = basetake.state_of(connection, row)
+    state = None if found is None else basestate.known(found[4])
+    if found is None or state is None or tip is None:
+        return False
+    return state.merge_base == tip == state.tip and not basetake.stale(state, tip, found[3], found[5], found[7])
+
+
+def judge(connection: Connection, row: tuple[Any, ...]) -> tuple[bool, basetake.Found | None]:
+    """Whether the rule holds for the claimed request (the hub lists its base), and what holds it back before its merge
+    write; None when the merge follows."""
+    keys = {"org": row[1], "repo": row[3], "base": row[5], "repos": list(REPOSITORIES)}
+    found = connection.execute(ONE, keys).fetchone()
+    if found is None:
+        return False, None
+    branch, tip, state, head = found[0], found[4], load(found[7]), str(row[6])
+    run = dict(state.blamed).get(head)
+    if run is not None:
+        return True, basetake.Found(RED, run=run)
+    if state.phase == IDLE and _contains(connection, row, tip):
+        return True, None
+    mine = any(each.request == row[0] and each.head == head for each in state.members)
+    if state.phase == GREEN and mine and _stands(connection, branch, tip, state, _members(connection, state)):
+        return True, None
+    return True, basetake.Found(WAIT)
+
+
+def verdict(rows: Sequence[Sequence[Any]], head: str | None, files: Sequence[str]) -> Verdict:
+    """What the newest run of each light workflow says about a commit (`RUNS`)."""
+    newest: dict[str, Sequence[Any]] = {}
+    for row in rows:
+        if row[0] == head:
+            newest.setdefault(str(row[1]), row)
+    ended = [(str(row[4]), int(row[2])) for row in newest.values() if row[3] == "completed"]
+    for conclusion, run in ended:
+        if conclusion == "failure":
+            return Verdict(FAILED, run)
+    if any(conclusion not in ("success", "neutral") for conclusion, _run in ended):
+        return Verdict(LOST)
+    return Verdict(PASSED if files and len(ended) == len(files) else OPEN)
+
+
+def _tip(connection: Connection, base: Sequence[Any], now: datetime) -> str | None:
+    """Where a new group begins: the newest head of the base, None while the push event of the hub's own last merge is
+    still on its way."""
+    keys = {"branch": base[0], "org": base[1], "repo": base[2], "base": base[3]}
+    last = connection.execute(LAST, keys).fetchone()
+    if last is not None and not last[2] and now - last[1] < timedelta(seconds=SEEN_SECONDS):
+        return None
+    return cast(str | None, base[4])
+
+
+def look(connection: Connection, base: Sequence[Any], state: State, now: datetime) -> tuple[Seen, tuple[UUID, ...]]:
+    """What the database says about a base now, and the waiting requests whose pull request moved on."""
+    rows = []
+    if not cast(tuple[bool], connection.execute(FROZEN, (base[1],)).fetchone())[0]:
+        keys = {"repo_id": base[6], "org": base[1], "repo": base[2], "base": base[3], "limit": WAITING_READ}
+        rows = connection.execute(WAITING, keys).fetchall()
+    found = _members(connection, state)
+    files = tuple(f".github/workflows/{name}" for name in light.workflows_of(str(base[2])))
+    owner = str(base[2]).partition("/")[0]
+    asked = [each for each in (state.commit, base[4]) if each is not None]
+    runs = connection.execute(RUNS, (base[5], asked, owner, list(files), RUNS_READ)).fetchall() if asked else []
+    seen = Seen(
+        now,
+        tip=_tip(connection, base, now),
+        stands=_stands(connection, base[0], base[4], state, found) if state.members else True,
+        busy=any(each[1] == "running" for each in found),
+        open=frozenset(each[0] for each in found if each[1] in ("queued", "running")),
+        waiting=tuple(Member(row[0], int(row[1]), str(row[2])) for row in rows if row[3]),
+        group=verdict(runs, state.commit, files),
+        base=verdict(runs, base[4], files),
+    )
+    return seen, tuple(row[0] for row in rows if not row[3])
+
+
+def _keep(pool: Pool, branch: UUID, before: object, after: State) -> bool:
+    """Write the state over the value it was decided on, as the column held it; False where another process changed it
+    meanwhile."""
+    old = None if before is None else Jsonb(before)
+    with pool.connection() as connection, connection.transaction():
+        return connection.execute(KEEP, (Jsonb(dump(after)), branch, old)).fetchone() is not None
+
+
+def _due(pool: Pool, found: Iterable[UUID]) -> None:
+    """The executor takes these requests in a pass that begins now."""
+    idents = list(found)
+    if not idents:
+        return
+    with pool.connection() as connection, connection.transaction():
+        due = connection.execute(DUE, (idents,)).fetchall()
+    if due:
+        wake(basewait.EXECUTE_JOB)
+
+
+def _build(pool: Pool, clock: Callable[[], datetime], base: Sequence[Any], state: State, builder: Builder) -> None:
+    """Build the ordered group outside every transaction and keep what came of it."""
+    order = Order(str(base[1]), str(base[2]), str(base[3]), cast(str, state.tip), state.members)
+    found: Built | None = None
+    try:
+        found = builder(order)
+    except BuildFailed as failed:
+        LOG.warning("merging.check repo=%s base=%s not_built=%s", order.repo, order.base, failed)
+    except Exception:
+        LOG.exception("merging.check repo=%s base=%s: the build failed", order.repo, order.base)
+    after = built(state, found, clock())
+    if not _keep(pool, base[0], dump(state), after):
+        return
+    if after.phase == RUNNING:
+        numbers = ",".join(str(each.number) for each in after.members)
+        LOG.info("merging.check repo=%s commit=%s pulls=%s", order.repo, after.commit, numbers)
+    if found is not None and found.conflicts:  # GitHub knows a conflict the kept facts may not show yet
+        with pool.connection() as connection, connection.transaction():
+            for each in found.conflicts:
+                connection.execute(REREAD, (clock(), base[6], each.number))
+        _due(pool, (each.request for each in found.conflicts))
+
+
+def _step(pool: Pool, clock: Callable[[], datetime], base: Sequence[Any], builder: Builder) -> bool:
+    """One look at a base: settle its group, make due whoever may go on, build the next one. Whether it changed."""
+    kept = load(base[7])
+    now = clock()
+    with pool.connection() as connection, connection.transaction():
+        seen, moved = look(connection, base, kept, now)
+    settled = settle(kept, seen)
+    after = choose(settled, seen, uuid7(int(now.timestamp() * 1000)))
+    changed = after != kept
+    if changed and not _keep(pool, base[0], base[7], after):
+        return False
+    if kept.phase != settled.phase or kept.blamed != settled.blamed:
+        LOG.info("merging.check repo=%s base=%s %s -> %s", base[2], base[3], kept.phase, settled.phase)
+    blamed = {head for head, _run in after.blamed}
+    due = [*moved, *(each.request for each in seen.waiting if each.head in blamed)]
+    if after.phase == GREEN:
+        due.extend(each.request for each in after.members)
+    _due(pool, due)
+    if changed and after.phase == BUILDING:
+        _build(pool, clock, base, after, builder)
+    return changed
+
+
+def run_pass(pool: Pool, clock: Callable[[], datetime]) -> int:
+    """One pass of the job `merging.check`; the number of bases whose state changed. Without a builder it reads
+    nothing."""
+    builder = BUILDER[0]
+    if builder is None:
+        return 0
+    with pool.connection() as connection:
+        bases = connection.execute(BASES, {"repos": list(REPOSITORIES)}).fetchall()
+    changed = 0
+    for base in bases:
+        try:
+            changed += _step(pool, clock, base, builder)
+        except Exception:  # one base's failure never stops the pass
+            LOG.exception("merging.check repo=%s base=%s failed", base[2], base[3])
+    return changed

@@ -536,6 +536,8 @@
   "reason.base_occupied": "Eine Session oder ein Konfliktauftrag hat 30 Minuten lang auf dem Branch gearbeitet, darum hat der Hub die Basis nicht hineingemergt; der Merge wartet auf einen neuen Push.",
   "reason.base_unsent": "Der Basis-Merge des Hubs hat GitHub innert 30 Minuten nicht erreicht und nichts geändert; merge die Basis in den Pull Request.",
   "reason.base_lost": "Der Hub hat den Merge der Basis in diesen Pull Request in Auftrag gegeben, aber innert 30 Minuten kam kein neuer Commit; merge die Basis in den Pull Request.",
+  "reason.merge_check": "Die leichten Checks laufen auf diesem Pull Request zusammen mit der neusten Basis, bevor der Hub ihn mergt, in einem Lauf für mehrere Pull Requests; der Merge folgt von selbst, sobald sie grün sind.",
+  "reason.merge_check_red": "Die leichten Checks sind auf diesem Pull Request zusammen mit der neusten Basis in zwei Läufen rot und auf der Basis ohne ihn grün; merge die Basis in den Pull Request und repariere, was fehlschlägt.",
   "reason.release_approval_required": "Ein Release in main von DFXswiss/agent wird nur durch die Release-Freigabe auf seinem Pull Request beauftragt.",
   "reason.release_unapproved": "Das Release hat keine gültige Freigabe eines Schlüssels der Allowlist mehr.",
   "reason.release_untrusted": "Das Release-Ziel oder seine Schlüssel sind auf dem Host des Hubs nicht mehr vertrauenswürdig.",

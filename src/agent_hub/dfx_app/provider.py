@@ -62,8 +62,8 @@ the merge writer, the coordination writes and the approval check - takes its tok
   (`cross_repo` otherwise), sends a write only to the paths of its operation (`WRITES`; a ref update through
   `/git/refs` only by `measuring.results`, to its one branch and with the bodies of `results.Seen`; it finishes what an
   earlier client began only as the hub's own record names it, asked again before each of its two writes and for the
-  repository of its token's key, `ScopedClient.recover`, `recovery_refused`), refuses a
-  commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
+  repository of its token's key, `ScopedClient.recover`, `recovery_refused`; and by `merge.check`, which creates and
+  deletes the hub's branch `merge-check/<base>` alone, `merge_check.allowed`), refuses a commit status named like the approval check outside the role `approval` (`approval_forgery`) or like the result of a
   review of a release outside the operation `status.release` (`release_forgery`), which in turn writes only
   those (`RELEASE_CONTEXTS`, `body_refused` otherwise), sends with `run.display` only check runs that show something
   and carry no verdict's name (`agent_hub.dfx_app.display.refusal`, ADR-3794), sends with `ci.checks` only the check
@@ -156,7 +156,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_hub import github_calls, github_echo
 from agent_hub.deliveryledger import listing as ledger_listing
-from agent_hub.dfx_app import base_take, boundary, ci_checks, display, release_pull, results
+from agent_hub.dfx_app import base_take, boundary, ci_checks, display, merge_check, release_pull, results
 from agent_hub.dfx_app.binding import Binding
 from agent_hub.dfx_app.identity import LEVELS, Identity, Operation
 from agent_hub.dfx_app.pending import Pending
@@ -239,6 +239,9 @@ WRITES: Mapping[str, tuple[tuple[str, re.Pattern[str]], ...]] = {
     "pull.release": release_pull.WRITES,
     # GitHub's merge of the base into the head of a pull request (#4680), only in the body of `base_take.allowed`
     "pull.base": base_take.WRITES,
+    # the merge results the light checks see before the hub merges (ADR-1660 section 4): only the hub's own branch, in
+    # the bodies of `merge_check.allowed`
+    "merge.check": merge_check.WRITES,
 }
 """The only write paths (below `/repos/<owner>/<name>/`) each operation may send; an operation not named writes
 nothing. `tests/platform/hub/dfx_app/test_identity_file.py` keeps this table and `dfx_app.json` in step."""
@@ -2042,6 +2045,8 @@ class ScopedClient:
         if name == "pull.release" and not release_pull.allowed(body):
             raise DfxAppError("body_refused")
         if name == "pull.base" and not base_take.allowed(body):
+            raise DfxAppError("body_refused")
+        if name == "merge.check" and not merge_check.allowed(method, rest, body):
             raise DfxAppError("body_refused")
         if name == "measuring.results" and not self._results.allowed(method, rest, body):
             raise DfxAppError("body_refused")

@@ -146,6 +146,14 @@
         "workflows": "write"
       }
     },
+    "merge.check": {
+      "role": "coordinator",
+      "permissions": {
+        "metadata": "read",
+        "contents": "write",
+        "workflows": "write"
+      }
+    },
     "measuring.results": {
       "role": "coordinator",
       "permissions": {

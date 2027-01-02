@@ -213,6 +213,14 @@ REASON_TEXTS: dict[str, str] = {
         "The hub ordered the merge of the base into this pull request, but no new head came within 30 minutes; merge"
         " the base into the pull request."
     ),
+    "merge_check": (
+        "The light checks run on this pull request together with the newest base before the hub merges it, in one run for"
+        " several pull requests; the merge follows by itself once they are green."
+    ),
+    "merge_check_red": (
+        "The light checks are red on this pull request together with the newest base, in two runs, and green on the base"
+        " without it; merge the base into the pull request and repair what fails."
+    ),
     "read_failed": (
         "One or more earlier reads from GitHub whether the pull request merged failed; the last one may have found no"
         " merge."
@@ -631,6 +639,10 @@ BASE_ENDS = frozenset(
 )
 """The reasons a request of the hub ends `refused` with because of its base (`merging.basetake`): each refuses exactly
 the head (`automerge.store.HEAD_REFUSALS`)."""
+CHECK_WAIT = "merge_check"
+"""The reason a request of the hub waits with for the light checks of its merge result (`merging.mergecheck`)."""
+CHECK_RED = "merge_check_red"
+"""The reason such a request ends `refused` with, which refuses exactly the head as well."""
 _HUB_WAIT_END = (
     f"UPDATE hub.merge_request SET state = 'cancelled', reason = '{SUPERSEDED}', waits_for = NULL, updated_at = %s,"
     " ended_at = %s WHERE org_id = %s AND repo = %s AND number = %s AND state = 'queued' AND actor_id IS NULL"

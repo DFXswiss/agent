@@ -101,7 +101,7 @@ _TOLD_LOCK = threading.Lock()
 LASTING: LiteralString = (
     "('github_refused', 'workflows_permission_missing', 'stale_head', 'base_mismatch', 'not_open', 'branch_protected',"
     " 'checks_not_green', 'approvals_missing', 'base_rounds', 'base_unwritable', 'base_unverified', 'base_refused',"
-    " 'base_unknown', 'base_occupied', 'base_unsent', 'base_lost')"
+    " 'base_unknown', 'base_occupied', 'base_unsent', 'base_lost', 'merge_check_red')"
 )
 """The ends of a request that refuse exactly the head (`store.HEAD_REFUSALS`, the same set as SQL): after one of them,
 or a person's cancel, this path asks nothing more for the head. Every other end passes (`policy_changed`,

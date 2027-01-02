@@ -536,6 +536,8 @@
   "reason.base_occupied": "A session or a conflict order worked on the branch for 30 minutes, so the hub did not merge the base into it; the merge waits for a new push.",
   "reason.base_unsent": "The hub's merge of the base did not reach GitHub within 30 minutes and changed nothing; merge the base into the pull request.",
   "reason.base_lost": "The hub ordered the merge of the base into this pull request, but no new commit came within 30 minutes; merge the base into the pull request.",
+  "reason.merge_check": "The light checks run on this pull request together with the newest base before the hub merges it, in one run for several pull requests; the merge follows by itself once they are green.",
+  "reason.merge_check_red": "The light checks are red on this pull request together with the newest base, in two runs, and green on the base without it; merge the base into the pull request and repair what fails.",
   "reason.release_approval_required": "A release into main of DFXswiss/agent is ordered only by the release approval on its pull request.",
   "reason.release_unapproved": "The release no longer holds a valid approval of an allowlisted key.",
   "reason.release_untrusted": "The release target or its keys are no longer trusted on the hub's host.",

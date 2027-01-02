@@ -3642,6 +3642,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "head_sha": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
             "base_tip": [{"type": "string", "pattern": "^[0-9a-f]{40}$"}],
             "base_round": [{"type": "integer", "minimum": 1, "maximum": 3}],
+            "check_run": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],
         },
         "required": ["event", "origin", "state", "reason", "attempts"],
     },

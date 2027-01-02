@@ -269,7 +269,7 @@ Nobody saw that these wakes changed nothing.
 ### 11. Amendment of 2026-12-31: a pull request the hub takes the base into
 
 - The hub takes the base into a finished pull request that is only behind ([ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The base is taken in"); no session has anything to do for it.
-- So the guard orders nothing while the base merge holds its place, or while the pull request's merge request waits with `base_taking`, `base_place`, `base_session` or `base_unread` (`merging.basetake.leads`, rule 6 of `agent_hub.openpulls.store`).
+- So the guard orders nothing while the base merge holds its place, or while the pull request's merge request waits with `base_taking`, `base_place`, `base_session`, `base_unread` or `merge_check` (`merging.basetake.leads`, rule 6 of `agent_hub.openpulls.store`).
 - It orders as before once the hub does nothing more by itself: with `base_unconfirmed`, after a request that ended for the base, and after the 30 minutes of the place.
 - A refused row of the test runs (section 9) is told all the same, since no base merge repairs it.
 - The rule holds for the pull requests of every author and is asked before section 10, after the rules of section 2, so it costs no statement for the pull requests those leave alone.

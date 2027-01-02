@@ -123,6 +123,7 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
 - Its decision history is the audit the hub writes for every transition: `GET /v1/orgs/{org}/audit?action=pr.merge_request&wg={wg}&target={request}&from={created_at}&limit=200`, filtered by the hub to the request, followed along `next_before` for at most 5 pages, the rows whose `target_id` is the request, oldest first.
 - A row after a refusal of GitHub also names `github_status` and `github_cause` (`contracts/audit/pr.merge_request.json`, ADR-1660 section 4); a client that does not know them reads the row as before.
 - A row about the hub's merge of the base into the pull request also names `head_sha`, `base_tip` and `base_round` (ADR-1660 section 4, "The base is taken in"); a client that does not know them reads the row as before.
+- The row of the end `merge_check_red` also names `check_run`, GitHub's ID of the red run (ADR-1660 section 4, "The merge result is checked").
 - When the 5 pages do not reach the end, the clients say that older transitions are not shown (`history_cut`).
 - A reader the audit refuses (`forbidden`, `not_found`) still sees the request, and the clients say that the person may not read the history; a failed read is said as such, the web client with a retry.
 - Every route the clients call is one the hub registers with #1660 (`tests/platform/test_agent_parity.py`).
@@ -160,6 +161,9 @@ The hub's contract is contracts/changes/ADR-1660.md; where it decides a name or 
     While it waits, `queued`: `base_taking` (the base is merged into this head), `base_place` (another pull request with a common file goes first), `base_session` (a session or a conflict order works on the branch), `base_unread` (what the base changed did not read) and `base_unconfirmed` (no new head came within 10 minutes).
     Its ends, `refused`: `base_rounds` (three base merges in a row), `base_unwritable` (the hub cannot write the branch), `base_unverified` (GitHub did not verify the merge commit) and `base_refused` (GitHub refused, for example for a conflict).
     After 30 minutes of waiting, also `refused`: `base_unknown` (what the base changed did not read), `base_occupied` (a session or a conflict order still worked on the branch), `base_unsent` (the call was not sent or GitHub did not take it) and `base_lost` (the call may have been made, and no new head came).
+    In the repositories `agent_hub.merging.mergecheck.REPOSITORIES` names, the light checks run on the merge result instead (ADR-1660 section 4, "The merge result is checked"), also only for the hub's own automatic requests.
+    While it waits, `queued`: `merge_check`.
+    Its end, `refused`: `merge_check_red` (red on this pull request together with the newest base, and green on the base without it); its audit row names the red run in `check_run`.
     `owner_changed`: a merge owner's exemption its assessment lifted no longer holds, so the request goes back to `queued` and is assessed again (ADR-695, addendum of 2026-12-29).
     `review_rule_changed`: it was assessed to merge before its Review 2, and no release and no setting says so any more; likewise (ADR-1153, amendment of 2026-12-30).
     `merge_unconfirmed` and `merge_unconfirmed_workflows`: GitHub refused after an earlier write or out of the merge queue, so the merge may have gone through.

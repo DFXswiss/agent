@@ -6,7 +6,7 @@ file since then that the pull request changes too, they do not hold for the pull
 base into the head at GitHub (`PUT .../update-branch` with the judged head as `expected_head_sha`), the light checks of
 the new head start as after every push, and auto-merge asks for that head as for every finished one. Without such a file
 the merge follows as before. What the base changed is the kept fact `basestate.KEY`; the executor reads nothing at
-GitHub (KONZEPT E-93). A state older than the base the hub knows (`_stale`) is read again, and an unread one is never
+GitHub (KONZEPT E-93). A state older than the base the hub knows (`stale`) is read again, and an unread one is never
 taken for either answer: the request waits with `UNREAD`.
 
 **For which** (`applies`, `basestate.COVERED`). Requests of the hub's own automatic paths in the core repositories, for
@@ -206,7 +206,7 @@ _OLD: LiteralString = (
     " OR (b.head_sha <> k.facts -> '" + basestate.KEY + "' ->> 'tip'"
     " AND (b.read_at IS NULL OR k.source_read_at <= b.read_at)), false) ELSE false END AS old OFFSET 0) o"
 )
-"""Whether the kept state `k` is older than the base the hub knows (`_stale`), read once per request whose wait ran out
+"""Whether the kept state `k` is older than the base the hub knows (`stale`), read once per request whose wait ran out
 (`OFFSET 0` keeps the planner from repeating it)."""
 _UNUSABLE: LiteralString = "(" + _NO_TIP + " OR (o.old AND k.source_read_at <= %(since)s))"
 """The kept state `k` does not read, or it is old and was read `HELD_SECONDS` ago or earlier: a base that moved just now
@@ -365,13 +365,14 @@ class Found:
     """What `judge` makes of a request that would merge now: it ends `refused` with `reason` (`ENDS`), or it waits with
     it (`waits_for` the row it waits for, `since` the begin of a wait that ends after `HELD_SECONDS`), and `call`, where
     there is one, is sent once that is committed. `again` is the pull request whose facts are read again then
-    (`reread`)."""
+    (`reread`). `run` is the red run of a merge result (`mergecheck`)."""
 
     reason: str
     waits_for: UUID | None = None
     call: Call | None = None
     since: datetime | None = None
     again: UUID | None = None
+    run: int | None = None
 
 
 Sender = Callable[[Call, Callable[[], None]], str | None]
@@ -393,7 +394,7 @@ def said(call: Call) -> dict[str, int | str]:
     return {"head_sha": call.head_sha, "base_tip": call.base_tip, "base_round": call.round}
 
 
-def _stale(state: basestate.Known, tip: str | None, tip_at: datetime | None, read: datetime, merged: Any) -> bool:
+def stale(state: basestate.Known, tip: str | None, tip_at: datetime | None, read: datetime, merged: Any) -> bool:
     """The kept state is older than the base the hub knows: the hub merged into the base since, or the reader saw
     another tip after it. A state read after the hub's row of the branch is the newer word."""
     if merged is not None and read < merged:
@@ -475,7 +476,7 @@ def _unheld(connection: Connection, row: tuple[Any, ...], found: tuple[Any, ...]
         connection.execute(_SAID, (row[0],))
 
 
-def _state_of(connection: Connection, row: tuple[Any, ...]) -> tuple[Any, ...] | None:
+def state_of(connection: Connection, row: tuple[Any, ...]) -> tuple[Any, ...] | None:
     """What the hub keeps of the base of the request's pull request now (`_STATE`)."""
     keys = {"request": row[0], "org": row[1], "repo": row[3], "number": row[4], "app": list(basestate.APP)}
     return cast(tuple[Any, ...] | None, connection.execute(_STATE, keys).fetchone())
@@ -484,13 +485,13 @@ def _state_of(connection: Connection, row: tuple[Any, ...]) -> tuple[Any, ...] |
 def judge(connection: Connection, row: tuple[Any, ...], now: datetime) -> Found | None:
     """What holds the claimed request back before its merge write (module docstring), None when the merge follows. An
     ordered base merge is written here, in the caller's transaction (`_order`)."""
-    found = _state_of(connection, row)
+    found = state_of(connection, row)
     if found is None or found[1] is not True:
         _unheld(connection, row, found)
         return None
     pull, _covered, tip, tip_at, kept, read, fork, merged, repo_id, begun, _draft = found
     state, since = basestate.known(kept), begun or now
-    if state is None or _stale(state, tip, tip_at, read, merged):
+    if state is None or stale(state, tip, tip_at, read, merged):
         # none kept: facts of a build from before this rule, or none of this head; they are built once more
         reason = UNREAD if state is None and kept is not None else policy.FACTS_PENDING
         return _unread(connection, pull, reason, since, now, read=None if state is None else read)
@@ -569,12 +570,12 @@ def stopped(connection: Connection, row: tuple[Any, ...], call: Call, now: datet
     """Why the ordered call may not be sent now, None once its row is marked used for it (`sent_at`): the last step of
     the check right before the send (module docstring), after the executor's own ones (`executor._take_lost`). The facts
     may have been built anew since the order, so whether the base merge is still needed is judged on them once more."""
-    found = _state_of(connection, row)
+    found = state_of(connection, row)
     if found is None:
         return "pull_unknown"
     pull, covered, tip, tip_at, kept, read, _fork, merged, repo_id, _begun, draft = found
     state = basestate.known(kept)
-    needed = state is not None and bool(state.common) and not _stale(state, tip, tip_at, read, merged)
+    needed = state is not None and bool(state.common) and not stale(state, tip, tip_at, read, merged)
     if draft or covered is not True or not needed:
         return policy.FACTS_PENDING  # judged again on the next facts, never sent on these
     if _busy(connection, repo_id, int(row[4]), pull, call.head_sha):
@@ -632,10 +633,10 @@ _TAKEN_IN = (
 
 def leads(connection: Connection, *, org: UUID, repo: str, number: int, pull: UUID, now: datetime) -> bool:
     """Whether the hub itself brings the pull request forward now: a base merge of it holds the place, or its request
-    waits for one, for a session or for a read. The guard of open pull requests then wakes no session
+    waits for one, for a session, for a read or for the check of its merge result (`mergecheck`). The guard of open pull requests then wakes no session
     (`agent_hub.openpulls.store`). Not with `UNCONFIRMED`, where the hub does nothing more until something moves."""
     keys = {"pull": pull, "org": org, "repo": repo.lower(), "number": number, "now": now}
-    keys["waits"] = sorted(WAITS - {UNCONFIRMED})
+    keys["waits"] = sorted((WAITS - {UNCONFIRMED}) | {requests.CHECK_WAIT})
     return bool(cast(tuple[bool], connection.execute(_TAKEN_IN, keys).fetchone())[0])
 
 
