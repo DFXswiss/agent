@@ -88,7 +88,7 @@ The design also needed the workgroup keys on that device to seal names, titles a
 
 **The reader's state**, answered with every read of section 7:
 
-- `ok`, with `reconcile_seconds` (60, or 300 while the bucket runs low, section 3);
+- `ok`, with `reconcile_seconds` (60, or 300 while the GraphQL quota runs low, section 3);
 - `throttled`, with `reset_at`: the bucket is spent or GitHub's secondary limit holds the reader (section 3);
 - `not_configured`: the App variables are not set.
 
@@ -188,7 +188,7 @@ Where one figure is shown (the record of a failed read), it is the live window w
   The reason is the proof of [ADR-2939](2939-the-facts-of-a-merge-are-built-by-the-event.md): the mirror answers a build only beside a reconciliation at most 120 seconds old, so a period of 300 seconds left it unproven for most of the time.
   A build without that proof asks `core` for everything, so the stretch spent more of the low window than it saved.
   Measured in production on 2027-01-02 over 24 hours: 5,108 builds found the repository not reconciled and sent 10.4 counted REST requests each, against 4.8 to 8.2 of a build beside a proven mirror, and `core` (7,950 points an hour) fell below 1,000 in nearly every hour.
-  The REST requests of the reconciliation itself, at most four comparisons of the default branch per read, are made in one read per 300 seconds and repository while a window of `core` is below 1,000 points, which is what the stretched period sent.
+  The REST requests of the reconciliation itself, at most four comparisons of the default branch per read, are made in one read per 300 seconds and repository of each reader (`pulls.reconcile` and `pulls.read`) while a window of `core` is below 1,000 points; for the reconciliation that is what the stretched period sent.
   A read without them leaves those comparisons unanswered and asks them again; the pages of the pull requests, which the mark of a completed reconciliation stands for, are read whole.
   The state `slow` and everything else that follows it are unchanged: the builds read one at a time and build only changes, and the jobs that run only while the guard is `ok` send nothing, whichever quota is low.
   The bound of 120 seconds is not raised, and the period of 60 seconds is not shortened: by the figures above a third of the bound (40 seconds) costs 2,700 GraphQL points an hour instead of 1,800, which the budget of a busy hour does not hold.

@@ -131,7 +131,7 @@ The reader's behavior is tested there against isolated synthetic fixtures rather
 The variables below exist from the release that carries the App client of ADR-1137 on; a hub before it refuses every unknown `AGENT_HUB_*` name, so set them only once the environment's branch contains that release.
 Without them the reader does not run and every answer of the pull request routes says `reader: "not_configured"`.
 A partial or malformed set of the three App variables refuses the hub's start; the message names the variable and never its value.
-With them the job `pulls.read` reconciles every listed repository every 60 seconds (300 below 1,000 remaining points of a REST budget or the GraphQL quota) and writes the reader's state on every core repository.
+With them the job `pulls.read` reconciles every listed repository every 60 seconds (300 below 1,000 remaining points of the GraphQL quota; a low REST budget leaves the 60) and writes the reader's state on every core repository.
 Beside it the job `pulls.ready` builds the facts of the pull requests a merge waits for, with the same rate budget (ADR-2939).
 
 1. **The webhook secret** (platform operator): `agent-platform github webhook create --owner DFXswiss` (or `POST /v1/platform/github-hooks {"owner":"DFXswiss"}`) answers the secret once; keep it only for the next step.

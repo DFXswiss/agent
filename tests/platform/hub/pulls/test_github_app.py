@@ -1014,7 +1014,8 @@ def test_a_low_core_window_alone_leaves_the_period_of_the_reconciliation() -> No
     guard = RateGuard()
     guard.observe(999, NOW + 600, "app", now=NOW)
     assert (guard.state(NOW), guard.slow_on("app", NOW), guard.reconcile_seconds(NOW)) == ("slow", True, 60)
-    assert not guard.slow_on("core", NOW) and not guard.slow_on("graphql", NOW)
+    assert not guard.slow_on("core", NOW)
+    assert not guard.slow_on("graphql", NOW)
     # both low: the GraphQL window stretches it, also after the one of `core` is over
     guard.observe(999, NOW + 600, now=NOW)
     guard.observe(999, NOW + 1200, "graphql", now=NOW)
