@@ -122,7 +122,6 @@ from agent_hub.automerge.rules.read import is_holding
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.jobs import Job, next_pass
-from agent_hub.jobs import wakes as job_wakes
 from agent_hub.mergepolicy import assess as merge_assess
 from agent_hub.mergepolicy import contract as merge_contract
 from agent_hub.mergepolicy import engine as merge_engine
@@ -1107,8 +1106,6 @@ class _Watch:
     started: bool = False
     """Whether a pass of this process ran: its first one writes what changed while no process listened, no lost
     wake."""
-    seen: int = 0
-    """The wakes before the newest pass began: one that came while that pass ran counts for the next one too."""
     owed: bool = False
     """Whether the pass before failed as a whole and was no timed one: what began it counts for the next one too."""
     excused: frozenset[UUID] = frozenset()
@@ -1122,8 +1119,8 @@ class _Watch:
     nor forgets it, and no other row uses up its tries."""
     late: list[tuple[UUID, float]] = dataclasses.field(default_factory=list)
     """The rows no wake announced that a pass found, written or not, each with the end of that pass (`monotonic`): a
-    wake of theirs may still come, so a later pass judges them (`_lost`). A row found again after it was written had
-    another change and stands here once more."""
+    wake of theirs may still come, so a later pass judges them (`_lost`). A row found again after it was written, also
+    in the same pass, had another change and stands here once more (`_found`)."""
 
 
 WATCH = _Watch()
@@ -1141,13 +1138,27 @@ IN_DOUBT = (
 be the one of this hold, whose change had just committed, or hide that there was none."""
 
 
-def _lost(wake: float | None) -> None:
+def _found(finished: Finished, done: outside_follow.Settled) -> list[UUID]:
+    """The rows a timed pass found behind and nobody accounted for yet (`WATCH.excused`): one entry for each write, as
+    each followed a change of its own, and one for a row it left unwritten. What excuses a row excuses it once."""
+    open_rows = finished.locked | finished.failed
+    written = [row for row in finished.later if row not in open_rows] + done.ended + done.followed
+    excused, found = set(WATCH.excused), []
+    for row in [*written, *(open_rows.intersection(finished.later) | done.left)]:
+        if row in excused:
+            excused.discard(row)
+        else:
+            found.append(row)
+    return found
+
+
+def _lost(now: float, wake: float | None) -> None:
     """Log each row a timed pass found behind (`WATCH.late`), once it can be judged. `wake`: when the first wake came
-    since the pass before this one began, None without one. One that came at once (`WAKE_SECONDS`) may be of the change
+    since the pass before this one began, None without one until `now`. One that came at once (`WAKE_SECONDS`) may be of the change
     of the row, or of another one (`IN_DOUBT`), however long that pass went on; a later one is of another change, and
     the event of the row was lost (`LOST`). So no wake hides a lost event. While the wake may still be on its way, a
     pass that only looks again for another row (`_retry`) judges nothing."""
-    until = monotonic() if wake is None else wake
+    until = now if wake is None else wake
     waiting = []
     for row, found in WATCH.late:
         recent = until - found <= WAKE_SECONDS
@@ -1182,11 +1193,11 @@ def follow(context: Any) -> int:
     scope = github_access.scope_for(context.config)
     if scope is None:
         return 0
-    woken = job_wakes(outside_hold.FOLLOW_JOB)
-    told = woken != WATCH.seen
-    _lost(outside_hold.first_wake() if told else None)
-    timed = WATCH.started and not told and not WATCH.owed
-    WATCH.seen, WATCH.started, WATCH.owed = woken, True, not timed
+    now = monotonic()  # before the look for a wake: one that is noted after it came later than this
+    wake = outside_hold.first_wake()
+    _lost(now, wake)
+    timed = WATCH.started and wake is None and not WATCH.owed
+    WATCH.started, WATCH.owed = True, not timed
     org = UUID(str(scope.org_id))
     checks = appeared(context)
     finished = finished_later(context, org)
@@ -1197,10 +1208,9 @@ def follow(context: Any) -> int:
     failed = finished.failed | checks.failed | own.failed
     unwritten = failed | locked
     if timed:
-        found = {*finished.later, *done.ended, *done.followed, *done.left} - WATCH.excused
-        ended = monotonic()
+        found, ended = _found(finished, done), monotonic()
         WATCH.late += [(row, ended) for row in found]
-        WATCH.excused = unwritten & (WATCH.excused | found)
+        WATCH.excused = unwritten & WATCH.excused.union(found)
     else:
         WATCH.excused = unwritten
     WATCH.owed = False

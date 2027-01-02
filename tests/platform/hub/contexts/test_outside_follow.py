@@ -112,7 +112,7 @@ class Follower:
     def lost(self) -> list[logging.LogRecord]:
         """`named` once no such wake comes any more, so also of the rows that still waited for their judgement."""
         self.too_late()
-        outside_merge._lost(None)
+        outside_merge._lost(self.now, None)
         return self.named()
 
 
@@ -373,6 +373,55 @@ def test_two_lost_events_of_one_row_right_after_each_other_are_both_named(ops: O
     assert [line.getMessage() for line in job.lost()] == [outside_merge.LOST % row] * 2
 
 
+def test_two_lost_events_of_one_row_within_one_pass_are_both_named(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5735: a full batch is followed by another one, and a row may change again between the two."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    job()
+    job()
+    [(row, before)] = ops.desk.rows("SELECT id, by_person FROM hub.pull_record_pull")
+    ops.desk.execute(UNSETTLE, row)  # nobody is woken
+    follow = outside_follow.follow
+    batches: list[int] = []
+
+    def batch(connection: Any, org: UUID | None) -> list[UUID]:
+        if len(batches) == 1:
+            ops.desk.execute(UNSETTLE, row)  # the batch before has committed; nobody is woken
+        found = follow(connection, org)
+        batches.append(len(found))
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_follow, "FOLLOW_ROWS", 1)  # one row fills a batch
+        patch.setattr(outside_follow, "follow", batch)
+        job()
+    assert batches == [1, 1, 0]
+    assert ops.desk.rows("SELECT by_person FROM hub.pull_record_pull") == [(before,)]
+    assert [line.getMessage() for line in job.lost()] == [outside_merge.LOST % row] * 2
+
+
+def test_a_wake_noted_in_time_counts_before_it_reaches_the_job(
+    ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5735: the writer paused between the time of its wake and the wake itself, and a pass after the two
+    seconds named the event as lost."""
+    ready(ops, guardless(wording=False))
+    merged(ops)
+    job()
+    job()
+    [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
+    ops.desk.execute(UNSETTLE, row)
+    job()
+    with monkeypatch.context() as patch:
+        patch.setattr(outside_hold, "wake_job", lambda _name: False)  # not there yet
+        outside_hold.wake()
+    job.too_late()
+    job()
+    assert [line.getMessage() for line in job.named()] == [outside_merge.IN_DOUBT % row]
+
+
 def test_a_wake_while_a_pass_runs_counts_from_its_own_time(
     ops: Ops, job: Follower, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -409,7 +458,7 @@ def test_a_finished_head_only_a_timed_pass_finds_is_named_while_it_is_unwritten(
     _task, session = kept(ops, review2=False)
     read(ops, UNCHECKED)
     finishes(ops, session)
-    outside_merge.WATCH.seen = wakes(outside_hold.FOLLOW_JOB)  # as if the record had woken nobody
+    outside_hold.WOKEN.clear()  # as if the record had woken nobody
     [(row,)] = ops.desk.rows("SELECT id FROM hub.pull_record_pull")
 
     def broken(*_named: Any) -> None:
@@ -462,7 +511,7 @@ def test_the_first_pass_of_a_process_logs_nothing(ops: Ops, new_process: Followe
     ready(ops, guardless(wording=False))
     merged(ops)
     set_to(ops, created_link(ops), "off")
-    outside_merge.WATCH.seen = wakes(outside_hold.FOLLOW_JOB)  # as no wake came since the process began
+    outside_hold.WOKEN.clear()  # as no wake came since the process began
     for _pass in range(2):
         new_process()
     assert shown(ops) == ("pr_text", "person")
@@ -1193,7 +1242,7 @@ def test_a_head_without_checks_only_the_timed_pass_holds_is_a_lost_event(
     if finished_by == "read":
         ops.hub.clock.advance(1)
         read(ops, UNCHECKED)
-    outside_merge.WATCH.seen = wakes(outside_hold.FOLLOW_JOB)  # as if the record had woken nobody
+    outside_hold.WOKEN.clear()  # as if the record had woken nobody
     for _pass in range(2):
         job()
     assert shown(ops) == ("no_checks", "hub")
