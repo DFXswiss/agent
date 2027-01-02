@@ -63,7 +63,7 @@ def _sign(
     bench: Bench, actor: Actor, target: str, device: Device, text: str, *, key: Ed25519PrivateKey | None = None
 ) -> Any:
     """The answer to a signature entry of `actor` over `text`, signed with `key` (None: a key made for it)."""
-    entry = bench.signature(target, device, text, key=key)
+    entry = bench.signature(target, device, text, key)
     return actor.browser.post(f"/v1/deploy-targets/{target}/signatures", json=entry)
 
 
@@ -191,7 +191,7 @@ def test_the_own_key_of_an_agent_signs_one_request_of_a_target_once(bench: Bench
     text = _proposed(bench, target, device)
     key = own.own_key(agent.identity)
     own.register(agent.browser, agent.identity)
-    entry = bench.signature(target, device, text, key=key)
+    entry = bench.signature(target, device, text, key)
     path = f"/v1/deploy-targets/{target}/signatures"
     assert agent.browser.post(path, json=entry).status_code == 201
     # the same entry again is the repeat of a lost answer, a further entry of the key for the request is none
