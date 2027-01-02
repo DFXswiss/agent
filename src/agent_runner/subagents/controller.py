@@ -88,7 +88,9 @@
   record (a wiped store: `SessionService.store_lost`, `device_shutdown` or `stopped`; the parent's ping follows from
   `tick`, KOR-09). The reconcile never starts a child of this device's sessions.
 - **A child refused for capacity** (`retries.py`, the owner's order of 2026-12-15): a child a device refused for lack
-  of capacity before it started waits for the hub's decision in `refused_children` (no clock of this device);
+  of capacity before it started waits for the hub's decision in `refused_children` (no clock of this device), and
+  so does one whose start the hub withdrew or - for a hub that names the reason in `retry_reasons` - one whose start
+  a restart of this daemon cut off (`_interrupted`, `retries.reasons`);
   `view`, `subagent.instruct` and `subagent.stop` with its ID act on the newest attempt, its own end is pinged only when
   the hub lists no attempt, and the answer of a failed or waiting child names the reason (`reason`, `cause`) for a
   guest that knows them.
@@ -738,7 +740,8 @@ class Subagents:
         which the guest recognises."""
         if child.id in self.notified or not await self.settled(child):
             return
-        # refused for capacity before it started, or withdrawn because its start did not end: the hub's decision, kept
+        # refused for capacity before it started, withdrawn because its start did not end, or cut off by a restart of
+        # this daemon while the hub names that reason (`retries.reasons`): the hub's decision, kept
         # with the session (`retries`) - an attempt pings on its own, no end while the hub has not decided, and without
         # an attempt the end counts. A child whose attempt is known here never pings, whatever its own end was: the
         # hub also withdraws a start that already went past its VM, which ends here as a stop.

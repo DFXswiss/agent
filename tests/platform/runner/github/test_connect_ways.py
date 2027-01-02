@@ -81,6 +81,7 @@ ANNOUNCED = (
     "rerun.heavy",
     "hold.files",
     "notice.checks_unread",
+    "subagent.retry_reasons",
     *DEVICE_WORK,
 )
 """What every device announces before its GitHub ways, in the order of `agent_runner.sync.ws.FEATURES` (`run.placed`,
@@ -98,6 +99,7 @@ ADR-1106; `vm.cpus`: ADR-1085; `capacity.move`: ADR-1284; `review.once`: ADR-114
 order of 2026-12-15, SUBAGENT-RETRY; `program.sessions`: ADR-544; `start.confirmed`, `subagent.beside`: ADR-2928;
 `log.capacity`: VM-SLOTS; `work.placed`: ML-18; `child.refusal`: ADR-4487; `idle.live`: ADR-4588;
 `rerun.heavy`: RERUN-HEAVY; `hold.files`: ADR-4767; `notice.checks_unread`: ADR-695; `browser.operate`: ADR-5285;
+`subagent.retry_reasons`: SUBAGENT-RETRY;
 `run.relay`: ADR-4674; `DEVICE_WORK`: ADR-1316)."""
 
 

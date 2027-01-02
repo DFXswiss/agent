@@ -9,6 +9,11 @@ its `operation_id` and the `reason` it waits. This area follows the chain:
 
 - the hub withdraws a start that does not end in time the same way (`stalled`, ADR-2928): the child before it never
   ran, and the hub decides about it as about a refused one (`RETRIED`);
+- which ends the hub decides about it says itself (`reasons`: `retry_reasons` of the device state, which a hub sends
+  to a runner that announced `REASONS_FEATURE`), so this device keeps no list of them beyond the two it knew before
+  the hub named them. The first further one is `device_shutdown`: the start of a child that a restart of this daemon
+  cut off (`controller.Subagents._interrupted`), which the hub starts again on a device with room. An older hub
+  names nothing and decides nothing about such a child: its end counts at once, as before;
 - the hub may place an attempt on the parent's own device too (ADR-2928): `remote.Remote` starts it by the request of
   its own operation, and it is a session row here besides its row of the chain (`adopt`);
 - `record` (from `remote.Remote.reconcile`): a listed attempt of a child of a session here becomes a
@@ -58,6 +63,13 @@ RETRIED = frozenset({REASON, STALLED})
 start did not end in time and the hub withdrew it (ADR-2928, `agent_runner.sessions.start`)."""
 FIELD = "refused_children"
 """The hub's decisions about refused children in the device state (contracts/changes/SUBAGENT-RETRY.md)."""
+REASONS_FEATURE = "subagent.retry_reasons"
+"""The device feature this runner announces (`sync.ws.FEATURES`): it takes the reasons the hub decides about from the
+device state (`reasons`)."""
+REASONS_FIELD = "retry_reasons"
+"""The reasons of a child's end the hub decides an attempt for, in the device state (`reasons`)."""
+SHUTDOWN = "device_shutdown"
+"""The end of a start that a restart of this daemon cut off (`controller.Subagents._interrupted`)."""
 CAUSE_WAITING = (
     "The device had no {what} for this subagent ({code}); the platform tries it again on another device and starts it"
     " as soon as one has room."
@@ -88,9 +100,27 @@ CAUSE_UNDECIDED_STALLED = (
 CAUSE_UNDECIDED = (
     "The device had no {what} for this subagent ({code}); the hub has not decided yet whether another device takes it."
 )
+CAUSE_WAITING_SHUTDOWN = (
+    "A restart of the device's runner cut the start of this subagent off ({code}); the platform starts it again as"
+    " soon as a device has room."
+)
+CAUSE_UNDECIDED_SHUTDOWN = (
+    "A restart of the device's runner cut the start of this subagent off ({code}); the hub has not decided yet whether"
+    " the platform starts it again."
+)
+CAUSE_UNDECIDED_AGAIN = (
+    "The subagent ended before it started to work ({code}); the hub has not decided yet whether the platform starts it"
+    " again."
+)
+"""A child the hub has not decided about that ended with a reason only the hub names (`reasons`), for which this
+runner has no sentence of its own."""
 CAUSE_FAILED = "The subagent failed ({code}{detail})."
 CAUSE_FAILED_CAPACITY = "The subagent could not start: the device had no {what} for it ({code}{detail})."
 CAUSE_ALONE = " No other device of the workgroup can take it, so the platform does not try it again."
+CAUSE_ENDED = " The platform does not start it again."
+"""The hub decided no attempt for a child that ended with another reason than capacity: whether a device could take it
+is only one of the hub's conditions then (its parent's device, or the hub wanted it stopped), so the sentence names
+none."""
 RESTING = frozenset({"idle", "suspended"})
 """The states of a live child between two turns."""
 STARTS_S = 60.0
@@ -136,10 +166,36 @@ UNKNOWN = "unknown"
 WHAT = {"disk": "disk space", "memory": "memory", "turn": "room while requests of another kind went first"}
 
 
-def refused(child: LocalSession) -> bool:
-    """A child that a device refused for capacity, or whose start the hub withdrew, before it ever started (module
-    docstring, `RETRIED`)."""
-    return child.depth > 0 and child.failure_reason in RETRIED and child.ready_at is None
+def reasons(desired: Mapping[str, Any] | None) -> frozenset[str]:
+    """The reasons of a child's end the hub decides an attempt for: `RETRIED`, and those `retry_reasons` of the device
+    state names beside them (module docstring). A hub without the field names none beside them; neither does a field
+    that is no list, and an item that is no text is left out (`check_reasons` logs both)."""
+    found = (desired or {}).get(REASONS_FIELD)
+    if not isinstance(found, list):
+        return RETRIED
+    return RETRIED | {item for item in found if isinstance(item, str)}
+
+
+def check_reasons(desired: Mapping[str, Any] | None, log: Callable[[str], None]) -> None:
+    """Log a `retry_reasons` of the device state that `reasons` cannot read as the hub sent it: a field that is no
+    list (`cause=not_list`; the device then waits only after the two reasons of `RETRIED`) or an item that is no text
+    (`cause=not_text`; left out). A missing decision is logged (`decision_missing`), as the device treats every value
+    of the device state it cannot read (`listed_reason`); an absent field is none - the contract allows its omission."""
+    found = desired or {}
+    if REASONS_FIELD not in found:
+        return
+    value = found[REASONS_FIELD]
+    if not isinstance(value, list):
+        log(f"decision_missing field={REASONS_FIELD} cause=not_list")
+    elif not all(isinstance(item, str) for item in value):
+        log(f"decision_missing field={REASONS_FIELD} cause=not_text")
+
+
+def refused(child: LocalSession, desired: Mapping[str, Any] | None = None) -> bool:
+    """A child that ended before it ever started with a reason the hub decides an attempt for (module docstring,
+    `reasons`): a device refused it for capacity, the hub withdrew its start, or - for a hub that names it in
+    `desired` - a restart of this daemon cut its start off."""
+    return child.depth > 0 and child.failure_reason in reasons(desired) and child.ready_at is None
 
 
 def decisions(desired: Mapping[str, Any] | None) -> dict[str, str | None] | None:
@@ -189,17 +245,17 @@ def decided(child: LocalSession, desired: Mapping[str, Any] | None) -> str | Non
 
 def waits(child: LocalSession, desired: Mapping[str, Any] | None) -> bool:
     """A refused local child the hub has not decided about yet, from a hub that decides (module docstring)."""
-    return refused(child) and decisions(desired) is not None and decided(child, desired) is None
+    return refused(child, desired) and decisions(desired) is not None and decided(child, desired) is None
 
 
 def attempted(child: LocalSession, desired: Mapping[str, Any] | None) -> bool:
     """A refused local child the hub tries again (module docstring)."""
-    return refused(child) and decided(child, desired) == ATTEMPT
+    return refused(child, desired) and decided(child, desired) == ATTEMPT
 
 
 def alone(child: LocalSession, desired: Mapping[str, Any] | None) -> bool:
     """A refused local child the hub decided not to try again: no other device can take it (module docstring)."""
-    return refused(child) and decided(child, desired) == NONE
+    return refused(child, desired) and decided(child, desired) == NONE
 
 
 def reason_of(code: str, detail: str | None) -> dict[str, str]:
@@ -228,10 +284,17 @@ def cause_of(code: str, detail: str | None, *, waiting: bool, single: bool = Fal
     refused child the hub has not decided about yet (`undecided`) one that promises no retry. For a child that waits
     the sentence is chosen only from the code the hub sent: `capacity_exhausted` (`REASON`) the one of a device without
     room, `stalled` the one of a start that did not end, `access_pending` (`UNDECIDED`) the one of an open access
-    decision, any other code the one that names it (`CAUSE_WAITING_DEVICE`)."""
+    decision, `device_shutdown` (`SHUTDOWN`) the one of a start a restart cut off, any other code the one that names
+    it (`CAUSE_WAITING_DEVICE`). A child the hub has not decided about that ended with a reason only the hub names
+    (`reasons`) gets a sentence that names the code alone (`CAUSE_UNDECIDED_AGAIN`), and the second sentence of
+    `single` says that no other device can take the child only after a reason of `RETRIED`."""
     what = WHAT.get(detail or "", "room")
     if code == STALLED and (undecided or waiting):
         return (CAUSE_UNDECIDED_STALLED if undecided else CAUSE_WAITING_STALLED).format(code=code)
+    if code == SHUTDOWN and (undecided or waiting):
+        return (CAUSE_UNDECIDED_SHUTDOWN if undecided else CAUSE_WAITING_SHUTDOWN).format(code=code)
+    if undecided and code != REASON:
+        return CAUSE_UNDECIDED_AGAIN.format(code=code)
     if undecided:
         return CAUSE_UNDECIDED.format(what=what, code=code if not detail else f"{code}, {detail}")
     if waiting and code == UNDECIDED:
@@ -242,7 +305,8 @@ def cause_of(code: str, detail: str | None, *, waiting: bool, single: bool = Fal
         return CAUSE_WAITING.format(what=what, code=code if not detail else f"{code}, {detail}")
     suffix = f", {detail}" if detail else ""
     template = CAUSE_FAILED_CAPACITY if code == REASON else CAUSE_FAILED
-    return template.format(what=what, code=code, detail=suffix) + (CAUSE_ALONE if single else "")
+    alone = CAUSE_ALONE if code in RETRIED else CAUSE_ENDED
+    return template.format(what=what, code=code, detail=suffix) + (alone if single else "")
 
 
 async def explained(

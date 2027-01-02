@@ -20,3 +20,36 @@ The owner's order of 2026-12-15: „abgelehnte Kinder auf ein anderes Gerät leg
 Rollout: hub, runner and guest.
 The hub retries a refused child only when its parent's device announced `subagent.retry`; for an older runner nothing changes.
 A child placed on another device than its parent needs the hub to send `capacity_move` (ADR-631 section 7), which pull request 1284 makes unconditional.
+
+## A start a restart cut off (2027-01-02)
+
+Additive change (ADR-027 section 3), pull request 5796.
+A runner that comes back from a restart fails every child it finds in a start state without a start task with `device_shutdown`.
+None of these children ran, and until now none of them got a new attempt: the hub decided an attempt only after `capacity_exhausted` and `stalled`.
+Measured on 2027-01-01 after one restart of the runners of seven devices: 81 subagents ended this way, up to 29 on one device.
+
+- The hub plans the next attempt of a child that ended `failed` with `device_shutdown` and never worked, by the rule of every attempt (`agent_hub.sessions.child_retry.planned`): the task is open, the parent has not begun to end, a device could take it, the chain counts towards the limit.
+  It plans none for a child the hub had set `stopping`, as the watchdog does for `stalled`.
+  The attempt's first transition `requested` and its audit row `session.requested` carry the reason `device_shutdown`.
+- New device feature `subagent.retry_reasons`: the runner takes the reasons the hub decides about from the device state and holds the parent's ping of a local child that ended with one of them, before it ever started, until `refused_children` names the decision.
+  The hub plans an attempt after `device_shutdown` only for a parent whose device announced it.
+  An older runner pings the parent with the child's end at once; for it the end stays the child's end, as before.
+- `api/device-state.response.json`, new optional `retry_reasons`: the reasons the hub decides an attempt for, `capacity_exhausted`, `stalled` and `device_shutdown` today.
+  Sent only to a device that announced `subagent.retry` and `subagent.retry_reasons`.
+  A runner that reads no such field decides as before: it waits for a decision only after `capacity_exhausted` and `stalled`, so an older hub, which lists no decision about a cut-off start, never leaves a parent without its ping.
+- `api/device-state.response.json`, `refused_children`: also every child of the device's sessions that its device ended `device_shutdown`, with the attempt or without one.
+  Such a child is listed whether it worked or not: a device whose store was wiped ends a child with the same reason without knowing whether it ever started, and its runner waits for the decision.
+  A child that worked is always listed without an attempt.
+- `mcp/objects.json#/$defs/output_get_subagent_result`: no new field.
+  The `cause` of a child whose start a restart cut off says that the platform starts it again as soon as a device has room, or, while the hub's decision is not there, that the hub has not decided yet.
+  The second sentence of a failed child the hub does not start again names another device only after `capacity_exhausted` and `stalled`.
+- The outbox stores at most one end `failed` with `device_shutdown` per transaction and so at most four per push (`agent_hub.outbox.process.part_of`); the runner's next push brings the others.
+  The answers of `POST /v1/device/outbox` keep their form.
+- The hub keeps up to 88 announced features (`AGENT-FEATURES-BOUND.md`).
+- Fixtures: `fixtures/mcp/tools/get_subagent_result.output/valid/waiting-restart.json`, `fixtures/mcp/tools/get_subagent_result.output/valid/waiting-restart-undecided.json`, `fixtures/api/device-state.response/valid/remote-child-restart.json`, `fixtures/api/device-state.response/invalid/retry-reasons-twice.json`.
+- Guest: no change; the answers keep their shape.
+
+Rollout: hub and runner, in either order.
+An older runner with this hub gets no attempt after `device_shutdown`; this runner with an older hub pings the parent at once.
+The runner version rises by the raise file `PR-5796.json` of the kind `rule`; the minimum stays.
+No migration and no feature switch.

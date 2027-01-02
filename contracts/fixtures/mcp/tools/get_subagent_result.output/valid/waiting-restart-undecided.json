@@ -1,0 +1,8 @@
+{
+  "session_id": "0193002d-0000-7000-8000-000000000042",
+  "state": "requested",
+  "reason": {
+    "code": "device_shutdown"
+  },
+  "cause": "A restart of the device's runner cut the start of this subagent off (device_shutdown); the hub has not decided yet whether the platform starts it again."
+}

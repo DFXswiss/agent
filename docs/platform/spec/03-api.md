@@ -2889,6 +2889,8 @@ A device whose runner stays below the minimum version (KONZEPT E-89) is the poin
   A session that joins a running VM needs no room and is judged as before.
   Such a runner opens the session only after the hub took its `vm_ready`, so a start the hub ended runs nothing (`05-runner.md` §3).
   A subagent that never worked gets its next attempt after `stalled` in any state of the start chain, as after a refusal for capacity (`agent_hub.sessions.child_retry`), and leaves the device out while another one has room.
+  The same holds after `device_shutdown` of a subagent that never worked - a start that a restart of its device's runner cut off - unless the hub had set the subagent `stopping`, and only while the parent's device announced `subagent.retry_reasons` (`contracts/changes/SUBAGENT-RETRY.md`, pull request 5796).
+  The outbox stores at most one such end per transaction, so the attempts of a restart's burst never share one (`agent_hub.outbox.process.part_of`).
   A main session whose resume began after its turn had ended (`idle` after its newest `working`) and that the
   watchdog ends in `resuming` with nothing open - no undelivered prompt, no subagent or operation at work below it -
   only rests: the task is `idle`, not `failed`, and its next prompt or notice starts a session from the newest
@@ -8989,7 +8991,7 @@ Integers reject booleans.
     For an instruction the subagent's guest took and its agent did not (`prompt_refused` `delivery_failed`), `final_text` is a fixed sentence that says so; empty for a child on another device.
     `wait_seconds` (30 when absent) waits for the end of the newest instruction's turn or of the child; an answer while that turn waits or runs carries `wake?` for a main session (WAKE-NOTE): it gets a prompt when the turn ends, so with nothing else to do it ends its turn instead of asking again (`05-runner.md` §9 "Wake").
     A child on a guest before ADR-088 answers the former shapes (no `instruction_id`, `final_text` only once `stopped`)
-    A failed child and a child that waits because a device refused it for capacity carry `reason?` (`{code, detail?}`) and `cause?` (one sentence) for a guest with SUBAGENT-RETRY; with the first child's ID the tool answers the hub's newest attempt of a refused child (`05-runner.md` §13)
+    A failed child and a child that waits because a device refused it for capacity, or because a restart of its device's runner cut its start off, carry `reason?` (`{code, detail?}`) and `cause?` (one sentence) for a guest with SUBAGENT-RETRY; with the first child's ID the tool answers the hub's newest attempt of a refused child (`05-runner.md` §13)
     The `cause` of a waiting child with the hub's attempt listed says that the platform tries it again on another device; of one the hub has not decided about yet, only that the hub has not decided yet whether another device takes it
     A child that waits after a refused turn or for an access is `idle` with the `cause` and the beginning of the wait and without `final_text`, also on another device (`remote_children[].wait`); a child on another device that rests with an open instruction and no named wait is `unknown`, never `working` (ADR-4686; a guest without that change reads `idle` or `suspended`)
 

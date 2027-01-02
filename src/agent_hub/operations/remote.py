@@ -285,13 +285,19 @@ REFUSED_SQL = (
     " FROM hub.session p JOIN hub.session c ON c.parent_session_id = p.id"
     # the literals of the index predicate, never parameters: a generic plan matches the partial index only so
     " WHERE p.device_id = %s AND p.state NOT IN ('stopped', 'failed')"
-    " AND c.state = 'failed' AND c.state_reason IN ('capacity_exhausted', 'stalled') AND c.first_working_at IS NULL"
+    " AND c.state = 'failed' AND (c.state_reason = 'device_shutdown'"
+    " OR c.state_reason IN ('capacity_exhausted', 'stalled') AND c.first_working_at IS NULL)"
     " ORDER BY c.ended_at, c.id"
 )
 """The refused children of a device's sessions (`refused`), driven by the device's sessions that have not ended: the
 partial index `session_device_live` (`device_id`, predicate as above), their children by `session_parent`, the attempt
 by `session_retry_of`. The cost follows the sessions running on the device now, never its history (ADR-1191 section
 6).
+
+A child that ended `device_shutdown` is listed whether it worked or not: its device ends a child with that reason
+also when its store was wiped (`agent_runner.sessions.service.SessionService.store_lost`), and then the runner cannot
+tell whether the child ever started. It holds the parent's ping until the decision is listed here, so a child that
+worked, for which `agent_hub.sessions.child_retry.planned` never plans an attempt, is listed without one.
 
 The attempt of a refused child `c` is the first of its chain created at or after `c.ended_at`: the transaction that
 stores the refusal sets `ended_at` and creates the attempt with the same time (`agent_hub.sessions.transitions.apply`,
@@ -301,6 +307,12 @@ it was taken in another transaction, possibly by another hub process, and an att
 learn that no attempt follows."""
 
 
+RETRY_REASONS = ("capacity_exhausted", "stalled", "device_shutdown")
+"""`retry_reasons` of the device state (`agent_hub.operations.device_state`): the reasons of a child's end the hub
+decides an attempt for - `agent_hub.sessions.child_retry.REASON`, `agent_hub.sessions.recovery.STALLED` and
+`agent_hub.sessions.child_retry.SHUTDOWN` (a test keeps them equal) -, the ones `REFUSED_SQL` lists a decision for."""
+
+
 def refused_read(device_id: UUID) -> Read:
     """The read of `refused`."""
     return Read(REFUSED_SQL, (device_id,))
@@ -308,8 +320,10 @@ def refused_read(device_id: UUID) -> Read:
 
 def refused(connection: Connection, device_id: UUID) -> list[dict[str, Any]]:
     """`refused_children` of the device state, for a device that announced `subagent.retry`: every child of its
-    sessions that have not ended that a device refused with `capacity_exhausted`, or whose start the hub ended
-    `stalled` (ADR-2928), before it ever worked, with the hub's next attempt (`attempt_id`) or without one - then no
+    sessions that have not ended that a device refused with `capacity_exhausted`, whose start the hub ended
+    `stalled` (ADR-2928), before it ever worked, and every one its device ended `device_shutdown` (a start a restart
+    of the runner cut off, `RETRY_REASONS`; `REFUSED_SQL`), with the hub's next attempt
+    (`attempt_id`) or without one - then no
     attempt follows (`agent_hub.sessions.child_retry` decided so in the transaction that stored the end). Listed as
     long as the parent has not ended, whenever the device reads its state (no window: a device that reads it only hours
     later still learns the decision). The parent's device waits for nothing of its own: a refused child it does not

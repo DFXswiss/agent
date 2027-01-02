@@ -62,6 +62,13 @@ to the first part of the push (rule 2); the route calls it again for the next pa
    **An event of a session never shares a part with a transition before it that ended the session** (`_ends`): whether
    the device may still write it (E7) is judged by the session as the queue left it, and the checks of a part run
    before its items. Behind that transition the event begins the next part.
+   **The end of a start that a restart of the runner cut off ends its part** (`_cut_off`: a `session_transition`
+   `failed` with `device_shutdown`): a runner that comes back fails every start it finds without a start task, so
+   these ends come as a burst in one push (29 of one device were measured), and each may create the session's next
+   attempt in its transaction (`agent_hub.sessions.transitions.apply`: the successor of a main session, the attempt
+   of a child, `agent_hub.sessions.child_retry`), which alone costs about a hundred statements. Without this rule
+   a part took as many of them as the push held. So a transaction stores at most one, a push at most `PARTS`, and
+   the runner's next push brings the others.
 2b. **A part of nothing but events** that cannot do that (one outside `JOINING_KINDS` or a refused one) stores them
    in one call (`store_events`), behind the audit lock when an audit row is to come. If the events are
    refused, the checks alone find the refused ones, before any head is locked: the first event whose refusal is
@@ -685,6 +692,15 @@ def _ends(item: RawItem) -> str | None:
     return session if isinstance(session, str) else None
 
 
+def _cut_off(item: RawItem) -> bool:
+    """The item is the end of a start that a restart of the runner cut off, as its unchecked body says (rule 2a): a
+    `session_transition` `failed` with `device_shutdown`. Whether the session is a child or a main one the body does
+    not say; either may get its next attempt in this transaction."""
+    if item.item_kind != "session_transition":
+        return False
+    return item.body.get("state") == "failed" and item.body.get("reason") == "device_shutdown"
+
+
 def _session(event: object) -> str | None:
     """The session an event's unchecked header names; None for a header without one."""
     header = event.get("header") if isinstance(event, dict) else None
@@ -698,8 +714,9 @@ def part_of(
     """How many of `items` the first part of the push takes (rule 2): up to the first that cannot share a transaction
     with those before it. An event outside `JOINING_KINDS` stands only beside events; every other event also beside
     items that are `free` to share a part with events, of which at most `REPORTS_MOST` are `REPORTS` and at most
-    `USAGE_MOST` are `usage` items, and never behind the end of its session (`_ends`). A resend (at or below `last`)
-    and an `unlogged` event (rule 3a) take no lock at all."""
+    `USAGE_MOST` are `usage` items, and never behind the end of its session (`_ends`). The end of a start a restart
+    cut off is the last item of its part (`_cut_off`). A resend (at or below `last`) and an `unlogged` event (rule 3a)
+    take no lock at all."""
     events = alone = others = False
     reports = usages = 0
     ended: set[str] = set()
@@ -725,6 +742,8 @@ def part_of(
             others = True
             if (session := _ends(item)) is not None:
                 ended.add(session)
+            if _cut_off(item):
+                return at + 1
             if not events:
                 unasked.append(item)
     return len(items)

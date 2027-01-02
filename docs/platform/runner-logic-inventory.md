@@ -3928,7 +3928,7 @@ covers that.
   - Risk: low
   - Verdict: moves
   - Kind: threshold
-  - Where: `src/agent_runner/subagents/retries.py` `STARTS_S` (96), `turn_refused` (269-296)
+  - Where: `src/agent_runner/subagents/retries.py` `STARTS_S` (126), `turn_refused` (333-360)
   - Decides: that the answer of `get_subagent_result` about a local child whose refused turn waits names the time of the next try only until 60 s after that time, and none afterwards; the value copies the hub's `derive.RETRY_STARTS_S`, which the hub applies itself for a parent on another device.
   - Package: WP-22
 - ID: TG-02

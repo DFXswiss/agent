@@ -16,10 +16,10 @@ from uuid import UUID, uuid4
 import pytest
 
 from agent_hub.agents.combinations import CODEX, RUNTIME_FEATURES
-from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY
-from agent_hub.operations import children, placement
+from agent_hub.device.features import MODEL_ACCESS_ORDER, SUBAGENT_RETRY, SUBAGENT_RETRY_REASONS
+from agent_hub.operations import children, placement, remote
 from agent_hub.scheduler import jobs, load, settings
-from agent_hub.sessions import child_retry
+from agent_hub.sessions import child_retry, recovery
 from agent_hub.sessions.child_retry import RECONCILE_HINT as RECONCILE
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import contracts_registry
@@ -471,3 +471,207 @@ def test_a_child_that_worked_gets_no_attempt(ops: Ops) -> None:
     ops.desk.walk(child, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", "working")
     ops.desk.transition(child, "failed", "capacity_exhausted")
     assert _attempts(ops, child) == []
+
+
+# --- a start a restart of the runner cut off (`device_shutdown`) ---------------------------------------------------
+
+
+def _names(ops: Ops, *devices: Actor) -> None:
+    """The devices run a runner that takes the reasons the hub decides about from the device state
+    (`subagent.retry_reasons`)."""
+    for device in devices:
+        ops.desk.execute(
+            "UPDATE hub.device SET features = array_append(features, %s) WHERE id = %s",
+            SUBAGENT_RETRY_REASONS,
+            device.id,
+        )
+
+
+def _cut_off(ops: Ops, child: str, *before: str) -> None:
+    """The child's device comes back from a restart of its runner and reports the start it finds without a start task
+    `failed` with `device_shutdown`; `before`: the states the child went through after `vm_assigning`."""
+    ops.desk.walk(child, "vm_assigning", *before)
+    ops.desk.transition(child, "failed", "device_shutdown")
+
+
+def test_a_child_whose_start_a_restart_cut_off_gets_an_attempt(ops: Ops, published: MemoryPublisher) -> None:
+    """The chain, the request, the reason of the first transition and of the audit, and the parent's device state are
+    those of an attempt after a refusal; the restarted device is alive, and the attempt goes to the other one while
+    that has room."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _names(ops, ops.device)
+    _room(ops, other, 3)
+    _task, parent, operation, child = _child(ops)
+    published.clear()
+    _cut_off(ops, child)
+    found = _attempts(ops, child)
+    assert [(state, device, reason, hold) for _id, state, device, reason, hold in found] == [
+        ("requested", other.id, "device_shutdown", None)
+    ]
+    attempt = found[0][0]
+    assert ops.desk.rows(
+        "SELECT parent_session_id::text, origin_operation_id::text, depth FROM hub.session WHERE id = %s", attempt
+    ) == [(parent, operation, 1)]
+    assert ops.desk.rows("SELECT session_id::text FROM hub.child_prompt WHERE operation_id = %s", operation) == [
+        (attempt,)
+    ]
+    assert hints(published, other, "session.start") == [{"type": "session.start", "session_id": attempt}]
+    assert _reconciles(published, ops.device) != []
+    state = _state(ops, ops.device)
+    assert state["refused_children"] == [{"session_id": child, "attempt_id": attempt}]
+    assert state["retry_reasons"] == ["capacity_exhausted", "stalled", "device_shutdown"]
+    assert remote.RETRY_REASONS == (child_retry.REASON, recovery.STALLED, child_retry.SHUTDOWN)
+    listed = {item["session_id"]: item for item in state["remote_children"]}
+    assert (listed[attempt]["retry_of"], listed[attempt]["operation_id"]) == (child, operation)
+    assert ops.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [
+        ("failed", "device_shutdown")
+    ]
+    assert ops.desk.rows(
+        "SELECT actor_kind, detail->>'reason' FROM hub.audit WHERE action = 'session.requested' AND session_id = %s",
+        attempt,
+    ) == [("hub", "device_shutdown")]
+
+
+def test_an_older_parents_runner_keeps_the_cut_off_start_as_the_childs_end(ops: Ops) -> None:
+    """Mixed versions: a runner without `subagent.retry_reasons` pings the parent with such an end at once, so the hub
+    plans no attempt the parent no longer expects. The runner follows the attempts after a refusal as before; the
+    decision is listed without an attempt, and the list of reasons is not sent to it."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _names(ops, other)  # only the parent's device decides
+    _room(ops, other, 3)
+    _task, _parent, _operation, child = _child(ops)
+    _cut_off(ops, child)
+    assert _attempts(ops, child) == []
+    found = _state(ops, ops.device)
+    assert found["refused_children"] == [{"session_id": child}]
+    assert "retry_reasons" not in found
+    assert ops.desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", child) == [
+        ("failed", "device_shutdown")
+    ]
+
+
+def test_a_device_without_the_chain_gets_no_list_of_reasons(ops: Ops) -> None:
+    """`retry_reasons` goes with `refused_children`: a device that announced only the newer feature gets neither."""
+    _names(ops, ops.device)
+    found = _state(ops, ops.device)
+    assert "refused_children" not in found
+    assert "retry_reasons" not in found
+
+
+def test_a_child_the_hub_wanted_stopped_gets_no_attempt_after_a_restart(ops: Ops) -> None:
+    """The hub had set the child `stopping` when its device restarted: the end the device reports is the wanted one,
+    and no attempt follows (the condition of the watchdog for `stalled`)."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _names(ops, ops.device)
+    _room(ops, other, 3)
+    _task, _parent, _operation, child = _child(ops)
+    _cut_off(ops, child, "stopping")
+    assert _attempts(ops, child) == []
+    assert _state(ops, ops.device)["refused_children"] == [{"session_id": child}]
+
+
+def test_a_cut_off_child_of_an_ending_parent_or_a_closed_task_gets_no_attempt(ops: Ops) -> None:
+    """The conditions of every attempt (`child_retry.planned`) hold for this reason too."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _names(ops, ops.device)
+    _room(ops, other, 3)
+    task, parent, _operation, child = _child(ops)
+    ops.desk.walk(parent, "stopping")  # the parent begins to end
+    _cut_off(ops, child)
+    assert _attempts(ops, child) == []
+    ops.hub.clock.advance(1)
+    ops.desk.online(ops.device, CAPACITY)
+    task2, _parent2, _operation2, child2 = _child(ops)
+    ops.desk.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", task2)
+    _cut_off(ops, child2)
+    assert _attempts(ops, child2) == []
+    assert task != task2
+
+
+def test_a_child_that_worked_gets_no_attempt_after_a_restart_and_is_listed_without_one(ops: Ops) -> None:
+    """A child that worked keeps its end. The hub lists the decision all the same - a device whose store was wiped
+    ends a child `device_shutdown` without knowing whether it ever started, and its runner holds the parent's ping
+    until the decision is listed (`agent_hub.operations.remote.REFUSED_SQL`)."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _names(ops, ops.device)
+    _room(ops, other, 3)
+    _task, _parent, _operation, child = _child(ops)
+    _cut_off(ops, child, "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", "working")
+    assert _attempts(ops, child) == []
+    assert _state(ops, ops.device)["refused_children"] == [{"session_id": child}]
+
+
+def test_a_refused_child_that_worked_is_still_not_listed(ops: Ops) -> None:
+    """The listing of the two earlier reasons is unchanged: only a child that never worked is one the hub decided
+    about."""
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _names(ops, ops.device)
+    _room(ops, other, 3)
+    _task, _parent, _operation, child = _child(ops)
+    ops.desk.walk(child, "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering", "working")
+    ops.desk.transition(child, "failed", "capacity_exhausted")
+    assert _state(ops, ops.device)["refused_children"] == []
+
+
+def test_without_a_device_that_follows_the_chain_a_cut_off_child_gets_no_attempt(ops: Ops) -> None:
+    """`child_retry.other_device` for this reason: the only other device runs a runner that takes no attempt, and the
+    parent's own one starts no child the hub places there."""
+    _announce(ops, ops.device)
+    _names(ops, ops.device)
+    _room(ops, ops.scene.other_device, 3)
+    _task, _parent, _operation, child = _child(ops)
+    _cut_off(ops, child)
+    assert _attempts(ops, child) == []
+    assert _state(ops, ops.device)["refused_children"] == [{"session_id": child}]
+
+
+def test_the_attempts_of_cut_off_starts_count_in_the_chain_and_wait_at_the_limit(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The chain bounds are those of every attempt: the attempt of an attempt names the first child, and from the
+    limit on it waits for the hold and is placed nowhere."""
+    monkeypatch.setattr(settings, "capacity_refusals", lambda: 2)
+    other = ops.scene.other_device
+    _announce(ops, ops.device, other)
+    _names(ops, ops.device)
+    _room(ops, other, 3)
+    _task, _parent, _operation, child = _child(ops)
+    _cut_off(ops, child)
+    first_attempt = _attempts(ops, child)[0][0]
+    ops.scene.sessions[first_attempt] = ops.scene.sessions[child]
+    ops.hub.clock.advance(1)
+    ops.desk.walk(first_attempt, "vm_assigning", device=other)
+    ops.desk.transition(first_attempt, "failed", "device_shutdown", device=other)
+    found = _attempts(ops, child)
+    assert len(found) == 2
+    _id, state, device, reason, hold = found[1]
+    assert (state, device, reason) == ("requested", None, "device_shutdown")
+    assert hold is not None
+    assert _state(ops, ops.device)["refused_children"] == [
+        {"session_id": child, "attempt_id": first_attempt},
+        {"session_id": first_attempt, "attempt_id": found[1][0]},
+    ]
+
+
+def test_the_reason_asked_for_follows_the_end_and_the_state_before_it() -> None:
+    """`transitions._child_reason`: only a `failed`; a refusal for capacity whatever the state before it, as before;
+    a cut-off start unless the hub wanted the session stopped; no other reason."""
+    from agent_hub.sessions import transitions  # noqa: PLC0415 - only this test reads the private rule
+
+    def row(state: str) -> transitions.SessionRow:
+        return transitions.SessionRow(id=uuid4(), task_id=uuid4(), device_id=uuid4(), state=state)
+
+    assert transitions._child_reason(row("vm_assigning"), "failed", "device_shutdown") == "device_shutdown"
+    assert transitions._child_reason(row("requested"), "failed", "device_shutdown") == "device_shutdown"
+    assert transitions._child_reason(row("stopping"), "failed", "device_shutdown") is None
+    assert transitions._child_reason(row("stopping"), "failed", "capacity_exhausted") == "capacity_exhausted"
+    assert transitions._child_reason(row("vm_assigning"), "failed", "capacity_exhausted") == "capacity_exhausted"
+    assert transitions._child_reason(row("vm_assigning"), "stopped", "device_shutdown") is None
+    assert transitions._child_reason(row("vm_assigning"), "failed", "guest_unreachable") is None
+    assert transitions._child_reason(row("vm_assigning"), "failed", None) is None
