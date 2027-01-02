@@ -452,6 +452,154 @@ def test_a_large_batch_is_entries_every_reader_takes_and_git_keeps_apart(tmp_pat
     assert merge_of_all(tmp_path / "the same rows", old, held) == ""
 
 
+NOON = datetime(2027, 1, 2, 12, tzinfo=UTC)
+
+
+def test_the_entries_of_a_large_call_have_the_time_of_the_call(tmp_path: Path) -> None:
+    """A reader takes the time of an entry from its name. Red on the old state: the second entry of the call that took
+    1,200 endpoints away was named one second later, so the measurement the list file got half a second after the
+    call, for an endpoint that had come back, counted as older than its removal and was gone."""
+    place = tmp_path / "list.csv"
+    names = [f"GET /v1/an/endpoint/with/a/long/path/{number:04}" for number in range(1200)]
+    base = dict.fromkeys(names, ("5.0", "2027-01-02T11:00:00.000Z", ""))
+    entries.write(TIMES, place, base, {}, NOON)
+    gone = entries.held(place)
+    assert len(gone) == 2
+    assert entries.merged(TIMES, base, gone).rows == {}
+    measured = ("650.0", "2027-01-02T12:00:00.500Z", "")
+    for name in (names[0], names[-1]):  # one of each entry
+        assert name in entries.read(TIMES, *(min if name == names[0] else max)(gone.items()))
+        others = entries.merged(TIMES, base, entries.held(place)).rows
+        entries.write(TIMES, place, base, others | {name: TIMES.never}, NOON)  # it comes back without a run
+        found = entries.merged(TIMES, base | {name: measured}, entries.held(place)).rows
+        assert found[name] == measured
+    assert {name[:-12] for name in gone} == {"20270102T120000Z-"}
+
+
+def test_a_call_that_brings_a_row_back_and_takes_another_away_has_one_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Such a call wrote two entries before the large ones did, the second one a second later. Red on the old state:
+    the run the list file got within that second for the row that went, after it had come back, was gone. The marks
+    keep the order of the two entries, also when chance gives them the other way round or the same one twice."""
+    place = tmp_path / "list.csv"
+    base = {"a": ran(0), "b": ran(0)}
+    entries.write(TESTS, place, base, {"a": ran(0)}, at(1))
+    real, marks = secrets.token_hex, iter(["bbbbbbbb", "bbbbbbbb", "aaaaaaaa"])
+    monkeypatch.setattr(secrets, "token_hex", lambda count: next(marks) if count == 4 else real(count))
+    entries.write(TESTS, place, base, {"b": ran(2)}, at(3))  # b comes back with a run, and a goes
+    monkeypatch.undo()
+    held = entries.held(place)
+    assert len(held) == 3
+    assert entries.merged(TESTS, base, held).rows == {"b": ran(2)}
+    entries.write(TESTS, place, base, {"a": TESTS.never, "b": ran(2)}, at(4))
+    run = ("2026-12-24T08:03:00.500Z", "1.000", "4", "pass", "")
+    assert entries.merged(TESTS, base | {"a": run}, entries.held(place)).rows == {"a": run, "b": ran(2)}
+    assert next(marks, None) is None
+    back, lines = (f"{at(3):%Y%m%dT%H%M%SZ}-{mark}.csv" for mark in ("aaaaaaaa", "bbbbbbbb"))
+    assert sorted(held)[-2:] == [back, lines]
+    assert entries.read(TESTS, back, held[back]) == {"b": (*TESTS.never[:-1], entries.NEW)}
+    assert entries.read(TESTS, lines, held[lines]).keys() == {"a", "b"}
+
+
+def test_a_salted_entry_of_several_short_rows_is_tidied_away(tmp_path: Path) -> None:
+    """Each of its lines is long by its random characters alone, and without them all of them are short."""
+    place = tmp_path / "list.csv"
+    entries.write(TESTS, place, {}, dict.fromkeys("abc", ran(5)), at(6))
+    [(name, content)] = entries.held(place).items()
+    lines = content.splitlines(keepends=True)
+    assert len(lines) == 3
+    assert all(len(line) >= entries.PIECES for line in lines)
+    assert all(len(line) < entries.PIECES for line in as_before(name, content).splitlines(keepends=True))
+    assert entries.superseded(TESTS, {}, {name: content}) == []
+    entries.write(TESTS, place, {}, dict.fromkeys("abc", ran(7)), at(8))
+    [(newer, _content)] = entries.held(place).items()
+    assert newer > name
+
+
+SAME_START = ("a0a0a0a0", "b1b127a0")
+"""Two marks with which the first 64 bytes of the rows below, the same in every row of an entry, have one hash."""
+
+
+def test_rows_that_start_alike_are_one_piece_for_git(tmp_path: Path) -> None:
+    """git adds up the bytes of all pieces with one hash. Ten rows whose first 64 bytes are the same are so one piece
+    of 640 of 700 bytes, and one chance of 108,000 was enough again. Red on the old state: such an entry counted as
+    apart without random characters, each of these pieces on its own."""
+    rows = {"x" * 20 + f"{number:05}": ran(5) for number in range(10)}
+    plain = [entries.text_of(TESTS, mark, rows) for mark in SAME_START]
+    for content in plain:
+        assert {len(line) for line in content.splitlines(keepends=True)} == {70}
+        assert len({line[:64] for line in content.splitlines()}) == 1
+    assert "CONFLICT (rename/delete)" in merge_of(tmp_path / "without", *plain)
+    found = [entries.salted(mark, content) for mark, content in zip(SAME_START, plain, strict=True)]
+    for mark, before, content in zip(SAME_START, plain, found, strict=True):
+        assert not entries.apart(mark, before)
+        assert entries.apart(mark, content)
+        assert entries.read(TESTS, file(1), content) == rows
+        assert len({line[:64] for line in content.splitlines()}) == len(rows)
+    assert merge_of(tmp_path / "with", *found) == ""
+
+
+def test_the_second_line_of_a_name_has_no_mark(tmp_path: Path) -> None:
+    """A name of two lines is one row of two lines in the file. Its second line is what another entry can repeat, also
+    when it starts like a line with random characters, and it gets none. Red on the old state: that line counted as
+    one of the entry alone."""
+    mark = "0a1b2c3d"
+    second = mark + "ab" * 188
+    rows = {f"n\n{second}": ran(5)}
+    plain: str = entries.text_of(TESTS, mark, rows)
+    assert plain.splitlines()[1] == second + '"'
+    assert not entries.apart(mark, plain)  # 386 bytes of 433 may stand in another entry
+    found: str = entries.salted(mark, plain)
+    assert entries.apart(mark, found)
+    first, last = found.splitlines()
+    assert last == second + '"'
+    assert len(first) - len(plain.splitlines()[0]) > len(last)
+    assert entries.read(TESTS, file(1), found) == rows
+    # and through the writer, with a second line of any length
+    place = tmp_path / "list.csv"
+    more = {"a\nb": ran(5), "c\n" + "d" * 300: ran(6)}
+    entries.write(TESTS, place, {}, more, at(7))
+    [(name, content)] = entries.held(place).items()
+    assert entries.apart(name[-12:-4], content)
+    assert len(content.splitlines()) == 4
+    assert entries.read(TESTS, name, content) == more
+    assert entries.merged(TESTS, {}, {name: content}).rows == more
+    assert entries.rows_in(TESTS, entries.merged_text(TESTS, ",".join(TESTS.header) + "\n", {name: content})) == more
+
+
+def test_a_line_gets_no_more_random_characters_than_a_reader_takes(tmp_path: Path) -> None:
+    """One line of 30,000 bytes: the writer ends, and its field of random characters is a quarter of what a CSV reader
+    takes, although the entry would need more of them to be apart."""
+    place = tmp_path / "list.csv"
+    rows = {"x" * 29960: ("7.0", "2027-01-02T11:00:00.000Z", "")}
+    assert len(text(TIMES, **rows)) == 30000
+    entries.write(TIMES, place, {}, rows, NOON)
+    [(name, content)] = entries.held(place).items()
+    [fields] = csv.reader(io.StringIO(content), strict=True)
+    assert len(fields[0]) == entries.SALTED * entries.PIECE == 32768
+    assert csv.field_size_limit() == 4 * 32768
+    assert not entries.apart(name[-12:-4], content)
+    assert entries.read(TIMES, name, content) == rows
+    assert entries.merged(TIMES, {}, {name: content}).rows == rows
+
+
+def test_a_line_longer_than_an_entry_may_be_stands_alone(tmp_path: Path) -> None:
+    """Three lines of 70,000 bytes are three entries of one line, all with the time of the call."""
+    place = tmp_path / "list.csv"
+    rows = {letter + "x" * 69959: ("7.0", "2027-01-02T11:00:00.000Z", "") for letter in "abc"}
+    assert len(text(TIMES, **rows)) == 3 * 70000 > 3 * entries.ENTRY
+    entries.write(TIMES, place, {}, rows, NOON)
+    held = entries.held(place)
+    assert len(held) == 3
+    assert {name[:-12] for name in held} == {"20270102T120000Z-"}
+    for (name, content), row in zip(sorted(held.items()), sorted(rows), strict=True):
+        [fields] = csv.reader(io.StringIO(content), strict=True)
+        assert len(fields[0]) == 32768
+        assert entries.read(TIMES, name, content) == {row: rows[row]}
+    assert entries.merged(TIMES, {}, held).rows == rows
+
+
 def test_an_ignored_time_stays_until_it_is_taken_back(made: List) -> None:
     made.ignore("a", UNTIL, 10)
     assert made.held()["a"][-1] == UNTIL

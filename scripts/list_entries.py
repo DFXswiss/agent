@@ -37,11 +37,15 @@ reader passes over these characters as over the mark.
 The chance grows with the entry: each of its pieces meets one of the pieces of a file of its size by their number
 in 107,927, so a large entry has many such pieces and one of 107,927 pieces could never be apart. So the rows of one
 call are as many entries as it takes for the lines of each to be at most `ENTRY` bytes (`_parts`), and `apart` counts
-as many pieces for chance as an entry of its size may meet. Each line gets its own random characters, every line one
-piece more at a time and none more than `SALTED`: all of them behind one mark made that field longer than a CSV
-reader takes (131,072 characters) once an entry had some hundred long lines. So no field grows with the number of
-lines, and the random characters of an entry are at most as many as its lines have bytes, twice the room for chance
-and one piece a line: an entry of 151,776 bytes for 64,800 bytes of rows of 900.
+as many pieces for chance as an entry of its size may meet, those that are the same as one piece. All entries of one
+call have the time of the call in their names, because a reader takes the time of an entry from there, and marks in
+ascending order, which keep the order a reader takes them in (`_named`).
+
+Each line gets its own random characters, every line one piece more at a time and none more than `SALTED`: all of
+them behind one mark made that field longer than a CSV reader takes (131,072 characters) once an entry had some
+hundred long lines. So no field grows with the number of lines, and the random characters of an entry are at most as
+many as its lines have bytes, twice the room for chance and one piece a line: an entry of 151,776 bytes for 64,800
+bytes of rows of 900.
 
 A line that sets a time may say in its first field, after the mark, why its row is ignored: the ID of the task that
 repairs it, or the statement or call that took over `FORMER_BOUND_MS`, as `106.2 ms: <statement>` (ADR-3374, `repairs`).
@@ -620,13 +624,18 @@ def _anew(form: Form, lines: Rows, names: Collection[str]) -> Rows:
 def _named(
     form: Form, files: Iterable[str], entries: Iterable[Rows], now: datetime, tasks: Mapping[str, str]
 ) -> dict[str, str]:
-    """The texts of new entries by their names, each later than every one before it, so that of two calls in one second
-    the second one decides."""
+    """The texts of new entries by their names, in the order of `entries`. All of them have one time, the one of the
+    call: a reader takes the time of an entry from its name (`_entered`), so a later second for a later entry of the
+    same call would take a measurement of that second for an older one (`_stays`). Their marks keep their order
+    instead, random and ascending, since entries are read in the order of their names. The time is later than every
+    entry before the call, so that of two calls in one second the second one decides."""
     at = max([now.astimezone(UTC).replace(microsecond=0), *(_entered(name) + timedelta(seconds=1) for name in files)])
-    parts = (part for rows in filter(None, entries) for part in _parts(form, rows, tasks))
-    marks = ((number, secrets.token_hex(MARK // 2), rows) for number, rows in enumerate(parts))
-    texts = ((number, mark, salted(mark, text_of(form, mark, rows, tasks))) for number, mark, rows in marks)
-    return {f"{(at + timedelta(seconds=number)).strftime(STAMP)}-{mark}.csv": text for number, mark, text in texts}
+    parts = [part for rows in filter(None, entries) for part in _parts(form, rows, tasks)]
+    marks: set[str] = set()
+    while len(marks) < len(parts):
+        marks.add(secrets.token_hex(MARK // 2))
+    named = zip(sorted(marks), parts, strict=True)
+    return {f"{at.strftime(STAMP)}-{mark}.csv": salted(mark, text_of(form, mark, rows, tasks)) for mark, rows in named}
 
 
 def _parts(form: Form, rows: Rows, tasks: Mapping[str, str]) -> list[Rows]:
@@ -656,26 +665,28 @@ def apart(mark: str, text: str) -> bool:
     meet the hash of a piece of that file at once than chance gives (module docstring). A piece is one of this entry
     alone when it has `MARK` of the random characters its line starts with, the mark first; every other piece may
     stand in another entry as well. What such pieces and the largest of its own that chance may give hold is less than
-    half of the entry. These are two and, for the `met` ones that a file with as many pieces meets on average (a
-    larger file needs more of them than it meets), twice as many and twenty times their root more: three at once for a
-    small entry, and for every other one more than one pair in 10^8 meets."""
+    half of the entry; pieces of its own that are the same count as one, as large as all of them. These are two and,
+    for the `met` ones that a file with as many pieces meets on average (a larger file needs more of them than it
+    meets), twice as many and twenty times their root more: three at once for a small entry, and for every other one
+    more than one pair in 10^8 meets."""
     start_of, data = mark.encode(), text.encode()
-    same, count = 0, 0
-    own: list[int] = []
+    same, count, whole = 0, 0, True
+    own: Counter[bytes] = Counter()
     for line in re.findall(rb"[^\n]*\n|[^\n]+", data):  # as git ends a piece: with a line feed alone
         start = end = int(line.startswith(b'"'))
-        if line.startswith(start_of, start):
+        if whole and line.startswith(start_of, start):  # the further lines of a quoted field have no mark
             end = len(line) - len(line[start:].lstrip(HEX))
+        whole ^= line.count(b'"') % 2 == 1
         for at in range(0, len(line), PIECE):
-            size = min(PIECE, len(line) - at)
+            piece = line[at : at + PIECE]
             count += 1
-            if min(end, at + size) - max(start, at) < MARK:
-                same += size
+            if min(end, at + len(piece)) - max(start, at) < MARK:
+                same += len(piece)
             else:
-                own.append(size)
+                own[piece] += len(piece)  # git adds up what has one hash, so pieces that are the same meet as one
     met = len(own) * count / HASHES
     by_chance = 2 + int(2 * met + 20 * math.sqrt(met))
-    return 2 * (same + sum(sorted(own)[-by_chance:])) < len(data)
+    return 2 * (same + sum(sorted(own.values())[-by_chance:])) < len(data)
 
 
 def _records(text: str) -> list[str]:

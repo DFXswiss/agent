@@ -15,8 +15,8 @@ organization that is not private the person who created it, while that person is
   owner is such a person, as `agent_hub.automerge.admins.CORE` asks it of an admin. A task of a member that created it
   through a shared account is a `created` row of the member's task, so it never counts. A creation counts for the pull
   request only when it is proven to be the creation of its present incarnation (`admins.creation_counts`: GitHub's ID
-  and creation time of the pull request, else the hub's receive time of the end; ADR-695, addendum of 2026-12-31,
-  which names the gaps that stay); a row of anybody else counts against it whatever pull request it names.
+  and creation time of the pull request, else the hub's receive time of the end; ADR-695, addenda of 2026-12-31 and
+  2027-01-02, which name the gap that stays); a row of anybody else counts against it whatever pull request it names.
 - (b) No task created it: the author GitHub names (`hub.gh_pull.author_id`, the mirror of the repository's owner) is the
   account that such a person confirmed as their own (`hub.github_account.confirmed_at`, the central executor opened the
   person's own sealed record). An account the person's client only named proves nothing, and an account another person

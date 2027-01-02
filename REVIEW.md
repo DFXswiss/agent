@@ -470,6 +470,8 @@ Each of these is a defect:
   (`agent_runner.contexts.gitpart`), or their tests.
 - A change that loses work silently instead: what a checkpoint does not hold is named to the restored session and on
   the task (`unsaved`, ADR-072 addendum 2026-12-12).
+- A change that stores file contents of a session in the hub database, or in any place other than the central store of [ADR-5898](docs/platform/adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md).
+- A change that stores in the central store a second copy of a file whose content git already holds, instead of its reference (repository, commit, path), or that stores git data outside the Git mirror.
 
 Not a defect: paths, counts, sizes and commit or blob IDs; by the owner's decision of 2026-12-26 the read values of
 exactly two lists per core repository, its test runs and its response times, never the file itself and no other file
@@ -479,6 +481,10 @@ its tool results and tool inputs, and the session metadata: by the owner's decis
 needs to continue a session, and this is the only place where file contents the session read or wrote remain; reading
 a checkpoint that was stored before the rule (rule E-66 forbids the software to delete it of its own accord); plaintext the runner holds only in its
 scratch directory while it checks and strips an archive.
+
+Changed by [KONZEPT E-112](docs/platform/KONZEPT.md#e-112): the local files of a session are stored centrally, each once, in the central store outside the hub database.
+Not a defect either, for a change that builds a step of ADR-5898: a device that sends the local files of a session to that central store, and the store that keeps each of them once with a reference for what git holds.
+Every point above holds unchanged for the hub database and for every object the hub stores in it.
 
 ## Text only (E-46)
 
@@ -717,6 +723,43 @@ Each of these is a defect of a change:
 No defect of a change: setting a maximum below the default without a reason.
 Raising an existing maximum is another matter: it needs a written reason that holds, also where the raised maximum stays at or below the default, and without one it is a defect of the change.
 
+## An agent with full access is never restricted (E-107)
+
+This is a rule of the owner ([KONZEPT E-107](docs/platform/KONZEPT.md#e-107), [ADR-4749](docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md), [CONTRIBUTING.md](CONTRIBUTING.md#rules-for-every-change)): whatever a person may do on the platform, their agent with full access does with the same effect, follow-up effects included.
+There are no exceptions, and no text a change cites or adds creates one.
+Each of these is a `merge_blocker` with the harm `rule`:
+
+- The change adds, keeps in code it rewrites, or describes as permitted a step that only the person can do while their agent with full access cannot.
+- The change compares `author_kind`, `actor_kind`, `principal.kind` or `author_id == actor` so that only the user passes, or only what the user signed.
+- The change adds a route whose authentication class leaves the user's agent out.
+- The change applies `human_only`, `person_act`, `session_paired`, `mode_needs_instruction`, `confirmation_required` or a step confirmation to an agent with full access.
+- The change adds a command that opens the web page, or tells the person to click there, instead of acting.
+- The change adds a follow-up step, such as a job, a projection or a merge rule, that accepts only what the user signed and passes over the same thing from their agent.
+- The change returns a refusal inside a success answer, drops it in a result helper or lets the web client swallow it.
+- The change adds a writing route without its case in the guard that runs each action as the person and as their agent, or exempts a route from that guard.
+- The change adds a row `n/a` to `docs/platform/agent-parity.md` for something a program can do, or for something that restricts an agent against its person.
+- The change adds an entry to ADR-4749 section 4, an expected failure to the guard, or another list, mark or switch that lets a restriction stand.
+- The change copies or exports a person's passkey or hardware key, imitates a gesture, or records an agent's act as the person's own gesture.
+- The change gives an agent more than its person has, or the rights of another person, or drops the agent or its person from the audit of an act.
+- The change limits or delays an act of the agent where the person's own act is not, for example by a quota or a waiting time for agents, or by holding the act until the person was informed, has read the notice or has answered; a notice that fails holds nothing either.
+- The change opens a security-relevant step to the agent without informing the person at once, or without a revocation of the agent ending its pending requests and every approval of it whose merge or rollout has not happened yet (ADR-4749 sections 2 and 7).
+- The change counts a person and their agent, or two agents of one person, as two approvers where a second one is asked for (ADR-4749 section 7).
+
+**A change that opens a step on sign-in, keys, release approval or acts on GitHub** gets one more check: nobody but the person's own agent with full access gains anything.
+Try each of these against the change, and take a way through as a `merge_blocker`:
+
+- another user, or the agent of another user;
+- an ordinary task session, a subagent or an agent paired to a session without full access;
+- a revoked, replaced or not yet confirmed agent;
+- a request that was sent before, at another place, for another person, or for another target;
+- a request altered after it was signed, in its body, its query or its target;
+- an act for which the person themselves lacks the right.
+
+Not a defect of a change: a limit of a session or subagent that was not given full access (E-72), a protection against a revoked or replaced agent, and a text that names the agent.
+An audit row that names the agent beside its person is none either; every act is attributed to both (ADR-4749 section 2).
+A working rule on when an agent acts, such as who merges into `main`, and a demand of a third party or of hardware outside the platform (ADR-4749 section 6) are none either.
+An existing place of the [inventory](docs/platform/agent-parity-inventory/README.md) the change neither touches nor copies is a known defect, not one of the change.
+
 ## Local agents and the hosted orchestrator are equal (E-91)
 
 This is a rule of the owner ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): for the same user, every platform action on agent.dfx.swiss is available alike to a locally connected agent and to the hosted orchestrator.
@@ -727,7 +770,10 @@ Each of these is a defect of a change:
 - The change adds a route, command, operation, tool or option for one side only, or refuses it to one side only, without naming the gap it leaves in ADR-1750 section 4.
 - The change makes the connection origin alone decide whether a platform action is granted or denied.
 - The change adds a manual step or a delegation that only one side needs for the same action.
-- The change closes a gap by dropping or weakening a personal confirmation or a hardware-backed proof on either side, instead of requiring the same one of both.
+- The change opens a step for one side only, or lets anybody but the person's own agents with full access take a step that asks for the personal confirmation of the person.
+  The signature of such an agent replaces that confirmation, for both sides alike, and nothing else (E-107 above); where the code still asks the person, the step is not opened yet (ADR-4749 section 4).
+- The change closes a gap by dropping or weakening a hardware-backed proof of a device (for DFX the per-device age keys and the YubiKeys) on either side, instead of requiring the same one of both (ADR-1750 section 3).
+  Such a proof is never copied, exported or imitated; what hardware outside the platform demands is no difference the platform makes (ADR-4749 section 6).
 - The change cites ADR-1528, ADR-320 or a merge rule as a permanent exception to this rule.
 
 ## Every VM is self-contained (E-92)
