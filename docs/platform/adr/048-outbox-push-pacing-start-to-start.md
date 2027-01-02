@@ -249,8 +249,8 @@ Rejected:
   That delay ends only with the backlog.
 - The steps of a resume ahead (added 2027-01-02): its `working` may not pass for the reason above, and `resuming` alone would do harm.
   The hub would read the session as `resuming` until the queue brings the turn and its end, also when the session rests again.
-  While nothing else of the task works, the task would read `starting` for a main session, and `pending` with the cause `starting` for a subagent beside an idle main session.
-  The watchdog would then judge it by the limit of a resume: a subagent its device names `idle` would end after 80 minutes at the earliest, later when it requested an operation meanwhile.
+  While nothing else of the task works, waits or is unknown, the task would read `starting` for a main session, and `pending` with the cause `starting` for a subagent beside an idle main session.
+  The watchdog would then judge it by the limit of a resume: a subagent its device names `idle` would end after 80 minutes at the earliest.
   It judges no subagent it reads as `suspended`; a suspended main session it judges only by a prompt that was not delivered.
   Nothing on the device waits for the hub's answer to `resuming`.
 - The withdrawal or the refusal ahead together with the steps: the hub would have to recognise a repeated audit item as well, for a case that is rare.
