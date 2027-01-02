@@ -44,7 +44,7 @@ The daemon tasks of the runner's registry (`<area>/tasks.py:TASKS`); `src/agent_
 | `agent_liveness` | `startguard/tasks.py` | execution:session |
 | `model_fallback` | `model/tasks.py` | execution:session |
 | `usage_merge` | `model/tasks.py` | execution:session |
-| `vm-pool` | `vm/tasks.py` | execution:VM |
+| `vm-upkeep` | `vm/tasks.py` | execution:VM |
 | `vm-idle` | `vm/tasks.py` | execution:VM |
 | `vm-class` | `vm/tasks.py` | execution:VM |
 | `workvm` | `workvm/tasks.py` | execution:VM |

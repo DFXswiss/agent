@@ -520,8 +520,8 @@ and the agent tool.
   - Name: Time to working, VM cloned on demand
   - Pass criterion: 20 first tasks in new orgs, runner device: p95 `first_working_at − created_at` < 10 s, max < 10 s; plus 10 runs "new workgroup in an existing org" with the same bounds
 - ID: PERF-02
-  - Name: Time to working, clone fallback – retired
-  - Pass criterion: Gone with the warm pool ([ADR-5856](../adr/5856-no-warm-vm-pool.md)): every run of PERF-01 clones its VM
+  - Name: Time to working, clone path
+  - Pass criterion: 10 first tasks in new orgs, each with a VM cloned on demand: p95 < 10 s, max < 10 s
 - ID: PERF-03
   - Name: Event latency
   - Pass criterion: runner outbox write → browser frame, 1000 events: p95 < 300 ms (T1 and T2).
@@ -853,7 +853,7 @@ advance fake clocks, read the hub DB for zero-knowledge checks).
 - Golden image for tests is built once per run from `images/golden.yaml` and cached by version string; a
   cache hit skips the build.
 
-### 5.3 Acceptance test "< 10 s" (PERF-01, part of E2E-06)
+### 5.3 Acceptance test "< 10 s" (PERF-01, PERF-02, part of E2E-06)
 
 Measured value: `session.first_working_at − task.created_at` from the hub database (hub clock both ends).
 Preconditions: runner device idle apart from the test, golden image present, new organization per run (first task of a new org/workgroup).

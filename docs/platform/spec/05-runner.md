@@ -95,7 +95,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   task exports it as `agent_runner_process_threads`.
   A task that fails because no thread could be started (also as a
   cause) logs `task_failed … reason=threads_exhausted` and `runner.alert threads_exhausted task= threads=`.
-- Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-pool`, `vm-idle`, `guestlink`
+- Internal supervisor: the daemon runs named tasks (`sync`, `ws`, `reconcile`, `vm-upkeep`, `vm-idle`, `guestlink`
   per VM - the journal loop in order and beside it its priority lane, which hands the calls a session waits for
   (`operation.request`, `platform.query`, `workvm.call`, `hub.relay`) to their handlers at once, after the start of
   their turn; the alarm `runner.alert read_slow` above 30 s; HOT-46 -, `executor`, `metrics`, `self-check` (below), `quota`, `requests`, `catchup`, `retention` – every 10 min, batches of 5000 rows,
@@ -170,7 +170,7 @@ Nothing of this section is extended on macOS; fixes until its package are allowe
   When the daemon fails after it decided to end,
   its exit watchdog stays armed.
   The passes of the tasks `workvm`, `workvm_guard`, `workvm_health`, `workvm_disk`, `workvm_placed`, `workvm_untaken`,
-  `vm-pool` and `vm-idle` catch a failure per VM and instance (`runner.workvm step_failed`) and per pass
+  `vm-upkeep` and `vm-idle` catch a failure per VM and instance (`runner.workvm step_failed`) and per pass
   (`pass_failed`); the first failure of a pass raises `runner.alert pass_failing` once, also one of the whole device
   such as `errno=EMFILE`.
   A deletion that `workvm_untaken` runs beside its pass counts for every round after its failure until that VM is gone.
@@ -975,7 +975,7 @@ point 9), or a subagent whose refused turn is still continued: then it waits wit
 - Exactly one golden is `ready` for new clones (newest); the build makes the one before `retired`.
   The daemon deletes
   every `retired` golden that no VM (not `deleted`) references, once two passes in
-  a row found it so (task `vm-pool`, at most every 10 min, `vm.golden_cleanup`): its own instance first, then its row and
+  a row found it so (task `vm-upkeep`, at most every 10 min, `vm.golden_cleanup`): its own instance first, then its row and
   build record; a shared cache only loses its row.
   The one before is not kept (rule E-96, amendment of 2026-12-26): nothing makes a retired golden `ready` again.
   Nothing is deleted while a release runs (the store's build lock is taken or a row
@@ -1286,7 +1286,7 @@ The sessions that live on the VM are not touched - nothing is
 stopped, interrupted or failed -, so it drains; the idle stop (§3.5) stops it once no session was active there for
 `decisions.idle.vm_s`, and a stopped closed VM is restarted only for a session tied to it or a resume as the last resort.
 The state is kept in the runner store, survives a restart of the runner and ends with `vm uncordon` or by itself once
-the VM is deleted or replaced (the pool task's `replace_pass` removes it, `runner.vm.cordon_ended`; a closed VM moved
+the VM is deleted or replaced (`replace_pass` of task `vm-upkeep` removes it, `runner.vm.cordon_ended`; a closed VM moved
 by the golden switch is replaced and so opened).
 Shown in `agent-runner status` (`runner.status.vm … cordoned=`) and as
 the gauge `agent_runner_vm_cordoned{vm,wg}` (08-monitoring.md).
@@ -1505,7 +1505,7 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   stop or restart finds it gone (`LimaNotFound`), the VM is never restarted or put back to `running`: its sessions
   are handled by the session area (`vm_lost`: a suspended session and one being resumed are left alone, a working
   or idle main session becomes `suspended` with reason `vm_lost`, a session still starting and a child that was
-  not resting fail `guest_unreachable`), the row is deleted (`vm.instance_missing`) and the pool task makes a fresh VM
+  not resting fail `guest_unreachable`), the row is deleted (`vm.instance_missing`) and task `vm-upkeep` makes a fresh VM
   of the newest golden for the workgroup unless it has a shared VM again (`rebuild_pass`, a clone, never by
   stopping another workgroup's VM; recorded in `runner.golden_switch`).
   A lost VM on which no session waits to continue gets no new VM either (`vm.rebuild_unneeded`).
@@ -1513,7 +1513,7 @@ stops being fresh after 30 seconds; such a device takes no new session until it 
   start or resume, §3.3) goes on with the next candidate or a fresh VM; the sessions continue from their checkpoints
   (§6.6).
   A VM made for one task (§3.10) is only deleted.
-  The health probe reads running VMs only, so task `vm-pool` looks for the `stopped` ones after every refill (`missing_pass`, ADR-093 addendum PR-4761).
+  The health probe reads running VMs only, so task `vm-upkeep` looks for the `stopped` ones in every round (`missing_pass`, ADR-093 addendum PR-4761).
   It compares them with one `limactl list` per pass (none without a stopped workgroup VM), looks a missing one up again by its name under a claim that waits for nobody, and then treats it the same way.
   A listing deletes nothing when it failed (`vm.listing_failed`) or names no instance of any VM or golden the store knows (`vm.listing_implausible`).
 - Replace by hand (HOT-38): `agent-runner vm replace VM_ID` (§1.2) – the steps of §3.6 also for a VM on the newest
@@ -1573,7 +1573,7 @@ or `size_exceeded`; stored as `impossible` with `impossible_reason` and the acce
 makes the session due again until it worked again; with `checkpoint_at`, the save it would continue from), `capacity`,
 `switch_failed`.
 
-Task `vm-pool` runs the switch after every refill (60 s and after every assignment), requested VMs first, each under
+Task `vm-upkeep` runs the switch in every round (every 60 s and when it is woken), requested VMs first, each under
 a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §3.3, and then chooses the new VM):
 
 0. *Resting children* (ADR-093 addendum PR-540): a `suspended` child whose parent is `suspended`, ending or ended, or
@@ -1599,7 +1599,7 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    A job of a session below the child, or in a work VM of one, keeps the child as well, because the child's end ends them too.
    For a session below it on another device the hub says so: it names the child with `jobs_below` while a job is reported running at any depth below it, and then never with `parent_rests` (ADR-093 addendum PR-5503).
    Once the work VMs answered, the device reads again which of them would go, and asks the ones that came in meanwhile before it ends the child.
-   It asks those work VMs in `rests` and again in `release`, directly before the end; no answer within 5 s for all of them together and an unreadable answer count as a running job, and the next pass of task `vm-pool` tries again.
+   It asks those work VMs in `rests` and again in `release`, directly before the end; no answer within 5 s for all of them together and an unreadable answer count as a running job, and the next pass of task `vm-upkeep` tries again.
    A call that may start a job, and a start of a work VM in flight, count as a running job; the device looks for them after its last wait.
    From then on a call of a session that goes starts no job (tool error `unavailable`).
    It may start one again only once the child's row says that the child stays; when that row could not be read, the slot pass reads it (§3.7).
@@ -2013,7 +2013,7 @@ of §13 carries the mark from the parent's VM -, its own for a resume) whose gue
 newest golden (a clone, through the device admission of §3.8 like every workgroup VM; no room check, the VM is
 the task's alone) recorded for the task (`runner.vm.dedicated_task_id`).
 No other session ever chooses it (the steps of
-§3.3 leave it out), the golden switch leaves it alone, and the pool task deletes it (`dedicated_pass`, with the final
+§3.3 leave it out), the golden switch leaves it alone, and task `vm-upkeep` deletes it (`dedicated_pass`, with the final
 checkpoints of a running one) once no session on it lives and it was not used for 5 min.
 An older hub never sends the
 mark; an older runner ignores it.

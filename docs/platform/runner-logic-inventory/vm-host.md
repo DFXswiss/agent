@@ -24,7 +24,6 @@
 `src/agent_runner/vm/cli.py` | VM-30
 `src/agent_runner/vm/cli_replace.py` | VM-15
 `src/agent_runner/vm/cli_cordon.py` | VM-15
-`src/agent_runner/vm/cli_pool.py` | none - status display only
 `src/agent_runner/vm/uninstall.py` | none - operator removes instances
 `src/agent_runner/mac/__init__.py` | none - docstring only
 `src/agent_runner/mac/manager.py` | RV-04, VM-41, VM-42, VM-43, VM-44, VM-45, VM-46, VM-47, VM-48, VM-49
@@ -352,28 +351,28 @@
 - since WP-00 (2026-12-21, #1966): the hub sends `decisions.pool.session`; `POOL_SIZE` and `TEST_POOL_EMPTY` are gone from the device.
 
 ### VM-22  Which pool VM is taken, and pool before clone
-- where: `src/agent_runner/vm/pool.py` `Pool.take` (730); `src/agent_runner/vm/records.py` `take_pool` (213); `src/agent_runner/vm/lifecycle.py` `_new_vm` (1134)
-- names: `agent_runner.vm.pool:Pool.take`, `agent_runner.vm.pool:ASSIGN_TIMEOUT_S`, `agent_runner.vm.records:take_pool`, `agent_runner.vm.lifecycle:VmManager._new_vm`
+- where: removed on 2027-01-02 by #5856 (ADR-5856) with the warm pool; was: `src/agent_runner/vm/pool.py` `Pool.take` (730); `src/agent_runner/vm/records.py` `take_pool` (213); `src/agent_runner/vm/lifecycle.py` `_new_vm` (1134)
+- names: none since #5856
 - kind: choose, fallback
-- decides: the oldest pool VM first; one that does not answer in 2 s is deleted and the next tried; without one, a clone.
+- decides: until #5856 the oldest pool VM first; one that does not answer in 2 s is deleted and the next tried; without one, a clone.
 - inputs: pool rows, guest answer.
 - hub knows today: the outcome.
 - two devices differ: nothing visible; pool VMs are neutral equal clones.
-- verdict: stays
-- why: how the device makes "a new VM from golden G" out of its own hypervisor; the order itself is the hub's (VM-09).
+- verdict: removed
+- why: the warm pool is gone (ADR-5856): every new VM is a clone, so nothing is chosen.
 - adr538: none
 - risk: low
 
 ### VM-23  Pool VM self-test
-- where: `src/agent_runner/vm/pool.py` `Provisioner._selftest` (591)
-- names: `agent_runner.vm.pool:Provisioner._selftest`, `agent_runner.vm.pool:SELFTEST_TIMEOUT_S`
+- where: removed on 2027-01-02 by #5856 (ADR-5856) with the warm pool; was: `src/agent_runner/vm/pool.py` `Provisioner._selftest` (591)
+- names: none since #5856
 - kind: policy-check
-- decides: that a pool VM whose sandbox self-test fails or is missing after 300 s is deleted.
+- decides: until #5856, that a pool VM whose sandbox self-test fails or is missing after 300 s is deleted.
 - inputs: the result file in the guest.
 - hub knows today: nothing (a failed start counts in a device metric).
 - two devices differ: nothing harmful.
-- verdict: stays
-- why: a safety interlock only the device can run on its own VM; it should report the failure.
+- verdict: removed
+- why: only VMs of the warm pool ran this test (ADR-5856); the self-test at the build of the golden stays (VM-40).
 - adr538: none
 - risk: low
 
@@ -870,14 +869,13 @@ Hub files named above were located by search in `src/agent_hub`, not read in ful
 
 **Remarks on modules without an item of their own.**
 
-- `vm/pool.py`: health and self-test polls and their timeouts are execution mechanics of the device's own hypervisor.
+- `vm/pool.py`: the health poll and its timeout are execution mechanics of the device's own hypervisor.
 - `vm/lifecycle.py`: `delete_workgroup` carries out a hub trigger and is no item.
 - `vm/reconcile.py`: hands the hub's `vm_switch` to the switch and sets `hub_reads_status`/`hub_reads_impossible`, which feed `forced` (VM-33).
 - `vm/heartbeat.py`: reports only; the shaping of the report is VM-03 and VM-04.
 - `vm/guest_stand.py`: `golden_uses` and `allocated_bytes` are status figures.
 - `vm/lima.py`: operation timeouts, prefix ownership and the removal of a partial clone are hypervisor mechanics.
 - `vm/records.py`: its SQL carries the rules of the items listed for it; `TokenStore` holds no decision.
-- `vm/cli_pool.py`: recomputes VM-01 without measurement for display only.
 - `mac/box.py`: strict host-key checking and closed answers are zero-trust checks and stay.
 - `guestlink/reader.py`: `JournalRewound` is an integrity refusal towards the guest and stays.
 - `procmem.py`: measures only; its consumer `selfcheck.check.RESTART_MEMORY_BYTES` is outside this group.
@@ -923,7 +921,7 @@ ADR-538 P3 raises the minimum guest stand and P6 requires every VM on a P3 guest
 **ADR-538 overlap in this group is small:** only VM-50 (and parts of VM-48, VM-49, VM-55) through P4, and VM-54 through P1/P6/P7.
 ADR-538 section 1 explicitly keeps `GUEST_OPERATOR_ROOT` on the device, which VM-17 questions under the owner's rule of 2026-12-08; this needs a decision.
 
-**Items with the verdict "stays" that should gain a report to the hub:** VM-23, VM-28, VM-35, VM-40, VM-49 refuse or delete locally and are visible only in the device log today.
+**Items with the verdict "stays" that should gain a report to the hub:** VM-28, VM-35, VM-40, VM-49 refuse or delete locally and are visible only in the device log today.
 
 **Lost-work risks to implement first within the Mac area:** VM-45 and VM-46 erase a box on a local view; VM-46 is wrong today whenever a task has sessions on more than one device.
 

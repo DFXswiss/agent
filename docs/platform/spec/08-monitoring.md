@@ -1258,7 +1258,7 @@ no alert rule watches the others, which are read in the audit log and the runner
 ## 6. Display in agent.dfx.swiss
 
 - Viewer: Org member
-  - Device level: devices of the org and platform devices assigned to the org's workgroups, each once as its card on the page "Devices" (ADR-760): online, the hub's load score with its CPU and RAM bars (ADR-819), the memory bar of the VM budget, disk, network, uptime, prepared VMs, `capacity_low` badge naming what is short (`capacity_reasons`); the monitoring page counts the warnings
+  - Device level: devices of the org and platform devices assigned to the org's workgroups, each once as its card on the page "Devices" (ADR-760): online, the hub's load score with its CPU and RAM bars (ADR-819), the memory bar of the VM budget, disk, network, uptime, `capacity_low` badge naming what is short (`capacity_reasons`); the monitoring page counts the warnings
   - VM level: VMs of workgroups with `wg:read`
   - Session level: sessions of workgroups with `wg:read` incl. usage/cost/context
 - Viewer: Org admin

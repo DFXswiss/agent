@@ -80,10 +80,10 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 |---|---|---|---|---|
 | high | 139 | 16 | 4 | 159 |
 | medium | 191 | 31 | 14 | 236 |
-| low | 94 | 25 | 95 | 214 |
-| total | 424 | 72 | 113 | 609 |
+| low | 94 | 27 | 93 | 214 |
+| total | 424 | 74 | 111 | 609 |
 
-609 items in 1101 modules; 574 modules decide nothing (their line in the module table names why).
+609 items in 1100 modules; 573 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -142,7 +142,8 @@ On 2027-01-02 two names the guard's lists had held as deciding nothing got the s
 No item and no module line was added, and the figures were counted again from the summary and the module table, which held two module lines more than the counts above said, one of them without an item: 609 items, 1096 module lines, of which 570 name no item.
 On 2027-01-02 the module lines of `src/agent_runner/jsontext.py` and `src/agent_runner/workvm/browser_rules.py`, which #5582 had added to the detail files alone, were added; neither names an item.
 The figures were counted again, with module lines no count above included: 609 items, 1101 module lines, of which 574 name no item.
-On 2027-01-02 #5856 (ADR-5856) removed the warm VM pools from the device: MI-05, VM-21 and WV-16 became "removed", and no item was added.
+On 2027-01-02 #5856 (ADR-5856) removed the warm VM pools from the device: MI-05, VM-21, VM-22, VM-23 and WV-16 became "removed", and no item was added.
+The module line of `src/agent_runner/vm/cli_pool.py` went with its file: 609 items, 1100 module lines, of which 573 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -4672,18 +4673,18 @@ covers that.
   - Package: -
 - ID: VM-22
   - Risk: low
-  - Verdict: stays
+  - Verdict: removed
   - Kind: choose, fallback
-  - Where: `src/agent_runner/vm/pool.py` `Pool.take` (730); `src/agent_runner/vm/records.py` `take_pool` (213); `src/agent_runner/vm/lifecycle.py` `_new_vm` (1134)
-  - Decides: the oldest pool VM first; one that does not answer in 2 s is deleted and the next tried; without one, a clone.
-  - Package: -
+  - Where: removed on 2027-01-02 by #5856 (ADR-5856) with the warm pool; was: `src/agent_runner/vm/pool.py` `Pool.take` (730); `src/agent_runner/vm/records.py` `take_pool` (213); `src/agent_runner/vm/lifecycle.py` `_new_vm` (1134)
+  - Decides: until #5856 the oldest pool VM first, one without an answer in 2 s deleted and the next tried; since then every new VM is a clone.
+  - Package: WP-01
 - ID: VM-23
   - Risk: low
-  - Verdict: stays
+  - Verdict: removed
   - Kind: policy-check
-  - Where: `src/agent_runner/vm/pool.py` `Provisioner._selftest` (591)
-  - Decides: that a pool VM whose sandbox self-test fails or is missing after 300 s is deleted.
-  - Package: -
+  - Where: removed on 2027-01-02 by #5856 (ADR-5856) with the warm pool; was: `src/agent_runner/vm/pool.py` `Provisioner._selftest` (591)
+  - Decides: until #5856, that a pool VM whose sandbox self-test fails or is missing after 300 s is deleted.
+  - Package: WP-01
 - ID: VM-28
   - Risk: low
   - Verdict: stays
@@ -6982,8 +6983,6 @@ covers that.
   - Items: VM-30
 - Module: `src/agent_runner/vm/cli_cordon.py`
   - Items: VM-15
-- Module: `src/agent_runner/vm/cli_pool.py`
-  - Items: none - status display only
 - Module: `src/agent_runner/vm/cli_replace.py`
   - Items: VM-15
 - Module: `src/agent_runner/vm/demand.py`

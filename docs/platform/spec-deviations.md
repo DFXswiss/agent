@@ -585,7 +585,7 @@ ADRs exist in both repositories and are cited by number only.
   - Source: agent: decisions/RUN-01.md #25
   - Handling: as built
 - §: §1.1 (task list)
-  - As built: Supervised tasks: `sync`, `ws`, `reconcile`, `inbox`, `vm-pool`, `vm-idle`, one `guestlink` task supervising one journal loop per running VM, `prompts`, `operations` (instead of `executor`), `requests`, `subagents`, `revocation`, `metrics`, `quota`;
+  - As built: Supervised tasks: `sync`, `ws`, `reconcile`, `inbox`, `vm-upkeep`, `vm-idle`, one `guestlink` task supervising one journal loop per running VM, `prompts`, `operations` (instead of `executor`), `requests`, `subagents`, `revocation`, `metrics`, `quota`;
     there is no `catchup` task, catch-up runs as reconcile step 80 (agent: `src/agent_runner/sessions/tasks.py:23`, `src/agent_runner/operations/tasks.py:53`, `src/agent_runner/catchup/reconcile.py:115`, `src/agent_runner/assignments/tasks.py:93`).
   - Source: agent: decisions/RUN-04.md #2; agent: decisions/RUN-03.md #1; agent: decisions/RUN-05.md #1; agent: decisions/RUN-06.md #1; agent: decisions/RUN-06.md #15; agent: decisions/RUN-07.md; agent: decisions/RUN-11.md #1
   - Handling: as built

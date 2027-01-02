@@ -25,7 +25,7 @@ It is the counterpart of [runner-logic-inventory.md](runner-logic-inventory.md) 
 |---|---|---|---|
 | Runner daemon | `service.py` `plist_data`, `install/daemons.py` `runner_plist` | LaunchDaemon `swiss.dfx.agent-runner`, Python 3.12, about 49 processes | removed (ML-12) |
 | Daemon tasks of the runner | `<area>/tasks.py:TASKS`, `supervisor.py` | 46 asyncio tasks in the runner process: 38 of `execution.json`, 8 of P8 to P12 | by class, next rows |
-| Tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `vm-pool`, `vm-idle`, `vm-class`, `mac`, `workvm` and `workvm_` with `guard`, `health`, `disk`, `placed`, `proof` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
+| Tasks of class `execution:VM` | runner-coordination-inventory.md, "Daemon tasks" | `vm-upkeep`, `vm-idle`, `vm-class`, `mac`, `workvm` and `workvm_` with `guard`, `health`, `disk`, `placed`, `proof` | launcher (start, stop, delete, report); choices hub (WP-01, WP-03, WP-05) |
 | Tasks of class `execution:session` | runner-coordination-inventory.md, "Daemon tasks" | `operations`, `prompts`, `guestlink`, `subagents`, `agent_liveness`, `model_fallback`, `usage_merge` | in VM (guest) and hub (ML-06, ML-11) |
 | Tasks of class `execution:support` | `tests/platform/runner_coordination/execution.json` | 17 tasks: `sync`, `ws`, `inbox`, `metrics`, `self-check`, `github_fix_orders` and more | launcher report (load, capacity, health); the rest hub |
 | Tasks of class `credential` | `tests/platform/runner_coordination/execution.json` | `operator_subscriptions`, `quota`, `model_relay`, `dfx_keys` | hub (central executor, ADR-538 P5 to P7) |
@@ -134,16 +134,16 @@ Pull request #2031 (ML-02, merged, `develop` 3f911fe) removes every launchd limi
 |---|---|---|---|
 | Maintenance round | `install/daemons.py` `MAINTENANCE_INTERVAL_S` | every 900 seconds, root | removed |
 | Watcher round | `workvm/firewall.py` `WATCH_SECONDS` | every 2 seconds, root, starts `pfctl`, `warp-cli`, `route`, `pkill` | owner (O-2020-2); target none |
-| Work VM round | `workvm/tasks.py` `INTERVAL`, `run_workvm` | every 60 s and after a pool assignment: volume, idle, pressure, slot, sweep, pool | hub decides; launcher start, stop, delete, report |
+| Work VM round | `workvm/tasks.py` `INTERVAL`, `run_workvm` | every 60 s: volume, idle, pressure, slot, sweep | hub decides; launcher start, stop, delete, report |
 | Boundary check of the runner | `workvm/manager.py` `guard_pass`, `workvm/tasks.py` `run_workvm_guard` | every minute, six `pfctl` reads through `sudo -n` | removed |
 | Work VM health | `workvm/tasks.py` `HEALTH_INTERVAL`, `WorkVms.health_pass` | every 30 s one `limactl shell` per running work VM through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
 | Work VM disk | `workvm/tasks.py` `DISK_INTERVAL`, `service.SlotAllocations.refresh` | every 15 s per slot `sudo -n -u <slot account>`, the wrapper and `du` | launcher report by `fstatat` of each VM disk (ADR-2020 section 3, no process) |
 | Placed work VMs | `workvm/tasks.py` `run_workvm_placed`, `placed_source.PlacedSource.settle` | every 60 s one hub poll per session's work VM on another device and one list of those it holds, no process (ML-18) | hub decides; the record of the VM goes with its session |
 | Test run poll | `workvm/testrun.py` `POLL_SECONDS` | every 5 s per running test run one `limactl shell` through `sudo -n -u` | in VM: the guest reports to the hub (ML-06) |
 | CI check poll | `ci/area.py` `POLL_S`, `_execute` (`jobs.wait_argv` through `shell_for(vm)`) | every 5 s per running CI check one `limactl shell` through `sudo -n -u` | in VM: the guest reports (ML-06); ML-20 placed the check on any device with room, the poll runs on that device |
-| VM pool, health and idle | `vm/tasks.py` `POOL_INTERVAL_S`, `HEALTH_INTERVAL_S`, `IDLE_INTERVAL_S` | pool pass every 60 s, health every 5 s, idle stop every 60 s, each with `limactl` | hub decides (WP-01, WP-03); launcher carries out |
-| Golden clean-up | `vm/golden_cleanup.py` `INTERVAL_S` | at most every 600 s in `vm-pool`, `limactl delete` per retired golden | hub orders the delete (ML-05) |
-| Golden switch | `vm/golden_switch.py`, inside the `vm-pool` pass | no period of its own; its decisions are VM-32 to VM-35 of runner-logic-inventory.md | hub, by those items' packages |
+| VM upkeep, health and idle | `vm/tasks.py` `UPKEEP_INTERVAL_S`, `HEALTH_INTERVAL_S`, `IDLE_INTERVAL_S` | upkeep round every 60 s, health every 5 s, idle stop every 60 s, each with `limactl` | hub decides (WP-01, WP-03); launcher carries out |
+| Golden clean-up | `vm/golden_cleanup.py` `INTERVAL_S` | at most every 600 s in `vm-upkeep`, `limactl delete` per retired golden | hub orders the delete (ML-05) |
+| Golden switch | `vm/golden_switch.py`, inside the `vm-upkeep` round | no period of its own; its decisions are VM-32 to VM-35 of runner-logic-inventory.md | hub, by those items' packages |
 | Class look | `vm/device_class.py` `INTERVAL_S` | every 15 s, restarts the runner on a new class | removed: each start order names its size |
 | Self-check | `selfcheck/check.py` `PROBE_S`, `TRUE` | every 15 s, starts `/usr/bin/true` to probe process creation | launcher health by its own counters (L2, L3) |
 | CPU sample of the admission | `admission.py` `CPU_SAMPLE_S`, `TOP_ARGV` | `top -l 2` at most every 5 s while a start or the heartbeat asks | launcher report by `host_statistics` (ADR-2020 section 3, no process) |
@@ -184,7 +184,7 @@ Every other period the grep below finds (merged develop 042e8bc), with whether i
 The grep also finds constants that are no period of the daemon:
 
 - Waits of one call or one flow, first part: `HEALTH_POLL_S` of `install/update.py`, the `*_POLLS` and `*_POLL_S` of `install/root.py` and `workvm/firewall.py`, `LOCK_POLL_S`, `DUPLICATE_POLL_S`, `READY_POLL_S`, `URL_POLL`, `DFU_POLL`, `WAIT_POLL_S`, `DURABLE_POLL_S` and `_EXIT_POLL_S`.
-- Waits of one call or one flow, second part: the `POLL_S` of `ci/setup.py`, `operations/cli.py`, `model/ordered.py` and `model/relay.py`, `POLL_SECONDS` of `mail/executors.py`, `POLL_SECONDS` of `workvm/firewall.py` (the 1 s spacing of its wait, also serving `ci.install`), and `HEALTH_POLL_S` and `SELFTEST_POLL_S` of `vm/golden.py` and `vm/pool.py`.
+- Waits of one call or one flow, second part: the `POLL_S` of `ci/setup.py`, `operations/cli.py`, `model/ordered.py` and `model/relay.py`, `POLL_SECONDS` of `mail/executors.py`, `POLL_SECONDS` of `workvm/firewall.py` (the 1 s spacing of its wait, also serving `ci.install`), and `HEALTH_POLL_S` of `vm/golden.py` and `vm/pool.py`.
 - Bounds, first part: `TIMEOUT_SECONDS`, `WINDOW_SECONDS`, `JWT_DEFAULT_SECONDS`, the intervals of `github/device_flow.py`, `SWITCH_INTERVAL_S`, `FUTURE_SECONDS`, `MAX_SPAN_SECONDS`, `RECENT_SECONDS`, `TAKEOVER_SECONDS`, `STOP_SECONDS`, `*_FAILOVER_SECONDS`, `POLL_MARGIN_S`, `MAX_POLL_TIMEOUT_S`, `VOICE_MAX_SECONDS` and `POLL_OPTIONS_MAX`.
 - Bounds, second part: `GRACE_SECONDS`, `WAKE_SECONDS`, `HOST_KEY_SECONDS`, `IDLE_SECONDS`, `PAIR_SECONDS`, `MARGIN_SECONDS`, `GIVE_UP_SECONDS`, `CLIENT_SECONDS`, `STATE_FRESH_SECONDS`, `MAX_INTERVAL_MS`, `CANCEL_GRACE_SECONDS`, `UNCLAIMED_SECONDS`, `START_JOIN_SECONDS`, `UNRESPONSIVE_SECONDS`, `SLOW_QUEUE_SECONDS`, `READY_SECONDS` and `LOST_SECONDS`.
 Found with `grep -rnE '^[A-Z_]*(INTERVAL|POLL|EVERY|PERIOD|SECONDS)[A-Z_]* *(: *[a-z]+ *)?= *[0-9.]+' src/agent_runner scripts/release` and a read of the loop of every daemon task, which adds `selfcheck/check.py` `PROBE_S` and `admission.py` `CPU_SAMPLE_S`.
