@@ -4165,6 +4165,8 @@ A run of the hub between the nights says that it renews values soon too old, and
   The first read begins with the frame, at most four lists at the same time in the order they came onto the screen (`READS_AT_ONCE`) and as many pages as each holds; what arrives while it runs is one more read after it, and no timer has a part in it.
   So the last list of a view with one list per line follows after the longest reads, not after the sum of all: twelve lists whose reads take 100 ms each are all read after 300 ms instead of 1,200 ms (`web/tests/core/pulls/queries.test.ts`).
   The four are the bound of the workgroup, not of one trigger: the reads a frame began and the ones after a link, an unlink or a change of a link's person on the page itself (`rereadQueries`) share them, and a read that finds none free begins when one that runs has ended, in the order they asked.
+  A read nobody needs any more holds none of the four: when its list leaves the screen or the person signs out while it runs, it gives its place back at once and its request is cancelled through the signed client (an `AbortSignal`), so the read after a change on the next page never waits behind the reads of the page before; its list is as it was before that read, neither "loading" nor failed.
+  A read that rejects ends only itself: the reads after it go on.
   A list that left the screen while the ones before it were read is not read, and none is after a sign-out; both are looked at again right before each read begins.
   A row of a list always stands as the hub answered it, also over a frame `pr_watch` that arrived before or during its read: that frame leaves before the hub stored what it says and may arrive late, so it decides no order against a row.
   Lists share their rows, and each list keeps only its own newest read: among the reads of different lists the one that began later decides a shared row, so a slow first read of one list never puts an older answer over the row a later read of another list brought (`core/pulls/state.ts` `listPage`).
@@ -5407,6 +5409,8 @@ The page lists every result of every registered source in one list: the source, 
 It reads `GET /v1/platform/ops-sources` when it opens, on each frame `platform_ops_sources`, after a reconnect of the live channel and when it is shown again; a hidden page reads nothing, and no timer reads.
 The hub sends that frame for every result it stores, also an unchanged one, so the new `measured_at` and `stale_at` arrive by the event.
 From the moment `stale_at` passes a result is grey and "Out of date", whatever colour the hub stored; a timer in the browser redraws it then and makes no request.
+That moment is counted by the hub's clock (`as_of`) from when the answer was asked for, so a wrong clock of the browser keeps no result in its colour, also while every further read fails.
+A failed read says so above the rows it keeps; a `401` or `403` takes the rows away, since the reader may no longer see them.
 The value of a backup is the age of the last good one, with the exact time on demand (§12.3c C7), counted in the browser from the stored time.
 The single tests a run of the live tests named are rows of the same list, directly below their result: the failed ones always, the passed ones once the button of the result asks for them.
 Such a row has the group and the name of the test, its state and how long it took; once the result is out of date the row is grey like it.

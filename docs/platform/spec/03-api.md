@@ -5430,11 +5430,13 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
   - An optional field is left out or has a value; a null is `400 request_invalid`.
   - `name` has lower-case letters, digits and hyphens, at most 63; a name a live source has is `409 conflict`, a 21st live source `413 quota_exceeded`.
   - `token` is the report token, answered only here.
-- `GET /v1/platform/ops-sources` (browser, `platform:admin`, read resource `platform.ops_sources`): `{sources:[{id, kind, name, origin, log_store, interval_seconds, created_at, retired_at, items}], truncated}`, live sources first, at most 100.
+- `GET /v1/platform/ops-sources` (browser, `platform:admin`, read resource `platform.ops_sources`): `{as_of, sources:[{id, kind, name, origin, log_store, interval_seconds, created_at, retired_at, items}], truncated}`, live sources first, at most 100.
+  - `as_of` is the hub's clock at the answer: a reader counts to a `stale_at` from it, never by its own clock alone.
   - `log_store` and `interval_seconds` are null where the kind has none and for a source registered before they were asked.
   - The `value` of `live_tests` has `failed_tests` and `passed_tests`, each a list of `{name, group, duration_ms}`, where the report named single tests; a retired source comes without `passed_tests`.
   - An item is `{kind, state, colour, value, measured_at, stale_at, changed_at}`; every result a source should have is there from the start, grey and `not_reported`.
   - An item whose `stale_at` has passed is answered `outdated` and grey, whatever is stored and whether or not the job has turned its row yet; a reader that keeps an answer shows it so from `stale_at` on.
+  - `changed_at` is when the state or the colour last changed; the first result after one that had ended is a change, also with the same state.
   - After every stored result, also an unchanged one, and after a register, a retire and an expiry the hub sends the frame `platform_ops_sources` (§5).
 - `POST /v1/platform/ops-sources/{id}/retire` (browser, `platform:operator`): `{}` → `{id, retired:true}`; an unknown or ended source is `404 not_found`; audit `ops_source.retire {kind}`.
 - `POST /v1/ops/reports` (`anon`, with the report token as `Authorization: Bearer <token>`, body at most 64 KiB): one of three closed bodies → `{status}`, `stored`, or `superseded` when the hub has a newer measurement.
@@ -5449,11 +5451,13 @@ No request contacts an environment: the job `ops.probe` does, and the list reads
 States and colours:
 
 - `hub` and `tunnel`: `ok` green, `unreachable` red (not reachable through its public address; from outside a dead tunnel and a dead hub look the same).
+  Green needs the whole body of `GET /v1/health`, or its refusal `503 unavailable` or `429 rate_limited` in the error form of §1; every other answer comes from something in front of the hub, and then the backup is not asked for and `unknown`.
 - `postgres`: `ok` green, `failing` red, `unknown` grey while the hub cannot be asked.
 - `backup`: `ok` green, `degraded` yellow, `stale` and `failed` red, `unknown` and `not_measured` grey; `value.last_success_at` names the last good one.
+  An answer that contradicts itself is `unknown`: `ok` or `degraded` in a refusal, without a field of its contract, beside a reason of a worse state, or with a last good backup older than 27 hours or more than an hour ahead.
 - `host`: `ok` green, `high` yellow from 80 %, `full` red from 90 %; `value` holds `cpu_percent`, `mem_percent` and `disk_percent`.
 - `log_access`: `ok` green, `failed` red.
-- `live_tests`: `passed` green, `failed` red, `not_checked` grey (exit code 3 or no test at all).
+- `live_tests`: `passed` green, `failed` red, `not_checked` grey (exit code 3, or no test at all with any exit code).
 - Every kind: `not_reported` and `outdated` grey.
 
 ### 4.12 Community
@@ -6776,7 +6780,8 @@ A refused client waits the
   - Data: task row after a change
 - Frame: `session`
   - Data: session row + newest transition; after a push with `usage` items also the session's counter (`usage`) and the task's new `task_usage` (§4.6), one frame per session and push after its commit and its answer (the hub's notification worker sends it), so no client reads the totals again;
-    the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's)
+    the frame of a newly created main session also carries `task_usage` (its context share is not known yet, so no client keeps the former main session's);
+    a frame that corrects `vm_id` without a new transition carries `vm_corrected: true`: it is newer than every other frame with the same transition, in whatever order they arrive (ADR-048)
 - Frame: `operation`
   - Data: operation row after a change
 - Frame: `log`
@@ -7895,7 +7900,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     By it the controller tells whether the pull request left the head after the start was given, and it ends a start without an age (ADR-4463 point 13).
     `poll_only` are the other starts the hub refused before ADR-4463, with `rerun`, `outside` and `by_admin` and in no other list: those of pull requests outside the core repositories (`outside`), among them the one an admin gives in the workgroup they name while the hub knows no creation, and those of a listed repository that an admin gives in a workgroup they hold no write grant in (`by_admin`).
     A start `outside` is never `by_admin`, whoever gave it, because a controller from before `outside` compares no workgroup of one that is.
-    The controller compares the `wg_id` of every start of the list with the bearer, except one the hub says is not `outside` and `by_admin`; it reads no fact at GitHub for any of them, and one from before the list takes none.
+    The controller compares the `wg_id` of every start of the list with the bearer, except one the hub says is not `outside`, is `by_admin` and is no `rerun`, since a rerun counts only from the workgroup that bears the head's run, whoever gave it; it reads no fact at GitHub for any of them, and one from before the list takes none.
     The members' and the hub's own come oldest first each, the members' in turn of the workgroups, at most 20 entries in the six lists together (one line of the runner's socket): the members' first, then in the places that are left the hub's own and the starts of `past_review` and `poll_only`, of which the hub's own keep a half where both want more.
     The statement reads at most 100 rows of each of these three kinds, so many of one kind keep no other one from what it reads.
     The page itself does not promise a place to each kind: 20 open starts of members fill it, and the others wait until some of them ended.
@@ -8506,6 +8511,7 @@ One push stands beside that order (`ahead: true`, `agent_hub.outbox.ahead`, [ADR
 The hub takes them in one transaction by the rules of `session_transition`, moves no stream position, writes no receipt and asks for no missing item; `acked_through` is the position as it stands.
 A step the hub has already - the same session, state, device time and device - changes nothing: once the session has gone on it is `replayed`, whether it comes with the outbox or ahead again; while the session still stands in that state it is `ok`.
 One thing such a copy still brings: `vm_id` for an open session that has no VM, since a VM from the pool belongs to a workgroup only once its own `vm_state` has come with the outbox.
+The copy the outbox brings of the step the session is still in, after `vm_ready`, also replaces a former VM, because a start that was set up again on another VM names the new one from its next step on.
 `replayed` says nothing of the session's present state, which the runner reads from `GET /v1/device/state`.
 A step the state machine refuses names the hub's state as in the outbox; its audit row comes with the item of the outbox.
 To a hub that sends `start_steps_ahead` the push may also hold the steps after `vm_ready`: `sandbox_ready`, `agent_starting`, `prompt_delivering` and last the `failed` that ends the start.

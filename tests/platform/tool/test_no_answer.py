@@ -19,7 +19,6 @@ from agent_platform.errors import NEXT, PlatformError, unanswered
 from agent_platform.hub import AgentClient, anon_request, no_answer
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto.ids import uuid7
-from agent_runner.sync.http import HubClient
 
 from .conftest import Tool
 from .hubfake import HubFake, User
@@ -34,6 +33,7 @@ UNREACHABLE: list[type[httpx.TransportError]] = [
     httpx.ReadError,
     httpx.RemoteProtocolError,
 ]
+TIMED = hub_client._TimedClient
 CALLS: list[tuple[str, object | None]] = [("GET", None), ("POST", {"a": 1})]
 
 
@@ -76,7 +76,7 @@ def anonymous(origin: str, method: str, body: object | None) -> str:
 
 def impatient(monkeypatch: pytest.MonkeyPatch, **options: Any) -> None:
     """The signed client of the tool with other bounds."""
-    monkeypatch.setattr(hub_client, "HubClient", functools.partial(HubClient, **options))
+    monkeypatch.setattr(hub_client, "_TimedClient", functools.partial(TIMED, **options))
 
 
 @pytest.mark.parametrize(("method", "body"), CALLS)
