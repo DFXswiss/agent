@@ -112,12 +112,6 @@ def announce(repos: Iterable[UUID], *, lists: bool = False) -> None:
         signals.emit(LISTS)
 
 
-def soon(seconds: float) -> None:
-    """Wake the job in `seconds` for a notice it stepped back from (`agent_hub.pulls.redbranch.notices.TurnTaken`): no
-    branch is judged for it."""
-    wake(JOB, seconds)
-
-
 def again() -> None:
     """Announcements of another process may have been lost: the job judges every branch at once."""
     TOLD.lose()

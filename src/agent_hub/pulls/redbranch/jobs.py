@@ -53,7 +53,7 @@ from uuid import UUID
 
 from agent_hub import redrepair
 from agent_hub.db.pool import transaction
-from agent_hub.jobs import Job
+from agent_hub.jobs import Job, next_pass
 from agent_hub.pulls import frames
 from agent_hub.pulls.redbranch import notices, rules, store, told
 
@@ -155,11 +155,12 @@ class Passes:
                 self._deliver(context, made.notices)
 
     def _deliver(self, context: Any, written: Collection[notices.Key]) -> None:
-        """Send the notices `written` by this pass and those left over; the job wakes soon for one it stepped back from,
-        because whoever had the turn of its branch announces nothing."""
+        """Send the notices `written` by this pass and those left over; the next pass comes soon for one it stepped back
+        from, because whoever had the turn of its branch announces nothing. It is asked for as the one next pass and not
+        as a wake of its own: a pass an event brings meanwhile asks anew, and no second row of tries begins."""
         self.back = notices.deliver(context.pool, context.clock, {*written, *self.back})
         if self.back:
-            told.soon(SOON[min(self.backs, len(SOON) - 1)])
+            next_pass(told.JOB, SOON[min(self.backs, len(SOON) - 1)])
         self.backs = self.backs + 1 if self.back else 0
 
     def _pass(self, context: Any, now: datetime, made: Made) -> int:
@@ -227,12 +228,13 @@ class Passes:
     ) -> set[UUID]:
         """Those of the repositories `differ`, whose stored `blocked` is wrong, where no branch says why, or one that
         began or ceased to block since the last look (`blocking` is this one) does not explain itself. One does that
-        this pass changed, one that is a find of its own, and one another transaction holds, which may have brought its
-        verdict - but not one that blocks by its CI alone, since no verdict brought that."""
+        this pass changed, one that is a find of its own, and one another transaction holds or held at the pass before
+        (`held`), which may have brought its verdict - but not one that blocks by its CI alone, since no verdict brought
+        that."""
         found = set()
         for repo in differ:
             before, after = self.blocking.get(repo, {}), blocking.get(repo, {})
-            held = {branch for branch in busy.get(repo, ()) if not after.get(branch, False)}
+            held = {branch for branch in self.held | busy.get(repo, set()) if not after.get(branch, False)}
             turned = set(before) ^ set(after)
             if not turned or turned - made.branches - set(self.finds) - held:
                 found.add(repo)

@@ -1149,7 +1149,7 @@ def test_the_writer_of_a_notice_waits_for_no_hub_that_ends_the_one_before_it(
 
 @pytest.fixture
 def timed(monkeypatch: pytest.MonkeyPatch) -> list[float]:
-    """The delays of the wakes of the job for a later time."""
+    """The delays of the wakes of the job for a later time, and those after which a pass asked for the next one."""
     found: list[float] = []
 
     def wake(_name: str, after: float = 0.0) -> bool:
@@ -1157,7 +1157,12 @@ def timed(monkeypatch: pytest.MonkeyPatch) -> list[float]:
             found.append(after)
         return True
 
+    def next_pass(name: str, seconds: float) -> None:
+        assert name == red_jobs.JOB.name
+        found.append(seconds)
+
     monkeypatch.setattr(told, "wake", wake)
+    monkeypatch.setattr(red_jobs, "next_pass", next_pass)
     return found
 
 

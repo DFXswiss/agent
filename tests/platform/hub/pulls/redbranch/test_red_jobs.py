@@ -1077,6 +1077,34 @@ def test_a_held_branch_hides_no_figure_missed_because_of_another_one(
     assert f"repo={world.repo} stored as blocked or free" in line
 
 
+def test_a_verdict_of_another_hub_on_a_branch_held_before_is_no_missed_event(
+    world: World, context: Any, owner: psycopg.Connection[Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another hub held the announced branch, judged it green and ended before it wrote that the repository is free; the
+    retry writes that. Red on the old state: only a branch that is held now explained it, so an event was missing."""
+    passes = red_jobs.Passes()
+    world.push("a")
+    world.check("a", types="failure")
+    passes.run(context)
+    assert (state(world), blocked(world)) == ("red", True)
+    world.push("b", "a")
+    world.check("b", types="success")
+    with owner.transaction():
+        owner.execute("SELECT 1 FROM hub.core_branch WHERE id = %s FOR UPDATE", (world.id(),))
+        announced(world, context, passes, 61)
+    assert passes.held == {world.id()}
+    with world.writer.transaction():
+        store.step(world.writer, world.id(), world.clock())
+    assert (state(world), blocked(world)) == ("green", True)
+    world.clock.advance(1)
+    passes.run(context)  # the retry; no sweep is due
+    assert (blocked(world), passes.finds) == (False, {})
+    for _ in range(2):
+        world.clock.advance(60)
+        passes.run(context)
+    assert missed(caplog) == []
+
+
 def test_a_figure_that_could_not_be_written_is_still_a_missed_event(
     world: World, context: Any, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
