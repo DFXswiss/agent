@@ -9,6 +9,7 @@
 | `POST /v1/device/requests/{id}/responses` | `device_addressed` |
 | `POST /v1/device/requests/{id}/picture` | `device_addressed` |
 | `POST /v1/device/requests/{id}/release-review` | `device_addressed` |
+| `POST /v1/device/sign-in-places` | `device_eligible`: which automatic sign-ins may run (`places`) |
 
 `POST /v1/device/requests/{id}/person-act` is a route of the acts of a person on GitHub (`agent_hub.personacts`).
 
@@ -62,7 +63,7 @@ from agent_hub.personacts import store as personacts
 from agent_hub.personacts.outcomes import OUTCOMES as ACT_OUTCOMES
 from agent_hub.pulls import told
 from agent_hub.release import review
-from agent_hub.requests import device_list, purposes, store
+from agent_hub.requests import device_list, places, purposes, store
 from agent_hub.stream.publish import Audience, hint, publish
 from agent_hub.vnc.routes import require_computer
 
@@ -108,6 +109,34 @@ class EmptyBody(BaseModel):
     """A body without fields."""
 
     model_config = ConfigDict(extra="forbid")
+
+
+class SignInBody(BaseModel):
+    """One automatic sign-in the device holds: a login a person asked for, or a renewal of its own."""
+
+    model_config = ConfigDict(extra="forbid")
+    id: Annotated[str, Field(pattern=UUID_PATTERN)]
+    kind: Literal["request", "renewal"]
+    running: Annotated[bool, Field(strict=True)]
+
+
+class AfterBody(BaseModel):
+    """The last sign-in of the part before."""
+
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["request", "renewal"]
+    id: Annotated[str, Field(pattern=UUID_PATTERN)]
+
+
+class PlacesBody(BaseModel):
+    """Body of `POST /v1/device/sign-in-places`: every sign-in the device holds, and its free memory, null where it
+    cannot measure it; `after` and `more` only for a list that takes several reports (`places.Part`)."""
+
+    model_config = ConfigDict(extra="forbid")
+    memory_available_mib: Annotated[int, Field(strict=True, ge=0, le=2**31 - 1)] | None
+    sign_ins: Annotated[list[SignInBody], Field(max_length=places.MOST)]
+    after: AfterBody | None = None
+    more: Annotated[bool, Field(strict=True)] = False
 
 
 class RequestBody(EnvelopeBody):
@@ -235,7 +264,29 @@ async def post_request(context: Context, principal: CurrentPrincipal, body: Requ
 @router.get("/v1/device-requests/{id}", auth="browser", right="owner", read_resource="device_request")
 async def get_request(context: Context, principal: CurrentPrincipal, id: str) -> dict[str, Any]:
     user, request_id, now = user_id(principal), _path_id(id), context.clock()
-    return await _in_transaction(context, lambda c: store.user_view(c, user, request_id, now))
+
+    def work(connection: Any) -> dict[str, Any]:
+        view = store.user_view(connection, user, request_id, now)
+        found = store.load(connection, request_id)
+        return {**view, "waits": None if found is None else places.waits(connection, found, now)}
+
+    return await _in_transaction(context, work)
+
+
+@router.post("/v1/device/sign-in-places", auth="device", right="device_eligible")
+async def post_sign_in_places(context: Context, principal: ActiveDevice, body: PlacesBody) -> dict[str, Any]:
+    """The automatic sign-ins the device holds and its free memory; the answer says which of them may run
+    (`agent_hub.requests.places`). After the commit the browsers of a person whose login moved in the queue hear it."""
+    device, now = device_id(principal), context.clock()
+    listed = {item.id: places.SignIn(UUID(item.id), item.kind, item.running) for item in body.sign_ins}
+    part = places.Part(None if body.after is None else (body.after.kind, UUID(body.after.id)), body.more)
+    answers, told_people = await _in_transaction(
+        context, lambda c: places.report(c, device, list(listed.values()), body.memory_available_mib, now, part=part)
+    )
+    for told_person in told_people:
+        data = {"request_id": str(told_person.request), "seq": told_person.seq, "place": told_person.place}
+        publish(Audience("user", told_person.user), "device_response", data)
+    return {"places": answers}
 
 
 @router.get("/v1/device/requests/{id}", auth="device", right="device_addressed", read_resource="device.request")

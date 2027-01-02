@@ -807,6 +807,7 @@ commands and options as `agent-platform <group> --help` lists them):
     after the login was sent, a failure while the login still runs (also a failed `vnc.open` of `--vnc`) names `subscription_id`, the login's `request_id` and `resume` `subscriptions check --request`, a failed login of an existing record (`login --id`) `subscription_id` and `resume` `subscriptions login --id`, and a failed login of a new one nothing, as nothing is left behind;
     so a caller goes on instead of adding a second subscription (§8.3); every root says `extended: true`; `add-many` checks every entry, starts all logins, then follows them (one result per subscription, each with its `provider`, `claude` or `openai`);
     `check` writes the newest picture of a check for humans (`verify`) and sends a **person's** click (only when the tool signs as the user, else `invalid_argument` `human_only`) or `relay`;
+    while the login waits for free memory on its device, the step is `queued` with its `place` and `since` (`waits` of `GET /v1/device-requests/{id}`, 03-api.md §4.10);
     `mailbox --check` sends `mailbox.check {subscription_id}`.
     `mailbox --from-kas` (the user's own identity or the user's agent with full access, ADR-5437;
     inside a session, whose guest reaches only the hub, the device that checks the mailboxes makes every call of the provider as the sealed device request `kas.call`, which the hub takes from the hosted orchestrator with full access and refuses the agent of an ordinary session with `hub_refused` `human_only`, ADR-5505;

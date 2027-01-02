@@ -415,6 +415,18 @@ class Account:
         finally:
             self.client.wait_rate = before
 
+    @contextlib.contextmanager
+    def until(self, in_time: Callable[[float], None]) -> Iterator[None]:
+        """Within: `in_time` is asked before every request of this account, also one deep in another module (a further
+        page of a log, the write at the end of a preparation), and raises when it would start too late; its argument is
+        the seconds waited before the request."""
+        before = self.client.before_request
+        self.client.before_request = in_time
+        try:
+            yield
+        finally:
+            self.client.before_request = before
+
     def upgrade(self, path: str) -> tuple[str, dict[str, str]]:
         """The WebSocket URL and signed upgrade headers of `path` (`AgentClient.upgrade`)."""
         return self.client.upgrade(path)

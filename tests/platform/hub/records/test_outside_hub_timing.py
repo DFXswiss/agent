@@ -357,7 +357,7 @@ UNREAD_S = 301
 
 
 @pytest.mark.timing
-def test_a_review_record_that_ends_a_hold_outside_the_core_repositories_stays_below_100_ms(
+def test_a_review_record_that_ends_a_hold_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #4788: the whole registration of a clean Review 1 record whose session read a newer head, so the row
@@ -693,7 +693,7 @@ TIES = ("hub.core_repo", "hub.pr_involvement", "hub.core_pull_task")
 
 
 @pytest.mark.timing
-def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_100_ms(
+def test_the_opt_out_of_any_link_outside_the_core_repositories_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The statements that look for an `off` of any link: `outside_merge.ROW`, the merge executor's
@@ -765,7 +765,7 @@ ONE_UNNAMED = (
 
 
 @pytest.mark.timing
-def test_holds_of_one_unnamed_link_among_many_stay_below_100_ms(
+def test_holds_of_one_unnamed_link_among_many_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #4723: every pull request held for an `off` rests on one of the `UNNAMED` unnamed links of the task
@@ -871,7 +871,7 @@ ROLE_LATER = (
 
 
 @pytest.mark.timing
-def test_who_can_merge_many_held_pull_requests_follows_below_100_ms(
+def test_who_can_merge_many_held_pull_requests_follows_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 1 of #4788: one unnamed link of the one task, or the role of its person, decides who merges each of the
@@ -1033,7 +1033,7 @@ FAN_SEED = (
 
 
 @pytest.mark.timing
-def test_a_persons_setting_that_takes_back_many_offs_stays_below_100_ms(
+def test_a_persons_setting_that_takes_back_many_offs_stays_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #4723: the whole request of a person's `inherit` that takes back the `off` of `FAN` - 1 other links

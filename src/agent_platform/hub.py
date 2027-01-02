@@ -46,7 +46,7 @@ from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.invite import InviteSecrets, sign_lookup
 from agent_runner.crypto.keys import Identity
 from agent_runner.sync.codes import HUB_ERROR_CODES
-from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError, encode_body
+from agent_runner.sync.http import LANES, HubClient, HubRefusal, HubTransportError, encode_body
 
 ANON_TIMEOUT_S = 30.0
 MAX_ANON_BYTES = 4 * 1024 * 1024
@@ -186,8 +186,42 @@ def _anon_request(origin: str, method: str, path: str, body: object | None) -> d
     return data
 
 
+class _TimedClient(HubClient):
+    """The signed client that calls `start` when a request is signed and built, right before it goes out, also for the
+    one repeat on a stale connection. What `start` raises ends the request; a repeat then failed as one whose answer was
+    lost, since the first attempt went out."""
+
+    def __init__(self, *, start: Callable[[], None], **named: Any) -> None:
+        self._start = start
+        self._attempted = False
+        super().__init__(**named)
+
+    def _new_client(self, lane: str) -> httpx.AsyncClient:
+        client = super()._new_client(lane)
+        if lane in LANES:  # not the probe, which is no request of a command
+            client.event_hooks = {"request": [self._begin]}
+        return client
+
+    async def request(self, method: str, target: str, body: object | None = None) -> dict[str, object]:
+        self._attempted = False
+        return await super().request(method, target, body)
+
+    async def _begin(self, _request: httpx.Request) -> None:
+        try:
+            self._start()
+        except PlatformError:
+            if not self._attempted:
+                raise
+            raise HubTransportError("hub_unreachable", reused=True, cause="DeadlineExceeded", sent=True) from None
+        self._attempted = True
+
+
 class AgentClient:
     """Signed requests of the agent with verified answers (synchronous facade over the runner's async client)."""
+
+    before_request: Callable[[float], None] | None = None
+    """Called before every request with 0, once more when it is signed and about to go out, and before every wait for
+    the key's limit with its seconds; what it raises ends the call (`Account.until`)."""
 
     def __init__(
         self,
@@ -200,7 +234,8 @@ class AgentClient:
     ) -> None:
         self._made = (origin, agent_id, agent, hub_key)
         self._loop = asyncio.new_event_loop()
-        self._client = HubClient(
+        self._client = _TimedClient(
+            start=self._start,
             hub_url=origin,
             key_id=key_id(agent_id),
             signing_key=agent.sig,
@@ -216,6 +251,11 @@ class AgentClient:
         """Whether `call` waits out the key's limit (module docstring); `Account.rate_refusals` turns it off."""
         self.wait_confirmation = True
         """Whether `call` waits for the person's decision on a step confirmation (`call`)."""
+
+    def _start(self) -> None:
+        """Ask `before_request` whether a request may still start."""
+        if self.before_request is not None:
+            self.before_request(0.0)
 
     def twin(self) -> AgentClient:
         """A client of the same agent with an event loop and connections of its own, for another thread: one client
@@ -305,12 +345,15 @@ class AgentClient:
         """One call with the key's limit waited out while `wait_rate` is on."""
         waited = 0.0
         while True:
+            self._start()
             try:
                 return self._request(method, path, body)
             except PlatformError as error:
                 pause = rate_pause(error) if self.wait_rate else None
                 if pause is None or waited + pause > RATE_WAIT_MAX_S:
                     raise
+                if self.before_request is not None:
+                    self.before_request(pause)
                 time.sleep(pause)
                 waited += pause
 
