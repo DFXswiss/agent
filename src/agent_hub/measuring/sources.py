@@ -63,8 +63,8 @@ LASTING = frozenset(
 
 - `repository_unknown`: the hub has the alias of the repository alone, and a person gives it the name;
 - 301 and 308: moved for good, as after a rename; the hub asks under the old name until its list has the new one;
-- 404: not there, or hidden from the hub. The commit was the head of develop when the run began, before its VM was placed
-  and started, so GitHub has had it for a while;
+- 404: not there, or hidden from the hub. The commit was the head of develop when the run began, before its VM was
+  placed and started, so GitHub has had it for a while;
 - 410: removed for good; 451: closed for a legal reason;
 - `not_permitted`: the organization does not list the repository, or its installation does not reach it, by lists that
   were read (`SourceReader.link`);
