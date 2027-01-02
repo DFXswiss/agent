@@ -652,6 +652,7 @@ The job `pulls.course` counts the lines from these times:
 - **What the platform created elsewhere** ([ADR-4675](4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md)).
   In a repository the page does not count as a whole, these pull requests alone count, at every time from their creation to their end, from the hub's own rows and without a request of `pulls.lives`.
   One that had ended before the hub kept such rows is unknown to it and in no point.
+  So is an open one while the hub does not know that it is open: GitHub never answered for it, or the hub cannot read its repository; the next count takes it out of the past as well (ADR-4675 section 4).
 - A request reads one stored line by its key and the stored total, and adds up nothing ([KONZEPT E-101](../KONZEPT.md#e-101)).
 
 The page:

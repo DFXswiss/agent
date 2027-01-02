@@ -17,6 +17,7 @@ from .conftest import Tool
 from .fakes.pulls import (
     NOTHING_OUTSIDE,
     READ_AT,
+    UNANSWERED,
     core_pull,
     covered_pull,
     device_link,
@@ -157,27 +158,101 @@ def test_a_repository_the_hub_cannot_read_names_its_reason(tool: Tool, hub: HubF
     keep_covered(hub, org, "Else/Absent", read_error="not_installed")
     device_link(hub, account, task, "Else/Refused", 1)
     device_link(hub, account, task, "Else/Absent", 2)
-    covered_pull(hub, org, "Else/Absent", 2)
+    covered_pull(hub, org, "Else/Absent", 2, **UNANSWERED)
+    covered_pull(hub, org, "Else/Left", 3)  # of a repository a full list leaves out
     listed = tool.run("pr", "list", "--org", org)[1]
     found = {link["number"]: link for link in listed["links"]}
     assert {number: (link["merge_state"], link["status_error"]) for number, link in found.items()} == {
         1: (None, "forbidden"),
-        2: ("conflict", "not_installed"),  # as the hub last read it
+        2: ("unknown", "not_installed"),  # nobody tells the hub of its end: neither open nor in conflict
     }
+    assert found[2]["pull"]["state"] == "unknown"
+    assert "GitHub error: not_installed" in found[2]["state_line"]
+    assert found[2]["state_line"].endswith("whether the pull request is still open is unknown")
     assert "GitHub error: forbidden (GitHub refuses the hub's GitHub App)" in found[1]["state_line"]
     assert listed["unread"] == [
         {"org_id": org, "repo": "else/refused", "read_error": "forbidden", "read_at": READ_AT},
         {"org_id": org, "repo": "else/absent", "read_error": "not_installed", "read_at": READ_AT},
     ]
-    # the hub names such a repository to an admin only: for anybody else the row it still answers is shown, and a pull
-    # request without one is `not_kept`, whose line says so
+    # a row without its repository is shown by itself: open where the hub knows it, else unknown
+    left = tool.run("pr", "show", "Else/Left#3")[1]
+    assert (left["merge_state"], left["status_error"], left["hub"]) == ("conflict", None, None)
+    assert left["state_line"] == f"state_source: hub, read at {READ_AT}"
     del index(hub).covered[org][1:]
     hidden = tool.run("pr", "show", "Else/Absent#2")[1]
-    assert (hidden["merge_state"], hidden["status_error"], hidden["hub"]) == ("conflict", None, None)
-    assert hidden["state_line"] == f"state_source: hub, read at {READ_AT}"
+    assert (hidden["merge_state"], hidden["status_error"], hidden["hub"]) == ("unknown", "not_read_yet", None)
+    # the hub names such a repository to an admin only: for anybody else a pull request without a row is `not_kept`,
+    # whose line says so
     refused = tool.run("pr", "show", "Else/Refused#1")[1]
     assert refused["status_error"] == "not_kept"
     assert "named to an admin only" in refused["state_line"]
+
+
+def test_one_of_an_unknown_state_is_named_apart_from_the_open_ones(tool: Tool, hub: HubFake, account: User) -> None:
+    """#5838: GitHub never answered for it, or the hub cannot read its repository. `pr show` said `open` of it and the
+    list named it among the open ones, also years after its merge; it says `unknown` with the reason."""
+    org, _wg, task = place(tool, hub, account)
+    titled = {"id": uuid7(), "number": 4}
+    keep_covered(hub, org, "Else/Absent", read_error="not_installed")
+    keep_covered(hub, org, "Else/Other", reader="not_configured")
+    keep_covered(hub, org, "Else/Old", reader="failing")
+    index(hub).outside[org] = {
+        **{"unreadable_total": 1, "unreadable": [{"name": "Else/Old", "reason": "archived"}]},
+        **{"pending_total": 0, "pending": []},
+    }
+    covered_pull(hub, org, "Else/Absent", 1, **UNANSWERED)
+    covered_pull(hub, org, "Else/Absent", 2, task=titled, **UNANSWERED)
+    covered_pull(hub, org, "Else/Other", 3, **UNANSWERED)
+    covered_pull(hub, org, "Else/Old", 4, **UNANSWERED)
+    covered_pull(hub, org, "Else/Where", 5, **UNANSWERED)
+    covered_pull(hub, org, "Else/Where", 6)
+    covered_pull(hub, org, "Else/Where", 7, **UNANSWERED)
+    device_link(hub, account, task, "Else/Where", 7)
+    listed = tool.run("pr", "list", "--org", org)[1]
+    assert [item["number"] for item in listed["without_task"]] == [6]
+    assert listed["without_link"] == []
+    found = {item["number"]: item for item in listed["state_unknown"]}
+    assert {number: (item["merge_state"], item["status_error"], item["task"]) for number, item in found.items()} == {
+        1: ("unknown", "not_installed", None),
+        2: ("unknown", "not_installed", titled),
+        3: ("unknown", "not_configured", None),
+        4: ("unknown", "archived", None),
+        5: ("unknown", "not_read_yet", None),
+    }
+    assert all((item["pull"]["state"], item["state_current"]) == ("unknown", False) for item in found.values())
+    [link] = listed["links"]
+    assert (link["number"], link["merge_state"], link["status_error"]) == (7, "unknown", "not_read_yet")
+    # the answer names each repository once as not read, with the reason, and stays a success
+    assert listed["ok"] is True
+    assert sorted((item["step"], item["org_id"], item["repo"], item["reason"]) for item in listed["not_read"]) == [
+        ("pull_state", org, "else/absent", "not_installed"),
+        ("pull_state", org, "else/old", "archived"),
+        ("pull_state", org, "else/other", "not_configured"),
+        ("pull_state", org, "else/where", "not_read_yet"),
+    ]
+    assert "not_read" not in tool.run("pr", "show", "Else/Where#6")[1]
+    shown = tool.run("pr", "show", "Else/Absent#1", "--fresh")[1]
+    assert [(item["step"], item["repo"], item["reason"]) for item in shown["not_read"]] == [
+        ("pull_state", "else/absent", "not_installed")
+    ]
+    assert (shown["pull"]["state"], shown["merge_state"], shown["status_error"]) == (
+        *("unknown", "unknown"),
+        "not_installed",
+    )
+    assert "whether the pull request is still open is unknown" in shown["state_line"]
+    # the hub names an archived repository to an admin only as that: a member learns that it is not read
+    index(hub).outside[org] = {"unreadable_total": 1, "unreadable": None, "pending_total": 0, "pending": None}
+    member = tool.run("pr", "list", "--org", org)[1]
+    assert {item["number"]: item["status_error"] for item in member["state_unknown"]} == {
+        **{1: "not_installed", 2: "not_installed", 3: "not_configured"},
+        **{4: "failing", 5: "not_read_yet"},
+    }
+    assert [item["number"] for item in member["without_task"]] == [6]
+    assert "its repository is archived or closed to the hub" in member["state_unknown"][3]["state_line"]
+    # the hub names the repository to an admin only: the row alone says that it was never read
+    index(hub).covered[org] = [one for one in index(hub).covered[org] if one["repo"] != "else/absent"]
+    hidden = tool.run("pr", "show", "Else/Absent#1")[1]
+    assert (hidden["merge_state"], hidden["status_error"], hidden["hub"]) == ("unknown", "not_read_yet", None)
 
 
 def test_what_the_hub_cannot_read_or_has_not_read_yet_is_said_to_everybody(

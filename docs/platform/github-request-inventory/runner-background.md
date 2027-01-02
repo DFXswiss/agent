@@ -318,6 +318,8 @@ Notes:
 | `ROUND_S` | `contexts/outcomes.py` | 300 s | outcome rounds |
 | `RECHECK` | `contexts/outcomes.py` | 15 min | re-read of an open pull |
 | `READS_PER_ROUND` | `contexts/outcomes.py` | 20 | GitHub reads per outcome round |
+| `ENDED_RECHECK` | `contexts/outcomes.py` | 1 h | re-read of an open pull of an ended task |
+| `ENDED_PER_ROUND` | `contexts/outcomes.py` | 5 | of these reads, those of pulls of ended tasks |
 | `SWEEP_S` | `github/approval_gate.py` | 600 s | fallback sweep of the gate |
 | `REJUDGE_S` | `github/approval_gate.py` | 3600 s | a judged head is judged again by a sweep |
 | `EVENT_MIN_S` | `github/approval_gate.py` | 10 s | wait after the first event of a burst |

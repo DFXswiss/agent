@@ -28,6 +28,9 @@ import type { StatusTarget } from './status';
 /** The failure codes of one pull request's read (module comment). */
 export const NOT_KEPT = 'not_kept';
 export const NO_ROW = 'no_row';
+/** The hub lists the pull request and does not know whether it is open, in a repository whose reader is `failing`: its
+ * read failed, or it is archived on GitHub. */
+export const NO_ROW_FAILING = 'no_row_failing';
 /** A repository outside the core repositories is read, and the hub lists no open pull request of the number in it. */
 export const NOT_OPEN = 'not_open';
 export const RESPONSE_INVALID = 'response_invalid';
@@ -39,6 +42,7 @@ export const HUB_CODES: readonly string[] = [
   NOT_KEPT,
   NOT_OPEN,
   NO_ROW,
+  NO_ROW_FAILING,
   `${NO_ROW}_throttled`,
   `${NO_ROW}_not_configured`,
   RESPONSE_INVALID,
@@ -111,6 +115,9 @@ export const STATES_PAGES_MAX = 100;
  *  known to be none of the hub's (`readOthers`). */
 export const STATES_REPOS_MAX = 500;
 
+/** What a row of the states says as its base and head branch while the hub has no current answer of GitHub for it. */
+const UNREAD = 'unknown';
+
 interface StatesPage {
   readonly pulls: readonly unknown[];
   readonly repos: readonly unknown[];
@@ -149,8 +156,14 @@ function unlisted(repo: Record<string, unknown> | null): string {
 }
 
 /** A row of the states in the view's form; one of a pull request the platform only shows names no head repository
- *  (module comment). The states hold no time of the last change: `updated_at` is when the hub read the row. */
+ *  (module comment). The states hold no time of the last change: `updated_at` is when the hub read the row. A row
+ *  without a time of a read and without branches is one whose `open` the hub does not know, by the rule of its counts:
+ *  GitHub never answered for it, or the hub cannot read its repository. It has no state, and the reader says why; the
+ *  tool reads the same form (`src/agent_platform/pullstate.py` `state_known`). */
 function fromStates(ref: PullRef, row: Record<string, unknown>, reader: HubReader | null): PullState | string {
+  const unanswered = row.read_at === null && row.base === UNREAD && row.head === UNREAD;
+  if (row.display_only === true && unanswered)
+    return reader?.state === 'failing' ? NO_ROW_FAILING : withReader(NO_ROW, reader);
   const known = { ...row, author: row.author ?? '', updated_at: row.read_at ?? 'never' };
   if (!isHubPull(known) || typeof row.display_only !== 'boolean') return RESPONSE_INVALID;
   const state = fromHub(ref, known);

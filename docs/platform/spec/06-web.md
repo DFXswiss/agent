@@ -417,7 +417,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
     - with a person chosen one sentence beside it says that each pull request counts for the person responsible for it today, also in the past; while the hub counts the past anew the page says so and draws no line
     - workgroup: the tabs stand at the linked ones, which alone depend on a workgroup; a person counts over every workgroup the user reads
     - unknown workgroup: for a `wg` of the address that the organization's log does not show as one the user reads, also a malformed one, no request names it, and the page says that the workgroup was not found and falls back to no other
-    - the counted repositories are those of the setting, the core repositories and every other repository of a GitHub owner with an active webhook into the hub (ADR-4518), and each further one with an open pull request the platform created, for those pull requests alone (ADR-4675)
+    - the counted repositories are those of the setting, the core repositories and every other repository of a GitHub owner with an active webhook into the hub (ADR-4518), and each further one with a pull request the platform created that the hub knows to be open, for those pull requests alone (ADR-4675)
     - figures of the counted repositories: one answer of `GET /v1/orgs/{org}/pulls/open-counts` (`limit=1`, with a chosen person also `form=3`, without one no form) for the set filter holds the total, the bars and the cards "What holds them" (each state), "Who acts next" (each actor) and "Kind and task" (feature, release, without a responsible task while no person is chosen)
     - below the cards the link to `/o/:org/pulls/repos`, without the number of repositories, which follows neither filter; the repositories without a current read are named with their number, because of their pull requests only the ones the platform created are in the figures until the hub reads them again
     - that sentence is the link to `/o/:org/pulls/repos?show=uncounted`, which shows exactly these repositories as the hub names them (`show=uncounted` of `open-counts`), as many as the number, with the way to all repositories; the page selects none itself
@@ -4131,6 +4131,7 @@ A run of the hub between the nights says that it renews values soon too old, and
   that `read_error`, one without a row with `no_row`, and one the states do not list as open, in a repository the hub
   has read, with `not_open`; a merge state the hub does not hold as current is "Being checked".
   One the states do not list in a repository whose newest read failed (the reader `failing`) is `no_row`.
+  One they list without knowing whether it is open (`read_at` null, `base` and `head` `unknown`, [ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md) section 4) has no state either, and its reason is the repository's: `read_error`, `no_row_not_configured`, `no_row_throttled`, `no_row_failing` for one whose read failed or that is archived, else `no_row`.
   A row of such a repository is that of the read before: it carries the reader `failing`, and the row says so in one
   sentence, as it does for a reader that is `throttled` or `not_configured` (`pulls.reader.failing`).
   The states name a repository the hub cannot read to an admin of the organization alone, so any other member reads

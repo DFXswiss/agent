@@ -6482,8 +6482,9 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     A `repository` delivery of GitHub with the action `archived` or `unarchived` wakes the relay with its commit and changes the repository's state and that row in the relay's transaction of the delivery; at the end of that pass the hub settles the organization's figures once and sends the frame `pulls`, so the page reads all of it again at once (ADR-4518 section 2).
     Before the first pass of an organization the numbers are 0 and the lists empty.
     `unreadable` names the first 500 and `pending` the first 1,000 by name, the bounds of the contract, while the two numbers count all of them.
-  - An open pull request the platform created counts in every repository ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md), contracts/changes/PULLS-CREATED-EVERYWHERE.md).
-    That holds without an owner webhook, where the hub cannot read the repository, and before its first reading.
+  - A pull request the platform created counts in every repository while the hub knows that it is open ([ADR-4675](../adr/4675-the-hub-keeps-the-state-of-every-pull-request-the-platform-created.md), contracts/changes/PULLS-CREATED-EVERYWHERE.md).
+    That holds without an owner webhook, and while a later reading is missing or fails for the moment.
+    One GitHub never answered for, or whose repository the hub cannot read (`not_installed`, `forbidden`, archived), is in no figure, list or point of the chart: its state is unknown, and only `GET /v1/orgs/{org}/pulls/states` shows it, with the reason.
     Its repository is then an entry of `repos` after the others and none of `uncounted`; `open` is null where a webhook covers it and its reading is not current, while its pull requests of the platform count in `total` and `figures`.
 - Method and path: `GET /v1/orgs/{org}/pulls/open-list` **(ADR-1516 section 5)**
   - Auth, right: browser, `org:member`
@@ -6586,6 +6587,8 @@ Every read is the caller's (ADR-1035 amendment 1): the pull requests the caller 
     Its repository is then in `repos` for every member, with the reader `failing` for an archived one.
     The reader is `not_configured` and `read_error` null where another organization than the one this hub reads for named an installation of its own; `unreadable` does not name such a repository.
     Until GitHub answered for it, `read_at` is null, `title` says that it is not read yet, `author`, `base` and `head` are `unknown`, and `head_sha` is the registered head or 40 zeros.
+    The same form (`read_at` null, `base` and `head` `unknown`, `mergeable` null) has every such pull request whose repository the hub cannot read, archived ones included, also when GitHub answered for it before: these are exactly the ones its counts leave out (ADR-4675 section 4).
+    The `open` of a `display_only` row of that form says only that the hub knows no end: a client shows that pull request as unknown with the reason of its repository and counts it nowhere as open.
     `repos` is by name and holds at most 500 repositories, the bound of the contract: beyond that every coordinated core repository stays and the last other ones by name are left out.
     The pull requests of a repository that is left out stay on the pages, so a caller that gets 500 repositories takes one the list lacks neither for one the hub does not keep nor for one without that pull request.
   - `unreadable_total`, `unreadable`, `pending_total` and `pending` are those of `open-counts`, on the first page alone and null on every later one.

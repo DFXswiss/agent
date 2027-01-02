@@ -226,7 +226,8 @@ CREATED: LiteralString = (
     " ORDER BY c.id"
 )
 """The repositories the page does not count as a whole that hold a pull request the platform created, open or ended:
-these pull requests alone count (`shown`, ADR-4675), at every time. None of a core repository, whose own rows hold them:
+these pull requests alone count (`shown`, ADR-4675), at every time; an open one only where the hub knows that it is open
+(`shown.CREATED`, `_kept`). None of a core repository, whose own rows hold them:
 neither a coordinated one nor one of `core`, those the page shows by their core row (`_core_names`), which are the ones
 read only for it."""
 
@@ -323,9 +324,12 @@ LIVES: LiteralString = (
 
 def _kept(source: shown.Source) -> LiteralString:
     """The pull requests of `source` that are open or ended since `since`, with their responsible person; none of a
-    repository that had the name before (`agent_hub.pulls.covered.store.OTHER` ends those with a change of 1970)."""
+    repository that had the name before (`agent_hub.pulls.covered.store.OTHER` ends those with a change of 1970), and
+    none whose `open` GitHub never said (`agent_hub.pulls.covered.created.ANSWERED_PULL`): it is in no figure either."""
     former: LiteralString = (
-        "" if source is shown.CORE else " AND (q.state = 'open' OR q.platform OR q.updated_at > 'epoch'::timestamptz)"
+        ""
+        if source is shown.CORE
+        else " AND (q.updated_at > 'epoch'::timestamptz OR (q.platform AND q.state <> 'open'))"
     )
     return (
         "SELECT p.number, p.created_at, p.updated_at, p.ended_at, tt.wg_id, "

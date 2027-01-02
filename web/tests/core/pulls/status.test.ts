@@ -251,6 +251,53 @@ describe('readStatuses of a repository outside the core ones', () => {
     expect(w.client.of(path(w))).toHaveLength(1);
   });
 
+  it('shows no open state of a pull request GitHub never answered for', async () => {
+    const { w } = await world();
+    const unread = { title: 'Title not read from GitHub yet', base: 'unknown', head: 'unknown', read_at: null };
+    w.client.on(path(w), () =>
+      page(
+        [shown('x/y', 1, unread), shown('x/z', 1, unread), shown('x/y', 2, { read_at: null })],
+        [named('x/y'), named('x/z', { reader: 'not_configured' })],
+      ),
+    );
+    const refs = [
+      { repo: 'x/y', number: 1 },
+      { repo: 'x/z', number: 1 },
+      { repo: 'x/y', number: 2 },
+    ];
+    const states = await readStatuses(w.context, target(w), refs);
+    expect(states.get('x/y#1')).toBe('no_row');
+    expect(states.get('x/z#1')).toBe('no_row_not_configured');
+    expect(states.get('x/y#2')).toMatchObject({ found: true });
+  });
+
+  it('shows no open state where the hub cannot read the repository, and names why', async () => {
+    // the hub answers such a row as one GitHub never answered for, whatever it read before (`agent_hub.pulls.states`)
+    const { w } = await world();
+    const unknown = { base: 'unknown', head: 'unknown', read_at: null, mergeable: null, mergeable_current: false };
+    const reasons: Record<string, [Record<string, unknown>, string]> = {
+      'x/archived': [{ reader: 'failing' }, 'no_row_failing'],
+      'x/other': [{ reader: 'not_configured' }, 'no_row_not_configured'],
+      'x/absent': [{ read_error: 'not_installed' }, 'read_not_installed'],
+      'x/refused': [{ read_error: 'forbidden' }, 'read_forbidden'],
+    };
+    const repos = Object.keys(reasons);
+    w.client.on(path(w), () =>
+      page(
+        repos.map((repo) => shown(repo, 1, unknown)),
+        repos.map((repo) => named(repo, reasons[repo]![0])),
+      ),
+    );
+    const states = await readStatuses(
+      w.context,
+      target(w),
+      repos.map((repo) => ({ repo, number: 1 })),
+    );
+    expect(Object.fromEntries(states)).toEqual(
+      Object.fromEntries(repos.map((repo) => [`${repo}#1`, reasons[repo]![1]])),
+    );
+  });
+
   it('does not read the route for core repositories alone', async () => {
     const { w } = await world();
     w.client.on(path(w), () => page([], []));

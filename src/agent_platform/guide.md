@@ -1814,11 +1814,13 @@ was never read).
 The state of a pull request (`merge_state`, `pull`) comes from the hub alone, never from a device (ADR-1316): the row the hub keeps of every pull request of its organization's core repositories (ADR-1137) and of its covered repositories, read from GitHub by the hub's own reader.
 A covered repository is any other repository of a GitHub owner whose webhook reaches the hub.
 Of every other repository the hub keeps the open pull requests the platform created, whether or not its owner has a webhook (ADR-4675).
-Where the hub cannot read such a repository, the pull request stays in every list with the state the hub last knew and the reason, and never as ready.
+Where the hub cannot read such a repository, or GitHub never answered for the pull request, nobody knows whether it is still open: `pull.state` and `merge_state` are then `unknown`, and `status_error` and `state_line` name the reason.
+It counts as open nowhere.
 The state of a covered repository or of such a pull request is shown only (`display_only` in `pull`): it is no core repository, `repo overview` does not list it, and the merge, CI and conflict commands treat it as one the hub does not keep.
 `pr list --org` also answers `without_task`, the open pull requests of the core and covered repositories that no task is recorded for, each with `repo`, `number`, its `url` at GitHub and the same state fields as a link.
 It answers `without_link` the same way, with `task` (`{id, number}`) in addition: the open pull requests whose task you may read and that no listed link names, because the hub recorded the task from the pull request's title alone.
 Every open pull request of these repositories is so in `links`, in `without_task` or in `without_link`, except one whose task is in a workgroup you do not read.
+Apart from the open ones it answers `state_unknown`: the pull requests the platform created whose state is `unknown` and that no listed link names, each with `task` (null without one you may read) and the same state fields.
 It also answers `unread`, the repositories whose pull requests may be missing or old, each with its reason as `read_error`.
 The hub cannot read one that is `archived`, `not_installed`, `forbidden` or `alias_unmapped`, and its newest read of one that is `read_failing` failed.
 A covered repository it has not read completely yet is `not_read_yet`, `read_failing` or `budget_pause` (the hub waits for GitHub's rate limit).
@@ -1833,7 +1835,7 @@ No device reads such a repository instead.
 For a closed task's link of any other repository its installation reaches, the hub reads only whether the pull request ended (job `pulls.linked`, the first part of decision D-2 of ADR-1316) and shows that end as the link's `watch`; a link stored before names its pull request to the hub with `agent-platform pr name --wg <wg>`.
 `--fresh` reads nothing more: the hub reads every webhook at once and reconciles every repository every 60 seconds, so the answer is its current row with `pull.read_at` and the note `fresh`.
 A link the platform already knows as merged or closed is not read: its `outcome` (with `outcome_at`, GitHub's time of it) is then the `merge_state`, and `pr fix-conflicts` refuses it with that `reason`.
-`merge_state` is `conflict`, `clean`, `checking` (the hub holds no merge state of GitHub yet: ask again in a few seconds), `closed` or `merged`; `state_current` is false while GitHub computes it again for a new head or base.
+`merge_state` is `conflict`, `clean`, `checking` (the hub holds no merge state of GitHub yet: ask again in a few seconds), `closed`, `merged` or `unknown` (the hub does not know whether it is still open); `state_current` is false while GitHub computes it again for a new head or base.
 `pr link` never moves a pull request that is linked already: it reports the task it belongs
 to (`created: false`).
 `pr list --by-person` answers, per workgroup, `stale` (the open pull requests older than 24 hours) and `people`: each

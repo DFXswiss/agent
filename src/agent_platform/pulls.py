@@ -48,7 +48,8 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
   show`, of a covered repository's (`pullstate.ShownStates`), read in the organization of
   the link (`pr show` without a link: of its tasks, of `--wg`, else of every organization of the user, the first that
   keeps the repository). `pr list --org` adds `without_task`, the open pull requests the hub keeps that no task links,
-  `without_link`, the open ones with a task the caller reads that no listed link names, `unread`, the repositories
+  `without_link`, the open ones with a task the caller reads that no listed link names, `state_unknown`, those the hub
+  does not know to be open, with the reason, `unread`, the repositories
   whose pull requests may be missing or old, and how many the hub cannot read or has not read yet (`_without_task`).
   Each state names `state_source: hub`, the hub's reader (`hub`) and one `state_line`;
   a read the hub cannot answer fully is `status_error` with its reason - a
@@ -97,7 +98,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org, seal_epoch
-from agent_platform.pullstate import FRESH_NOTE, Hub, ShownStates, fixable, outside
+from agent_platform.pullstate import FRESH_NOTE, Hub, ShownStates, fixable, name_unknown, outside
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
@@ -793,7 +794,9 @@ def _without_task(states: ShownStates, org: str, links: list[dict[str, Any]]) ->
     (`ShownStates.without_task`, without one of `links`: a link the hub cannot tie to its pull request is opened here
     alone), each with its address and state, `without_link`, the open ones whose row names a task the caller reads and
     that none of `links` names (`ShownStates.with_task`: the hub recorded the task from the title alone, so the pull
-    request would be in neither list), each with that `task` as well, `unread`, the repositories the hub cannot read or
+    request would be in neither list), each with that `task` as well, `state_unknown`, those of which the hub does not
+    know whether they are still open and that none of `links` names, apart from the open ones and each with the reason
+    (`ShownStates.state_unknown`), `unread`, the repositories the hub cannot read or
     has not read yet, with the reason, and their numbers `unreadable_total` and `pending_total`, which the hub says to a
     member it does not tell the names (`ShownStates.totals`)."""
     linked = {key_of(str(link["repo"]), int(link["number"])) for link in links if link["repo"] is not None}
@@ -808,6 +811,7 @@ def _without_task(states: ShownStates, org: str, links: list[dict[str, Any]]) ->
     return {
         "without_task": unlinked(states.without_task(org)),
         "without_link": unlinked(states.with_task(org)),
+        "state_unknown": unlinked(states.state_unknown(org)),
         "unread": [{"org_id": org, **item} for item in states.unread(org)],
         **states.totals(org),
     }
@@ -895,6 +899,7 @@ def pr_list(
         _with_states(states, links)
         if org is not None and listed in (OPEN, None):
             more = _without_task(states, uuid_argument(org), links)
+        name_unknown([*links, *more.get("state_unknown", [])])
     # the auto-fix fields first: `_with_urls` copies each link
     fix = _with_auto_fix(account, links)
     noted = {"fresh": FRESH_NOTE} if fresh and status else {}
@@ -1018,6 +1023,7 @@ def pr_show(account: Account, ref: str, wg: str | None, status: bool, *, fresh: 
     states, orgs = ShownStates(account), _state_orgs(account, found, links, wg)
     if shown["merge_state"] is None:
         shown.update(_shown_state(states, orgs, name, number))
+        name_unknown([{**shown, "repo": name}])
     # a release stands until an admin takes it back, also after the merge; only a core repository takes one, which
     # `Hub.repos` alone says
     released = mergeafter.shown(

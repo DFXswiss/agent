@@ -32,6 +32,10 @@ wake came by then either: a wake follows its commit, and a timed pass between th
 4. **Ended elsewhere** (`ENDED`): in a repository the hub cannot read, the end a device reported of the link counts,
    once no link of the pull request goes on.
 5. A repository whose last such pull request ended is `retired` (`RETIRED`).
+6. **Open only where it is known** (`answered`, `repositories`): a new row says `open` before anybody asked GitHub, and
+   in a repository the hub cannot read nobody ever does. Such a row is unknown, never open: no count, list or course of
+   the open pull requests holds it, and no link is open by it. It counts from GitHub's first answer on, and while the
+   hub reads its repository.
 
 **Reopened** (`reopened`, `REVIVE`): without an owner webhook no event says that a closed pull request is open again, so
 the reader asks GitHub for each of them once in `REOPENED_SECONDS` during `REOPENED_WINDOW` after its close, one a pass
@@ -300,18 +304,33 @@ UNREADY: LiteralString = (
 ENDED: LiteralString = (
     "UPDATE hub.covered_pull u SET state = f.outcome, closed_at = f.at, changed_at = %(now)s, due_at = NULL,"
     " merged_at = CASE WHEN f.outcome = 'merged' THEN f.at END, merge_ready = false"
-    " FROM (SELECT p.id, e.outcome, e.at FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id"
-    " CROSS JOIN LATERAL (SELECT l.outcome, coalesce(l.outcome_at, %(now)s) AS at FROM hub.pr_link_pull n"
-    " JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch AND l.tag = n.tag WHERE n.repo = c.full_name"
-    " AND n.number = p.number AND n.org_id = p.org_id AND n.named_at >= "
+    " FROM (SELECT p.id, e.outcome, coalesce(e.at, %(now)s) AS at FROM hub.covered_pull p"
+    " JOIN hub.covered_repo c ON c.id = p.repo_id CROSS JOIN LATERAL (SELECT k.outcome, k.at FROM ("
+    "SELECT CASE WHEN l.outcome IS NOT NULL THEN l.outcome WHEN n.state <> 'open' THEN n.state"
+    " WHEN w.state IN ('merged', 'closed') THEN w.state END AS outcome, CASE WHEN l.outcome IS NOT NULL"
+    " THEN l.outcome_at WHEN n.state <> 'open' THEN n.github_at ELSE w.checked_at END AS at FROM hub.pr_link_pull n"
+    " JOIN hub.pr_link l ON l.wg_id = n.wg_id AND l.epoch = n.epoch AND l.tag = n.tag"
+    " LEFT JOIN hub.pr_link_watch w ON w.wg_id = n.wg_id AND w.epoch = n.epoch AND w.tag = n.tag"
+    " WHERE n.repo = c.full_name AND n.number = p.number AND n.org_id = p.org_id AND n.named_at >= "
     + store.SINCE
-    + " ORDER BY l.outcome IS NULL DESC, l.outcome = 'merged' DESC, l.outcome_at DESC LIMIT 1) e"
+    + " UNION ALL SELECT l.outcome, l.outcome_at FROM hub.pull_record_pull q"
+    " JOIN hub.pr_involvement i ON i.id = q.noted_by"
+    " JOIN hub.pr_link l ON l.wg_id = i.wg_id AND l.epoch = i.epoch AND l.tag = i.tag"
+    " WHERE q.org_id = p.org_id AND q.repo = c.full_name AND q.number = p.number"
+    " AND coalesce(q.registered_at, q.head_at) >= "
+    + store.SINCE
+    + " AND NOT EXISTS (SELECT 1 FROM hub.pr_link_pull x WHERE x.wg_id = l.wg_id AND x.epoch = l.epoch"
+    " AND x.tag = l.tag)) k ORDER BY k.outcome IS NULL DESC, k.outcome = 'merged' DESC, k.at DESC LIMIT 1) e"
     " WHERE p.platform AND p.state = 'open' AND c.state <> 'covered' AND e.outcome IS NOT NULL) f"
     " WHERE u.id = f.id AND u.state = 'open' RETURNING u.id"
 )
-"""A link that goes on comes first, so it keeps its pull request open. A link that got the repository's name before
-another repository took it is one of the pull request of that number there, and its outcome ends nothing here
-(`store.SINCE`)."""
+"""The end of a link is its outcome, else what the hub read of it itself (`hub.pr_link_pull.state`), else the end a
+device's watch reported (`hub.pr_link_watch`). A link that goes on comes first, so it keeps its pull request open. A
+link that got the repository's name before another repository took it is one of the pull request of that number there,
+and its outcome ends nothing here (`store.SINCE`).
+
+Outside the organization of the hub's own installation no device names a link in the clear, and the registration alone
+says which link is the pull request's: the one with the tag of the operation that noted it (`noted_by`)."""
 RETIRED: LiteralString = (
     _HELD.format(more="") + "c.only_created AND c.state <> 'retired' AND NOT EXISTS"
     " (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id AND p.repo_id = c.id AND p.platform"
@@ -609,17 +628,31 @@ def _lost(told: bool) -> None:
 
 # ------------------------------------------------------------------------------------- what the other parts ask of them
 
+ANSWERED_PULL: LiteralString = "p.updated_at > 'epoch'::timestamptz"
+"""That GitHub said something of the covered pull request `p`: the `open` of any other row is what `KEEP_PULL` wrote
+without an answer, and no fact."""
+READABLE_REPO: LiteralString = "c.state = 'covered'"
+"""That the hub reads the covered repository `c`. In any other state GitHub answers the hub no more, so the end of a
+pull request would not reach it, and a stored `open` says nothing of the present."""
 REPOSITORIES: LiteralString = (
-    "SELECT c.full_name, c.id, c.only_created FROM hub.covered_repo c WHERE c.org_id = %(org)s"
-    " AND c.state <> 'retired' AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id"
-    " AND p.repo_id = c.id AND p.platform AND p.state = 'open') AND NOT EXISTS (SELECT 1 FROM hub.core_repo r"
+    "SELECT c.full_name, c.id, c.only_created FROM hub.covered_repo c WHERE c.org_id = %(org)s AND "
+    + READABLE_REPO
+    + " AND EXISTS (SELECT 1 FROM hub.covered_pull p WHERE p.org_id = c.org_id"
+    " AND p.repo_id = c.id AND p.platform AND p.state = 'open' AND "
+    + ANSWERED_PULL
+    + ") AND NOT EXISTS (SELECT 1 FROM hub.core_repo r"
     " WHERE r.org_id = c.org_id AND r.full_name = c.full_name AND r.unlisted_at IS NULL) ORDER BY c.full_name"
 )
 NAMES: LiteralString = (
     "SELECT c.full_name FROM hub.covered_repo c WHERE c.org_id = %(org)s AND EXISTS (SELECT 1 FROM hub.covered_pull p"
     " WHERE p.org_id = c.org_id AND p.repo_id = c.id AND p.platform AND p.state = 'open')"
 )
-AMONG: LiteralString = "SELECT p.id FROM hub.covered_pull p WHERE p.id = ANY(%(ids)s) AND p.platform"
+ANSWERED_OF: LiteralString = (
+    "SELECT p.id, p.platform AND "
+    + READABLE_REPO
+    + " FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id WHERE p.id = ANY(%(ids)s) AND "
+    + ANSWERED_PULL
+)
 REASONS: LiteralString = (
     "SELECT f.id, f.why FROM (SELECT p.id, CASE WHEN c.read_failure = 'rate_limited' THEN 'read_throttled'"
     " WHEN c.state <> 'covered' OR c.read_failure IS NOT NULL THEN 'read_failed'"
@@ -636,8 +669,9 @@ bounds of a pass, and one whose newest read ended without an answer has a merge 
 
 
 def repositories(connection: Any, org_id: UUID) -> list[tuple[str, UUID, bool]]:
-    """The repositories outside the core ones with an open pull request the platform created, by name: the name, the
-    row's ID and whether the hub keeps only such pull requests of it. Whatever the hub can read of them."""
+    """The repositories outside the core ones with a pull request the platform created that the hub knows to be open, by
+    name: the name, the row's ID and whether the hub keeps only such pull requests of it. None it cannot read, and none
+    of whose pull requests GitHub answered nothing yet: whether those are open is not known."""
     rows = connection.execute(REPOSITORIES, {"org": org_id}).fetchall()
     return [(str(name), cast(UUID, repo), bool(only)) for name, repo, only in rows]
 
@@ -647,9 +681,10 @@ def names(connection: Any, org_id: UUID) -> frozenset[str]:
     return frozenset(str(row[0]) for row in connection.execute(NAMES, {"org": org_id}).fetchall())
 
 
-def among(connection: Any, pulls: Collection[UUID]) -> set[UUID]:
-    """Those of the covered pull requests `pulls` the platform created."""
-    return {row[0] for row in connection.execute(AMONG, {"ids": list(pulls)}).fetchall()}
+def answered(connection: Any, pulls: Collection[UUID]) -> dict[UUID, bool]:
+    """Those of the covered pull requests `pulls` GitHub said something of, each with whether it counts by itself: the
+    platform created it, and the hub reads its repository."""
+    return dict(connection.execute(ANSWERED_OF, {"ids": list(pulls)}).fetchall())
 
 
 def reasons(connection: Any, pulls: Sequence[UUID], now: datetime) -> dict[UUID, str]:

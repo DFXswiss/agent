@@ -19,7 +19,7 @@ from typing import Any
 import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
-from agent_runner.contexts import obligations, outcomes
+from agent_runner.contexts import involvement, obligations, outcomes
 from agent_runner.contexts.cache import Cache
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.crypto import context as crypto
@@ -32,7 +32,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 
 from ..operations.kit import OWNER, TASK, WG
 from ..reconcile.rig import pid
-from ..sessions.kit import ORG, verify_world
+from ..sessions.kit import NOW, ORG, verify_world
 from ..sync.fakehub import SCHEMAS
 from .conftest import REPO
 from .run10_kit import R10, run10
@@ -56,8 +56,14 @@ class Hub:
     sent: list[dict[str, Any]] = field(default_factory=list)
     queued: list[Any] = field(default_factory=list)
     state: str = "completed"
+    listed: dict[str, Any] | None = None
+    """The answer of `GET /v1/device/core-repos`; None: the hub does not answer it."""
 
     async def request(self, method: str, target: str, body: Any = None) -> dict[str, object]:
+        if (method, target) == ("GET", involvement.CORE_TARGET):
+            if self.listed is None:
+                raise HubTransportError("hub_unreachable")
+            return self.listed
         assert (method, target) == ("POST", outcomes.TARGET)
         contract_check("api/device-pr-outcomes-post.request.json", body)
         self.sent.append(body)
@@ -176,6 +182,94 @@ def test_a_merged_pull_request_is_reported_once_and_never_read_again(
         before = reads(github)
         assert await outcomes.round(env) == 0  # the task is completed: nothing to read or report
         assert (reads(github), len(hub.sent)) == (before, 1)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def listing(*repositories: str) -> dict[str, Any]:
+    return {"org_id": ORG, "repositories": list(repositories), "all_repositories": True, "reached": []}
+
+
+async def ended_task(r: R10, op_id: str, outcome: str | None, *, tag: str | None = None) -> None:
+    """What the store holds of a pull request whose task the hub answered `closed` before its own end was reported."""
+    at = None if outcome in (None, "open") else datetime.fromtimestamp(MERGED_AT, UTC)
+    async with r.ok.env.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, epoch, tag, task_state, checked_at)"
+            " VALUES (%s, %s, %s, %s, %s, 'closed', %s)",
+            (op_id, outcome, at, None if tag is None else 1, tag, NOW - timedelta(days=1)),  # the round's clock: due
+        )
+
+
+@pytest.mark.parametrize("merged", [True, False])
+def test_one_that_ends_after_its_task_is_read_and_reported(
+    store_dsn: str, start_github: Any, tmp_path: Path, *, merged: bool
+) -> None:
+    """#5838: a person closed the task while its pull request was open in a repository the hub cannot read. Red before:
+    the task's answer `closed` stood on the open pull request too and ended its reads, so nobody ever learned of its
+    merge or close and the hub kept it open."""
+    github = start_github(world=world())
+    hub = Hub(state="closed", listed=listing("octo-org/other"))
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        op_id = await opened(r, sid)
+        await ended_task(r, op_id, "open")
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 0  # still open at GitHub: read again after `ENDED_RECHECK` alone
+        assert await outcomes.round(env) == 0
+        assert reads(github) == 1
+        merge(github, merged=merged)
+        async with r.ok.env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.pr_outcome SET checked_at = checked_at - interval '61 minutes'")
+        assert await outcomes.round(env) == 1
+        said = "merged" if merged else "closed"
+        assert [item["outcome"] for sent in hub.sent for item in sent["items"]] == [said]
+        assert await rows(r) == [(said, 1, TAG, "closed", None, True)]
+        before = reads(github)
+        assert await outcomes.round(env) == 0  # its own end is known to the hub: nothing is left
+        assert (reads(github), len(hub.sent)) == (before, 1)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_an_end_the_hub_never_got_is_reported_after_its_task_ended(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """#5838: the store knows the end, and the hub answered the task `closed` without having got it: its tag is null. It
+    is reported without a read of GitHub, and so once."""
+    github = start_github(world=world())
+    hub = Hub(state="closed")
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await ended_task(r, await opened(r, sid), "closed")
+        env = contexts(r, hub, tmp_path)
+        assert await outcomes.round(env) == 1
+        assert await outcomes.round(env) == 0
+        assert ([item["outcome"] for sent in hub.sent for item in sent["items"]], reads(github)) == (["closed"], 0)
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+@pytest.mark.parametrize("listed", [None, listing(REPO.lower())], ids=["no list", "the hub reads it"])
+def test_one_of_an_ended_task_the_hub_reads_itself_costs_no_request(
+    store_dsn: str, start_github: Any, tmp_path: Path, *, listed: dict[str, Any] | None
+) -> None:
+    """The hub reads the links of ended tasks itself where its installation reaches the repository; while it does not
+    name these repositories none is read."""
+    github = start_github(world=world())
+    merge(github)
+    hub = Hub(listed=listed)
+
+    async def body(r: R10) -> None:
+        sid = await r.session()
+        await session_state(r, sid, "idle")
+        await ended_task(r, await opened(r, sid), "open")
+        assert await outcomes.round(contexts(r, hub, tmp_path)) == 0
+        assert (reads(github), hub.sent) == (0, [])
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -667,6 +761,35 @@ def test_reports_go_in_pages(
     run10(store_dsn, github, tmp_path, body)
 
 
+@pytest.mark.parametrize(
+    ("core", "kept"),
+    [
+        (None, [1, 3]),
+        ((ORG, frozenset({REPO.lower()})), [1, 3]),
+        ((ORG, frozenset({"octo-org/other"})), [1, 2, 3]),
+    ],
+    ids=["no list", "the hub reads it", "the hub cannot read it"],
+)
+def test_an_open_one_of_an_ended_task_takes_no_other_out_of_the_round(
+    monkeypatch: pytest.MonkeyPatch, core: Any, kept: list[int]
+) -> None:
+    """Only the open pull request of the ended task (2) depends on the hub's list: one of a task that goes on (1) and
+    one whose end is known already (3) stay in the round."""
+
+    async def core_known(_hub: Any, _log: Any) -> Any:
+        return core
+
+    monkeypatch.setattr(involvement, "core_known", core_known)
+
+    def pull(n: int, outcome: str, *, task_ended: bool) -> outcomes.Pull:
+        found = outcomes.Pull(f"op{n}", "s", "t", "w", REPO, n, outcome, None, None, None, None, busy=False)
+        return replace(found, task_ended=task_ended, org_id=ORG)
+
+    round_of = [pull(1, "open", task_ended=False), pull(2, "open", task_ended=True), pull(3, "closed", task_ended=True)]
+    env: Any = SimpleNamespace(hub=None, line=None)
+    assert [item.number for item in asyncio.run(outcomes._left_to_device(env, round_of))] == kept
+
+
 def test_due_takes_the_oldest_checks_first_and_bounds_a_round() -> None:
     now = datetime(2026, 12, 1, 12, tzinfo=UTC)
 
@@ -682,8 +805,27 @@ def test_due_takes_the_oldest_checks_first_and_bounds_a_round() -> None:
         pull(6, busy=True),
     ]
     assert [item.number for item in outcomes.due(items, now)] == [2, 3, 1]
+    after = replace(pull(7), task_ended=True)  # one of an ended task waits behind every other
+    assert [item.number for item in outcomes.due([after, *items], now)] == [2, 3, 1, 7]
     many = [pull(n) for n in range(100)]
     assert len(outcomes.due(many, now)) == outcomes.READS_PER_ROUND
+
+
+def test_the_open_ones_of_ended_tasks_cost_a_bounded_number_of_reads() -> None:
+    """One that is never closed is read for as long as it is open: seldom, a few a round, and never in the place of one
+    whose task goes on."""
+    now = datetime(2026, 12, 1, 12, tzinfo=UTC)
+
+    def pull(n: int, minutes: int | None, *, ended: bool = True) -> outcomes.Pull:
+        checked = None if minutes is None else now - timedelta(minutes=minutes)
+        found = outcomes.Pull(f"op{n}", "s", "t", "w", REPO, n, "open", None, checked, None, None, busy=False)
+        return replace(found, task_ended=ended)
+
+    assert [item.number for item in outcomes.due([pull(1, 59), pull(2, 61), pull(3, None)], now)] == [3, 2]
+    ended = [pull(n, 100 + n) for n in range(30)]
+    assert [item.number for item in outcomes.due(ended, now)] == [29, 28, 27, 26, 25]
+    going = [pull(100 + n, 20, ended=False) for n in range(18)]
+    assert [item.number for item in outcomes.due([*ended, *going], now)][-3:] == [117, 29, 28]
 
 
 def test_the_state_of_an_answer() -> None:

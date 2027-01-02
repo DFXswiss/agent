@@ -10,8 +10,11 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
 
 1. the work (`store`-like query `WORK`): every succeeded `github.create_pull_request` of this device whose link the hub
    accepted (`runner.context_pr_link` `done`) and whose task the hub did not answer `completed`, `closed` or `unknown`
-   yet (`runner.pr_outcome`);
-2. **reads**, sparing GitHub (HOT-52): a pull request already `merged` or `closed` is never read again; an open or
+   yet (`runner.pr_outcome`), and those of a task answered `completed` or `closed` that are not known to have ended or
+   whose own end the hub did not find yet: a task can end, closed by a person for example, before its pull requests do;
+2. **reads**, sparing GitHub (HOT-52): a pull request already `merged` or `closed` is never read again; one of an ended
+   task only in a repository the hub cannot read itself (`_left_to_device`), after all others, at most every
+   `ENDED_RECHECK` and at most `ENDED_PER_ROUND` per round; an open or
    unread one at most every `RECHECK`, never while a session of its task works on this device, and at most
    `READS_PER_ROUND` per round (oldest check first). One `GET /repos/{repo}/pulls/{number}` with the identity the task's
    operations use (ADR-078 resolution with a stand-in read of the task, whose owner's released records it may open while
@@ -31,9 +34,10 @@ this device, also of tasks that ended long ago - the one-time catch-up the owner
 3. **report**: the pull requests that ended, as `{session_id, epoch, tag, outcome, at}` in pages of `PAGE` items. A
    link registered before the runner kept its epoch and tag is named under every epoch of the workgroup the device
    holds; the hub answers `found` for the one it knows, which is kept. The hub's answer per task is stored for every
-   pull request of the task in the work (`task_state`, `waiting`): `completed` and `closed` end the reports of the
-   task, `open` repeats them next round (the agent may stop working) at no cost of GitHub; a pull request the hub
-   never finds is `unknown` and not reported again. A hub that cannot be reached or refuses is retried next round.
+   pull request of the task in the work (`task_state`, `waiting`): `completed` and `closed` end the reports of every
+   pull request whose own end the hub found, `open` repeats them next round (the agent may stop working) at no cost of
+   GitHub; a pull request the hub never finds is `unknown` and not reported again. A hub that cannot be reached or
+   refuses is retried next round.
    A merged item always carries the review facts (`reviews`: those read, else `unread`; ADR-1153, `obligations`), for
    a core repository the hub's answer named its pull request in the clear (`pull`), and the obligation whose
    instruction reached the session (`instructed`); the hub's answer names the link's obligation with the session to
@@ -74,7 +78,7 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 from psycopg.rows import dict_row
 
-from agent_runner.contexts import obligations
+from agent_runner.contexts import involvement, obligations
 from agent_runner.contexts.env import ContextEnv
 from agent_runner.credentials import acting
 from agent_runner.crypto import context as crypto
@@ -90,6 +94,10 @@ TARGET = "/v1/device/pr-outcomes"
 ROUND_S = 300.0
 RECHECK = timedelta(minutes=15)
 READS_PER_ROUND = 20
+ENDED_RECHECK = timedelta(hours=1)
+ENDED_PER_ROUND = 5
+"""The bounds of the pull requests of ended tasks: nobody works on one any more, and one that is never closed is read
+for as long as it is open. So all of them together cost at most 60 reads an hour."""
 PAGE = 50
 READ_TYPE = "github.get_pull_request"
 NIL = "00000000-0000-0000-0000-000000000000"
@@ -105,13 +113,17 @@ WORK = (
     " o.wg_id::text AS wg_id, o.params->>'repo' AS repo, (o.result->>'number')::bigint AS number,"
     " p.outcome, p.outcome_at, p.checked_at,"
     " COALESCE(p.epoch, l.epoch) AS epoch, COALESCE(p.tag, l.tag) AS tag,"
-    " EXISTS (SELECT 1 FROM runner.session s WHERE s.task_id = o.task_id AND s.state = ANY(%s)) AS busy"
+    " EXISTS (SELECT 1 FROM runner.session s WHERE s.task_id = o.task_id AND s.state = ANY(%s)) AS busy,"
+    " COALESCE(p.task_state IN ('completed', 'closed'), false) AS task_ended, o.org_id::text AS org_id"
     " FROM runner.operation o JOIN runner.context_pr_link l ON l.operation_id = o.id AND l.state = 'done'"
     " LEFT JOIN runner.pr_outcome p ON p.operation_id = o.id"
     " WHERE o.type = 'github.create_pull_request' AND o.state = 'succeeded' AND o.org_id IS NOT NULL"
     " AND jsonb_typeof(o.result->'number') = 'number' AND jsonb_typeof(o.params->'repo') = 'string'"
-    " AND (p.task_state IS NULL OR p.task_state = 'open') ORDER BY o.updated_at, o.id"
+    " AND (p.task_state IS NULL OR p.task_state = 'open' OR (p.task_state IN ('completed', 'closed')"
+    " AND (p.tag IS NULL OR p.outcome IS NULL OR p.outcome = 'open'))) ORDER BY o.updated_at, o.id"
 )
+"""The hub's answer for a task stands on every pull request of it (`_store_answer`), so an ended task says nothing of
+one that is still open or that was not reported itself: its `tag` is null until the hub found its own report."""
 
 
 @dataclass(frozen=True)
@@ -130,6 +142,9 @@ class Pull:
     epoch: int | None
     tag: str | None
     busy: bool
+    task_ended: bool = False
+    """The hub answered its task `completed` or `closed`."""
+    org_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -153,14 +168,33 @@ async def work(conn: AsyncConnection[Any]) -> list[Pull]:
 
 
 def due(pulls: Sequence[Pull], now: datetime) -> list[Pull]:
-    """The pull requests to read this round (module docstring, step 2), oldest check first."""
+    """The pull requests to read this round (module docstring, step 2), oldest check first, those of ended tasks after
+    all others."""
     waiting = [
         pull
         for pull in pulls
-        if pull.outcome not in FINAL and not pull.busy and (pull.checked_at is None or pull.checked_at <= now - RECHECK)
+        if pull.outcome not in FINAL
+        and not pull.busy
+        and (pull.checked_at is None or pull.checked_at <= now - (ENDED_RECHECK if pull.task_ended else RECHECK))
     ]
     waiting.sort(key=lambda pull: (pull.checked_at is not None, pull.checked_at or now))
-    return waiting[:READS_PER_ROUND]
+    ended = [pull for pull in waiting if pull.task_ended]
+    return [*(pull for pull in waiting if not pull.task_ended), *ended[:ENDED_PER_ROUND]][:READS_PER_ROUND]
+
+
+async def _left_to_device(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
+    """`pulls` without the open ones of ended tasks the hub reads itself (`agent_hub.pulls.linked`): those of a
+    repository its own list names (`involvement.core_known`), and all of them while the hub does not answer the list."""
+    if not any(pull.task_ended and pull.outcome not in FINAL for pull in pulls):
+        return list(pulls)
+    core = await involvement.core_known(env.hub, env.line)
+
+    def left(pull: Pull) -> bool:
+        if not pull.task_ended or pull.outcome in FINAL:
+            return True
+        return core is not None and not (pull.org_id == core[0] and pull.repo.lower() in core[1])
+
+    return [pull for pull in pulls if left(pull)]
 
 
 def state_of(pull: dict[str, Any]) -> tuple[str, datetime | None]:
@@ -271,12 +305,15 @@ class Unread(Exception):
 
 
 async def _store_read(env: ContextEnv, pull: Pull, outcome: str | None, at: datetime | None) -> None:
+    """Store what a read answered. A new end was not reported yet, whatever the hub answered for the task before."""
     async with env.sessions.transaction() as conn:
         await conn.execute(
             "INSERT INTO runner.pr_outcome (operation_id, outcome, outcome_at, checked_at) VALUES (%s, %s, %s, %s)"
             " ON CONFLICT (operation_id) DO UPDATE SET outcome = COALESCE(EXCLUDED.outcome, runner.pr_outcome.outcome),"
             " outcome_at = CASE WHEN EXCLUDED.outcome IS NULL THEN runner.pr_outcome.outcome_at"
-            " ELSE EXCLUDED.outcome_at END, checked_at = EXCLUDED.checked_at",
+            " ELSE EXCLUDED.outcome_at END, checked_at = EXCLUDED.checked_at,"
+            " task_state = CASE WHEN EXCLUDED.outcome IN ('merged', 'closed') AND EXCLUDED.outcome IS DISTINCT FROM"
+            " runner.pr_outcome.outcome THEN NULL ELSE runner.pr_outcome.task_state END",
             (pull.operation_id, outcome, at, env.now()),
         )
 
@@ -345,7 +382,9 @@ async def _take(env: ContextEnv, pull: Pull, taken: tuple[str | None, datetime |
 async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
     """Step 2 of the module docstring: the work with the states read this round, the covered ones taken first."""
     found = {pull.operation_id: pull for pull in pulls}
-    _watch().keep_covered_of(env.sessions.context, {key for pull in pulls if (key := _key(pull)) is not None})
+    # the hub knows the end of a covered link itself, so nothing of one is kept once its task ended
+    asked = {key for pull in pulls if not pull.task_ended and (key := _key(pull)) is not None}
+    _watch().keep_covered_of(env.sessions.context, asked)
     uncovered: list[Pull] = []
     for pull in pulls:
         taken = _covered(env, pull)
@@ -354,7 +393,7 @@ async def read_due(env: ContextEnv, pulls: Sequence[Pull]) -> list[Pull]:
             uncovered.append(pull)
         else:
             found[pull.operation_id] = await _take(env, pull, taken)
-    for pull in due(uncovered, env.now()):
+    for pull in due(await _left_to_device(env, uncovered), env.now()):
         try:
             outcome, at = await _state(env, pull)
         except Unread as unread:

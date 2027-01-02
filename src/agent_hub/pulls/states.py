@@ -14,6 +14,11 @@ that pull request to each of them already. An archived repository has the reader
 whose own installation this hub has no reader for has the reader `not_configured` and no read error, unlike one no
 installation reaches (`read_error` `not_installed`).
 
+The hub alone decides whether the `open` of such a row is a fact, by the rule of its counts (`_KNOWN`). Where it is none
+- GitHub never answered for the pull request, or the hub cannot read its repository, for whatever reason - the row says
+that GitHub's answer is missing, in the one form for that: `read_at` null, `base` and `head` `unknown`, no merge state.
+A client shows a `display_only` row of this form as unknown and judges nothing itself.
+
 A repository stands here once: from the moment it is a listed core repository its rows are the core ones, also while
 the job `pulls.covered_repos` has not retired its covered row yet (`agent_hub.pulls.covered.repos.UNLISTED`).
 
@@ -43,6 +48,7 @@ import psycopg
 
 from agent_hub.errors import HubError
 from agent_hub.pulls import overview, review_source, shown
+from agent_hub.pulls.covered import created
 from agent_hub.pulls.covered.repos import UNLISTED
 
 Connection = psycopg.Connection[Any]
@@ -63,9 +69,12 @@ _PAGE: LiteralString = " ORDER BY p.repo_id, p.number LIMIT %(limit)s) p"
 _COLUMNS: LiteralString = (
     "s.id, s.repo_id, s.number, s.full_name, s.title, s.author, s.draft, s.base, s.head, s.head_sha, s.mergeable,"
     " s.mergeable_current, s.ci, s.read_at, s.responsible_task, s.display_only, s.result1, s.on_head1, s.result2,"
-    " s.on_head2"
+    " s.on_head2, s.known"
 )
-"""The columns of the answer in the order `_row` takes them."""
+"""The columns of the answer in the order `_row` takes them; `known` says whether the stored `open` is a fact."""
+_KNOWN: LiteralString = "(r.state = 'covered' AND " + created.ANSWERED_PULL + ")"
+"""`created.ANSWERED_PULL` and `created.READABLE_REPO`, here of the repository `r`: the rule by which the counts take a
+pull request or leave it out (`shown.store`, `shown.settle`)."""
 STATES: LiteralString = (
     "SELECT "
     + _COLUMNS
@@ -79,7 +88,7 @@ STATES: LiteralString = (
     + _SHOWN["review2_result"]
     + " AS result2, "
     + _SHOWN["review2_on_head"]
-    + " AS on_head2 FROM (SELECT p.* FROM hub.core_pull"
+    + " AS on_head2, true AS known FROM (SELECT p.* FROM hub.core_pull"
     + _ROWS
     + " AND EXISTS (SELECT 1 FROM hub.core_repo l WHERE l.id = p.repo_id AND l.unlisted_at IS NULL"
     " AND l.full_name IS NOT NULL)"
@@ -88,8 +97,9 @@ STATES: LiteralString = (
     + review_source.join()
     + ") UNION ALL (SELECT "
     + _FIELDS
-    + ", true, p.review1_result, p.review1_on_head, p.review2_result, p.review2_on_head FROM (SELECT p.*"
-    " FROM hub.covered_pull"
+    + ", true, p.review1_result, p.review1_on_head, p.review2_result, p.review2_on_head, "
+    + _KNOWN
+    + " FROM (SELECT p.* FROM hub.covered_pull"
     + _ROWS
     + " AND EXISTS (SELECT 1 FROM hub.covered_repo c WHERE c.id = p.repo_id AND ((c.state = 'covered'"
     " AND c.reconciled_at IS NOT NULL AND NOT c.only_created) OR (p.platform AND c.state <> 'retired')) AND "
@@ -131,10 +141,14 @@ def _review(result: str | None, on_head: bool) -> dict[str, Any]:
 
 
 def _row(row: Sequence[Any], wgs: frozenset[UUID]) -> dict[str, Any]:
-    """One row of the answer from the stored values (module docstring)."""
+    """One row of the answer from the stored values; one the hub does not know to be open as GitHub's answer is missing
+    (module docstring)."""
     ident, _repo, number, name, title, author, draft, base, head, head_sha, mergeable, current, ci, read_at, *rest = row
-    task, display_only, result1, on_head1, result2, on_head2, task_number, wg = rest
+    task, display_only, result1, on_head1, result2, on_head2, known, task_number, wg = rest
     visible = task is not None and wg in wgs
+    if not known:
+        base = head = created.UNREAD
+        mergeable, current, read_at = None, False, None
     return {
         "id": str(ident),
         "repo": name,
