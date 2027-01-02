@@ -396,9 +396,7 @@ describe('merge by the hub', () => {
       renderSection(t);
       await waitFor(() => expect(settle).not.toBeNull());
       // the live frame reads everything again while the first answer is on its way
-      act(() =>
-        t.store.update('repos', (state) => ({ ...state, changes: { ...state.changes, [t.org]: 1 } })),
-      );
+      act(() => t.store.update('repos', (state) => ({ ...state, changes: { ...state.changes, [t.org]: 1 } })));
       await screen.findByTestId('merge.conditions');
       expect(shownPoints().checks).toBe('met');
       await act(async () => settle!());

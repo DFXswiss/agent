@@ -621,15 +621,19 @@ describe('the reviews of a release', () => {
     expect(shown()).toHaveLength(12);
   });
 
-  it('keeps a page that came meanwhile, with the failure, when the refresh cannot read as far', async () => {
-    const { given, refresh, page, shown } = await racing();
+  it('says the failure when a refresh cannot read as far as a page that came meanwhile, and reads all of it again', async () => {
+    const { t, given, refresh, page, shown } = await racing();
     await answered(() => page.go());
     given.now = () => {
       throw new HubError('unavailable', 503);
     };
     await answered(() => refresh.go());
     expect(await screen.findByTestId('release.reviews.unread')).toBeVisible();
-    expect(shown()).toHaveLength(12);
+    // states nobody knows now are not shown
+    expect(shown()).toEqual([]);
+    given.now = () => answer(t.wg);
+    fireEvent.click(screen.getByTestId('release.reviews.unread.retry'));
+    await waitFor(() => expect(shown()).toHaveLength(12));
   });
 
   it('asks for one further page at a time, and reads as far again as is shown or asked for', async () => {

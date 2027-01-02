@@ -11,7 +11,7 @@ import {
   signText,
 } from '../../../src/core/crypto/agent';
 import { CryptoError } from '../../../src/core/crypto/errors';
-import { buildEntries, type LogFields, signLogEntry, logBody } from '../../../src/core/log/entries';
+import { buildEntries, checkLogEntry, type LogFields, signLogEntry, logBody } from '../../../src/core/log/entries';
 import { agentSlots, confirmedSlots, missingCredWraps, missingWraps } from '../../../src/core/log/catchup';
 import { credentialLosses } from '../../../src/core/credentials/rotation';
 import { checkEvent } from '../../../src/core/log/events';
@@ -102,9 +102,8 @@ describe('the agent member of genesis and accept', () => {
     const genesis = { type: 'genesis', subject: alice.id, pub: alice.identity.public(), default_wg: world.defaultWg };
     for (const agent of ['x', null, []]) {
       const fields = { ...genesis, private: true, agent } as unknown as LogFields;
-      expect(await code((async () => logBody({ org: world.org, head: null }, alice.id, fields, TS))())).toBe(
-        'header_invalid',
-      );
+      const body = logBody({ org: world.org, head: null }, alice.id, fields, TS);
+      expect(await code((async () => checkLogEntry({ body, sig: '' }))())).toBe('header_invalid');
     }
   });
 });
