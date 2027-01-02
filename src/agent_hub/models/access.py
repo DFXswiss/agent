@@ -1780,7 +1780,8 @@ class Pass:
         """False: `pool_org` writes no prepared row (`Scope.store`), for a caller that takes the audit lock only
         later."""
         self.shared: dict[Any, Any] | None = None
-        """While `decide_again` decides for several sessions in one transaction, what no decision writes, read once:
+        """While `decide_again` decides for several sessions in one transaction, and for the looks of one pass of the
+        periodic review (`agent_hub.models.occasions`), what no decision writes, read once:
         the organizations' subscriptions as `_shared` reads them (`OrgReads`), the drafts per device and model family
         with the owners the device may open (`_shared`), an owner's own record (`has_record`) and duplicate
         account (`_walked`), the limits and the records on probation of the same keys (`candidates`), and that the
