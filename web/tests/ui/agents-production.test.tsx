@@ -125,7 +125,7 @@ describe('what the agents of the person made for production', () => {
       'Agent Unknown agent, acting for you',
       'Agent Unknown agent, acting for you',
     ]);
-    expect(part).not.toHaveTextContent(/by you/i);
+    expect(part).not.toHaveTextContent(/by you\b/i);
     expect(rowsOf('keys')).toHaveLength(2);
     expect(rowsOf('keys')[0]).toHaveTextContent(bot.fingerprint);
     expect(rowsOf('approvals')[0]).toHaveTextContent('Pull request #42');

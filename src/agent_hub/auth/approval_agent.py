@@ -4,8 +4,8 @@ A person approves with a passkey. Their agent with full access approves with its
 certificate names: it makes no new key and holds none of the person. The routes of the approval passkeys take the
 agent's form:
 
-- `begin` (`POST /v1/me/approval-passkeys/register/begin {own_key: true}`): a challenge of `agent_hub.agents.proof` over the agent,
-  its key line and its person (`ask_of`), in the place of creation options.
+- `begin` (`POST /v1/me/approval-passkeys/register/begin {own_key: true}`): a challenge of `agent_hub.agents.proof`
+  over the agent, its key line and its person (`ask_of`), in the place of creation options.
 - `finish` (`POST /v1/me/approval-passkeys/register/finish {proof_id, signature}`): the agent's signature over that
   challenge, once; the agent's own key is its approval key from then on (`agents.production.register_key`). The person
   is told (`agent_act`, `approval_key_add`), and the audit rows `agent.proof` carry `proof: agent_key`.

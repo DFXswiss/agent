@@ -39,6 +39,7 @@ async def register_finish(
 async def approval_passkeys_list(
     context: Context,
     principal: CurrentPrincipal,
+    *,
     limit: str | None = None,
     after: str | None = None,
     first: str | None = None,
