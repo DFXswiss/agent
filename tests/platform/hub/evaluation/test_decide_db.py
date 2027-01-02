@@ -466,8 +466,7 @@ def test_views_that_age_together_are_all_marked_and_a_newer_decision_keeps_its_o
     repo = _many(owner, hub_pool)
     late = NOW + timedelta(seconds=hubfacts.MAX_AGE_S)
     built = NOW - timedelta(minutes=1)
-    expires = decide._expires_in(hub_pool, NOW)
-    assert expires == hubfacts.MAX_AGE_S - 60
+    assert decide._expires_in(hub_pool, NOW) == [hubfacts.MAX_AGE_S - 60], "one time for all views of one build time"
     with hub_pool.connection() as connection, connection.transaction():
         keys = {"oldest": NOW, "repo": repo, "number": LAST - 1, "most": 5}
         [(_repo, number, read_at, view, newer, org)] = connection.execute(decide._AGED, keys).fetchall()
@@ -479,7 +478,7 @@ def test_views_that_age_together_are_all_marked_and_a_newer_decision_keeps_its_o
     )
     assert decide.age(hub_pool, late) == (LAST - FIRST_COPY + 2, [(repo, LAST)])
     assert set(_marks(owner).values()) == {True}
-    assert decide._expires_in(hub_pool, late) is None
+    assert decide._expires_in(hub_pool, late) == []
     counted = decide.sweep(_context(hub_pool, FixedClock(built), *ALL_ON), batch=False)
     assert counted == {}
 

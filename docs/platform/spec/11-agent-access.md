@@ -477,7 +477,7 @@ An agent of the person asks for one (`POST /v1/orgs/{org}/person-acts` with `req
 An agent's name of an account proves nothing: for a repository the hub does not keep, GitHub names the account to the central executor before anything is read or shown.
 The three that change something refuse an agent paired to a session (`mode_needs_instruction`).
 The release of a pull request that changes rules documents ([ADR-4767](../adr/4767-rules-documents-change-alone-and-with-an-admins-release.md), `POST /v1/orgs/{org}/pulls/{owner}/{name}/{number}/rules-release`) the person's own agents pass on: a local agent and the hosted orchestrator with `pr release-rules`, the hosted orchestrator also with the operation `github.release_rules`.
-The hub checks itself that the person whose agent it is is an admin of that repository on GitHub, and refuses an agent that acts as a session (`mode_needs_instruction`).
+The hub checks itself that the person whose agent it is is an active admin of the organization the repository belongs to, for which they need no GitHub account, or an admin of that repository on GitHub, and refuses an agent that acts as a session (`mode_needs_instruction`).
 `POST /v1/me/agents` is admitted and decided by
 its handler (KOR-62): an agent of an account with a passkey gets `403 forbidden` (the concept requires the person's
 passkey approval of every new orchestrator, idea 34, ADR-056 §4a and E-49; the agent tool's `pair` opens the pairing

@@ -298,8 +298,8 @@ def test_one_place_reads_as_the_workgroup_route_read_it(checkpoints: Checkpoints
 
 
 def test_the_rights_of_all_named_workgroups_are_one_statement(ops: Ops) -> None:  # noqa: F811
-    """`rights.readable_wgs` reads the user's own access to every named workgroup in one statement; `can` runs only for
-    a known workgroup the user's own access does not open (the support release), never once per workgroup."""
+    """`rights.readable_wgs` reads the user's access to every named workgroup in one statement, whether the user's own
+    access opens it or not, and never asks `can` per workgroup."""
     scene = ops.scene
     hidden = [UUID(hidden_workgroup(ops)) for _ in range(3)]
     wgs = [UUID(scene.wg), *hidden, UUID(new_id())]
@@ -314,14 +314,13 @@ def test_the_rights_of_all_named_workgroups_are_one_statement(ops: Ops) -> None:
         rights.can = counted
         try:
             writer = rights.readable_wgs(connection, UUID(scene.writer.id), wgs)
-            assert asked == []  # the writer's own access opens all four known workgroups
             reader = rights.readable_wgs(connection, UUID(scene.reader.id), wgs)
         finally:
             rights.can = original
         org = UUID(scene.org)
     assert writer == dict.fromkeys(wgs[:4], org)
     assert reader == {UUID(scene.wg): org}
-    assert sorted(map(str, asked)) == sorted(map(str, hidden))  # the unknown workgroup is never asked
+    assert asked == []
 
 
 def test_no_workgroup_and_no_place_answer_nothing_from_their_statement(ops: Ops) -> None:  # noqa: F811

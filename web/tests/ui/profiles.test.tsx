@@ -29,6 +29,10 @@ function serve(t: TaskWorld) {
     seq += 1;
     return { results: [{ id: event.header.id, scope_id: t.wg, scope_seq: seq }] };
   });
+  // settings count as saved only once the hub took their merge rules
+  const constraints = `/v1/workgroups/${t.wg}/merge-constraints`;
+  t.client.on(`GET ${constraints}`, () => ({ constraints: null, newest_seq: seq, state: 'current' }));
+  t.client.on(`PUT ${constraints}`, () => ({}));
 }
 
 describe('workgroup profiles and merge rules', () => {
