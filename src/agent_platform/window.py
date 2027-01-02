@@ -1019,7 +1019,7 @@ is `unknown` (KONZEPT E-106, ADR-4783)."""
 
 def _record(row: dict[str, Any], record: object) -> str | None:
     """The words of the task's attention record (`RECORDS`, else `CATEGORIES`), None for a record of another task or
-    of a category that needs nobody (`working`, `pending`, `unknown`, `done`)."""
+    for one without words of its own in a category that needs nobody (`working`, `pending`, `unknown`, `done`)."""
     if not isinstance(record, dict) or record.get("task_id") != row.get("task_id"):
         return None
     key = (str(record.get("category")), str(record.get("reason")))

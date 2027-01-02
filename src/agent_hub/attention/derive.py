@@ -117,7 +117,8 @@ record of rule 2b (ADR-4759):
    else `done/pull_*` (`PULL_LACKS`: nobody is asked, the task's agent, the hub or another person has the next step);
    neither has a ref, the entry names its pull requests itself; a task without a main session that the hub is to start
    for the repair of an ignored row (`Inputs.repair_since`, ADR-5456) → `pending/repair_place` (`REPAIR_PLACE`) with
-   `since` the time it became due; any other task that never had a main session (a captured task nobody started) → `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task whose live
+   `since` the time it became due; any other task that never had a main session (a captured task nobody started) →
+   `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); a task whose live
    main session holds a prompt no turn took yet (`Inputs.prompt_waits`, ADR-4783) → `pending/device` (`PROMPT_WAITS`):
    the next turn is on its way, so what the last one left is neither a result nor an unproven end; a task that rested
    15 minutes and whose end the hub cannot prove (`UNPROVEN`, ref: the main session): nobody checked the end of its

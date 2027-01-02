@@ -17,6 +17,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from agent_runner.notices.delivery import TEXT_MAX
 from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NOT_CONTRACT
+from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.redrepair.support import OVER_HOUR, REPO, Red
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -87,6 +88,21 @@ def test_another_session_or_device_gets_and_reports_nothing(red: Red) -> None:
     assert red.report(notice, session)[0] == 404
     foreign = red.ops.fleet.client(red.ops.scene.other_device).get("/v1/device/notices").json()["notices"]
     assert [item for item in foreign if item["kind"] == "note"] == []
+    assert red.orders()[0][3] is False
+
+
+def test_the_order_of_another_device_is_answered_as_an_id_nobody_has(red: Red) -> None:
+    """Red before: the answers told a device which IDs are orders of another one."""
+    session = red.started(_ordered(red))
+    [notice] = red.notices()
+    red.ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", red.ops.scene.other_device.id, session)
+    _task, own = red.task()
+
+    def answers(key: str) -> list[tuple[int, Any]]:
+        covered = ([key], [own], [key, own])
+        return [red.report({"id": key, "covers": covers}, by) for covers in covered for by in (session, own)]
+
+    assert answers(notice["id"]) == answers(new_id())
     assert red.orders()[0][3] is False
 
 

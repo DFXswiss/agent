@@ -1785,6 +1785,7 @@ While it is on, `/o/:org` shows the start page of net free instead ("Start page 
     - Deutsch: Wartet und läuft von selbst weiter
     - When (the hub's record): every `pending` record except those of `starting` and `paused` below (ADR-4759); the reason beside the word names the cause
     - When (the hub's record): so also `pending/device` of a resting task whose prompt its computer has not handed to the agent yet (ADR-4783 section 2)
+    - When (the hub's record): and `pending/repair_place` of a task that repairs an ignored row and gets its agent once one of the few places for such repairs is free (ADR-5456)
   - State: `unknown`
     - English: Unknown
     - Deutsch: Unbekannt

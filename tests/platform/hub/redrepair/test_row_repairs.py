@@ -10,16 +10,21 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from psycopg.types.json import Jsonb
 
+from agent_hub.attention import store as attention
 from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.notices import row_repair
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls.store import prompt_lock
+from agent_hub.profiles import store as profiles
+from agent_hub.profiles.model import BUILTIN
 from agent_hub.pulls.redbranch import told as red_told
+from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import RECOVERY_REASON, RETRY_REASON, ROW_REPAIR_REASON
 from agent_hub.sessions.recovery import MAX_ATTEMPTS
 from agent_hub.stream.publish import MemoryPublisher
-from agent_hub.tasks import repair_starts
+from agent_hub.tasks import repair_due, repair_starts
 from agent_runner.notices.delivery import TEXT_MAX
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.redrepair.support import MINUTE, OVER_HOUR, REPO, Red
@@ -38,10 +43,13 @@ def woken(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     return found
 
 
-def _capture(red: Red, entry: str = RUN, **target: str) -> str:
-    """A session assigns the entry to `task_id`, else to a task it captures; that task."""
+def _capture(red: Red, entry: str = RUN, *, profile: str | None = None, **target: str) -> str:
+    """A session, of a task with the built-in `profile`, assigns the entry to `task_id`, else to a task it captures;
+    that task."""
     ops = red.ops
-    _asking, session = ops.session()
+    asking, session = ops.session()
+    if profile is not None:
+        _profiled(red, asking, profile)
     body, task = ops.request(session, "task.capture"), new_id()
     if not target:
         meta = ops.scene.wg_event(ops.device, "task.meta", task=task)
@@ -53,6 +61,24 @@ def _capture(red: Red, entry: str = RUN, **target: str) -> str:
     answer = ops.register(body)
     assert (answer.status_code, answer.json()["state"]) == (200, "accepted"), answer.text
     return task
+
+
+def _profiled(red: Red, task: str, name: str) -> None:
+    red.ops.desk.execute("UPDATE hub.task SET agent_profile = %s WHERE id = %s", Jsonb(BUILTIN[name].as_json()), task)
+
+
+def _record(red: Red, task: str, *, derived: bool = False) -> tuple[Any, ...]:
+    """Category, reason, beginning and next step of the task's record; `derived`: after another derivation."""
+    if derived:
+        with red.ops.hub.pool.connection() as connection, connection.transaction():
+            attention.refresh_all(connection, [UUID(task)], red.clock(), Effects())
+    asked = "SELECT category, reason, since, hub_next FROM hub.task_attention WHERE task_id = %s"
+    [found] = red.rows(asked, task)
+    return found
+
+
+def _assigned(red: Red, task: str) -> Any:
+    return red.rows("SELECT assigned_at FROM hub.entry_repair WHERE task_id = %s", task)[0][0]
 
 
 def _ignored(red: Red, *entries: str, result: str = "fail", hours: int = 48) -> None:
@@ -150,6 +176,45 @@ def test_an_owner_who_may_no_longer_write_gets_no_session(red: Red) -> None:
     assert _sessions(red, task) == []
 
 
+@pytest.mark.parametrize("profile", ["read_only", "review"])
+def test_a_task_captured_by_a_session_that_may_not_repair_is_not_started(red: Red, profile: str) -> None:
+    """Red before: the task had no profile, so the session of the hub had every right. It waits for a person."""
+    task = _capture(red, profile=profile)
+    assert red.rows("SELECT agent_profile->>'name' FROM hub.task WHERE id = %s", task) == [(profile,)]
+    assert _run(red) == {"no_right": 1}
+    assert _sessions(red, task) == []
+    assert _record(red, task, derived=True)[:2] == ("done", "unstarted")
+
+
+def test_a_captured_task_works_within_the_profile_of_its_session(red: Red) -> None:
+    task = _capture(red, profile="development")
+    assert _run(red) == {"started": 1}
+    with red.ops.hub.pool.connection() as connection:
+        found = profiles.effective(connection, red.main(task))
+    assert found == BUILTIN["development"]
+
+
+@pytest.mark.parametrize("profile", ["read_only", "development"])
+def test_a_named_task_with_more_rights_than_the_session_that_named_it_is_not_started(red: Red, profile: str) -> None:
+    """Red before: a limited session could have the hub start a task without limits."""
+    task = _capture(red, profile=profile, task_id=red.ops.scene.new_task())
+    _ignored(red)
+    assert _run(red, OVER_HOUR) == {"no_right": 1}
+    assert _sessions(red, task) == []
+    if profile == "development":  # within that session's profile it is
+        _profiled(red, task, profile)
+        assert _run(red) == {"started": 1}
+
+
+def test_a_named_task_of_another_owner_is_not_started(red: Red) -> None:
+    """Red before: a start would use the model access of a person who asked for nothing."""
+    task = _named(red)
+    _ignored(red)
+    red.owned(str(red.rows("SELECT asking_task_id FROM hub.entry_repair")[0][0]), red.ops.scene.admin)
+    assert _run(red, OVER_HOUR) == {"no_right": 1}
+    assert _sessions(red, task) == []
+
+
 def test_a_list_that_ignores_the_row_later_starts_its_task_at_once(red: Red, woken: list[str]) -> None:
     """The row of `develop` names the task only hours after the assignment: the stored list wakes the job."""
     task = _named(red)
@@ -232,6 +297,33 @@ def test_a_few_work_at_once_and_the_end_of_a_turn_starts_the_next(red: Red, woke
     assert len(woken) == 6
     assert _run(red) == {"started": 1, "full": 1}
     assert [len(_sessions(red, task)) for task in tasks] == [1, 1, 1, 1, 0]
+
+
+def test_a_task_without_a_place_says_so_until_it_starts(red: Red) -> None:
+    """Red before: its record said that nobody started it, and neither the cause nor the beginning (KONZEPT E-106)."""
+    tasks = _five(red)
+    assert _run(red) == {"started": 3, "full": 1}
+    for task in tasks[3:]:
+        assert _record(red, task) == ("pending", "repair_place", _assigned(red, task), "continues")
+    red.move(red.main(tasks[0]), "stopped")
+    assert _run(red) == {"started": 1, "full": 1}
+    assert _record(red, tasks[3])[1] != "repair_place"
+    assert _record(red, tasks[4])[:2] == ("pending", "repair_place")
+    red.clock.advance(25 * OVER_HOUR)  # no longer due, and its row is not ignored
+    assert _record(red, tasks[4], derived=True)[:2] == ("done", "unstarted")
+
+
+def test_a_named_task_says_its_wait_when_only_the_hour_made_it_due(red: Red) -> None:
+    """Nothing else derives its record again at that moment, so the pass that finds no place does."""
+    for number in range(repair_starts.AT_ONCE):
+        _capture(red, f"run{number}")
+    assert _run(red) == {"started": 3}
+    task = _named(red)
+    _ignored(red)
+    assert _record(red, task, derived=True)[1] != "repair_place"
+    assert _run(red, OVER_HOUR) == {"full": 1}
+    due = _assigned(red, task) + repair_due.UNSTARTED
+    assert _record(red, task) == ("pending", "repair_place", due, "continues")
 
 
 def test_the_end_of_a_turn_of_another_task_wakes_nothing(red: Red, woken: list[str]) -> None:
@@ -378,6 +470,19 @@ def test_another_session_or_device_gets_and_reports_nothing(red: Red) -> None:
     assert [item for item in foreign if item["kind"] == "note"] == []
     red.close(task)
     assert red.notices() == []
+
+
+def test_the_order_of_another_device_is_answered_as_an_id_nobody_has(red: Red) -> None:
+    """Red before: the answers told a device which IDs are sessions of another one."""
+    foreign = red.started(_started(red))
+    red.ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", red.ops.scene.other_device.id, foreign)
+    _task, own = red.task()
+
+    def answers(key: str) -> list[tuple[int, Any]]:
+        covered = ([key], [own], [key, own])
+        return [red.report({"id": key, "covers": covers}, by) for covers in covered for by in (key, own)]
+
+    assert answers(foreign) == answers(new_id())
 
 
 def test_names_of_a_list_stay_data() -> None:
