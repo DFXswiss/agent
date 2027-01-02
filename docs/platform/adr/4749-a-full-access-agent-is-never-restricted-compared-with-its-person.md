@@ -323,12 +323,15 @@ The platform then offers the closest possible way and names it.
   Closest way: a further agent or another sign-in method of the account, and an authenticator at the agent's computer where there is one.
 - **A provider's check for humans** ([E-39](../KONZEPT.md#e-39)).
   The provider asks for a human, so the platform gives a program no answer to it.
-  The platform sets no rule of its own against the agent here: the tool answers an agent's click at once `not_done` with `provider_asks_human`, the state of the login and the closest ways, and the device answers the request `needs_human` and does not click.
+  The platform sets no rule of its own against the agent here: the tool answers an agent's click at once `not_done` with `provider_asks_human`, the state of the login and the closest ways, and the device answers that request itself `needs_human`, never the login, and does not click.
+  The login's responses and the picture the owner clicks into stay as they are.
   The person is told at once as well, after the fact and never blocking: the click reaches the hub as a request of the agent, and the hub records it with agent and person and sends the person its notice (`agent.account_change`, `device_request`).
   Closest way: `subscriptions check --relay`, `subscriptions login --automatic`, a login that exists already, or an API key.
 - **The sign-in at a model provider, a mailbox provider, GitHub's device page or Telegram.**
   The provider's page asks for the account's owner, and Telegram sends its code to the owner's devices and asks the owner's two-step password.
   The platform hands the page's address and code to the agent that asks for them (`--show-page`, `--out`, `src/agent_platform/signinpage.py`), takes what the provider gave back from the agent's standard input, and names in every answer what the sign-in waits for.
+  `subscriptions check` and `subscriptions add-many` take no option that asks for a page, so in a session their answers carry its address and code in no field and no text and name the command that answers them.
+  A file of `--out` that cannot be written is refused before the sign-in is sent; one that cannot be written once the page is there is answered with the `request_id` of the running sign-in.
   `mailbox signin` and `vault telegram` run that way in phases through a device (the device requests `mailbox.signin` and `telegram.signin`, 11-agent-access.md section 8.4), in a session as anywhere: the redirected address of the mailbox's provider, and Telegram's code and password, each arrive in a call of their own.
   Closest way: a stored login, token or key; `github connect --token` and `--from-gh` for GitHub, and `mailbox add` for a mailbox with a password.
 - **The list of keys on a device that receives a deploy.**

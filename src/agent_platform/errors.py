@@ -818,6 +818,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "writes them to a file only you read (a path that can be written; in a session a staged output). Nothing was "
         "sent."
     ),
+    ("invalid_argument", "page_not_written"): (
+        "The sign-in was sent and runs (`request_id`), but the file of `--out` could not be written when its page "
+        "came, so nothing of the page was given out: run the command again with `--request <request_id>` and "
+        "`--show-page`, or with `--out FILE` and a path that can be written. Start no second sign-in."
+    ),
     ("invalid_argument", "owner_only"): (
         "This command replaces or shows the passwords of the mail provider; it needs the account's own identity, which "
         "an agent of a person never holds. Your user sets a mailbox password in the provider's web panel; then store "

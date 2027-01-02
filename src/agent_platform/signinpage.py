@@ -9,7 +9,8 @@ finishes it with its own means, and every answer says what the sign-in waits for
 - `--show-page`: the answer carries `address` and, where there is one, `code`, both named in `secret_fields`.
 - `--out FILE`: address and code are written to FILE (JSON `{address, code?}`, mode 0600, never through a link) and
   the answer names only the file; in a session FILE is a path the MCP server staged for the call
-  (`relay.STAGED_OUTPUTS`).
+  (`relay.STAGED_OUTPUTS`). A FILE that cannot be written is refused before the sign-in is sent (`writable`); one that
+  cannot be written once the page is there is `page_not_written`, which names the `request_id` of the running sign-in.
 - Neither option on a person's computer: the page opens in the browser as before (only when the sign-in starts).
 - Neither option in a session (`relay.relay_path`): no browser is started and the answer carries neither address nor
   code; `next` names the command that answers them.
@@ -76,24 +77,45 @@ def options(sub: Any) -> None:
 
 
 def ask(args: Any) -> Ask:
-    """The options of `options` as given; both at once are `invalid_argument` (`page`), before anything is sent."""
+    """The options of `options` as given, before anything is sent: both at once, or a file of `--out` that cannot be
+    written (`writable`), are `invalid_argument` (`page`)."""
     show, out = getattr(args, "show_page", False) is True, getattr(args, "out", None)
     if show and out is not None:
         raise PlatformError("invalid_argument", reason="page")
-    if out is not None and (not isinstance(out, str) or not out):
-        raise PlatformError("invalid_argument", reason="page")
+    if out is not None:
+        if not isinstance(out, str) or not out:
+            raise PlatformError("invalid_argument", reason="page")
+        writable(out)
     return Ask(show, out)
 
 
-def write(path: str, page: Mapping[str, str]) -> None:
-    """The page in a file only its owner reads; a path that cannot be written so is `invalid_argument` (`page`)."""
+def writable(path: str) -> None:
+    """Whether `write` can write `path`, tried before the sign-in is sent: a file that is there is opened for writing
+    and left as it is, one that is not is made and removed again. A path that cannot be written so (no directory, no
+    right, a link, a directory) is `invalid_argument` (`page`): nothing was sent."""
     try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        try:
+            descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        except FileExistsError:
+            os.close(os.open(path, os.O_WRONLY | os.O_NOFOLLOW))
+            return
+        os.close(descriptor)
+        os.unlink(path)
     except OSError:
         raise PlatformError("invalid_argument", reason="page") from None
-    with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-        os.fchmod(handle.fileno(), 0o600)  # also a file that was there with another mode
-        handle.write(json.dumps(dict(page)) + "\n")
+
+
+def write(path: str, page: Mapping[str, str], request_id: object = None) -> None:
+    """The page in a file only its owner reads. `ask` tried the path before the sign-in was sent; one that cannot be
+    written now all the same is `page_not_written`, which says that the sign-in runs and names its `request_id`."""
+    try:
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            os.fchmod(handle.fileno(), 0o600)  # also a file that was there with another mode
+            handle.write(json.dumps(dict(page)) + "\n")
+    except OSError:
+        named = {"request_id": request_id} if isinstance(request_id, str) else {}
+        raise PlatformError("invalid_argument", reason="page_not_written", **named) from None
 
 
 def shown(
@@ -124,7 +146,7 @@ def shown(
     plain = {name: value for name, value in result.items() if name not in PAGE_FIELDS}
     named = "`address`" if code is None else "`address` and `code`"
     if asked.out is not None:
-        write(asked.out, page)
+        write(asked.out, page, result.get("request_id"))
         plain["page"] = {"path": asked.out, "fields": sorted(page)}
         plain["next"] = f"finish the page with {named} of the file; {then}"
     elif asked.show:

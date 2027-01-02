@@ -190,7 +190,9 @@ subscriptions do not replace each other:
   and does not click. A hub that does not take it is the second entry `notice` with its own error.
 - `subscriptions add|login [--show-page | --out FILE]`: the page of the sign-in for an agent
   (`agent_platform.signinpage`): its address and code in the answer or a file, never in a browser the tool starts, on
-  standard error or in a text of the answer.
+  standard error or in a text of the answer. `subscriptions check` and `add-many` take no such option: in a session
+  their answer to a login that waits at `authorize` carries neither, and its `next` names `login --request <id> --wait
+  0 --show-page`, which answers them.
 - Every login's root to such a device says `extended: true`: the tool understands `verify`, `authorize.reason`
   and the new progress stages (`devicereq`).
 - `subscriptions add|login --vnc` (ADR-106, only with a device that announced `vnc`):
@@ -1762,8 +1764,10 @@ def _entries(account: Account, args: Any, context: Context) -> list[dict[str, An
     return entries
 
 
-def _followed(record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
-    """The result of one login of `add-many` as it was read last."""
+def _followed(context: Context, record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -> dict[str, Any]:
+    """The result of one login of `add-many` as it was read last. The command takes no option that asks for a page:
+    in a session a login that waits at `authorize` carries its address and code in no field and no text, and its
+    `next` names the command that answers them (`_page`)."""
     result = {
         "subscription_id": record_id,
         "request_id": prepared["id"],
@@ -1773,7 +1777,7 @@ def _followed(record_id: str, prepared: dict[str, Any], found: dict[str, Any]) -
     step = next_step(prepared, found)
     if step is not None:
         result["next"] = step
-    return result
+    return _page(signinpage.NOT_ASKED, context, prepared, result, opens=False)
 
 
 def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -1814,10 +1818,10 @@ def add_many(account: Account, args: Any, context: Context) -> dict[str, Any]:
                 if pause is None:
                     raise
                 time.sleep(pause)
-                results.setdefault(record_id, _followed(record_id, prepared, {"step": "waiting"}))
+                results.setdefault(record_id, _followed(context, record_id, prepared, {"step": "waiting"}))
                 open_ones += 1
                 continue
-            results[record_id] = _followed(record_id, prepared, found)
+            results[record_id] = _followed(context, record_id, prepared, found)
             open_ones += found["step"] not in STEPS
         if open_ones == 0 or time.monotonic() >= deadline:
             break
@@ -1865,7 +1869,7 @@ def _newest_frame(view: dict[str, Any]) -> dict[str, Any] | None:
     return frames[-1] if frames else None
 
 
-def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
+def check(account: Account, args: Any, context: Context) -> dict[str, Any]:
     """`subscriptions check` (module docstring): the state of one login, its newest picture and the person's click."""
     _wait_option(args)
     if args.click is not None and args.relay:
@@ -1925,7 +1929,9 @@ def check(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     step = next_step(prepared, found)
     if step is not None:
         result["next"] = step
-    return result
+    # the page of a login that waits at `authorize` is given out only where the caller asks for it (`login --request
+    # ... --show-page` or `--out`): in a session this answer carries its address and code in no field and no text
+    return _page(signinpage.NOT_ASKED, context, prepared, result, opens=False)
 
 
 def mailbox(account: Account, args: Any, context: Context) -> dict[str, Any]:
