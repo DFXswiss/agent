@@ -7,7 +7,7 @@
 -- rows of this table instead of every object of the organization for each chunk, a sum that grew with every archive.
 --
 -- `hub.context_object.child` marks an archive: written with the object, never changed, kept in
--- `hub.context_object_removed`. Every object stored before is a checkpoint, a log or a workspace copy of a main session
+-- `hub.context_object_removed` (NULL in the rows removed before, which were no archives of subagents). Every object stored before is a checkpoint, a log or a workspace copy of a main session
 -- (the hub refused a subagent's), so the default is their value. The partial index `context_object_main` holds the
 -- complete checkpoints of main sessions alone: what reads "the newest checkpoint of the task" no longer passes the
 -- archives of the task's subagents.
@@ -29,7 +29,7 @@
 ALTER TABLE hub.context_object ADD COLUMN child boolean NOT NULL DEFAULT false;
 CREATE INDEX context_object_main ON hub.context_object (task_id, session_id, id DESC)
   WHERE state = 'complete' AND kind = 'context' AND NOT child;
-ALTER TABLE hub.context_object_removed ADD COLUMN child boolean NOT NULL DEFAULT false;
+ALTER TABLE hub.context_object_removed ADD COLUMN child boolean;
 CREATE OR REPLACE FUNCTION hub.context_object_removed() RETURNS trigger
   LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 BEGIN
