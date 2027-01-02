@@ -119,7 +119,9 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Such functions belong to the central executor of the platform, never to a runner device; this applies to devices that run today as well.
   [KONZEPT E-109](docs/platform/KONZEPT.md#e-109) changes this for the subscription login alone ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a): a runner device carries it out, in an ordinary work VM of the kind every task session gets, from the same devices and through their queue.
   The hub host runs no login, neither in a container nor in a VM nor as a process.
-  Never build a separate kind of login VM, a login container, or a proxy, a list of destinations or a bound for logins alone.
+  Never build a separate kind of login VM, a login container, or a proxy or a list of destinations for logins alone.
+  A login takes its room from the existing pool and queue of the work VMs: never build a capacity bound for logins alone, such as a limit of their memory, a limit of how many run at the same time, or a pool or queue of their own.
+  A limit on how often the platform repeats its own login after failures is no such bound.
   The login program and the token stay outside the VM, and so does the password of the mailbox.
   Tokens, mailbox passwords and codes stay out of every log and every rest of the VM, and the VM is deleted after the login, also after one that failed or was cancelled.
   For that login alone the device opens the record and seals the new login; measuring and renewing stay with the central executor.

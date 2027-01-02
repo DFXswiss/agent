@@ -548,7 +548,9 @@ So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential 
 Each of these is a defect:
 
 - A change runs the browser of a login anywhere but in an ordinary work VM of a runner device, of the kind every task session gets, or lets a login pass over the queue of its device.
-- A change adds or extends a separate kind of login VM, or gives logins an image, a size, a proxy, a list of destinations or a bound of their own.
+- A change adds or extends a separate kind of login VM, or gives logins an image, a size, a proxy or a list of destinations of their own.
+- A change gives logins a capacity bound of their own: a limit of their memory, a limit of how many run at the same time, or a pool or queue beside the one of the work VMs.
+  A limit on how often the platform repeats its own login after failures is no such bound and no defect.
 - A change lets the hub host run a login, as a process, in a container or in a VM, or lets the hub send one to the central executor.
 - A change adds or extends a login container, on any host.
 - A change brings the login program, the token or the password of the mailbox into the VM, or leaves a token, a mailbox password or a code in a log or in a rest of the VM.
