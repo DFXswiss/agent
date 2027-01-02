@@ -141,6 +141,19 @@ def _write(scene: Scene, seen: unchanged.Seen, now: datetime) -> None:
         assert _keep(connection, scene)
 
 
+def _written(statements: Any, facts: int) -> None:
+    """Print the slowest call of each of the two writes of the kept facts (`_write`) with how many facts are kept."""
+    renewal = timing.shape_of(unchanged._RENEW).digest
+    for item in statements:
+        if item.shape.digest == renewal:
+            name = "unchanged._RENEW"
+        elif item.shape.text.startswith("INSERT INTO hub.core_pull_facts "):
+            name = "hubfacts.keep"
+        else:
+            continue
+        print(f"{name}: largest {item.largest * 1000:.1f} ms of {item.count} calls, {facts:,} kept facts")
+
+
 def _named(admin: Any, scene: Scene) -> dict[str, Any]:
     """The values `HEAD_ROWS` and `FLOW_ROWS` are written with for the repository and the head of the scene."""
     [[github]] = admin.execute(b"SELECT github_id FROM hub.core_repo WHERE id = %s", (scene.stored.repo,)).fetchall()
@@ -248,6 +261,9 @@ def test_each_statement_of_a_build_from_the_mirror_stays_below_the_maximum(
     statements = figures_now.snapshot().statements
     for item in statements:
         print("statement ms largest", round(item.largest * 1000, 1), item.count, item.shape.text[:80])
+    with migrated_db.admin() as admin:
+        [[facts]] = admin.execute(b"SELECT count(*) FROM hub.core_pull_facts").fetchall()
+    _written(statements, facts)
     timed = {item.shape.digest for item in statements}
     for statement in (*mirrored.STATEMENTS, losses.LOST, unchanged._RENEW):
         assert timing.shape_of(statement).digest in timed, statement

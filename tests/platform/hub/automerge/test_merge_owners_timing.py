@@ -515,9 +515,9 @@ def sites(
     the pull request `one`, whose present head the way back proves over `owners.CHAIN_MAX` heads (`LONG`), with
     no creating task, so `owners.ADMIN_OR_OWNER` asks the way of each pull request (after `candidates`): the decision's
     row (`evaluation.decide.row_statement`) and the merge policy's (`mergepolicy.engine.row_statement`) under both
-    switches each, the facts of the pull request flow (`prflow.facts`), the device's review facts
-    (`pulls.device_reviews.BY_NUMBER`, `BY_HEAD`) and the first statement of the attention's pull requests of 100 tasks
-    (`attention.pulls.lacks_sent`)."""
+    switches each, the facts of the pull request flow (`prflow.facts`, printed with the volume they are read from), the
+    device's review facts (`pulls.device_reviews.BY_NUMBER`, `BY_HEAD`) and the first statement of the attention's pull
+    requests of 100 tasks (`attention.pulls.lacks_sent`)."""
     repo, number, _built = one
     owner.execute(LONG, {"repo": repo, "number": number, "chain": owners.CHAIN_MAX, "now": now})
     owner.execute("UPDATE hub.core_repo SET default_branch = 'develop' WHERE org_id = %s", (org,))
@@ -544,6 +544,10 @@ def sites(
         )
     ]
     reviews = {"org": org, "name": name, "head": head, "number": number, "same": device_reviews.SAME_HEAD}
+    [(kept_facts, linked)] = owner.execute(
+        "SELECT (SELECT count(*) FROM hub.core_pull_facts), (SELECT count(*) FROM hub.core_pull_task)"
+    ).fetchall()
+    volume = f"{kept_facts:,} kept facts, {linked:,} task links"
     with hub.pool.connection() as connection:
         found = connection.execute(
             "SELECT hub.core_head_chain(%s, (SELECT head FROM hub.core_pull WHERE repo_id = %s AND number = %s), %s)",
@@ -570,8 +574,8 @@ def sites(
                     )
                 )
         statements += [
-            ("prflow.facts._FACTS", prflow_facts._FACTS, (repo, number)),
-            ("prflow.facts._FACTS_RECORDED", prflow_facts._FACTS_RECORDED, (repo, number)),
+            (f"prflow.facts._FACTS ({volume})", prflow_facts._FACTS, (repo, number)),
+            (f"prflow.facts._FACTS_RECORDED ({volume})", prflow_facts._FACTS_RECORDED, (repo, number)),
             ("device_reviews.BY_NUMBER", device_reviews.BY_NUMBER, reviews),
             ("device_reviews.BY_HEAD", device_reviews.BY_HEAD, reviews),
         ]
