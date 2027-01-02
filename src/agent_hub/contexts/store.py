@@ -227,6 +227,9 @@ _OBJECT = (
 )
 CONTEXT = "context"
 """The one kind the hub takes (module docstring)."""
+USED_SQL = f"SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE org_id = %s AND kind = '{CONTEXT}'"
+"""The sealed bytes an organization stores. The kind is in the text, not a parameter: only then a plan the server keeps
+for every value reads the partial index `context_object_counted`, which holds the sizes and no log."""
 WORKSPACE = "workspace"
 """The kind of a workspace copy stored before 2026-12-12 (kept, never read; module docstring)."""
 
@@ -400,10 +403,7 @@ def put_chunk(
     used = int(
         cast(
             tuple[int],
-            connection.execute(
-                "SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE org_id = %s AND kind = %s",
-                (session.org_id, CONTEXT),
-            ).fetchone(),
+            connection.execute(USED_SQL, (session.org_id,)).fetchone(),
         )[0]
     )
     org_limit = limits.org_bytes

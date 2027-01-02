@@ -22,6 +22,7 @@ from tests.platform.hub.agents.support import agent_client
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, Limits, error
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.sessions.test_routing_indexes import _reads
 from tests.platform.hub.tasks.support import audit_rows
 
 
@@ -336,6 +337,30 @@ def test_the_organisation_quota_counts_every_object_of_the_org(checkpoints: Chec
     )
     limits(context_org_bytes=used + len(sealed.chunks[0]))
     assert checkpoints.put(sealed.object_id, 0, other_session, sealed.chunks[0]).status_code == 200
+
+
+def test_the_sum_of_the_organisation_reads_no_log(checkpoints: Checkpoints, hub_db: HubDatabase) -> None:
+    """`store.USED_SQL` reads the contexts of the organization from `context_object_counted`, also in a plan kept for
+    every value: none of the 2,000 logs beside them, and the sum is that of the contexts."""
+    task, session = checkpoints.outbox.session()
+    saved = checkpoints.saved(task, session)
+    with hub_db.admin(autocommit=False) as admin:  # rolled back
+        admin.execute("SET LOCAL session_replication_role = replica")
+        [org] = admin.execute("SELECT org_id FROM hub.context_object").fetchone() or [None]
+        admin.execute(
+            "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, size, created_at,"
+            " updated_at, kind) SELECT gen_random_uuid(), org_id, wg_id, task_id, session_id, author_id, 'uploading', 7,"
+            " created_at, updated_at, 'log' FROM hub.context_object CROSS JOIN generate_series(1, 2000)"
+        )
+        admin.execute("ANALYZE hub.context_object")
+        admin.execute("SET LOCAL plan_cache_mode = force_generic_plan")
+        admin.execute(f"PREPARE used (uuid) AS {store.USED_SQL.replace('%s', '$1')}")
+        row = admin.execute(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) EXECUTE used ('{org}')").fetchone()
+        assert row is not None
+        kinds, removed, _buffers = _reads(row[0][0]["Plan"], "context_object")
+        assert ({index for _kind, index in kinds}, removed) == ({"context_object_counted"}, 0)
+        assert admin.execute(f"EXECUTE used ('{org}')").fetchone() == (sum(map(len, saved.chunks)),)
+        admin.rollback()
 
 
 # --- pruning and order ------------------------------------------------------------------------------------------------
