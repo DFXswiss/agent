@@ -237,7 +237,7 @@ The first of these that holds keeps the task open and is the reason of its recor
   A checkpoint still due for such a session stays due where the verified log of its organization says that it is not private, since only a private organization has an orchestrator: otherwise the next session of the task would lose the conversation.
   Everywhere else it ends; the next session continues from the newest one taken before and from the messages of the task.
   A checkpoint taken before the update still goes up, and when the hub dropped its interrupted upload the cached archive is sent again as a new object, without an export.
-  Since the update the runner marks a former orchestrator for good (`runner.session.was_orchestrator`), so every other session that ends is checked while its VM runs.
+  The runner marks a session that is the orchestrator for good (`runner.orchestrator_session`), and the update marks those that may have been one, so every other session that ends is checked while its VM runs.
 - A session without a repository has nothing in git to compare: an empty workspace counts as saved, and files it left count as unsaved.
   Such a task closes when it left none, and names the reason otherwise.
 - A task whose main sessions never worked and never had a terminal has no files and needs no proof.

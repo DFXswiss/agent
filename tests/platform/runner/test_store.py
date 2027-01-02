@@ -172,8 +172,6 @@ TABLES = {
         "served_record",
         # 20261227150500_session_held_records (ADR-103): the subscription records the session may have been served by
         "held_records",
-        # 20270102052000_session_was_orchestrator (ADR-4681 section 8): the session was the main orchestrator
-        "was_orchestrator",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
     # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at
@@ -524,6 +522,8 @@ TABLES = {
         *("claim", "claim_outcome"),  # 20261212103501_orchestrator_claim: the measured claim in the VM
         *("confirmed_vm_id", "held_vm_id", "held_since"),  # 20261226101959_orchestrator_gate: the VM that serves it
     ],
+    # 20270102034527_orchestrator_session: the lasting mark of a session that is or was the main orchestrator
+    "orchestrator_session": ["session_id", "marked_at"],
     # 0034 (KOR-70, ADR-093): the switch of workgroup VMs to the newest golden
     "golden_switch": ["old_vm_id", "new_vm_id", "golden_version", "switched_at"],
     "golden_switch_hold": ["vm_id", "reason", "session_key", "since", "reported_at"],  # reported_at: 0037
@@ -1031,10 +1031,32 @@ def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: s
     }
 
 
+def test_the_orchestrator_mark_migration_takes_over_the_sessions_of_before(runner_dsn: str, tmp_path: Path) -> None:
+    """`20270102034527_orchestrator_session`: a session that is the orchestrator at the update keeps the mark when its
+    row goes later."""
+    early = tmp_path / "early"
+    early.mkdir()
+    for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
+        if path.name < "20270102034527_":
+            (early / path.name).write_bytes(path.read_bytes())
+    migrate(runner_dsn, early)
+    session = uid()
+    with psycopg.connect(runner_dsn, autocommit=True) as conn:
+        conn.execute(
+            "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
+            " VALUES (%s, %s, 'ended', now())",
+            (session, uid()),
+        )
+    migrate(runner_dsn)
+    with psycopg.connect(runner_dsn) as conn:
+        rows = conn.execute("SELECT session_id::text FROM runner.orchestrator_session").fetchall()
+    assert rows == [(session,)]
+
+
 def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: str, tmp_path: Path) -> None:
     """`20270101234653_rest_modes_proof` (ADR-4681 section 8): no answer `git` outlasts the update. A session at rest
     whose VM exists is marked for a new check, and no time is changed for that; `git_unsaved` and the checkpoint's own
-    state stay. One that ended is not asked for its old answer, and `20270102052000_session_was_orchestrator` ends what
+    state stay. One that ended is not asked for its old answer, and `20270102052000_former_orchestrators` ends what
     is left due of it: it may have been the main orchestrator, whose row is deleted. In an organization that the
     verified log calls not private (`open_due`, `open_dropped`) none was, so the request stays as it is."""
     early = tmp_path / "early"
@@ -1092,8 +1114,8 @@ def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: st
     with psycopg.connect(runner_dsn) as conn:
         rows = conn.execute(
             "SELECT c.session_id, c.workspace_state, c.rest_reported, c.checkpoint_state, c.archive_state, c.due_seq,"
-            " c.due_at IS NOT NULL, c.recheck, s.was_orchestrator"
-            " FROM runner.context_session c JOIN runner.session s ON s.id = c.session_id"
+            " c.due_at IS NOT NULL, c.recheck, o.session_id IS NOT NULL"
+            " FROM runner.context_session c LEFT JOIN runner.orchestrator_session o ON o.session_id = c.session_id"
         ).fetchall()
         times = conn.execute("SELECT DISTINCT last_at FROM runner.context_session").fetchall()
     assert {str(row[0]): row[1:] for row in rows} == {

@@ -15,10 +15,10 @@
 - `context_pr_involvement` (ADR-650): registrations of every operation that touched a pull request
   (`involvement_work`, `pull_of_branch`, `read_before`, `unreported`, `involvement_state`).
 
-A session of the main orchestrator (a row in `runner.orchestrator`, 05-runner.md section 17.6) never becomes due:
-`mark_due`, `mark_periodic` and `mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint
-that was due before the session became the orchestrator). Nor does one that was it before
-(`runner.session.was_orchestrator`), also when a request still being carried out is dropped after its pairing ended.
+A session that is or was the main orchestrator (a row in `runner.orchestrator`, or the lasting mark in
+`runner.orchestrator_session`; 05-runner.md section 17.6) never becomes due: `mark_due`, `mark_periodic` and
+`mark_vm_due` leave it out, and `due` and `due_on_vm` never name it (also a checkpoint that was due before the session
+became the orchestrator). An export that began before asks `storable` before anything of it is stored.
 
 HOT-24 (ADR-093 addendum): a session *worked* when a prompt was accepted for it on this device (`runner.prompt_delivery`
 `accepted`, `_TURNS`). A request that ended for good is `drop_due` with an outcome: `dropped` (as before), `nothing`
@@ -92,14 +92,17 @@ OBJECT_COLUMNS = (
 )
 
 
-_NOT_ORCHESTRATOR = (
-    "NOT EXISTS (SELECT 1 FROM (SELECT {column} AS id) k"
-    " WHERE EXISTS (SELECT 1 FROM runner.orchestrator o WHERE o.session_id = k.id)"
-    " OR EXISTS (SELECT 1 FROM runner.session former WHERE former.id = k.id AND former.was_orchestrator))"
+_ORCHESTRATOR = (
+    "EXISTS (SELECT 1 FROM (SELECT session_id FROM runner.orchestrator"
+    " UNION ALL SELECT session_id FROM runner.orchestrator_session) o WHERE o.session_id = {column})"
 )
-"""The session `{column}` neither is nor ever was the main orchestrator (05-runner.md section 17.6): its row goes with
-the pairing, and the mark `was_orchestrator` stays (`orchestrator.store.forget`). The column is named once, since it may
-be a parameter."""
+"""The session `{column}` is or was the main orchestrator (05-runner.md section 17.6): its row goes with the end of the
+session, the mark stays (`orchestrator.store.mark`)."""
+_NOT_ORCHESTRATOR = "NOT " + _ORCHESTRATOR
+NEVER_TAKEN = _ORCHESTRATOR.format(column="c.session_id")
+"""No request of the `context_session` row `c` is ever taken, so nothing waits for one (`contexts.rest`, `pending`,
+`taskwipe.wipe.GATES`). One can still stand there: a mark that waited for the row while the session became the
+orchestrator (`orchestrator.store.mark`) does not see that in its own statement."""
 _TURNS = "(SELECT count(*) FROM runner.prompt_delivery d WHERE d.session_id = {column} AND d.state = 'accepted')"
 """The prompts accepted for the session `{column}` on this device (HOT-24: a session with none never worked)."""
 _ON_VM = "(SELECT s.vm_id FROM runner.session s WHERE s.id = {column})"
@@ -233,8 +236,7 @@ async def mark_unanswered(conn: AsyncConnection[Any], *, at: datetime, after: ti
     `after` that, while its VM exists: a passing fault that outlasted the attempts must not leave its task open for
     ever (`contexts.rest`). One that ended is asked only while its VM runs, since nothing starts a VM for it and a due
     request of it would keep the stopped VM from being replaced (`vm_retire.pending`). One that ever was the main
-    orchestrator is never asked, also when its request was dropped after its row was deleted (`was_orchestrator`,
-    `orchestrator.store.forget`).
+    orchestrator is never asked, also when its request was dropped after its row was deleted (`_NOT_ORCHESTRATOR`).
 
     A rest whose answer an update took back (`recheck`, migration `20270101234653_rest_modes_proof`) waits for no time:
     it is checked once its report `unknown` is queued (`rest_reported`), so the hub hears the correction first. An
@@ -321,6 +323,18 @@ async def current(conn: AsyncConnection[Any], session_id: str) -> DueSession | N
     return None if row is None else DueSession(**row)
 
 
+async def storable(conn: AsyncConnection[Any], session_id: str) -> bool:
+    """Whether a checkpoint of the session may be stored: it neither is nor was the main orchestrator. The caller's
+    export had a request, so the session has a row here, which stays locked until the transaction ends; a session that
+    becomes the orchestrator writes the same row first (`orchestrator.store.mark`). So either that came first and is
+    seen here, or the checkpoint is stored before it and holds nothing of the orchestrator."""
+    await conn.execute("SELECT 1 FROM runner.context_session WHERE session_id = %s FOR UPDATE", (session_id,))
+    # a statement of its own: it sees what was committed while the one before waited for the lock
+    cur = await conn.execute(f"SELECT {_NOT_ORCHESTRATOR.format(column='%s::uuid')}", (session_id,))
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
 async def mark_vm_due(conn: AsyncConnection[Any], vm_id: str, at: datetime) -> int:
     """Every main session on the VM that has not ended becomes due (before the VM stops or goes away, a new request:
     `_NEXT_REQUEST`), except one that can never be checkpointed and has not worked since (`_SETTLED`)."""
@@ -352,9 +366,11 @@ async def due_on_vm(conn: AsyncConnection[Any], vm_id: str, *, worked: bool = Fa
 
 
 async def pending(conn: AsyncConnection[Any], session_id: str) -> bool:
-    """Whether a checkpoint of the session is due (not taken, dropped or given up yet)."""
+    """Whether a checkpoint of the session is due (not taken, dropped or given up yet) and can be taken."""
     cur = await conn.execute(
-        "SELECT 1 FROM runner.context_session WHERE session_id = %s AND due_at IS NOT NULL", (session_id,)
+        "SELECT 1 FROM runner.context_session c WHERE c.session_id = %s AND c.due_at IS NOT NULL"
+        f" AND NOT {NEVER_TAKEN}",
+        (session_id,),
     )
     return await cur.fetchone() is not None
 
@@ -463,7 +479,10 @@ async def checkpoint_holds(conn: AsyncConnection[Any], session_ids: list[str]) -
     object in the local cache and no restore from that object failed here before) or when it has nothing to save
     (it never worked, or its newest request found no complete turn: `nothing`, HOT-24), else the hold reason
     `checkpoint_due`, `checkpoint_missing`, `workspace_incomplete` (ADR-093 section 1) or `checkpoint_impossible`
-    (never savable on this VM, HOT-24). A session never checkpointed here is `checkpoint_missing` when it worked."""
+    (never savable on this VM, HOT-24). A session never checkpointed here is `checkpoint_missing` when it worked. One
+    that is or was the main orchestrator and worked is `workspace_incomplete`, whatever an earlier checkpoint said: its
+    turns make no request, so nothing tells what they left (05-runner.md section 17.6). A switch to a new golden still
+    moves the orchestrator whose state is kept (`orchestrator.vm_retire.checkpoints` vouches for it)."""
     if not session_ids:
         return {}
     cursor = conn.cursor(row_factory=dict_row)
@@ -471,6 +490,7 @@ async def checkpoint_holds(conn: AsyncConnection[Any], session_ids: list[str]) -
         "SELECT ids.sid::text AS session_id, c.session_id IS NOT NULL AS known, c.due_at IS NOT NULL AS due,"
         f" c.archive_sha256, c.checkpoint_state, {_TURNS.format(column='ids.sid')} AS turns,"
         f" c.impossible_vm_id IS NOT DISTINCT FROM {_ON_VM.format(column='ids.sid')} AS here,"
+        f" {_ORCHESTRATOR.format(column='ids.sid')} AS orchestrator,"
         " EXISTS (SELECT 1 FROM (SELECT o.object_id FROM runner.context_object o WHERE o.session_id = c.session_id"
         " AND o.kind = 'context' ORDER BY o.created_at DESC, o.object_id DESC LIMIT 1) newest"
         " WHERE NOT EXISTS (SELECT 1 FROM runner.context_session f WHERE f.task_id = c.task_id"
@@ -500,12 +520,13 @@ async def saved_since(conn: AsyncConnection[Any], session_ids: list[str], at: da
 def _hold(row: Mapping[str, Any]) -> str | None:
     """The hold reason of one row of `checkpoint_holds` (None: nothing holds)."""
     state = row["checkpoint_state"]
-    if row["turns"] == 0 or (row["known"] and not row["due"] and state == "nothing"):
+    saved_nothing = row["known"] and not row["due"] and state == "nothing" and not row["orchestrator"]
+    if row["turns"] == 0 or saved_nothing:
         return None  # it never worked, or its newest request found no complete turn: nothing to save
-    if not row["known"]:
-        return "checkpoint_missing"
-    if row["due"]:
-        return "checkpoint_due"
+    if row["orchestrator"]:
+        return "workspace_incomplete"  # no checkpoint will ever say more, so no start of the VM ends it
+    if not row["known"] or row["due"]:
+        return "checkpoint_due" if row["known"] else "checkpoint_missing"
     if state == "impossible" and row["here"]:
         return "checkpoint_impossible"  # on another VM (it moved) its guest may well export it: missing there
     if row["archive_sha256"] is None or state is None or state == "dropped" or not row["cached"]:
@@ -720,11 +741,11 @@ async def has_object(conn: AsyncConnection[Any], session_id: str) -> bool:
 
 
 async def sent_again(conn: AsyncConnection[Any], obj: StoredObject) -> bool:
-    """Whether the cached archive of `obj`, whose upload the hub expired, goes up again as it is: its session was the
-    main orchestrator or may have been (`was_orchestrator`), so `mark_due` asks for no new export, and no newer
-    checkpoint of it is in the cache."""
+    """Whether the cached archive of `obj`, whose upload the hub expired, goes up again as it is: its session is or was
+    the main orchestrator or may have been (the mark in `runner.orchestrator_session`), so `mark_due` asks for no new
+    export, and no newer checkpoint of it is in the cache."""
     cur = await conn.execute(
-        "SELECT EXISTS (SELECT 1 FROM runner.session s WHERE s.id = %(session)s AND s.was_orchestrator)"
+        f"SELECT {_ORCHESTRATOR.format(column='%(session)s::uuid')}"
         " AND NOT EXISTS (SELECT 1 FROM runner.context_object o WHERE o.session_id = %(session)s"
         " AND o.kind = 'context' AND (o.created_at, o.object_id) > (%(at)s::timestamptz, %(object)s::uuid))",
         {"session": obj.session_id, "at": obj.created_at, "object": obj.object_id},
@@ -908,13 +929,25 @@ async def pr_link_state(
 
 
 async def link_again(conn: AsyncConnection[Any], operation_id: str) -> bool:
-    """Make a refused registration due once more (`involvement._registered`); whether there was one."""
+    """Make a registration the hub refused or put off due at once (`involvement._registered`); whether there was
+    one."""
     cursor = await conn.execute(
         "UPDATE runner.context_pr_link SET state = 'pending', next_at = NULL, updated_at = now()"
-        " WHERE operation_id = %s AND state = 'refused'",
+        " WHERE operation_id = %s AND (state = 'refused' OR (state = 'pending' AND next_at IS NOT NULL))",
         (operation_id,),
     )
     return cursor.rowcount > 0
+
+
+async def involvement_open(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Whether the operation's row is not at the hub yet and may still come (`prlinks.register`)."""
+    cursor = await conn.execute(
+        "SELECT NOT EXISTS (SELECT 1 FROM runner.context_pr_involvement WHERE operation_id = %s"
+        " AND state <> 'pending')",
+        (operation_id,),
+    )
+    row = await cursor.fetchone()
+    return row is not None and bool(row[0])
 
 
 # -- who took part in a pull request (ADR-650) ---------------------------------------------------------------------

@@ -7,7 +7,7 @@ Repair of #5176, pull request #5387, [ADR-4681](../../docs/platform/adr/4681-the
   100,000 paths take 16,667 characters, however long the paths are; `executable` repeats each path and could take the request over its limit.
 - It means the same as `executable`; a tree with both, a bit set of another length or a bit behind the last path is `400 request_invalid`.
 - Runner migration `20270101234653_rest_modes_proof` ends every stored answer `git` of a session at rest; the session is reported `unknown`, and one that did not end is checked again once that report is queued (`recheck`).
-- Runner migration `20270102052000_session_was_orchestrator` keeps known that a session was the main orchestrator, so no checkpoint of it is asked for again.
+- Runner migration `20270102052000_former_orchestrators` marks the sessions that may have been the main orchestrator before `runner.orchestrator_session` kept it, so no checkpoint of them is asked for again.
   Each session that ended before the update counts as one, except in an organization whose verified log says that it is not private: there a request still due stays, elsewhere it ends.
   When the hub drops the interrupted upload of such a session, the cached archive is sent again as a new object.
 

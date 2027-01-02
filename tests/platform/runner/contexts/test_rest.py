@@ -177,12 +177,12 @@ def test_a_dropped_request_without_an_answer_is_made_again(rig: Rig) -> None:
 async def updated(conn: Any, *, private: bool = True) -> None:
     """The store of the runner before, whose verified log calls the organization `private` or not, meets the migrations
     of this update."""
-    await conn.execute("ALTER TABLE runner.session DROP COLUMN was_orchestrator")
+    await conn.execute("DELETE FROM runner.orchestrator_session")
     await conn.execute("ALTER TABLE runner.context_session DROP COLUMN recheck")
     genesis = {"body": {"type": "genesis", "private": private}, "sig": "x"}
     await conn.execute("DELETE FROM runner.log_entry WHERE org_id = %s", (ORG,))
     await conn.execute("INSERT INTO runner.log_entry VALUES (%s, 0, %s, 'x')", (ORG, json.dumps(genesis)))
-    for name in ("20270101234653_rest_modes_proof", "20270102052000_session_was_orchestrator"):
+    for name in ("20270101234653_rest_modes_proof", "20270102052000_former_orchestrators"):
         await conn.execute((MIGRATIONS_DIR / f"{name}.sql").read_bytes())
 
 

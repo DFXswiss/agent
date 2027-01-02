@@ -16,7 +16,7 @@
 -- A session that ended is not checked again for its old answer: it may have been the main orchestrator, which is never
 -- checkpointed (05-runner.md section 17.6), and an export from before the pairing may have left that `git` after a turn
 -- of the orchestrator. Its rest stays `unknown` until its VM is deleted. Its requests are left to
--- 20270102052000_session_was_orchestrator. An idle or suspended orchestrator still has its row, which goes only after
+-- 20270102052000_former_orchestrators. An idle or suspended orchestrator still has its row, which goes only after
 -- the session ended.
 ALTER TABLE runner.context_session ADD COLUMN recheck boolean NOT NULL DEFAULT false;
 UPDATE runner.context_session c

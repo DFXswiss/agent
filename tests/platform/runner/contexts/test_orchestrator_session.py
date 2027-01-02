@@ -133,7 +133,12 @@ def test_the_update_asks_for_nothing_of_a_former_orchestrator(rig: Rig, left: st
         vm = await ck.pk.vm()
         [due] = await due_rows(ck)  # its export begins
         now = ck.contexts.now()
-        await make_orchestrator(env, sid, now)
+        async with env.pool.connection() as conn:  # the runner before wrote the row alone
+            await conn.execute(
+                "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
+                " VALUES (%s, %s, 'registered', %s)",
+                (sid, session_id(9), now),
+            )
         await turn_start(ck, sid)
         await observe(ck, sid, state="idle", at=AT)
         async with env.pool.connection() as conn:
@@ -175,8 +180,8 @@ def test_the_first_checkpoint_of_a_stopped_session_outlasts_the_update(rig: Rig,
         assert [row.session_id for row in await due_rows(ck)] == ([] if private else [sid])
         assert await Checkpointer(ck.contexts).round() == (0 if private else 1)
         assert [obj.session_id for obj in await objects(ck)] == ([] if private else [sid])
-        marked = await env.rows("SELECT was_orchestrator FROM runner.session WHERE id = %s", sid)
-        assert marked == [(private,)]
+        marked = await env.rows("SELECT session_id::text FROM runner.orchestrator_session")
+        assert marked == ([(sid,)] if private else [])
 
     run(rig, body)
 
@@ -236,30 +241,10 @@ def test_an_upload_that_expires_across_the_update_goes_up_again_from_the_cache(r
     run(rig, body)
 
 
-def test_a_pairing_whose_end_is_rolled_back_stays(rig: Rig) -> None:
-    """The mark and the deleted row are one transaction: without the one there is not the other."""
-
-    async def body(env: Any) -> None:
-        ck, sid = await prepared(env, state="idle")
-        await observe(ck, sid, state="idle", at=AT)
-        now = ck.contexts.now()
-        await make_orchestrator(env, sid, now)
-        for kept in (False, True):
-            async with env.pool.connection() as conn:
-                await orchestrator_store.forget(conn, sid)
-                if not kept:
-                    await conn.rollback()
-            marked = await env.rows("SELECT was_orchestrator FROM runner.session WHERE id = %s", sid)
-            rows = await env.rows("SELECT 1 FROM runner.orchestrator WHERE session_id = %s", sid)
-            assert ([row[0] for row in marked], len(rows)) == ([kept], 0 if kept else 1)
-
-    run(rig, body)
-
-
 def test_an_orchestrator_session_is_never_checkpointed(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, state="working", interval_s=600.0)
-        # due before it became the orchestrator: the due mark stays, but it is never taken
+        # due before it became the orchestrator: the request is never taken
         await observe(ck, sid, state="idle", at=AT)
         assert [row.session_id for row in await due_rows(ck)] == [sid]
         await make_orchestrator(env, sid, ck.contexts.now())
