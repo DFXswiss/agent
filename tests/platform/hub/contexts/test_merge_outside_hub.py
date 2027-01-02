@@ -302,8 +302,10 @@ def test_the_hold_without_checks_ends_with_the_read_that_finds_one(ops: Ops, bui
         ({"baseRefName": "feature/other"}, "person"),
         ({"headRefName": "staging"}, "person"),
         ({"headRefName": "feature/other"}, "hub"),
+        ({"headRefName": "fix/#12+a@b"}, "hub"),
+        ({"headRefName": "fix/#12+a@b", "isCrossRepository": True}, "person"),
     ],
-    ids=["fork", "release-base", "other-base", "path", "feature"],
+    ids=["fork", "release-base", "other-base", "path", "feature", "own-branch-out-of-form", "fork-out-of-form"],
 )
 def test_who_merges_a_head_without_checks_comes_from_the_read(ops: Ops, change: dict[str, Any], who: str) -> None:
     kept(ops)
@@ -348,6 +350,19 @@ def test_a_mergeability_github_still_computes_ends_no_hold(ops: Ops) -> None:
         reads(ops, None, mergeable=mergeable)
         assert shown(ops) == ("no_checks", "hub")
     assert holds_audited(ops) == [("no_checks", "hub")]
+
+
+@pytest.mark.parametrize(
+    ("checks", "change"), [("PENDING", {}), ("SUCCESS", {}), ("FAILURE", {}), (None, {"isDraft": True})]
+)
+def test_a_check_or_a_draft_ends_the_hold_while_github_computes_the_mergeability(
+    ops: Ops, checks: str | None, change: dict[str, Any]
+) -> None:
+    """Review 1 of #5207: the end waited for a known mergeability, so the page named `no_checks` beside a check."""
+    kept(ops)
+    reads(ops, None)
+    reads(ops, checks, mergeable="UNKNOWN", **change)
+    assert shown(ops) is None
 
 
 def test_a_retargeted_head_without_checks_keeps_its_hold_at_the_new_base(ops: Ops) -> None:

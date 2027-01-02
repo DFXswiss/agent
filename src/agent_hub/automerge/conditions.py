@@ -350,6 +350,22 @@ class Facts:
     conflict: bool = False
     """The reader's row shows a conflict with the base (`reads.Read.conflict`): shown only, as the reason `CONFLICT` of
     a held draft (`draft_reason`), and asked by no decision - a draft's `mergeable` is never true, conflict or not."""
+    rows_only: bool = False
+    """The whole change of the head is result rows of test runs (`agent_hub.pulls.result_rows`, the kept fact of the
+    build); false wherever no build said so. Such a head needs no review (`without_review`)."""
+
+
+def without_review(facts: Facts) -> Facts:
+    """`facts` as every decision reads them: of a head whose whole change is result rows (`Facts.rows_only` exactly
+    `True`; CONTRIBUTING.md, "A merge never waives Review 2 or any fix") a review nobody recorded holds nothing, so
+    Review 1 and Review 2 count as `clean` - neither is ordered, and neither Ready, the light checks nor the merge wait
+    for one. A review recorded at the head all the same that names a defect stays `defects` and holds as for any head.
+    Every other head is answered as it came."""
+    if getattr(facts, "rows_only", False) is not True:
+        return facts
+    first = facts.review1 if facts.review1 == "defects" else "clean"
+    second = facts.review2 if facts.review2 == "defects" else "clean"
+    return replace(facts, review1=first, review2=second)
 
 
 def classed(facts: Facts) -> bool:
