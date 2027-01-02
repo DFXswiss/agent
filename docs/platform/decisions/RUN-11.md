@@ -124,6 +124,7 @@ The architecture-level points are ADR-038.
     A desired `requested` child unknown locally, with no pending
     `subagent.request` of its task (`received`/`accepted`/`executing`) and no start running ⇒ recorded and `failed`
     `agent_start_failed` (the request ended before the start, e.g. a daemon restart during execution).
+    A child left running in a `stopped` VM is ended by the session area's step (`SessionService.vms_stopped`, RUN-04 item 24), and the next tick tells its parent.
 
 ## Outside the package's paths
 16. Registry assertions of another package's test that listed exactly its own entries now check inclusion

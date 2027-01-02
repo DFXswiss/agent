@@ -137,6 +137,10 @@ a start transition waits at most for the current page's commit.
     So `vms_stopped` leaves the sessions of such a VM to the call, and `vm_lost`, when the instance goes meanwhile, fails them by the same rule.
     The pauses (idle, credit, model) need no such check: each suspends a session only after its guest carried out the pause.
     The mark is held in memory: after a restart of the daemon in the middle of the handling, `vms_stopped` suspends the main sessions of the stopped VM with `device_restart`, as after every restart of the device.
+    A child of a `stopped` VM outside that handling is never suspended by `vms_stopped`, because nothing continues its cut-off turn and its parent would wait for it for ever.
+    A `working` child there, and an `idle` one whose handed-over instruction has not ended, fails `guest_unreachable`; one in `agent_starting` or `prompt_delivering` fails `device_shutdown`.
+    An `idle` child without an open instruction rests and stays, so its parent still reads its last answer; a `suspended` or `resuming` one stays too.
+    Each child is decided on the state read under its row lock, and one with a running start or stop task is left to that task.
     One still `suspended` or `resuming` stays; a resume that does not get through is tried again at most ten times and then fails, and the hub's watchdog ends a `resuming` session, also a child's, after 20 minutes.
     A VM that stays `stopped` (a second failure, no room for the restart) is started again by the next prompt or instruction of a suspended session of it.
     Without room for any VM that resume fails `capacity_exhausted`: the hub places the next attempt of a main session with the prompt, and a child ends with it.

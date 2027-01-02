@@ -1189,7 +1189,7 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: fallback, policy-check
-  - Where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (295-378)
+  - Where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped`, `_child_stranded` (303-407)
   - Decides: the fate of each session when its VM is unreachable, gone or found stopped: left as it is (a session that rests), `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth; on an unreachable VM, until its handling ended, every session fails that is not suspended or being resumed.
   - Package: WP-06
 - ID: SE-35

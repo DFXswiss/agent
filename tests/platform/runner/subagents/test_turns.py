@@ -581,6 +581,48 @@ def test_an_idle_child_is_suspended_and_resumed_by_its_next_instruction(rig: Rig
     run(rig, body)
 
 
+def test_the_children_of_a_stopped_vm_end_and_their_parent_is_told_while_a_finished_answer_stays(rig: Rig) -> None:
+    """A stopped VM took the agents: a child in its turn and an idle one that had not accepted its instruction yet fail
+    (nothing would ever continue them), and the parent is told; one whose turn had ended keeps its answer."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, answered, first = await full_child(found)
+        await found.output(answered, "Answer.", "msg_a")
+        await turn_ends(found, answered)
+        _, waiting, _ = await full_child(found, parent)
+        await found.output(waiting, "First answer.", "msg_b")
+        await turn_ends(found, waiting)
+        await settle_turn(found)
+        assert (await instruct(found, parent, waiting)).state == "succeeded"  # registered, never accepted
+        _, working, _ = await full_child(found, parent)
+        found.pinged.clear()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'stopped'")
+        assert (await found.stored(waiting)).state == "idle"
+        assert await found.service.vms_stopped() == 3  # with the parent, which is suspended
+        assert (await found.stored(parent)).state == "suspended"
+        for child in (waiting, working):
+            ended = await found.stored(child)
+            assert (ended.state, ended.failure_reason) == ("failed", "guest_unreachable")
+        await settle_turn(found)
+        assert {(ping.parent_session_id, ping.child_session_id) for ping in found.pinged} == {
+            (parent, waiting),
+            (parent, working),
+        }
+        caller = await found.stored(parent)
+        for child in (waiting, working):
+            view = await found.controller.view(caller, child)
+            assert view is not None
+            assert view["state"] == "failed"
+        kept = await found.controller.view(caller, answered)
+        assert kept is not None
+        assert (kept["state"], kept["final_text"], kept["instruction_id"]) == ("idle", "Answer.", first)
+        assert await found.service.vms_stopped() == 0
+
+    run(rig, body)
+
+
 def test_a_suspension_waits_for_a_pending_instruction_and_a_refusing_or_unreachable_guest(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)

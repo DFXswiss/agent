@@ -497,7 +497,7 @@ def test_sessions_left_working_in_a_stopped_vm_are_suspended(rig: Rig) -> None:
     """HOT-25: after a power cut the VM reconciliation finds the instance stopped while the store still says
     `working`. Such a main session is suspended (`device_restart`; a working one through `idle`, the only way the hub
     leads to `suspended`), so its next prompt resumes it; a start cut off after `agent_starting` fails
-    `device_shutdown`. At the start and in every reconcile."""
+    `device_shutdown`; a working child fails `guest_unreachable`. At the start and in every reconcile."""
     from agent_hub.sessions.derive import ALLOWED, step  # noqa: PLC0415 - the hub's state machine decides
 
     async def body(env: Any) -> None:
@@ -517,7 +517,7 @@ def test_sessions_left_working_in_a_stopped_vm_are_suspended(rig: Rig) -> None:
         async with env.pool.connection() as conn:
             await conn.execute("UPDATE runner.vm SET state = 'stopped' WHERE id = 'vm-00000001'")
         svc.tasks[ids[6]] = asyncio.ensure_future(asyncio.sleep(0))  # a stop of it runs: left to it
-        assert await svc.vms_stopped() == 2
+        assert await svc.vms_stopped() == 3
         lines = "\n".join(found.lines)
         assert (await found.transitions(ids[0]))[before[ids[0]] :] == [
             ("idle", "device_restart"),
@@ -527,7 +527,8 @@ def test_sessions_left_working_in_a_stopped_vm_are_suspended(rig: Rig) -> None:
         for sid in ids[:2]:
             assert (await found.stored(sid)).state == "suspended"
             assert f"vm_stopped session_id={sid} state=suspended reason=device_restart" in lines
-        for sid in ids[2:]:
+        assert (await found.transitions(ids[5]))[before[ids[5]] :] == [("failed", "guest_unreachable")]
+        for sid in (*ids[2:5], ids[6]):
             assert len(await found.transitions(sid)) == before[sid]
         await svc.tasks.pop(ids[6])
         # every reconcile looks again; a start state ends like an interrupted start
@@ -538,6 +539,95 @@ def test_sessions_left_working_in_a_stopped_vm_are_suspended(rig: Rig) -> None:
         # each reported step is one the hub's state machine takes
         for current, new in (("working", "idle"), ("idle", "suspended"), ("prompt_delivering", "failed")):
             assert step(current, new) == ALLOWED
+
+    run(rig, body)
+
+
+def test_children_left_running_in_a_stopped_vm_fail_once(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A child whose agent ended with its stopped VM fails, as nothing else ends it: a working one `guest_unreachable`,
+    one in a start state `device_shutdown`. One that rests, is being resumed or stopped, or has a start or stop task
+    stays, and so does every session of a VM whose health handling runs. The main session is suspended as before."""
+    from agent_hub.sessions.derive import ALLOWED, step  # noqa: PLC0415 - the hub's state machine decides
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        svc = make_service(found)
+        states = {
+            1: "working",
+            2: "agent_starting",
+            3: "prompt_delivering",
+            4: "idle",  # without an open instruction
+            5: "suspended",
+            6: "resuming",
+            7: "stopping",
+            8: "working",  # with a task
+            9: "working",  # the main session
+        }
+        ids = {n: await start_one(found, svc, n) for n in states}
+        async with env.pool.connection() as conn:
+            for n, state in states.items():
+                await conn.execute(
+                    "UPDATE runner.session SET state = %s, depth = %s WHERE id = %s", (state, int(n != 9), ids[n])
+                )
+        before = {n: len(await found.transitions(sid)) for n, sid in ids.items()}
+
+        async def since(n: int) -> list[tuple[str, str | None]]:
+            return list((await found.transitions(ids[n]))[before[n] :])
+
+        assert await svc.vms_stopped() == 0  # the VM still runs
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'stopped'")
+        svc.tasks[ids[8]] = asyncio.ensure_future(asyncio.sleep(0))
+        with monkeypatch.context() as handled:
+            handled.setattr(found.vms, "handles_unhealthy", lambda _vm_id: True)
+            assert await svc.vms_stopped() == 0  # left to the second report of the handling
+        assert [await since(n) for n in states] == [[] for _ in states]
+        assert await svc.vms_stopped() == 4
+        assert await since(1) == [("failed", "guest_unreachable")]
+        assert await since(2) == await since(3) == [("failed", "device_shutdown")]
+        assert await since(9) == [("idle", "device_restart"), ("suspended", "device_restart")]
+        lines = "\n".join(found.lines)
+        assert f"vm_stopped session_id={ids[1]} state=failed reason=guest_unreachable" in lines
+        assert f"vm_stopped session_id={ids[2]} state=failed reason=device_shutdown" in lines
+        for n in (4, 5, 6, 7, 8):
+            assert await since(n) == []
+            assert (await found.stored(ids[n])).state == states[n]
+        assert await svc.vms_stopped() == 0  # once
+        await svc.tasks.pop(ids[8])
+        assert await svc.vms_stopped() == 1  # its task ended and left it working
+        assert await since(8) == [("failed", "guest_unreachable")]
+        for current in ("agent_starting", "prompt_delivering", "working", "idle"):
+            assert step(current, "failed") == ALLOWED
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("change", ["state = 'suspended'", "state = 'resuming'", "vm_id = 'vm-0000beef'"])
+def test_a_child_that_changed_while_its_stopped_vm_is_looked_at_is_judged_anew(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """The listing does not lock: a child that came to rest or moved to another VM between it and the decision is read
+    again under its row lock and stays (deterministic: the change commits while the VM row is read)."""
+
+    async def body(env: Any) -> None:
+        found = await kit(env)
+        svc = make_service(found)
+        child = await start_one(found, svc)
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'working', depth = 1 WHERE id = %s", (child,))
+            await conn.execute("UPDATE runner.vm SET state = 'stopped'")
+        before = await found.transitions(child)
+        real_get = vm_records.get
+
+        async def get_while_changing(db: Any, vm_id: str) -> Any:
+            async with env.pool.connection() as other:
+                await other.execute(f"UPDATE runner.session SET {change} WHERE id = %s", (child,))
+            return await real_get(db, vm_id)
+
+        monkeypatch.setattr(vm_records, "get", get_while_changing)
+        assert await svc.vms_stopped() == 0
+        assert (await found.stored(child)).state != "failed"
+        assert await found.transitions(child) == before
 
     run(rig, body)
 

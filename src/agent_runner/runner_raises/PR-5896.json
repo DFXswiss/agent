@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner leaves a subagent working for ever in a VM that stopped, so its parent waits for an answer that never comes"}
