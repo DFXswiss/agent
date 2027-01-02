@@ -8,7 +8,7 @@ It amends the pauses of [ADR-4686](4686-a-refusal-of-the-model-provider-never-le
 It also amends [ADR-093](093-workgroup-vms-follow-the-golden.md) (section 1), [ADR-4700](4700-a-turn-that-hangs-a-job-nobody-takes-and-a-review-without-a-device.md) (point 5) and [ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) (the time of the wipe).
 Each of them carries its amendment of 2027-01-02, and each keeps describing the built state until the step that changes it is merged.
 Amended by [ADR-5898](5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)) for the target design: section 3, "The work in the workspace": the platform stores the local files of a session centrally, so the work no longer depends on the agent committing and pushing, and open point 1 falls away.
-That passage and open point 1 describe the built state until steps 8 and 10 of ADR-5898 are merged.
+That passage, open point 1 and the consequence that work nobody committed and pushed is not carried by the platform describe the built state until steps 8 and 10 of ADR-5898 are merged.
 
 - [KONZEPT](../KONZEPT.md): [E-109](../KONZEPT.md#e-109), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-81](../KONZEPT.md#e-81), [E-100](../KONZEPT.md#e-100), [E-106](../KONZEPT.md#e-106)
 - Deviates from DESIGN.md: no

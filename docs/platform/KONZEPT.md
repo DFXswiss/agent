@@ -2939,8 +2939,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   nennt die Plattform der fortgesetzten Session und auf der Aufgabe (Pfade und Anzahlen).
   Gespeicherte Checkpoints
   bleiben, [E-66](#e-66) gilt.
-  **Geändert durch [E-112](#e-112)** (2027-01-02): The local files of a session are stored centrally, each once; what git holds is kept as a reference and not as a second copy, and git data lies in the Git mirror.
   Ausgenommen sind seit dem 2026-12-15 Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, von Tasks, an denen keine Session arbeitet: sie darf der Betrieb von Hand entfernen (zweiter Entscheid vom 2026-12-15 unter [E-66](#e-66)).
+  **Geändert durch [E-112](#e-112)** (2027-01-02): The local files of a session are stored centrally, each once; what git holds is kept as a reference and not as a second copy, and git data lies in the Git mirror.
   - **Wortlaut:** „agent hub soll keine code kopieren speichern, das macht git“ (Entscheid des Auftraggebers vom
     2026-12-12).
   - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
@@ -5146,6 +5146,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - How long a kept work VM stays in the central store, how large it may be, and who pays for it.
   - What measures that a kept work VM works no more.
   - How the central store is sealed; until decided otherwise it follows the rules of a checkpoint, sealed for the workgroup of the task.
+  - How the stored disk of a kept work VM is kept free of files git already holds, such as a checked-out repository, so that nothing is stored twice.
 - **Bezug:** Keeps [Idee 27](#k-idee-27): a test VM is removed after its run, also after a failure, and the results stay.
   Changes [E-08](#e-08) for the lifetime of a work VM: it no longer stays stopped on its device after an idle time, it is deleted or, on an express order, stored centrally.
   Changes the sharpening of [E-67](#e-67) of 2026-12-12: the local files of a session are stored centrally, each once; git stays the holder of git data, and the central store keeps a reference and no second copy of what git holds.

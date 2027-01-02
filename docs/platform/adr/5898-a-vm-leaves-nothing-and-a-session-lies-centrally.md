@@ -6,6 +6,7 @@ It amends [ADR-059](059-work-vm-on-request.md) (addendum 4: an idle work VM is s
 It amends section 1 of [ADR-111](111-bounded-hub-storage.md) and the addendum of 2026-12-12 of [ADR-072](072-session-context-resume.md) (a checkpoint holds no workspace, and what git does not hold is lost with the VM).
 It amends section 3 of [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (the agent itself saves its work by committing and pushing) and answers its first open point.
 Each of the four carries its amendment of 2027-01-02, and each keeps describing the built state until the step that changes it is merged.
+The specification carries a note of the target at sections 3.7 and 6.6 of `spec/05-runner.md` and at section 7 of `spec/13-work-vm.md`.
 
 - [KONZEPT](../KONZEPT.md): [E-112](../KONZEPT.md#e-112), [E-08](../KONZEPT.md#e-08), [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-76](../KONZEPT.md#e-76), [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-93](../KONZEPT.md#e-93), [E-100](../KONZEPT.md#e-100), [E-109](../KONZEPT.md#e-109)
 - Deviates from DESIGN.md: no
@@ -162,6 +163,8 @@ They keep binding every change until a rules pull request of its own changes the
 - How long a kept work VM stays in the central store, how large it may be, and who pays for it.
 - What measures that a kept work VM works no more.
 - How the central store is sealed; until decided otherwise it follows the rules of a checkpoint, sealed for the workgroup of the task.
+- How the stored disk of a kept work VM is kept free of files git already holds, such as a checked-out repository, so that nothing is stored twice.
+  It is decided before step 5 is built.
 
 ## Consequences
 
