@@ -274,7 +274,8 @@ None of them compares with a limit by itself, because an empty answer would then
 An empty answer to any of them is therefore "not measured", and the criterion is not met; a log query without a line counts as none found only when the log is complete (section 6.1).
 Log and metrics are both read, and each alone can fail a criterion or leave it not measured.
 At the end of a stage the log and the metric queries of this section are read up to one minute and one collection interval after `<end>`, with a `<range>` longer by that time, so that the last file of the stage is in them.
-What ended in that time counts for the stage as well.
+What ended in that time counts for the stage as well, but only as a reason to fail.
+The gaps of section 6.1 are judged with the stage's own `<range>`, without that time.
 
 ### 6.1 The log and the samples are unbroken, and each start of the hub is known
 
@@ -299,10 +300,10 @@ Five more only add reasons to fail or to be not measured:
 {<hub stream>} |= "hub.statement owner=" |~ "owner=\"(GET|HEAD|POST|PUT|DELETE|OTHER) "
 {<hub stream>} |= "hub.timing failed"
 {<hub stream>} |= "Finished server process ["
-{<hub stream>} |= "job coordinator.sweep failed"
+{<hub stream>} |~ "job (coordinator.sweep failed|loop agent-hub-job-coordinator.sweep did not stop in time)"
 ```
 
-- In this order they prove: a request of any kind over the maximum of its own endpoint; a statement of a request over its maximum; that requests or statements may be unmeasured until the next start; that the process which started last ended in order; and that a pass ended by an error.
+- In this order they prove: a request of any kind over the maximum of its own endpoint; a statement of a request over its maximum; that requests or statements may be unmeasured until the next start; that the process which started last ended in order; and that a pass ended by an error or went on after a stop.
   They are read from the last start before the period on, because a process writes `hub.timing failed` only once.
 - The first query of the first list gives the starts, the second one the long passes, the third one the long requests, the fourth one the number of requests in each minute.
   Each process of the hub writes its line before its jobs begin; each pass and each request writes its line when it ends, a stream at the start of its response and a WebSocket when it is accepted or refused.
@@ -314,15 +315,17 @@ Five more only add reasons to fail or to be not measured:
   It is therefore followed from the last start before the first period that is judged, and again after each start; a line that is there twice counts once:
 
   ```sh
-  docker logs --timestamps --follow <hub container> 2>&1 | grep --line-buffered -E 'hub\.request |hub\.statement |hub\.timing failed|coordinator\.sweep (pass seconds=|failed)|(Started|Finished) server process' >> coordinator-trial.log
+  docker logs --timestamps --follow <hub container> 2>&1 | grep --line-buffered -E 'hub\.request |hub\.statement |hub\.timing failed|coordinator\.sweep (pass seconds=|failed|did not stop)|(Started|Finished) server process' >> coordinator-trial.log
   ```
 
 - The log is complete when all of these hold; the last five minutes before the present are not judged yet, because their lines may still be on the way or a start may be going on:
   - Every minute has a line `hub.request`, except in the gap of a listed start; the fourth query shows it as a graph with a step of one minute.
   - While a task that is not closed has the mode, a pass or a start has a line at least every three minutes, as the second query without its part from `| regexp` on shows with the first one; only a long pass may end a longer pause.
-  - In the same time the first pass line of a process, less its own `seconds`, comes at most 120 seconds after the start line.
+  - In the same time the first pass line of a process, less its own `seconds`, comes at most 120 seconds after the start line, or after the first task got the mode where that was later.
+    Without any pass line from that moment on, the next start line comes at most 120 seconds after it.
   - In the same time the next start line, or `<end>`, comes at most 120 seconds after the last pass line of a process, unless `Finished server process` stands at most 60 seconds after that pass line: then the next pass had not begun.
-  - A line `job coordinator.sweep failed` names no duration, so the whole time since the line before it counts as its longest possible one: at most 60 seconds since a start line, at most 120 since a pass line or another `failed` line, 60 of them the pause.
+    Where it stands later and no line `did not stop in time` does, the 120 seconds end at `Finished server process`: a stop waits for a running pass, which then writes its line, and names one it leaves behind.
+  - A line `job coordinator.sweep failed` names no duration, so the whole time since the line before it counts as its longest possible one: at most 60 seconds since a start line or since the first task got the mode, whichever was later, at most 120 since a pass line or another `failed` line, 60 of them the pause.
     Within these limits it counts as a line of a pass; beyond them the log is not complete.
   - Every recorded start, as below, has a line `Started server process` of its own, before it and after the recorded start before it.
 - A log that is incomplete or that nobody can read fails this section, and it stops a running stage (section 9.1).
@@ -419,6 +422,7 @@ max(agent_hub_timing_failures_total)
 - The first three are the requests and the statements over their own maximum and the long passes, the fourth one the failures of the measurement.
   The third one names the label twice, because a collector can store the metric's own label `job` as `exported_job`.
 - Each of the first three is compared with its lines since the start of the same process, also those before `<start>`, read at least five minutes later.
+  For the long passes a line `seconds=60.000` is not counted here: the counter holds only what was strictly over 60 seconds, and such a line can be a pass just below, which would hide a lost one.
   A number above that of the lines means that the line of an overrun was lost: the criterion of section 6.2 or 6.3 is not met.
 - The fourth one is 0 in every process, else this section fails.
 - A process that wrote no file, because its start shares a gap with the next one, answers with the counts of the one before; they count for that one alone.
@@ -472,6 +476,7 @@ The lines `coordinator.sweep pass seconds=` of section 6.1 from `<start>` to `<e
 - One long pass fails the criterion.
 - A count of long passes above the number of their lines fails it too (section 6.1).
 - Without any line of a pass, whatever its duration, or with an incomplete log, nothing was measured and the criterion is not met.
+  At least one line with `seconds=` has its time from `<start>` to `<end>` of the stage itself; neither a line `job coordinator.sweep failed` nor a pass that ended after `<end>` takes its place.
 - The comparison group has no such figure, because a pass without a task in the mode is not counted.
 
 ## 7. Nobody else slower
@@ -569,6 +574,7 @@ sum(count_over_time({<hub stream>} |= "hub.request " |= "kind=plain" [1h]))
 - The second one runs with a step of 3600 seconds and its first point one hour after the beginning; the rest at the end is read with its own length in place of `1h`, and all points are added up.
 - Where the two numbers differ by more than 1 per cent of the larger one, the period is not measured.
   The check clears nothing, and the values above come from the metrics alone.
+  It shows only that the two sums differ, not that no line was lost: `increase` extends its counters to the edges of the period, which can offset a loss, and the other kinds of requests are not in it.
 
 ## 8. Limits of these reads
 
@@ -577,7 +583,7 @@ sum(count_over_time({<hub stream>} |= "hub.request " |= "kind=plain" [1h]))
 - A pass that a start cut off leaves no line; section 6.1 bounds how long it can have run unseen.
   A request that the end of its process cut off leaves none either, and nothing here judges it.
 - The lost line of an overrun is not noticed when no file was collected between the overrun and the end of its process, which is about the last minute before a start.
-  Lost lines of requests within their maximum are noticed only above 1 per cent (section 7.4); such a line hides no overrun.
+  Lost lines of requests within their maximum are noticed only for plain requests and where the sums of section 7.4 differ by more than 1 per cent; such a line hides no overrun.
 - A process that ended before it recorded its start, and whose line `Started server process` was lost as well, is not seen as a start of its own.
 - This repository does not say how long the monitoring keeps its values, so the values of sections 6 and 7.4 are written down at `<end>`, those of the earlier week included.
 - `increase()` misses the first value of a new counter: the first request of a route the monitoring did not know before shows only in the query of the longest request.
