@@ -1993,6 +1993,23 @@ def test_hidden_jobs_take_no_place_in_the_list(ops: Ops) -> None:
     assert [item["id"] for item in found] == [str(job.id)]
 
 
+def test_a_hidden_job_is_not_listed_beside_another_one_of_its_task(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The facts may prove the hidden job before a pass shows it: the device gets it with that pass, which tells it."""
+    now = _now(ops)
+    task, session = _on(ops)
+    _pull(ops, task)
+    _session(ops, session, "idle")
+    _sweep(ops, now)
+    own = _driver(ops, task)
+    hidden = _hidden_rerun(NUMBER + 1, store.in_ms(now))
+    value = {**own, store.OTHERS: {store.key_of(REPO, NUMBER + 1): hidden}}
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(value), task)
+    monkeypatch.setattr(store, "rows_waited", lambda *_args, **_options: {UUID(hidden["order"]["id"])})
+    with transaction(ops.hub.pool) as connection:
+        [found] = coordinator_notices.listed(connection, UUID(str(ops.device.id)), 10, now)
+    assert found["covers"] == [own["order"]["id"]]
+
+
 @pytest.mark.parametrize("cause", ["push", "age", "failure"])
 def test_stale_facts_only_hide_a_job_for_the_rows(ops: Ops, cause: str) -> None:
     """Review 1 of #4539: any change of the pull request makes the kept facts stale until the next build. The passes
