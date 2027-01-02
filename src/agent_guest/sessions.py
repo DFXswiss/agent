@@ -405,8 +405,9 @@ def rests_at_limit(details: Mapping[str, Any], ordered: bool) -> bool:
     suspend and resume starts a new unit. A main session that waits between its turns for its subagents for hours is
     never suspended by the idle rule and reached it on 2026-12-22 four times (task 01a29fc0): ``failed``
     ``agent_exited`` stopped its subagents and deleted its task's work VM. The hub orders for such a session that,
-    ended while it rests (``idle``), it ends ``suspended`` - its conversation is on disk, as after a suspend - and
-    ``_ended`` carries that out; ended within a turn, it fails as before and the hub repeats the turn
+    ended while it rests (``idle``, or resumed and waiting without a prompt: ``_between_turns``), it ends ``suspended``
+    - its conversation is on disk, as after a suspend - and ``_ended`` and, for the second program,
+    ``_finish_codex_worker`` carry that out; ended within a turn, it fails as before and the hub repeats the turn
     (``agent_hub.sessions.recovery``). Without the order (a subagent, an older runner) it fails as before."""
     return ordered and details.get("runtime_limit") is True
 
@@ -610,7 +611,7 @@ class _End:
     reason: str | None
     """The failure the unit's end itself names; None: only that the agent ended."""
     rests: bool
-    """Whether an ``idle`` session rests instead of failing (``rests_at_limit``)."""
+    """Whether a session between its turns (``_between_turns``) rests instead of failing (``rests_at_limit``)."""
     early: bool
     """The agent ended within ``START_WINDOW_SECONDS``."""
 
@@ -1699,12 +1700,14 @@ class SessionManager:
         with self._lock:
             current_running = self._codex.get(session_id)
             stopped = running.stop.is_set() or session_id in self._stopping
+            session = self.context.state.session(session_id)
+            # read while the session still has its worker: only that tells how its run began (`waits_resumed`)
+            rests = how is not None and how.rests and session is not None and self._between_turns(session)
             if current_running is running:
                 del self._codex[session_id]
                 ended = True
-            session = self.context.state.session(session_id)
             if how is not None and not stopped and session is not None and session.state not in ENDED_STATES:
-                if session.state == "idle" and how.rests:
+                if rests:
                     self._rest(session)
                 else:
                     self._fail(session, how.cause(session.state == "agent_starting"), how.details)
@@ -2497,7 +2500,7 @@ class SessionManager:
             session = self.context.state.session(session_id)
             stopped = running.stopped or session_id in self._stopping
             if how is not None and session is not None and not stopped and session.state not in ENDED_STATES:
-                if session.state == "idle" and how.rests:
+                if how.rests and self._between_turns(session):
                     self._rest(session)
                 else:
                     self._fail(session, how.cause(), how.details)
@@ -2532,6 +2535,17 @@ class SessionManager:
             # (`agent_start_failed` marks a restored checkpoint as a start failure)
             reason = "agent_exited" if vm_short else "oom"
         return _End(details, reason, rests, elapsed < START_WINDOW_SECONDS)
+
+    def _between_turns(self, session: Session) -> bool:
+        """(Under the lock, while the second program's worker is still known.) Whether the session, of either program,
+        rests when its unit reaches its lifetime: it is ``idle``, or it resumed its conversation and waits for a prompt
+        (``waits_resumed``) while none is on its way, neither a registered one nor one typed in the second program's
+        terminal. A new conversation that waits (``waits_fresh``) has nothing a resume could continue."""
+        if session.state == "idle":
+            return True
+        piped = self._codex.get(session.id)
+        typed = piped is not None and _typed_waits(piped.prompts)
+        return self.waits_resumed(session.id) and not typed and not prompts.undecided(self.context.journal, session.id)
 
     def _rest(self, session: Session) -> None:
         """(Under the lock.) No turn ran when the unit reached its lifetime: the session rests as after the runner's

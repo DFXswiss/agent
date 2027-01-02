@@ -24,7 +24,7 @@ from agent_guest.prompts import PromptRegistry
 from agent_guest.sandbox import unit
 from agent_guest.state import StateError
 from tests.platform.guest.sessions import test_agy_lifecycle as third
-from tests.platform.guest.sessions.conftest import SESSION
+from tests.platform.guest.sessions.conftest import LIMITS, SESSION, FakeSystem
 from tests.platform.guest.sessions.test_codex_lifecycle import FOLLOW_UP, codex_request, records, state_of, wait_for
 from tests.platform.guest.sessions.test_codex_session_kinds import (
     HANDED,
@@ -42,6 +42,8 @@ from tests.platform.guest.sessions.test_codex_session_kinds import (
 )
 
 PRIVATE = "private provider text"
+ORDERED = {**LIMITS, "rest_at_limit": True}
+"""The limits of a main session's start with the hub's order `rest_at_limit`."""
 
 
 class Steered(ThreadTransport):
@@ -87,10 +89,12 @@ class SteeredLauncher(ThreadLauncher):
         return process
 
 
-def launched(manager: sessions.SessionManager, context: ControlContext, *, prompt: bool = True) -> SteeredLauncher:
+def launched(
+    manager: sessions.SessionManager, context: ControlContext, *, prompt: bool = True, **changes: Any
+) -> SteeredLauncher:
     launcher = SteeredLauncher()
     enable(manager, launcher)
-    body = codex_request()
+    body = codex_request(**changes)
     if not prompt:
         body.pop("initial_prompt")
     manager.create(body)
@@ -99,9 +103,9 @@ def launched(manager: sessions.SessionManager, context: ControlContext, *, promp
     return launcher
 
 
-def resumed(manager: sessions.SessionManager, context: ControlContext) -> None:
+def resumed(manager: sessions.SessionManager, context: ControlContext, **changes: Any) -> None:
     """The runner's resume of a suspended session; its prompts follow as registrations."""
-    body = codex_request(resume_claude_session_id=THREAD)
+    body = codex_request(resume_claude_session_id=THREAD, **changes)
     body.pop("initial_prompt")
     manager.create(body)
     assert manager.start(SESSION) is True
@@ -182,6 +186,67 @@ def test_a_session_that_waits_for_its_first_prompt_is_suspended_and_runs_it_once
     wait_for(lambda: len(records(context, "session.output")) == 1)
     assert [text.endswith("Begin.") for text in all_turns(launcher)] == [True]
     manager.stop(SESSION)
+
+
+def unit_reaches_its_limit(
+    manager: sessions.SessionManager, launcher: SteeredLauncher, fake_system: FakeSystem
+) -> dict[str, Any]:
+    """`RuntimeMaxSec` ends the unit of the session that waits; the record of its end."""
+    fake_system.ends[unit.UNIT_PREFIX + SESSION] = {"runtime_limit": True}
+    manager._codex[SESSION].started -= sessions.START_WINDOW_SECONDS  # no early end, which is a failed start
+    launcher.transports[-1].close()
+    wait_for(lambda: state_of(manager.context) in ("suspended", "failed") and SESSION not in manager._codex)
+    return records(manager.context, "session.state")[-1]
+
+
+def test_a_resumed_session_that_waits_rests_at_its_units_runtime_limit(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem
+) -> None:
+    """Review 1 of #5501: it waits in `prompt_delivering`, no longer `idle`, and failed `agent_exited` at the limit,
+    which also stops its subagents. Nothing of it is lost: its next resume goes on with the conversation."""
+    launcher = launched(manager, context)
+    control_routes.suspend(context, SESSION)
+    resumed(manager, context, limits=ORDERED)
+    assert unit_reaches_its_limit(manager, launcher, fake_system)["state"] == "suspended"
+    assert "failed" not in states(context)
+    fake_system.ends.clear()
+    resumed(manager, context, limits=ORDERED)
+    prompted(manager, context, FOLLOW_UP, "Go on.")
+    wait_for(lambda: len(records(context, "session.output")) == 2)
+    assert [text.endswith("Go on.") for text in all_turns(launcher)] == [False, True]
+    manager.stop(SESSION)
+
+
+@pytest.mark.parametrize("case", ["without the order", "fresh", "a prompt on its way"])
+def test_every_other_session_that_waits_fails_at_its_units_runtime_limit(
+    manager: sessions.SessionManager, context: ControlContext, fake_system: FakeSystem, case: str
+) -> None:
+    if case == "fresh":
+        launcher = launched(manager, context, prompt=False, limits=ORDERED)
+    else:
+        launcher = launched(manager, context)
+        control_routes.suspend(context, SESSION)
+        resumed(manager, context, limits=LIMITS if case == "without the order" else ORDERED)
+    if case == "a prompt on its way":  # registered, and the worker has not got it yet
+        PromptRegistry(context.journal, context.state).register(SESSION, FOLLOW_UP, "Go on.", None)
+    last = unit_reaches_its_limit(manager, launcher, fake_system)
+    assert (last["state"], last["reason"]) == ("failed", "agent_exited")
+    assert last["details"]["runtime_limit"] is True
+
+
+def test_a_text_typed_in_the_terminal_is_a_prompt_on_its_way(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    worker = idle_worker(manager, context)
+    worker.start = replace(worker.start, resume=THREAD)
+    session = context.state.session(SESSION)
+    assert session is not None
+    waiting = replace(session, state="prompt_delivering", claude_session_id=THREAD)
+    context.state.save_session(waiting)
+    assert manager._between_turns(waiting)
+    worker.prompts.put(Typed("prompt", "typed", lambda _answer: None))
+    assert not manager._between_turns(waiting)
+    del manager._codex[SESSION]
 
 
 def test_a_pause_interrupts_and_suspends_and_the_waiting_prompt_runs_once_after_the_resume(

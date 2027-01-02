@@ -222,6 +222,15 @@ def _unused(
     return None if row is None else (str(row[0]), row[1])
 
 
+def undecided(journal: Journal, session_id: str) -> bool:
+    """Whether a registered prompt of the session is neither accepted nor gone: one on its way into the agent."""
+    with journal.transaction() as db:
+        row = db.execute(
+            "SELECT 1 FROM prompt_registry WHERE session_id = ? AND used_at IS NULL LIMIT 1", (session_id,)
+        ).fetchone()
+    return row is not None
+
+
 def withdraw(db: sqlite3.Connection, session_id: str, prompt_id: str) -> bool:
     """The unused row withdrawn and the turn it held dropped; True only when an unused row was removed. The one place
     every withdrawal goes through (``_superseded``, ``withdraw_stale``, the stale row of ``decide``, the refusal and

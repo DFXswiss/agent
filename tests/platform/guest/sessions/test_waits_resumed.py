@@ -21,8 +21,18 @@ import pytest
 from agent_guest import delivery, orchestrator, sessions
 from agent_guest.control import ControlContext
 from agent_guest.orchestrator import Orchestrator, OrchestratorError
+from agent_guest.prompts import PromptRegistry
 from tests.platform.guest.orchestrator.conftest import PAIRING_ID, FakeTool
-from tests.platform.guest.sessions.conftest import PROMPT_ID, RESUME, SESSION, TmuxRunner, request
+from tests.platform.guest.sessions.conftest import (
+    LIMITS,
+    PROMPT_ID,
+    RESUME,
+    SESSION,
+    FakeSystem,
+    TmuxRunner,
+    request,
+)
+from tests.platform.guest.sessions.test_restart import AT_LIMIT, ORDERED, UNIT, records, wait_for
 
 CONFIG = orchestrator.MCP_CONFIG
 TASK_ID = "0193000a-0000-7000-8000-00000000000e"
@@ -128,9 +138,9 @@ def test_the_mark_survives_a_restart_of_the_control_process_and_a_broken_meta_is
     assert not again.waits_resumed(SESSION)  # an unknown program is no runtime of this guest
 
 
-def fresh_start(manager: sessions.SessionManager, context: ControlContext) -> None:
+def fresh_start(manager: sessions.SessionManager, context: ControlContext, **changes: Any) -> None:
     """A start without a resume and without a prompt: a moved hosted orchestrator, its prompt held."""
-    body = request()
+    body = request(**changes)
     body.pop("initial_prompt")
     manager.create(body)
     assert manager.start(SESSION)
@@ -170,6 +180,41 @@ def test_a_session_with_a_prompt_of_its_own_never_waits_fresh(
         assert manager.start(SESSION)
         ready(context)
     assert not manager.waits_fresh(SESSION)
+
+
+# -- the unit's runtime limit -----------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("case", "end"),
+    [
+        ("resumed", ("suspended", None)),
+        ("without the order", ("failed", "agent_exited")),
+        ("fresh", ("failed", "agent_exited")),
+        ("a prompt on its way", ("failed", "agent_exited")),
+    ],
+)
+def test_only_a_resumed_session_without_a_prompt_rests_at_its_units_runtime_limit(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    fake_system: FakeSystem,
+    case: str,
+    end: tuple[str, str | None],
+) -> None:
+    """As `idle` does (`test_restart.py`) and as the second program does (`test_piped_suspend.py`)."""
+    clock = [100.0]
+    manager.monotonic = lambda: clock[0]
+    start = fresh_start if case == "fresh" else resumed_start
+    start(manager, context, limits=LIMITS if case == "without the order" else ORDERED)
+    if case == "a prompt on its way":
+        PromptRegistry(context.journal, context.state).register(SESSION, PROMPT_ID, "go on")
+    fake_system.ends[UNIT] = dict(AT_LIMIT)
+    clock[0] += 28800
+    Path(manager._running[SESSION].status_file).write_text("143\n")
+    wait_for(lambda: SESSION not in manager._running and UNIT in fake_system.stopped)
+    last = records(context)[-1]
+    assert (last["state"], last.get("reason")) == end
+    assert state(context) == end[0]
 
 
 # -- the reload -----------------------------------------------------------------------------------------------------

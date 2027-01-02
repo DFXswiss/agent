@@ -2070,7 +2070,8 @@ Per session (created by `agent-guest-control`):
     revocations, pauses and the other bounds are unchanged.
   - The bound counts from the unit's start; every suspend and resume starts a new unit.
     The hub orders `rest_at_limit` for every main session with a lifetime (device state, task 01a29fc0), and the runner passes it to a guest with the change `RUNTIME-LIMIT-RESTS` as `limits.rest_at_limit` (`agent_runner.sessions.lifetime`).
-    When `RuntimeMaxSec` ends the unit of such a session while it rests between turns (`idle`), the guest ends it `suspended`, as after the idle suspend, and not `failed` (`agent_guest.sessions.rests_at_limit`).
+    When `RuntimeMaxSec` ends the unit of such a session while it rests between turns, the guest ends it `suspended`, as after the idle suspend, and not `failed` (`agent_guest.sessions.rests_at_limit`).
+    For both agent programs that is an `idle` session and one that resumed its conversation and waits in `prompt_delivering` while no prompt is on its way (`SessionManager._between_turns`); a new conversation that waits for its first prompt fails as before.
     Its subagents and VMs stay, and its next wake resumes it in a new unit; within a turn, or without the order, it fails `agent_exited` as before.
 
 - Landlock launcher `agent_guest/sandbox/landlock.py` (stdlib `ctypes`, run as
