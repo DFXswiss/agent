@@ -171,9 +171,10 @@ They keep binding every change until a rules pull request of its own changes the
 ## Consequences
 
 - A device can be emptied or replaced without a loss once the last synchronization of its sessions is complete and the transfer of every kept work VM on it is confirmed.
-  What a device that fails before that can cost is what changed since the last completed synchronization.
+  What a device that fails before that can cost is what changed since the last completed synchronization, and a kept work VM whose transfer is not confirmed yet.
 - A full device no longer blocks its own clean-up: a test VM and a work VM that was not ordered kept go without anything being moved first.
-  Only a kept work VM waits for its confirmed transfer (section 4).
+  The VM of an agent session goes without a loss once the last synchronization of its sessions is complete.
+  A kept work VM waits for its confirmed transfer (section 4).
 - The end of an agent no longer depends on the agent having pushed.
 - The central store grows with the work of the sessions and with every kept VM, and the software does not delete from it of its own accord.
   Its size has to be measured and shown from step 4 on.
