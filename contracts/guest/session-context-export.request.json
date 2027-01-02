@@ -49,6 +49,7 @@
             "maxItems": 100000
           },
           "executable_bits": {
+            "type": "string",
             "$ref": "../common.json#/$defs/b64u",
             "description": "the same as executable in one bit per path (change CONTEXT-MODE-BITS): bit n % 8 of byte n / 8 is set when the path at place n of files in code point order is executable; exactly as many bytes as the paths need and no bit behind the last path, never together with executable (400 request_invalid)",
             "maxLength": 16667

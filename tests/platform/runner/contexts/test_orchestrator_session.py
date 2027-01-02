@@ -141,8 +141,11 @@ def test_the_update_asks_for_nothing_of_a_former_orchestrator(rig: Rig, left: st
             await conn.execute(f"UPDATE runner.context_session SET {LEFT[left]} WHERE session_id = %s", (sid,))
             await updated(conn)
             await conn.execute("UPDATE runner.context_session SET last_at = %s", (now - rest.AGAIN,))
+        open_still = await env.rows("SELECT due_at, next_at, terminal_open FROM runner.context_session")
+        assert open_still == [(None, None, False)]  # one left behind would hold the report and the wipe of the task
         for _ in range(2):
             await rest.round(ck.contexts)
+        assert await reports(ck) == [("unknown", False)]
         assert await Checkpointer(ck.contexts).round() == 0
         assert await objects_due(ck, vm.id) == []
         assert all(name != "export_context" for name, _value in ck.guest.calls)
