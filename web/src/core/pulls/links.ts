@@ -103,7 +103,7 @@ import { sendErrorCode } from '../tasks/send';
 import type { PullRef } from './address';
 import { readAutoFix } from './autoFix';
 import { isAutoMergeField, parseAutoMerge } from './autoMerge';
-import { queryKey, rereadQueries } from './queries';
+import { queryKey, type ReadEnd, rereadQueries } from './queries';
 
 /** Links per page of a list (the hub's default; at most 200). */
 export const LIST_LIMIT = 100;
@@ -445,6 +445,9 @@ interface ListReads {
   newest: number;
   readonly running: Set<number>;
   settled: ListSettled | null;
+  /** Whether an answer of the hub was left out for a newer read since the list last said something else than
+   *  "loading": when the last read is ended then, the list was asked for and shows nothing of it (`ReadEnd`). */
+  dropped: boolean;
 }
 
 /** The reads of the lists of a store: the number of the read that began last (`last`), and the reads of each list
@@ -467,12 +470,15 @@ const newestReads = new WeakMap<Store, Reads>();
  *  has its answer or its failure, or writes nothing any more. `stop`: the read was ended before its answer while it
  *  was the newest one. While an earlier read of the list still runs, that one is the newest again and writes its
  *  answer, and `stop` answers null; when none runs any more, also because the earlier one ended without writing, it
- *  answers what the list goes back to (`settled`), so no list waits for a read that does not exist. */
+ *  answers what the list goes back to (`settled`), so no list waits for a read that does not exist, and whether an
+ *  answer of the hub was left out since the list was last written (`unread`). `overtaken`: the hub answered the read,
+ *  and its answer is left out because a newer read of the list runs. */
 interface Reading {
   readonly number: number;
   readonly newest: () => boolean;
   readonly done: () => void;
-  readonly stop: () => { readonly settled: ListSettled | null } | null;
+  readonly overtaken: () => ReadEnd;
+  readonly stop: () => { readonly settled: ListSettled | null; readonly unread: boolean } | null;
 }
 
 /** Begins a read of the list `key`: one step of the store's counter and one entry of its list, however many lists the
@@ -494,25 +500,37 @@ export function beginRead(store: Store, key: string): Reading {
   const shown = store.getState().pulls.lists[key];
   let mine = lists.get(key);
   if (mine === undefined) {
-    mine = { newest: number, running: new Set(), settled: null };
+    mine = { newest: number, running: new Set(), settled: null, dropped: false };
     lists.set(key, mine);
   }
   const list = mine;
-  // a list that says it is being read is between two answers: what the last read left in it is known from before
-  if (shown === undefined) list.settled = null;
-  else if (shown.status !== 'loading') list.settled = { status: shown.status, code: shown.code };
+  // a list that says it is being read is between two answers: what the last read left in it is known from before,
+  // and so is whether an answer was left out since
+  if (shown === undefined || shown.status !== 'loading') {
+    list.settled = shown === undefined ? null : { status: shown.status, code: shown.code };
+    list.dropped = false;
+  }
   list.newest = number;
   list.running.add(number);
   const newest = () => lists.get(key) === list && list.newest === number;
   const done = () => void list.running.delete(number);
+  const overtaken = (): ReadEnd => {
+    list.dropped = true;
+    return { list: key, end: 'overtaken' };
+  };
   // only ever asked of the newest read of the list: `ended` looks at that first
   const stop = () => {
     done();
-    if (list.running.size === 0) return { settled: list.settled };
-    list.newest = Math.max(...list.running);
-    return null;
+    if (list.running.size > 0) {
+      list.newest = Math.max(...list.running);
+      return null;
+    }
+    // said once: the read it leads to finds no answer left out, unless a newer read leaves its own out again
+    const unread = list.dropped;
+    list.dropped = false;
+    return { settled: list.settled, unread };
   };
-  return { number, newest, done, stop };
+  return { number, newest, done, overtaken, stop };
 }
 
 /** Whether a read of the list `key` was ended because nobody needs it any more (`signal`, `core/pulls/queries.ts`
@@ -525,13 +543,13 @@ function ended(
   reading: Reading,
   current: () => boolean,
   signal: AbortSignal | undefined,
-): boolean {
-  if (signal?.aborted !== true) return false;
-  if (current()) {
-    const left = reading.stop();
-    if (left !== null) listStopped(store, key, left.settled);
-  }
-  return true;
+): { readonly end: ReadEnd | undefined } | null {
+  if (signal?.aborted !== true) return null;
+  const left = current() ? reading.stop() : null;
+  if (left === null) return { end: undefined };
+  listStopped(store, key, left.settled);
+  // the hub was asked since the list was written, and what it answered was left out: the lists on the screen hear it
+  return { end: left.unread ? { list: key, end: 'unread' } : undefined };
 }
 
 /**
@@ -553,11 +571,11 @@ export async function loadLinks(
     readonly again?: boolean;
     readonly signal?: AbortSignal;
   } = {},
-): Promise<void> {
+): Promise<ReadEnd | undefined> {
   const { store } = context;
   const key = listKey(wg, task);
   const known = store.getState().pulls.lists[key];
-  if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
+  if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return undefined;
   const generation = store.generation;
   const reading = beginRead(store, key);
   // an answer after a sign-out, or of a read a newer read of the list overtook, writes nothing
@@ -574,18 +592,23 @@ export async function loadLinks(
       page = { ...page, items: [...page.items, ...further.items], nextCursor: further.nextCursor };
     }
   } catch (error) {
-    if (ended(store, key, reading, current, signal)) return;
+    const stopped = ended(store, key, reading, current, signal);
+    if (stopped !== null) return stopped.end;
     if (current()) listFailed(store, key, sendErrorCode(error));
-    return;
+    return undefined;
   } finally {
     // before its answer is written: a read that only reads the auto-fix of its rows is no read of the list any more
     reading.done();
   }
   // the hub answered, and the read was ended while the rows of its answer were opened: no request is left to cancel,
   // so it is looked at once more before the page is written and the auto-fix of its rows is read
-  if (ended(store, key, reading, current, signal) || !current()) return;
+  const stopped = ended(store, key, reading, current, signal);
+  if (stopped !== null) return stopped.end;
+  // the answer of a read a newer one overtook is left out, and the newer one knows (`Reading.overtaken`)
+  if (!current()) return store.generation === generation ? reading.overtaken() : undefined;
   listPage(store, key, page.items, page.nextCursor, !more, page.figures, reading.number);
   if (options.autoFix === true) await readAutoFix(context, org, pullsOf(page.items));
+  return undefined;
 }
 
 /** The first page, the next one (`next`), as many pages again as the list holds (`again`), or the first page again
@@ -628,12 +651,12 @@ export async function loadQuery(
   rows = true,
   asks = false,
   signal?: AbortSignal,
-): Promise<void> {
+): Promise<ReadEnd | undefined> {
   const { store } = context;
   const key = queryKey(wg, search);
   const known = store.getState().pulls.lists[key];
   const more = mode === 'next';
-  if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return;
+  if (more && (known === undefined || known.status === 'loading' || known.nextCursor === null)) return undefined;
   const generation = store.generation;
   const reading = beginRead(store, key);
   const current = () => store.generation === generation && reading.newest();
@@ -651,30 +674,35 @@ export async function loadQuery(
   const items: PullLink[] = [];
   let figures: ListFigures;
   let next: string | null;
+  // the answer of a read a newer one overtook is left out, and the newer one knows (`Reading.overtaken`)
+  const overtaken = () => (store.generation === generation ? reading.overtaken() : undefined);
   try {
     const first = await read(more ? known!.nextCursor : null);
-    if (first === null) return;
+    if (first === null) return overtaken();
     items.push(...first.items);
     figures = first.figures;
     next = first.nextCursor;
     for (let page = 1; page < pages && next !== null; page += 1) {
       const further = await read(next);
-      if (further === null) return;
+      if (further === null) return overtaken();
       items.push(...further.items);
       next = further.nextCursor;
     }
   } catch (error) {
-    if (ended(store, key, reading, current, signal)) return;
+    const stopped = ended(store, key, reading, current, signal);
+    if (stopped !== null) return stopped.end;
     if (current()) listFailed(store, key, sendErrorCode(error));
-    return;
+    return undefined;
   } finally {
     // also of a read a newer one overtook, which ends here without writing
     reading.done();
   }
   // ended while the rows of the hub's answer were opened: neither the page is written nor an auto-fix read
-  if (ended(store, key, reading, current, signal)) return;
+  const stopped = ended(store, key, reading, current, signal);
+  if (stopped !== null) return stopped.end;
   listPage(store, key, rows ? items : [], rows ? next : null, !more, figures, reading.number);
   if (rows) await readAutoFix(context, org, pullsOf(items));
+  return undefined;
 }
 
 /** The epochs of `wg` whose key the browser holds, newest first. */

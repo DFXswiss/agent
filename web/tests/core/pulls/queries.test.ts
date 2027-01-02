@@ -652,6 +652,67 @@ describe('the lists on the screen', () => {
     expect(fixes).toHaveLength(1);
   });
 
+  it('reads a list again for the place that stayed when its last read is ended after an answer was left out', async () => {
+    // review 1 of DFXswiss/agent#5877: two places show one list, a frame reads it for each, the answer of the first
+    // read is left out for the second one, and the second place leaves before its answer - the place that stayed
+    // showed what it had shown before the frame until the next one
+    const t = await taskWorld();
+    const row = await sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number: 1 } });
+    const asked: { readonly answer: (body: unknown) => void; readonly signal: AbortSignal | undefined }[] = [];
+    const request = (_method: string, _target: string, options: RequestOptions = {}): Promise<unknown> =>
+      new Promise((resolve, reject) => {
+        const { signal } = options;
+        asked.push({ answer: resolve, signal });
+        signal?.addEventListener('abort', () => reject(signal.reason as Error));
+      });
+    const context = { ...t.context, client: { request } };
+    const search = linkSearch({ limit: 10 });
+    const key = queryKey(t.wg, search);
+    const list = () => t.store.getState().pulls.lists[key];
+    const ends: unknown[] = [];
+    const read = async (signal: AbortSignal) => {
+      const end = await loadQuery(context, t.org, t.wg, search, 'again', true, false, signal);
+      ends.push(end);
+      return end;
+    };
+    const answer = { items: [row], next_cursor: null, total: 1 };
+    const stays = watchQuery(t.store, t.wg, read);
+    const leaves = watchQuery(t.store, t.wg, read);
+    const frame = rereadShown(t.store, t.wg);
+    await vi.waitFor(() => expect(asked).toHaveLength(2));
+    asked[0]!.answer(answer);
+    await vi.waitFor(() => expect(ends).toEqual([{ list: key, end: 'overtaken' }]));
+    expect(list()!.status).toBe('loading');
+    leaves();
+    await frame;
+    expect(asked[1]!.signal!.aborted).toBe(true);
+    // the list is read once more for the place that stayed, with a signal of its own, and shows the hub's answer
+    await vi.waitFor(() => expect(asked).toHaveLength(3));
+    expect(ends[1]).toEqual({ list: key, end: 'unread' });
+    expect(asked[2]!.signal!.aborted).toBe(false);
+    asked[2]!.answer(answer);
+    await vi.waitFor(() => expect(list()).toMatchObject({ status: 'ready', total: 1 }));
+    expect(list()!.ids).toHaveLength(1);
+    // that read is ended like every other when its place leaves, and begins no further one: nothing was left out
+    // since the read before it
+    const other = watchQuery(t.store, t.wg, read);
+    const next = rereadShown(t.store, t.wg);
+    await vi.waitFor(() => expect(asked).toHaveLength(5));
+    asked[3]!.answer(answer);
+    await vi.waitFor(() => expect(ends).toHaveLength(4));
+    expect(ends[3]).toEqual({ list: key, end: 'overtaken' });
+    other();
+    await next;
+    await vi.waitFor(() => expect(asked).toHaveLength(6));
+    stays();
+    expect(asked[5]!.signal!.aborted).toBe(true);
+    await vi.waitFor(() => expect(ends).toHaveLength(6));
+    expect(ends.slice(4)).toEqual([{ list: key, end: 'unread' }, undefined]);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(asked).toHaveLength(6);
+    expect(list()).toMatchObject({ status: 'ready', total: 1 });
+  });
+
   /** A list on the screen with the link `a`, whose reason the hub stored as `unread`, and the hub's side of it. */
   async function reasons() {
     const t = await taskWorld();
@@ -836,7 +897,7 @@ describe('the lists on the screen', () => {
     const search = linkSearch({ limit: 1 });
     const list = () => t.store.getState().pulls.lists[queryKey(t.wg, search)]!;
     const read = (mode: QueryRead) => loadQuery(t.context, t.org, t.wg, search, mode);
-    let further: () => Promise<void> = async () => undefined;
+    let further: () => Promise<unknown> = async () => undefined;
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, async (_body, target) => {
       const from = Number(new URLSearchParams(target.split('?')[1]).get('cursor') ?? 0);
       if (from > 0) await further();
