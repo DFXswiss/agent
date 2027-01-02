@@ -687,6 +687,10 @@ its clean workspace is no proof for the session's rest (`contexts.checkpoint`)."
 MODE_BITS = Change("CONTEXT-MODE-BITS")
 """The guest change that takes the executable files of a tree as `executable_bits`, one bit per path in code point
 order, so the length of the paths adds nothing to the modes. A guest with `TREE_MODES` alone gets them by name."""
+FINAL_ARCHIVE = Change("SUBAGENT-FINAL-ARCHIVE")
+"""The guest change that keeps an ended subagent whose start named `final_archive` until its final export was taken,
+and knows the control action `release` that lets it go at once (ADR-5806 step 4, `contexts.final_archive`). An older
+guest gets neither: its subagents leave one hour after their end, which still lets the runner take the export."""
 BOT_SUFFIX = "[bot]"
 
 READABLE = Change("READABLE-GITHUB-ANSWERS")

@@ -318,7 +318,7 @@ def test_unusable_sessions_and_archives_are_dropped(rig: Rig) -> None:
         assert await worker.take(await due_now(ck, sid)) == "dropped"
         assert any("archive_invalid code=context_incomplete" in line for line in ck.lines)
         assert await objects(ck) == []
-        # the session is unknown or a subagent
+        # the session is unknown, or a subagent while the hub takes no archive of one (`test_final_archive.py`)
         assert await worker.take(await due_now(ck, session_id(7))) == "dropped"
         child = await ck.pk.add_session(8, state="idle", depth=1)
         assert await worker.take(await due_now(ck, child)) == "dropped"

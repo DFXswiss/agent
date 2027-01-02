@@ -2506,6 +2506,9 @@
   "src/agent_runner/contexts/env.py": {
    "object_limits": "size"
   },
+  "src/agent_runner/contexts/final_archive.py": {
+   "REASON_MAX": "size"
+  },
   "src/agent_runner/contexts/gitpart.py": {
    "GIT_JSON_MAX": "size"
   },

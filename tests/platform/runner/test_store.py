@@ -552,6 +552,7 @@ TABLES = {
         "created_at",
         "committed_at",
         "kind",
+        "child",  # 20270102132600_archive_object (ADR-5806 step 4)
     ],
     "test_run": [
         "run_id",

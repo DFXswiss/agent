@@ -227,10 +227,12 @@ GATES: tuple[tuple[str, str], ...] = (
     (
         "upload",
         # not uploaded yet, a log the hub refused, or a refused checkpoint without a newer one the hub holds: the local
-        # copy is the only one and is never deleted silently
+        # copy is the only one and is never deleted silently. The final archive of a subagent (`child`, ADR-5806
+        # step 4) is kept per conversation: only a newer committed archive of the same session stands for a refused one
         "SELECT 1 FROM runner.context_object o WHERE o.task_id = %(task)s AND (o.state = 'sealed'"
         " OR (o.state = 'refused' AND (o.kind <> 'context' OR NOT EXISTS (SELECT 1 FROM runner.context_object n"
-        " WHERE n.task_id = o.task_id AND n.kind = 'context' AND n.state = 'committed'"
+        " WHERE n.task_id = o.task_id AND n.kind = 'context' AND n.state = 'committed' AND n.child = o.child"
+        " AND (NOT o.child OR n.session_id = o.session_id)"
         " AND (n.created_at, n.object_id) > (o.created_at, o.object_id)))))",
     ),
     ("usage", f"SELECT 1 FROM runner.usage_pending WHERE session_id IN {_SESSIONS}"),
