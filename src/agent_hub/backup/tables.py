@@ -263,6 +263,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("support_access", WG_ROWS),
     # the first accesses still to be told (migration 20261227101518_support_access_due): the job tells the restored ones
     TableRule("support_access_due", ORG_ROWS),
+    # the organizations still to be told of a change of the roster (migration 20270102014000_support_people_due): a row
+    # names several organizations, so it belongs to none of them
+    TableRule("support_people_due", ALL_ROWS),
     TableRule("scope_epoch", SCOPE_ROWS),
     TableRule("key_wrap", SCOPE_ROWS),
     TableRule("scope_head", "scope_id = %(org)s OR scope_id = ANY(%(wgs)s)"),
@@ -1435,6 +1438,19 @@ EXCLUDED: Mapping[str, str] = {
     "community_reader": (
         "the community figures of each reader (KONZEPT E-101, migration 20270101140428_community_reader), derived from"
         " community_member and community_message: a restore's triggers fill it"
+    ),
+    "pr_task_part": (
+        "the tasks that took part in a pull request with their newest time (KONZEPT E-101, migration"
+        " 20270102011538_pr_task_part), derived from pr_involvement and pr_link: a restore's triggers fill it"
+    ),
+    "pr_part_total": "the number of these tasks per pull request (same migration): filled by the same triggers",
+    "attention_org_total": (
+        "the open tasks of each person per organization and situation (KONZEPT E-101, migration"
+        " 20270102011540_attention_org_total), derived from the records, the memberships and the accesses: a restored"
+        " hub holds none and its job attention.organizations counts them"
+    ),
+    "attention_org_due": (
+        "the persons and organizations whose numbers wait for that job (same migration): a restore's triggers mark them"
     ),
     "list_total_due": (
         "the scopes whose totals wait for that job (same migration): a restore's triggers mark every restored scope"
