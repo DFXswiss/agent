@@ -1735,7 +1735,7 @@ def test_a_refusal_stays_when_only_the_reply_to_the_commit_of_the_answer_was_los
 
 
 @pytest.mark.parametrize("again", [False, True], ids=["rolled back", "read again"])
-@pytest.mark.parametrize("savepoint",[True, False], ids=["savepoint", "transaction"])
+@pytest.mark.parametrize("savepoint", [True, False], ids=["savepoint", "transaction"])
 def test_a_refusal_whose_storing_was_rolled_back_counts_only_once_it_is_read_again(
     store_dsn: str, rig: Any, hub: Any, monkeypatch: pytest.MonkeyPatch, *, again: bool, savepoint: bool
 ) -> None:

@@ -682,10 +682,11 @@ _BACK = (
 )
 """The guest refused the registration: the attempt before it is bound again, with its refusal where that still counts,
 or the registration's own one without any, also without one that marked the row while none was bound (`_keeping`,
-`HOLDS`; the primary key). While the attempt is bound already, a refusal the row carries was of it and stays: the
-answer was stored before and only the reply to its commit was lost, and the journal may have read that refusal since
-(Review 2 of #5599). An acceptance read meanwhile that named its registration told exactly what the prompt holds
-(`acting._MATCHED`), which this answer does not change."""
+`HOLDS`; the primary key). While that attempt is bound already, a refusal the row carries stays: the answer was stored
+before and only the reply to its commit was lost, and the journal may have read that refusal since (Review 2 of #5599).
+Where none is bound before and after, as for a guest that names none, this holds in a first run too, and releases no
+job: the list is empty, or the refusal counts anyway. An acceptance read meanwhile that named its registration told
+exactly what the prompt holds (`acting._MATCHED`), which this answer does not change."""
 _KEEP = "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[] WHERE prompt_id = %s AND session_id = %s"
 """The jobs the prompt holds (`_keeping`; the primary key), also when its acceptance was stored before the guest's
 answer to the registration."""
