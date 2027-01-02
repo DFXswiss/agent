@@ -1740,7 +1740,8 @@
    "BASE_MAX": "size"
   },
   "src/agent_hub/pulls/device_writer.py": {
-   "BRANCH_MAX": "external"
+   "BRANCH_MAX": "external",
+   "TOLD_MAX": "page"
   },
   "src/agent_hub/pulls/etag_figures.py": {
    "DROPPED_MAX": "resource"

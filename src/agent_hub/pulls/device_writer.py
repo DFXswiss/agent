@@ -99,7 +99,8 @@ lost push by four entries of `gh_delivery_gap_lost`, the pull request by its num
 (`covered_repo_name`), the open pull requests there (`covered_pull_open`) with the mirror's row by its number,
 `github_enablement_wg` with the records by their keys and the organization's row of `hub.installation_reach`. Only for a
 repository that row does not name it also reads the deliveries stored since that answer, by
-`github_delivery_raw_received` and at most `TOLD_MAX`. Nothing is written. The App's identity is read once, when the hub starts (`APP_ID`).
+`github_delivery_raw_received` and at most `TOLD_MAX`. Nothing is written. The App's identity is read
+once, when the hub starts (`APP_ID`).
 """
 
 from __future__ import annotations
