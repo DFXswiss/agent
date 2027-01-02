@@ -9,10 +9,13 @@ import copy
 import importlib.util
 import io
 import json
+import os
 import subprocess
 import sys
+import urllib.error
 import urllib.request
 from decimal import Decimal
+from email.message import Message
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -76,7 +79,9 @@ TABLE = """\
 | [gate](../.github/workflows/gate.yml) (release PR only) | ~ | ~ | ~ | not measured |
 | Total | 3.3 min | 3.9 min | ~ | not measured |
 
-Starts nothing by itself: `hand.yaml`, `agent/lint`.
+Starts nothing by itself:
+[hand.yaml](../.github/workflows/hand.yaml),
+[agent/lint](../.agent/ci.json).
 """.replace("~", m.NONE)
 
 
@@ -113,8 +118,12 @@ def test_an_incomplete_total_says_so_and_a_bracketed_time_is_left_out() -> None:
     assert m.total(RECORD, "main") == 0
 
 
-def test_the_mean_is_rounded_half_up_to_one_decimal() -> None:
-    assert m.minutes({"runs": [[1, "push", T0, "2027-01-01T10:00:09Z"]]}) == Decimal("0.2")
+def test_the_mean_is_rounded_up_to_one_decimal() -> None:
+    """A mean of 3:01 is over the limit, so its cell must not read 3.0."""
+    assert m.minutes({"runs": [[1, "push", T0, "2027-01-01T10:03:00Z"]]}) == Decimal("3.0")
+    over = {"runs": [[1, "push", T0, "2027-01-01T10:03:01Z"]]}
+    assert m.minutes(over) == Decimal("3.1")
+    assert m.over_limit(record(PR=over)) == [("check", "PR", Decimal("3.1"))]
     assert m.minutes({"runs": []}) is None
 
 
@@ -161,6 +170,27 @@ def test_brackets_need_a_job_that_deploys() -> None:
     ]
 
 
+def test_only_what_a_job_names_or_runs_makes_it_a_deployment() -> None:
+    def job_with(**step: str) -> dict[str, Any]:
+        return {"steps": [step]}
+
+    assert m.deploys("roll-out", job_with(uses="docker/build-push-action@v6"))
+    assert m.deploys("a", {"uses": "./.github/workflows/deploy.yml"})
+    assert m.deploys("a", job_with(run="set -e\nnpx wrangler pages deploy dist"))
+    assert m.deploys("a", job_with(run="docker push image"))
+    assert not m.deploys("a", job_with(run="# docker push image\npublish(verdict)"))
+    gate = yaml.safe_load((ROOT / ".github/workflows/platform-release-gate.yml").read_text(encoding="utf-8"))["jobs"]
+    assert not any(m.deploys(name, body) for name, body in gate.items())
+    row = {**RECORD["rows"][1], "release": True}
+    assert m.deploy_errors(row, FILES) == ["ship: a release check is no deployment"]
+
+
+def test_a_malformed_record_fails_by_name_and_computes_nothing(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (repo / m.RECORD).write_text(json.dumps(record(PR={"mean": "about 5"})))
+    assert m.main(["--root", str(repo), "check"]) == 1
+    assert "the reading about 5 is no time in minutes" in capsys.readouterr().out
+
+
 def test_a_wrong_record_is_named() -> None:
     assert m.record_errors(RECORD) == []
     run = [1, "push", T0, T90]
@@ -203,14 +233,65 @@ def test_the_total_has_its_own_limit_and_brackets_count_in_neither() -> None:
     assert m.judge(full, None, {".github/workflows/0.yml"})[0] == ["Total, develop: 10.1 min, at most 10 min"]
 
 
+def test_a_total_is_red_only_for_a_change_that_made_its_own_workflow_slower() -> None:
+    def rows(own: str, other: str) -> dict[str, Any]:
+        means = {"0": own, "1": other, "2": "3.0", "3": "3.0"}
+        cells = [{"name": n, "files": [f"{n}.yml"], "cells": {"PR": {"mean": mean}}} for n, mean in means.items()]
+        return {"rows": cells, "others": []}
+
+    base, touched = rows("2.0", "2.0"), {".github/workflows/0.yml"}
+    text = ["Total, PR: 10.5 min, at most 10 min"]
+    assert m.judge(rows("1.5", "3.0"), base, touched) == ([], text)
+    assert m.judge(rows("2.5", "2.0"), base, touched) == (text, [])
+    # slower itself, but the total fell
+    assert m.judge(rows("2.5", "2.0"), rows("2.0", "3.0"), touched) == ([], text)
+
+
 def test_the_check_reads_the_base_from_git(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     m.write(repo, record(PR={"mean": "4.0"}, develop={"mean": "2.9"}))
     assert m.main(["--root", str(repo), "check", "--base", "develop"]) == 0
     (repo / ".github" / "workflows" / "check.yml").write_text("on: push\njobs: {test: {}}\n")
     assert m.main(["--root", str(repo), "check", "--base", "develop"]) == 1
     assert "::error title=CI workflow table::check, PR: 4.0 min, at most 3 min" in capsys.readouterr().out
-    assert m.main(["--root", str(repo), "check", "--base", "gone"]) == 1
+    # without the history the change is not judged, but a wrong table still fails
+    assert m.main(["--root", str(repo), "check", "--base", "gone"]) == 2
     assert "could not be read" in capsys.readouterr().out
+    (repo / m.TABLE).unlink()
+    assert m.main(["--root", str(repo), "check", "--base", "gone"]) == 1
+    assert "is not the table" in capsys.readouterr().out
+
+
+def test_the_action_runs_the_script_of_its_own_commit_and_no_code_of_the_checkout(repo: Path, tmp_path: Path) -> None:
+    """The exact shell step of the composite action, in a checkout that holds a planted module and a planted script."""
+    action = yaml.safe_load((ROOT / ".github/actions/ci-workflow-table/action.yml").read_text(encoding="utf-8"))
+    install, check = action["runs"]["steps"]
+    assert "PyYAML==" in install["run"]
+    marker = tmp_path / "planted-code-ran"
+    planted = f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+    (repo / "yaml.py").write_text(planted)
+    (repo / "scripts").mkdir()
+    (repo / "scripts" / "ci_workflow_table.py").write_text(planted)
+    python = tmp_path / "temp" / "ci-workflow-table" / "bin" / "python"
+    python.parent.mkdir(parents=True)
+    python.write_text(f'#!/bin/sh\nexec {sys.executable} "$@"\n')
+    python.chmod(0o755)
+    path = str(ROOT / ".github/actions/ci-workflow-table")
+    assert check["env"]["BASE"] == "${{ inputs.base }}"
+    assert "${{" not in install["run"] + check["run"]
+    script = check["env"]["SCRIPT"].replace("${{ github.action_path }}", path)
+    env = {**os.environ, "PYTHONPATH": str(repo), "RUNNER_TEMP": str(tmp_path / "temp"), "SCRIPT": script}
+    for base, code in (("", 0), ("develop", 0), ("gone", 2)):
+        done = subprocess.run(
+            ["bash", "-c", check["run"]],
+            cwd=repo,
+            env={**env, "GITHUB_WORKSPACE": str(repo), "BASE": base},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert done.returncode == code, done.stdout + done.stderr
+        assert "check, PR: 3.3 min, at most 3 min" in done.stdout or code == 2
+    assert not marker.exists()
 
 
 def test_a_job_of_a_called_workflow_or_a_matrix_is_known_by_its_name() -> None:
@@ -221,31 +302,118 @@ def test_a_job_of_a_called_workflow_or_a_matrix_is_known_by_its_name() -> None:
     )
 
 
+def test_a_check_after_a_deployment_leaves_out_what_only_the_deployment_took() -> None:
+    at = "2027-01-01T10:{}:00Z".format
+    jobs = [job("test", T0, at("01")), job("roll", at("01"), at("04")), job("smoke", at("04"), at("05"))]
+    checks, ships = m.spans(run(0, "push", "main"), jobs, ["roll"])
+    assert checks == [0, "push", T0, at("02")]
+    assert ships == [0, "push", at("01"), at("04")]
+    # beside a check the deployment takes nothing extra, and its time after the last check does not count
+    jobs = [job("test", T0, at("05")), job("roll", at("01"), at("08"))]
+    assert m.spans(run(0, "push", "main"), jobs, ["roll"])[0] == [0, "push", T0, at("05")]
+
+
+def test_an_unmeasured_part_stays_visible_and_a_part_no_run_did_is_left_out() -> None:
+    def cell(runs: list[Any], jobs: list[Any], *, others: bool = True) -> Any:
+        github = GitHub({("ship.yml", "push", "main"): runs}, jobs)
+        row = RECORD["rows"][1]
+        return m.measured(github, "o/r", row, "main", {}, since=T0, deploy=["roll"], others=others)
+
+    assert cell([], []) == {"runs": [], "deploy": {"runs": []}}
+    assert m.cell_text(cell([], [])) == "not measured (not measured)"
+    assert cell([], [], others=False) == {"deploy": {"runs": []}}
+    one = [run(0, "push", "main")]
+    assert cell(one, [job("test", T0, T90)]) == {"runs": [[0, "push", T0, T90]]}
+    assert cell(one, [job("roll", T0, T90)]) == {"deploy": {"runs": [[0, "push", T0, T90]]}}
+
+
+def test_the_row_of_a_platform_check_keeps_its_reading(repo: Path) -> None:
+    kept = copy.deepcopy(RECORD)
+    kept["rows"].append({"name": "lint", "files": ["agent/lint"], "cells": {"PR": {"mean": "0.5"}}})
+    kept["others"].remove("agent/lint")
+    m.write(repo, kept)
+    m.measure(repo, GitHub({}, []), "o/r", T0)
+    found = json.loads((repo / m.RECORD).read_text())
+    assert found["rows"][-1]["cells"] == {"PR": {"mean": "0.5"}}
+    assert found["reading"] == RECORD["reading"]
+
+
 def job(name: str, start: str, end: str, conclusion: str = "success") -> dict[str, str]:
     return {"name": name, "started_at": start, "completed_at": end, "conclusion": conclusion}
 
 
-def run(number: int, event: str, head: str, attempt: int = 1) -> dict[str, Any]:
+def run(number: int, event: str, head: str, attempt: int = 1, title: str = "check") -> dict[str, Any]:
     created = f"2027-01-01T10:00:{number:02d}Z"
-    return {"id": number, "event": event, "head_branch": head, "run_attempt": attempt, "created_at": created}
+    return {
+        "id": number,
+        "event": event,
+        "head_branch": head,
+        "head_sha": f"sha-{number}",
+        "run_attempt": attempt,
+        "created_at": created,
+        "display_title": title,
+    }
 
 
 class GitHub:
-    """Runs by (file, event, branch), the jobs of every run, and the questions asked."""
+    """Runs by (file, event, branch), the jobs of every run, the questions asked, and the version of every workflow file
+    at a branch or commit: `v1`, or the one `versions` names; None: the file is not there."""
 
-    def __init__(self, runs: dict[tuple[str, str, str | None], list[Any]], jobs: list[Any]) -> None:
-        self.runs, self.jobs = runs, jobs
+    def __init__(
+        self,
+        runs: dict[tuple[str, str, str | None], list[Any]],
+        jobs: list[Any],
+        versions: dict[str | None, str | None] | None = None,
+    ) -> None:
+        self.runs, self.jobs, self.versions = runs, jobs, versions or {}
         self.asked: list[tuple[str, dict[str, Any]]] = []
 
     def __call__(self, path: str, params: dict[str, Any]) -> Any:
         self.asked.append((path, params))
         if path.endswith("/commits"):
             return [{"commit": {"committer": {"date": T0}}}]
-        if path.endswith("/jobs"):
-            return {"jobs": self.jobs}
-        found = self.runs.get((path.split("/")[-2], params["event"], params.get("branch")), [])
+        if "/contents/" in path:
+            version = self.versions.get(params.get("ref"), "v1")
+            if version is None:
+                raise urllib.error.HTTPError(path, 404, "Not Found", Message(), None)
+            return {"sha": version}
         page = params["page"]
+        if path.endswith("/jobs"):
+            return {"jobs": self.jobs[100 * (page - 1) : 100 * page]}
+        found = self.runs.get((path.split("/")[-2], params["event"], params.get("branch")), [])
         return {"workflow_runs": found[100 * (page - 1) : 100 * page]}
+
+
+def test_only_runs_of_the_present_version_of_the_file_on_their_branch_count() -> None:
+    runs: dict[tuple[str, str, str | None], list[Any]] = {
+        ("check.yml", "push", "main"): [run(2, "push", "main"), run(1, "push", "main")]
+    }
+
+    def ids(versions: dict[str | None, str | None]) -> tuple[list[int], GitHub]:
+        github = GitHub(runs, [job("test", T0, T90)], versions)
+        cell = m.measured(github, "o/r", RECORD["rows"][0], "main", {}, since=None, deploy=[])
+        return [entry[0] for entry in cell["runs"]], github
+
+    # the default branch has a newer version already, and main changed between its two runs
+    found, github = ids({None: "v3", "main": "v2", "sha-2": "v2"})
+    assert found == [2]
+    assert {params["sha"] for path, params in github.asked if path.endswith("/commits")} == {"main"}
+    assert ids({"main": None})[0] == []
+
+
+def test_another_error_than_a_missing_file_is_no_missing_file() -> None:
+    def refused(path: str, params: dict[str, Any]) -> Any:
+        raise urllib.error.HTTPError(path, 403, "Forbidden", Message(), None)
+
+    with pytest.raises(urllib.error.HTTPError):
+        m.version(refused, "o/r", "check.yml", None)
+
+
+def test_the_jobs_of_a_large_matrix_are_read_to_the_last_page() -> None:
+    jobs = [job("test", T0, T90)] * 100 + [job("test", T0, T300), job("roll", T0, T300)]
+    github = GitHub({("ship.yml", "push", "main"): [run(0, "push", "main")]}, jobs)
+    cell = m.measured(github, "o/r", RECORD["rows"][1], "main", {}, since=T0, deploy=["roll"])
+    assert cell == {"runs": [[0, "push", T0, T300]], "deploy": {"runs": [[0, "push", T0, T300]]}}
 
 
 def test_the_measurement_replaces_every_cell_by_recorded_runs(repo: Path) -> None:
@@ -270,7 +438,7 @@ def test_the_measurement_replaces_every_cell_by_recorded_runs(repo: Path) -> Non
         "runs": [[4, "push", "2027-01-01T10:00:04Z", T90]],
         "deploy": {"runs": [[4, "push", T90, T300]]},
     }
-    assert ship["main"] == {"deploy": {"runs": []}}
+    assert ship["main"] == {"runs": [], "deploy": {"runs": []}}
     assert [entry[0] for entry in gate["main"]["runs"]] == [5]
     assert (repo / m.TABLE).read_text() == m.render(found)
     assert m.errors_of(repo, found) == []
@@ -285,6 +453,10 @@ def test_the_column_of_the_pull_request_leaves_out_long_lived_branches() -> None
     assert not m.belongs(run(1, "pull_request", "staging"), "PR")
     # GitHub names the default branch for a run a comment started
     assert m.belongs(run(1, "issue_comment", "develop"), "PR")
+    # the platform starts the gate of a pull request there too, and a start by hand names none
+    assert m.belongs(run(1, "workflow_dispatch", "develop", title="gate pr 12 dispatch"), "PR")
+    assert not m.belongs(run(1, "workflow_dispatch", "develop", title="platform-static for 12ab"), "PR")
+    assert not m.belongs(run(1, "pull_request", "develop", title="Release PR 12"), "PR")
     assert m.belongs(run(1, "push", "develop"), "develop")
 
 
