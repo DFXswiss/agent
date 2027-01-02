@@ -9,8 +9,7 @@
   `ignores.told`; an order that keeps the next step names it, `NEXT`, and where only the merge is open the
   condition that holds it as the hub names it now, `hub.core_pull_shown.merge_hold`). An order that keeps a step is
   listed only while the guard would give it now as well (`_holding`, `agent_hub.openpulls.store.on_offer`): a device
-  that fetches late gets no order of a step that was done meanwhile, that a person has or that runs. The order that
-  says that the hub stopped leading stays listed, without a Review 2 that is due no longer. The listing writes
+  that fetches late gets no order of a step that was done meanwhile, that a person has or that runs. The listing writes
   nothing; the guard's next pass retires such an order. `covers` is the order's ID and
   then the mark of each of those rows (`ignores.marks`).
   `prompt_id` is derived from the order and the session (`agent_hub.autofix.delivery.prompt_id`), so a repeated
@@ -262,8 +261,7 @@ _WIDTH = 12
 
 def _holding(connection: Any, rows: Sequence[Sequence[Any]], now: datetime, *, decides: bool) -> list[Sequence[Any]]:
     """The rows of `_OPEN` whose order still holds: an order that keeps a step only while the guard would give it now
-    (`agent_hub.openpulls.store.on_offer`), with the model and the step to tell now, every other one as it was
-    ordered."""
+    (`agent_hub.openpulls.store.on_offer`), every other one as it was ordered."""
     from agent_hub.openpulls import store  # noqa: PLC0415 - the guard's decision reaches the areas that read this one
 
     offered = []
@@ -276,14 +274,7 @@ def _holding(connection: Any, rows: Sequence[Sequence[Any]], now: datetime, *, d
             offered.append(store.Offered(order, session, pull, str(word), model, ordered_at))
     asked = {one.order for one in offered}
     standing = store.on_offer(connection, offered, now)
-    told: list[Sequence[Any]] = []
-    for row in rows:
-        one = standing.get(row[0])
-        if one is not None:
-            told.append((*row[:6], one.model, row[7], one.word, *row[9:]))
-        elif row[0] not in asked:
-            told.append(row)
-    return told
+    return [row for row in rows if row[0] not in asked or row[0] in standing]
 
 
 def listed(connection: Any, device: UUID, limit: int, switches: Switches, now: datetime) -> list[dict[str, Any]]:

@@ -1262,9 +1262,8 @@ def test_a_refused_row_is_told_beyond_the_limit(ops: Ops) -> None:
     assert "notice" not in _sweep(ops, at + timedelta(minutes=1))
 
 
-def _left_by_the_hub(ops: Ops, scene: Scene, at: datetime, name: str = REPO) -> None:
-    """The mode `coordinator` of the task went off at `at`, after the hub had driven the pull request of the repository
-    `name` for it."""
+def _left_by_the_hub(ops: Ops, scene: Scene, at: datetime, repo: str = REPO) -> None:
+    """The mode `coordinator` of the task went off at `at`, after the hub had driven the pull request for it."""
     writer = ops.scene.writer.id
     ops.desk.execute(
         "INSERT INTO hub.task_mode (task_id, mode, version, state, chosen_by, way, changed_at, changed_by, reason,"
@@ -1273,7 +1272,7 @@ def _left_by_the_hub(ops: Ops, scene: Scene, at: datetime, name: str = REPO) -> 
         writer,
         at,
         writer,
-        json.dumps({"repo": name, "number": NUMBER}),
+        json.dumps({"repo": repo, "number": NUMBER}),
     )
 
 

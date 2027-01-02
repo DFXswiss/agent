@@ -20,12 +20,14 @@ from agent_hub import features
 from agent_hub.agents import acceptance, review2_fallback
 from agent_hub.automerge.rules import policy
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.notices import pull
 from agent_hub.openpulls import jobs, store, wakes
 from agent_hub.pulls import a38_reviews
 from agent_hub.pulls import reader as pulls_reader
 from agent_hub.pulls import store as pulls_store
 from agent_hub.pulls.graphql import Comment, Pull
+from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.prompts import OPEN_PULL_REASON
 from tests.platform.hub.openpulls.test_openpulls import (
     HEAD,
@@ -282,6 +284,146 @@ def test_the_first_order_of_a_new_review2_counts_as_a_wake(ops: Ops) -> None:
     assert [row[3] for row in _orders(ops, repo)] == [PREFERRED] * wakes.MAX_WAKES + [None]
 
 
+def _told_of_the_model(ops: Ops) -> tuple[Scene, datetime]:
+    """The hub stopped leading the pull request, and the word of it waits for the session with the preferred model."""
+    scene = _own_with_another_model(ops)
+    _shown(ops, scene, "draft")
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at, SERVED)
+    assert _sweep_with(ops, at) == {"notice": 1}
+    [word] = _notices(ops)
+    assert pull.LEFT_BY_HUB in word["text"]
+    assert PREFERRED in word["text"]
+    return scene, at + timedelta(minutes=1)
+
+
+def _reviewed_with(ops: Ops, scene: Scene, model: str) -> None:
+    """The counted Review 2 of the head names `model` now."""
+    ops.desk.execute("UPDATE hub.core_review SET model = %s WHERE repo_id = %s", model, scene.repo)
+
+
+@pytest.mark.parametrize("due", [None, OTHER])
+def test_the_word_with_a_model_no_longer_due_is_replaced(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, due: str | None
+) -> None:
+    """ADR-1517 section 13. Red before: the word was on offer no more, but it was never retired and held back every
+    other order of the head, so the session got neither the word nor the right model."""
+    scene, at = _told_of_the_model(ops)
+    [word] = _notices(ops)
+    assert _sweep_with(ops, at) == {"told": 1}  # it still holds: never ordered twice
+    assert [notice["id"] for notice in _notices(ops)] == [word["id"]]
+    if due is None:
+        _reviewed_with(ops, scene, PREFERRED)
+    else:
+        _reviewed_with(ops, scene, "invented-model")
+        monkeypatch.setattr(review2_fallback, "unstartable_pulls", lambda _connection, keys: dict.fromkeys(keys, due))
+    assert _notices(ops) == []
+    assert _sweep_with(ops, at) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert pull.LEFT_BY_HUB in notice["text"]
+    assert PREFERRED not in notice["text"]
+    assert (due is None) is ("model_id" not in notice["text"])
+    assert _orders(ops, scene.repo) == [("notice", None, HEAD, PREFERRED), ("notice", scene.session, HEAD, due)]
+    assert _steps(ops, scene.task) == ["notice", "retired", "notice"]
+    assert _sweep_with(ops, at) == {"told": 1}
+    _delivered(ops, scene.session, at)
+    assert "notice" not in _sweep_with(ops, at + timedelta(minutes=1))  # once per switch-off
+
+
+def test_the_stale_word_is_replaced_right_after_a_turn(ops: Ops) -> None:
+    """The end of the session's turn brings the decision: it does not wait for the ten minutes of a rest."""
+    scene, at = _told_of_the_model(ops)
+    _reviewed_with(ops, scene, PREFERRED)
+    _session(ops, scene.session, "working", at)
+    assert _sweep_with(ops, at) == {"left": 1}
+    _session(ops, scene.session, "idle", at)
+    assert _sweep_with(ops, at + timedelta(seconds=1)) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert pull.LEFT_BY_HUB in notice["text"]
+
+
+def test_a_stale_word_its_device_reports_right_now_is_left_to_the_report(ops: Ops) -> None:
+    """The report holds the order's row: the guard neither waits for it nor orders a second one."""
+    scene, at = _told_of_the_model(ops)
+    _reviewed_with(ops, scene, PREFERRED)
+    with transaction(ops.hub.pool) as holder:
+        holder.execute("SELECT 1 FROM hub.core_pull_order WHERE repo_id = %s FOR UPDATE", (scene.repo,))
+        _sweep_with(ops, at)
+        assert _steps(ops, scene.task) == ["notice"]
+    assert _sweep_with(ops, at) == {"notice": 1}
+    assert _steps(ops, scene.task) == ["notice", "retired", "notice"]
+
+
+def test_two_passes_at_once_replace_the_stale_word_once(ops: Ops) -> None:
+    scene, at = _told_of_the_model(ops)
+    _reviewed_with(ops, scene, PREFERRED)
+    with transaction(ops.hub.pool) as connection:
+        place = (connection, UUID(scene.repo), NUMBER, at)
+        first = store.step(*place, online_seconds=90, effects=Effects(), decides=True)
+        assert first.kind == "notice"
+        assert _sweep_with(ops, at) == {"busy": 1}
+    assert _sweep_with(ops, at) == {"told": 1}
+    assert _steps(ops, scene.task) == ["notice", "retired", "notice"]
+
+
+def test_the_stale_word_of_a_session_the_hub_started_is_replaced(ops: Ops) -> None:
+    """The word came with the start of a new session, whose notice no device took yet: that session gets the new one."""
+    scene = _own_with_another_model(ops)
+    _shown(ops, scene, "draft")
+    _session(ops, scene.session, "stopped", scene.ended)
+    at = scene.ended + LATER
+    _left_by_the_hub(ops, scene, at, SERVED)
+    assert _sweep_with(ops, at) == {"start": 1}
+    started = _main_sessions(ops, scene.task)[1][0]
+    ops.desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", ops.device.id, started)
+    _session(ops, started, "idle", at)
+    [word] = _notices(ops)
+    assert pull.LEFT_BY_HUB in word["text"]
+    assert PREFERRED in word["text"]
+    _reviewed_with(ops, scene, PREFERRED)
+    at += timedelta(minutes=1)
+    assert _sweep_with(ops, at) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert notice["session_id"] == started
+    assert pull.LEFT_BY_HUB in notice["text"]
+    assert PREFERRED not in notice["text"]
+    assert _steps(ops, scene.task) == ["start", "retired", "notice"]
+    assert _sweep_with(ops, at + LATER) == {"told": 1}
+
+
+def test_the_stale_word_holds_no_start_of_a_closed_task_back(ops: Ops) -> None:
+    scene, at = _told_of_the_model(ops)
+    _reviewed_with(ops, scene, PREFERRED)
+    _closed(ops, scene.task)
+    _session(ops, scene.session, "stopped", at)
+    assert _sweep_with(ops, at + LATER) == {"start": 1}
+    assert _orders(ops, scene.repo)[-1][3] is None
+
+
+def test_the_stale_word_is_owed_again_once_no_other_task_drives(ops: Ops) -> None:
+    """Another open task in the mode drives the pull request meanwhile, so nobody is told until that one is out."""
+    scene, at = _told_of_the_model(ops)
+    _reviewed_with(ops, scene, PREFERRED)
+    other, _session_id = ops.session()
+    ops.desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+        " VALUES (%s, %s, %s, %s, %s, 'title', '2026-01-01T00:00:00Z')",
+        str(uuid7()),
+        ops.desk.org,
+        scene.repo,
+        NUMBER,
+        other,
+    )
+    mode = f"/v1/tasks/{other}/modes/coordinator"
+    assert ops.scene.writer.browser.put(mode, json={}).status_code == 200
+    assert _sweep_with(ops, at) == {"left": 1}
+    assert _notices(ops) == []
+    assert ops.scene.writer.browser.delete(mode).status_code == 200
+    assert _sweep_with(ops, at) == {"notice": 1}
+    [notice] = _notices(ops)
+    assert pull.LEFT_BY_HUB in notice["text"]
+
+
 def test_what_comes_before_the_new_review2_is_named_first(ops: Ops) -> None:
     """Red before: the notice left the open step out and ordered Review 2 for a head with a red check."""
     scene = _own_with_another_model(ops)
@@ -315,30 +457,6 @@ def test_a_queued_merge_holds_the_first_order_of_the_new_review2(ops: Ops) -> No
     _shown(ops, scene)  # the queue let it go
     assert _sweep_with(ops, scene.ended + LATER) == {"notice": 1}
     assert _kinds(ops, scene) == [("notice", "review2_missing")]
-
-
-def test_the_word_that_the_hub_stopped_leading_outlives_the_review2_it_names(ops: Ops) -> None:
-    """The hub stops leading a head whose Review 2 names another model, and that review is given before the device took
-    the notice, so a person has the next step. Red before: the listing hid the notice for its model while nothing took
-    it back. A hub of the release before may have hidden it for the whole hour, so the first pass after an update does
-    not show a device as silent that never could take it."""
-    scene = _own_with_another_model(ops)
-    _shown(ops, scene, "draft")
-    at = scene.ended + LATER
-    _left_by_the_hub(ops, scene, at, SERVED)
-    assert _sweep_with(ops, at) == {"notice": 1}
-    [notice] = _notices(ops)
-    assert pull.LEFT_BY_HUB in notice["text"]
-    assert f"model_id `{PREFERRED}`" in notice["text"]
-    ops.desk.execute("UPDATE hub.core_review SET model = %s WHERE repo_id = %s", PREFERRED, scene.repo)
-    _shown(ops, scene, "release", actor="person", kind="owner")
-    assert _sweep_with(ops, at + timedelta(minutes=1)) == {"told": 1}
-    [told] = _notices(ops)
-    assert told["id"] == notice["id"]
-    assert told["text"] == pull.text("notice", SERVED, NUMBER, HEAD, records=True, recorded=True, left=True)
-    assert _sweep_with(ops, at + store.REPEAT_AFTER) == {"left": 1}
-    assert [row[0] for row in _kinds(ops, scene)] == ["notice"]
-    _delivered(ops, scene.session, at)
 
 
 def test_an_ended_task_gets_a_new_session_for_the_new_review2(ops: Ops) -> None:

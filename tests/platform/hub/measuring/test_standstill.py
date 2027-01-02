@@ -5,6 +5,7 @@ The scene of `test_place`: two devices with room that host measuring VMs, and th
 
 from __future__ import annotations
 
+import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -598,6 +599,80 @@ def test_a_missing_frame_whose_commit_fails_is_still_missing(
 
     _around_the_next_error(monkeypatch, before=breaks)
     assert (watch(scene), tried, marked(scene, frames)) == (0, [1], 0)
+    for _look in range(2):
+        assert (watch(scene), marked(scene, frames)) == (0, 1)
+
+
+def test_a_frame_whose_commit_held_but_lost_its_answer_is_not_sent_again(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _untold(scene, monkeypatch)
+    tried = list[int]()
+
+    def lost() -> None:
+        tried.append(1)
+        raise psycopg.OperationalError("the answer of the commit is lost")
+
+    _around_the_next_error(monkeypatch, after=lost)
+    for _look in range(3):
+        assert (watch(scene), tried, marked(scene, frames)) == (0, [1], 1)
+
+
+def test_two_commits_that_fail_at_once_take_no_missing_frame_away(
+    scene: Moves, frames: Heard, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Right after the rollback of the look that was to send it, another thread holds the run for an error of its own
+    without a frame. It reads what is missing there, the first look ends, and only then the other commit fails too."""
+    _untold(scene, monkeypatch)
+    failed, keep, kept = shown(scene, "stands_failed"), standstill._keep_code, list[str]()
+    written, goes = threading.Event(), threading.Event()
+
+    def beside() -> None:
+        try:
+            _another_look_keeps(scene, "numeric_value_out_of_range", tells=False)
+        except RuntimeError as error:
+            kept.append(str(error))
+
+    other = threading.Thread(target=beside)
+
+    @contextmanager
+    def fails_late(pool: Any) -> Iterator[Any]:
+        with transaction(pool) as connection:
+
+            def execute(query: Any, given: Any) -> Any:
+                done = connection.execute(query, given)
+                if query.startswith("UPDATE"):
+                    written.set()
+                    assert goes.wait(20)
+                return done
+
+            yield SimpleNamespace(execute=execute)
+            raise RuntimeError("no second commit")
+
+    @contextmanager
+    def fails(pool: Any) -> Iterator[store.Connection]:
+        try:
+            with transaction(pool) as connection:
+                yield connection
+                raise RuntimeError("no commit")
+        finally:
+            monkeypatch.setattr(standstill, "transaction", fails_late)
+            other.start()
+            assert written.wait(20)
+            monkeypatch.setattr(standstill, "transaction", transaction)
+
+    def first(*given: Any, tells: bool) -> bool:
+        monkeypatch.setattr(standstill, "_keep_code", keep)
+        monkeypatch.setattr(standstill, "transaction", fails)
+        return keep(*given, tells=tells)
+
+    monkeypatch.setattr(standstill, "_keep_code", first)
+    try:
+        assert watch(scene) == 0
+    finally:
+        goes.set()
+        other.join(20)
+    assert (kept, shown(scene, "stands_failed"), marked(scene, frames)) == (["no second commit"], failed, 0)
     for _look in range(2):
         assert (watch(scene), marked(scene, frames)) == (0, 1)
 

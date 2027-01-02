@@ -205,12 +205,12 @@ mode, of a turn, of the last operation, of another task that drove the pull requ
 for because of it (`owed`, `jobs.owed`), within a second. An order that was no order while the hub drove for another
 task is still undelivered then, so its device is told of it again. For an own pull request this order is given beyond
 "The next step" and "The limit", other than one of a refused row, and it counts. It does not wait for an outdated stored
-step either (the switch-off itself changes that step); its notice then names none. For the same reason it is never
+step either (the switch-off itself changes that step); its notice then names none. For the same reason it is not
 retired while its task is the responsible one, and stays on offer whoever has the step (`_word`, `on_offer`), so its
-device is told of it again also while something runs ("Told again"). Where it names a model for a Review 2 that is due
-no longer, it stays on offer as well and is told without that model and without a step. Once another task is
-responsible it is retired as every other order ("Retired"); then it told nobody, and the word is still owed. "Waiting"
-and "Stopped" hold first.
+device is told of it again also while something runs ("Told again"). Only one that names another model for Review 2 than
+the head needs now is on offer no more, so every pass retires it first (`_retire_words`). Once another task is
+responsible it is retired as every other order ("Retired"). In both cases it told nobody, and the word is still owed.
+"Waiting" and "Stopped" hold first.
 
 **Locks.** First comes the turn of the pull request (`_turn`), before anything is read: an advisory lock of the
 transaction, tried and never waited for. Two hubs of a deployment can decide one pull request at once; without it the
@@ -359,19 +359,25 @@ gives this pull request no job (`agent_hub.coordinator.store.left_to_task`), and
 pull request for another one (`driven_by_other`)."""
 
 
+def _told_nobody(order: str) -> str:
+    """The SQL condition that the order `order` (an alias of `hub.core_pull_order`) was retired before a device took it:
+    its session never got the word. Also a start, which `wakes.gone` leaves out since its session ran."""
+    return f"({order}.retired_at IS NOT NULL AND {order}.delivered_at IS NULL)"
+
+
 def _left(*, repo: str, repo_id: str, number: str, key: str) -> str:
     """The SQL condition that the mode `coordinator` of the row `m` of `hub.task_mode` went off while the machine drove
     the pull request `(repo_id, number)` for its task (its repository's name `repo`, its key `key` in the driver state,
     `coordinator.store.key_of`; SQL expressions of the outer query), and that no notice or start of the pull request was
-    ordered or handed since (module docstring, "Left by the hub"), other than a retired notice, which told nobody
-    (`wakes.gone`); by the index `core_pull_order_head`."""
+    ordered or handed since (module docstring, "Left by the hub"), other than a retired one that told nobody
+    (`_told_nobody`); by the index `core_pull_order_head`."""
     return (
         f"m.mode = %(mode)s AND m.state = 'off' AND ((m.driver_state ->> 'repo' = {repo}"
         f" AND m.driver_state ->> 'number' = {number}::text)"
         f" OR m.driver_state -> '{coordinator.OTHERS}' -> {key} IS NOT NULL)"
         f" AND NOT EXISTS (SELECT 1 FROM hub.core_pull_order o WHERE o.repo_id = {repo_id} AND o.number = {number}"
         " AND o.kind = ANY(%(kinds)s) AND (o.ordered_at >= m.changed_at OR o.delivered_at >= m.changed_at)"
-        f" AND NOT {wakes.gone('o')})"
+        f" AND NOT {_told_nobody('o')})"
     )
 
 
@@ -387,7 +393,7 @@ def _word(*, order: str, repo: str) -> str:
         f" OR m.driver_state -> '{coordinator.OTHERS}' -> ({repo} || '#' || {order}.number) IS NOT NULL)"
         f" AND {order}.ordered_at >= m.changed_at AND NOT EXISTS (SELECT 1 FROM hub.core_pull_order x"
         f" WHERE x.repo_id = {order}.repo_id AND x.number = {order}.number AND x.kind IN ('{NOTICE}', '{START}')"
-        f" AND x.id <> {order}.id AND NOT {wakes.gone('x')} AND ((x.ordered_at >= m.changed_at"
+        f" AND x.id <> {order}.id AND NOT {_told_nobody('x')} AND ((x.ordered_at >= m.changed_at"
         f" AND (x.ordered_at, x.id) < ({order}.ordered_at, {order}.id))"
         f" OR (x.delivered_at >= m.changed_at AND x.delivered_at <= {order}.ordered_at))))"
     )
@@ -951,18 +957,19 @@ def _known(pull: Pull, review2_model: str | None) -> wakes.Known | None:
     return found if review2_model is None else replace(found, again=True)
 
 
-_OFFERED = (
+_ON_OFFER = (
     "SELECT o.id, o.session_id, o.next_step, o.review2_model FROM hub.core_pull_order o"
     " JOIN hub.session s ON s.id = o.session_id AND s.state = ANY(%s)"
     " JOIN hub.core_repo r ON r.id = o.repo_id"
     " WHERE o.repo_id = %s AND o.number = %s AND o.head_sha = %s AND o.kind IN ('notice', 'start')"
-    " AND o.delivered_at IS NULL AND o.retired_at IS NULL AND o.next_step IS NOT NULL AND o.task_id = %s AND NOT "
-    + _word(order="o", repo="r.full_name")
-    + " ORDER BY o.ordered_at, o.id"
+    " AND o.delivered_at IS NULL AND o.retired_at IS NULL AND o.next_step IS NOT NULL AND o.task_id = %s AND "
 )
+_OFFERED = _ON_OFFER + "NOT " + _word(order="o", repo="r.full_name") + " ORDER BY o.ordered_at, o.id"
 """The orders of the head that resting sessions of the task were not handed yet, by the index `core_pull_order_head`;
-not the word that the hub stopped leading (`_word`), which is owed whoever has the step and is therefore never retired
-while its task is the responsible one."""
+not the word that the hub stopped leading (`_word`), which is owed whoever has the step and is therefore retired, while
+its task is the responsible one, only for the model it names (`_OFFERED_WORDS`)."""
+_OFFERED_WORDS = _ON_OFFER + "o.review2_model IS NOT NULL AND " + _word(order="o", repo="r.full_name")
+"""The word that the hub stopped leading among these orders, where it names a model for Review 2 (`_retire_words`)."""
 _WORD_WAITS = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_pull_order o JOIN hub.core_repo r ON r.id = o.repo_id"
     " WHERE o.repo_id = %s AND o.number = %s AND o.head_sha = %s AND o.kind IN ('notice', 'start')"
@@ -1015,6 +1022,19 @@ def _retire(
     offered = connection.execute(_OFFERED, place).fetchall()
     ended = {row[0]: (task, row[1], row[2]) for row in offered if holds is None or not holds(row[2], row[3])}
     _take_back(connection, pull, now, ended)
+
+
+def _retire_words(connection: Connection, pull: Pull, task: TaskRow, now: datetime) -> None:
+    """Retire the word that the hub stopped leading where it names another model for Review 2 than the head needs now
+    (module docstring, "Left by the hub"): no device takes it any more (`on_offer`), and while it waited it would hold
+    back every other order of the head. Nobody was told then, so the word is owed again (`_left_by_hub`)."""
+    if not pull.own:
+        return
+    place = (list(TURN_ENDED), pull.repo_id, pull.number, pull.head_sha, task.id)
+    words = connection.execute(_OFFERED_WORDS, place).fetchall()
+    if words:
+        model = review2_due(connection, pull)
+        _take_back(connection, pull, now, {row[0]: (task, row[1], row[2]) for row in words if row[3] != model})
 
 
 def _retire_former(connection: Connection, pull: Pull, now: datetime) -> bool:
@@ -1079,14 +1099,13 @@ _LEFT = (
 agent of the task works (rule 3)."""
 
 
-def on_offer(connection: Connection, offered: Sequence[Offered], now: datetime) -> dict[UUID, Offered]:
+def on_offer(connection: Connection, offered: Sequence[Offered], now: datetime) -> set[UUID]:
     """The ones of the orders that still hold as the next pass of the guard would judge them (module docstring,
-    "Retired"), by their ID and as they are to be told, read in three statements and one more for an order that names a
-    model; nothing is written, since a request asks. An order is never judged as of a time before it was made. The word
-    that the hub stopped leading (`_word`) holds whoever has the step, as long as the guard does not leave its task
-    alone; once the Review 2 it names is due no longer, it is told without that model and without a step."""
+    "Retired"), read in three statements and one more for an order that names a model; nothing is written, since a
+    request asks. An order is never judged as of a time before it was made. The word that the hub stopped leading
+    (`_word`) holds whoever has the step, as long as the guard does not leave its task alone."""
     if not offered:
-        return {}
+        return set()
     asked = {
         "running": list(RUNNING),
         "pending": list(PENDING_OPERATIONS),
@@ -1097,21 +1116,18 @@ def on_offer(connection: Connection, offered: Sequence[Offered], now: datetime) 
     times = {one.order: max(now, one.ordered_at) for one in offered}
     known = wakes.look(connection, {one.pull.pull_id: times[one.order] for one in offered})
     words = {order for (order,) in connection.execute(_WORDS, ([one.order for one in offered],)).fetchall()}
-    found: dict[UUID, Offered] = {}
+    found: set[UUID] = set()
     for one in offered:
-        if one.session in left:
+        if one.session in left or (one.model is not None and review2_due(connection, one.pull) != one.model):
             continue
-        due = one.model is None or review2_due(connection, one.pull) == one.model
         if one.order in words:
-            found[one.order] = one if due else replace(one, model=None, word=wakes.UNKNOWN)
-            continue
-        if not due:
+            found.add(one.order)
             continue
         present = known.get(one.pull.pull_id)
         if present is not None and one.model is not None:
             present = replace(present, again=True)
         if wakes.offer(present, one.word, times[one.order]) == wakes.STANDS:
-            found[one.order] = one
+            found.add(one.order)
     return found
 
 
@@ -1399,6 +1415,7 @@ def step(
     # a task, so the pull request was read and is not None - the casts only narrow the types
     task, pull = cast(TaskRow, lock_task(connection, found)), cast(Pull, pull)
     guarded = _rule_5(connection, pull, now) if supervision else None
+    _retire_words(connection, pull, task, now)  # before every rule that asks whether the word is still owed
     if guarded is not None and (guarded.kind == BUSY or not (pull.refused or _left_by_hub(connection, pull))):
         return guarded
     held, newest = _held(connection, task, now, pull)
