@@ -85,10 +85,16 @@ The hub decides and its merge executor merges (ADR-820, ADR-1660); the watching 
   head and no check but the verdicts on A38 failed (`light_missing`, `red_checks`: the hub has the light checks started
   or waits for them), nor `checks` or the gate's verdict while a check still runs and none failed
   (`checks_running`: the gate holds the head until they end), neither a required workflow nor a check that ended
-  skipped or neutral (`workflow_red`, which `red_checks` does not count). An outcome names the head of its attempt, a
-  waiting reason the head of the report's facts. The device hands the notice to the link's live session; the hub never
-  sees its text. A closed task is told nothing. A reason of `FILE_HOLDS` is told only to a device that announced
-  `hold.files`; until then it is not marked told.
+  skipped or neutral (`workflow_red`, which `red_checks` does not count). While the lists of checks or the workflow
+  runs did not read and nothing that did is a failure (the fact `checks_unread`), `checks` or the gate's verdict is told
+  as the reason `UNREAD` instead, which says that nobody knows whether a check is red: once per head for both, never
+  after `checks` or `guard` was told for it, and under a key of its own, so a failure found later is still told. A
+  verdict of the gate that names a reason of its own stays `guard` also then (the fact `guard_refused`). The link
+  goes on showing `checks` or `guard`. An outcome names the head of its attempt, a waiting reason the head of the
+  report's facts. The device hands the notice to the link's live session; the hub never sees its text. A closed task is
+  told nothing. A reason of `FILE_HOLDS` is told only to a device that announced `hold.files`; until then it is not
+  marked told. A device that did not announce `notice.checks_unread` is told `checks` or `guard` for `UNREAD`, under the
+  key of `UNREAD`.
 - **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
   it has not taken: one the executor carries out (`Link.handed`), or one a hub before WP-29a ordered a device to carry
   out right after the report that ordered it. For the latter `POST /v1/device/pr-outcomes`, the
@@ -248,7 +254,7 @@ from agent_hub.automerge.conditions import (
     review2_holds,
 )
 from agent_hub.automerge.reads import READ_REASONS
-from agent_hub.automerge.rules import draft_hold, policy
+from agent_hub.automerge.rules import checks, draft_hold, policy
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
@@ -357,6 +363,16 @@ head (`_to_tell`)."""
 FILE_HOLDS = frozenset({"rules_mixed", "rules_release", "files_unread"})
 """The reasons of `TOLD` only a runner that announced `hold.files` has a text for (ADR-4767,
 `agent_hub.device.features.HOLD_FILES`); an older one is told nothing of them (`_words`)."""
+UNREAD = checks.UNREAD
+"""The reason of the notice alone for `checks` or the gate's verdict while the fact of that name holds (module
+docstring, "Told"): never stored, shown or audited, and never a reason of `conditions.first_missing`. Only a runner that
+announced `notice.checks_unread` has a text for it (`agent_hub.device.features.CHECKS_UNREAD`); an older one is told the
+reason it stands for (`Decision.unread`)."""
+UNREAD_MARK = f"_{UNREAD}"
+"""The end of a `told_key` whose reason is none of `UNREAD_SPENT` while `UNREAD` may no longer be told for the head
+(`told_key_of`): the key names the last reason alone, so another reason in between would forget it."""
+UNREAD_SPENT = frozenset({UNREAD, "checks", "guard"})
+"""The reasons after which `UNREAD` is not told for the same head any more."""
 AUDIT_RELEASE, AUDIT_SETTING, AUDIT = "workgroup.auto_merge", "pr.auto_merge_setting", "pr.auto_merge"
 FACT_FLAGS = (
     "open",
@@ -421,8 +437,9 @@ class State:
     readied: str | None = None
     """The head key the hub ordered the device to mark ready for review (module docstring, "Ready")."""
     told_key: str | None = None
-    """The head key and waiting reason the task was last told of (`told_key_of`; module docstring, "Told"): kept apart
-    from `reason`, because whether a reason is told depends on facts that change while the reason stays."""
+    """The head key and waiting reason the task was last told of (`told_key_of`; module docstring, "Told"), with
+    `UNREAD_MARK` where `UNREAD` is no longer told for the head: kept apart from `reason`, because whether a reason is
+    told depends on facts that change while the reason stays."""
     ordered: UUID | None = None
     """The attempt the hub last ordered for the link (`_facts`): it stays when the state lets the attempt go, so a
     `merged` outcome of it that comes later is still taken and audited (`_merged`) without a read of the audit."""
@@ -482,11 +499,30 @@ MARKED_UNTOLD = frozenset({"rules_mixed", "rules_release"})
 dropped the notice (ADR-4767)."""
 
 
-def told_key_of(head_key: str | None, reason: str) -> str:
-    """The `told_key` of a waiting reason of a head: the head key, a space and the reason. A reason of `MARKED_UNTOLD`
-    carries `_told` behind it, so the mark an earlier hub left without the task learning of it is none, and the next
-    report of a runner that words the reason tells it, at most once more."""
-    return f"{head_key} {reason}_told" if reason in MARKED_UNTOLD else f"{head_key} {reason}"
+def _told_name(reason: str) -> str:
+    """The name of a waiting reason in a `told_key`: the reason, with `_told` behind one of `MARKED_UNTOLD`, so the mark
+    an earlier hub left without the task learning of it is none, and the next report of a runner that words the reason
+    tells it, at most once more."""
+    return f"{reason}_told" if reason in MARKED_UNTOLD else reason
+
+
+def told_key_of(head_key: str | None, reason: str, before: str | None = None) -> str:
+    """The `told_key` of a waiting reason of a head: the head key, a space and the name of the reason (`_told_name`),
+    with `UNREAD_MARK` behind one that is none of `UNREAD_SPENT` where the key `before` already holds `UNREAD` back for
+    this head."""
+    marked = reason not in UNREAD_SPENT and was_told(before, head_key, UNREAD)
+    return f"{head_key} {_told_name(reason)}{UNREAD_MARK if marked else ''}"
+
+
+def was_told(told_key: str | None, head_key: str | None, reason: str) -> bool:
+    """Whether `reason` is not told for the head any more, by the key of the last notice: that one told it, or for
+    `UNREAD` one of `UNREAD_SPENT` was told for the head before."""
+    head, _space, last = (told_key or "").partition(" ")
+    if not last or head != head_key:
+        return False
+    if reason == UNREAD:
+        return last in UNREAD_SPENT or last.endswith(UNREAD_MARK)
+    return last.removesuffix(UNREAD_MARK) == _told_name(reason)
 
 
 @dataclass(frozen=True)
@@ -906,6 +942,8 @@ class Decision:
     """The waiting reason of the report's head the task is to be told of now (`_told`, and not told for this head
     yet: `State.told_key`), or a reason without facts that is new for the link (`_facts`, module docstring "Without
     facts")."""
+    unread: str | None = None
+    """The reason `waiting` stands for while it is `UNREAD` (`checks` or `guard`), which an older runner is told."""
     missing: str | None = None
     """The first missing condition of the decision, on which everything after it is decided (`_ready_failed`): the shown
     reason of a held draft (`State.reason`) names its hold instead of `draft`. None where the two are the same."""
@@ -1220,10 +1258,12 @@ def _facts(
                 decision.events.append((WAITING_EVENT, None, shown, None))
         decision.state = replace(state, state=WAITING, reason=shown, class_reason=why)
         named = _to_tell(missing, beside, facts, link.conditions, now)
-        if named is not None and state.told_key != told_key_of(facts.head_key, named):
+        told = UNREAD if _blind(named, facts) else named
+        if told is not None and not was_told(state.told_key, facts.head_key, told):
             # told once per head and reason, whenever the facts make the reason one to tell - also when the reason
             # itself stayed (a pending check that fails, a gate red for a check that fails, reviews that became clean)
-            decision.waiting = named
+            decision.waiting = told
+            decision.unread = named if told == UNREAD else None
         return
     if _refused_on(state, facts):
         # wait for new facts, and say so - also after a report in between that was unread or missed a condition (its
@@ -1252,6 +1292,27 @@ def finished_reviews(facts: Facts | None, given: Conditions | None = None) -> bo
     return facts.review2 == "clean" or (follows and not review2_holds(facts.review2, after=True))
 
 
+def _gated(reason: str | None, facts: Facts) -> bool:
+    """`reason` is `checks` or the gate's own verdict, which are `failure` while the gate holds the head."""
+    return reason == "checks" or (reason == "guard" and facts.guard_source == "approval")
+
+
+def _blind(reason: str | None, facts: Facts) -> bool:
+    """Whether the task is told `UNREAD` in place of `reason`: checks or workflow runs did not read and nothing that did
+    is a failure, so nobody knows whether a check is red. A verdict of the gate that is red for a reason of its own (a
+    head several pull requests share) stays `guard` (`guard_refused`); where nobody knows why it is red, it is told as
+    `guard` once everything reads."""
+    if reason == "guard" and facts.guard_refused is True:
+        return False
+    return _gated(reason, facts) and facts.checks_unread is True
+
+
+def _only_running(reason: str | None, facts: Facts) -> bool:
+    """`reason` holds the head only until its running checks end: everything read and nothing ended red."""
+    running = _gated(reason, facts) and facts.checks_running is True
+    return running and facts.workflow_red is False and facts.checks_unread is not True
+
+
 def _told(reason: str | None, facts: Facts | None, given: Conditions | None = None) -> bool:
     """A waiting reason of a finished head the task is told of (`TOLD`); none while a required light workflow has no
     run on the head and no check failed but the verdicts on A38 (`red_checks` false): the hub has the light checks
@@ -1259,14 +1320,16 @@ def _told(reason: str | None, facts: Facts | None, given: Conditions | None = No
     runs, which nobody has to act on. The same while a check still runs (`checks_running`) and nothing else keeps
     `checks` red (`workflow_red` exactly `False`: a required workflow or a skipped check may hold it without a red
     check): until the check ends, the gate holds the head, which makes `checks` and its own verdict (`guard` of the
-    source `approval`) `failure`. Nothing here bounds that wait: a check that never ends keeps the task untold. A state
-    that is only waited for is never told: `checks`, `guard` and `migrations` only when they are `failure`."""
+    source `approval`) `failure`. Nothing here bounds that wait: a check that never ends keeps the task untold, and the
+    link shows the reason. A head whose checks or workflow runs did not read (`checks_unread`) is no such wait: nobody
+    knows what ended there, so it is told (as `UNREAD`, `_blind`). That fact covers no other read: a gate, its verdict,
+    migrations or an ignored row that did not read is told like a failure, and facts of a build before the fact are
+    judged without it. A state that is only waited for is never told: `checks`, `guard` and `migrations` only when they
+    are `failure`."""
     if reason not in TOLD or not finished_reviews(facts, given):
         return False
     found = cast(Facts, facts)
-    gated = reason == "checks" or (reason == "guard" and found.guard_source == "approval")
-    only_running = gated and found.checks_running is True and found.workflow_red is False
-    if found.red_checks is False and (found.light_missing is True or only_running):
+    if found.red_checks is False and (found.light_missing is True or _only_running(reason, found)):
         return False
     states = {"checks": found.checks, "guard": found.guard, "migrations": found.migrations}
     return reason not in states or states[reason] == "failure"
@@ -1481,8 +1544,8 @@ class Prefetched:
     (`agent_hub.automerge.hubdecide.HAND_OVERS_PER_PASS`)."""
     runners: dict[UUID | None, tuple[frozenset[str], int | None]] = field(default_factory=dict)
     """The features the reporting device announced and the runner version it reported (`_announced`), read at most once
-    per report in one statement: a report that tells `not_ready` or a reason of `FILE_HOLDS`, or decides a Ready, for
-    many links probes the device once, not once per link (ADR-1191, #1939)."""
+    per report in one statement: a report that tells `not_ready`, `UNREAD` or a reason of `FILE_HOLDS`, or decides a
+    Ready, for many links probes the device once, not once per link (ADR-1191, #1939)."""
     looks: readying.Looks | None = None
     """The Ready reads of the report's links whose state marks a head readied, and of its drafts (`readying.Looks`,
     registered by `prefetch`): one statement per kind for all of them instead of up to four per link (ADR-1191,
@@ -2411,8 +2474,8 @@ def decide(
         # `Pull requests: write`, "does not try again"), which is wrong for the hub's Ready: such a device is told
         # nothing of it, the event stays audited (Review 1 of #1939). An older runner drops a waiting reason it has no
         # text for, so it gets no notice and nothing is marked told: the first report of a runner that words the reason
-        # tells it (ADR-4767)
-        tell = None
+        # tells it (ADR-4767). For `UNREAD` it is told the reason that stands behind it, in the words it has
+        tell = _behind(decision, tell)
     if tell is not None and tell["reason"] == "guard" and facts is not None and facts.guard_source is not None:
         # the source of a red guard in the hub's own facts, which the device words (it reads no facts of its own)
         tell["guard_source"] = facts.guard_source
@@ -2454,14 +2517,25 @@ UNTOLD_EVENTS = frozenset({MERGED, STOPPED, "refused"})
 """The outcomes whose notice the hub keeps when it takes them in its own pass (`State.untold`, `_handed_tell`)."""
 
 
+def _behind(decision: Decision, tell: dict[str, Any]) -> dict[str, Any] | None:
+    """What a runner without words for `tell` (`_words`) is told in its place: for `UNREAD` the reason that stands
+    behind it (`Decision.unread`), for everything else nothing."""
+    if tell["event"] != WAITING_EVENT or decision.unread is None:
+        return None
+    return {**tell, "reason": decision.unread}
+
+
 def _mark_told(decision: Decision, tell: dict[str, Any] | None, *, delivers: bool) -> bool:
     """Mark a waiting tell as told (`State.told_key`), so the same head and reason is told only once; a reason without
     facts is told once per change of the reason instead (`_facts`). Only a report whose device opens the link hands the
     tell to the session (`delivers`): a report of `unopened` and the hub's own pass mark nothing told, so the notice
-    comes with the next report that delivers it (Review 2 of #4109, finding A). Whether the state changed."""
+    comes with the next report that delivers it (Review 2 of #4109, finding A). The mark names `UNREAD` also where an
+    older runner was told the reason behind it (`Decision.unread`). Whether the state changed."""
     if not delivers or tell is None or tell["event"] != WAITING_EVENT or tell["reason"] in READ_REASONS:
         return False
-    decision.state = replace(cast(State, decision.state), told_key=told_key_of(tell["head_key"], tell["reason"]))
+    state = cast(State, decision.state)
+    reason = tell["reason"] if decision.unread is None else UNREAD
+    decision.state = replace(state, told_key=told_key_of(tell["head_key"], reason, state.told_key))
     return True
 
 
@@ -2515,16 +2589,18 @@ def _knows_hub_ready(connection: Connection, device: UUID | None, prefetched: Pr
 
 def _words(connection: Connection, device: UUID | None, tell: Mapping[str, Any], prefetched: Prefetched) -> bool:
     """The watching device has the right text for the `tell`: for `not_ready` only when it knows the hub's Ready
-    (`_knows_hub_ready`), for a waiting reason of `FILE_HOLDS` only when it announced `hold.files` (read only for such a
-    reason, at most once per report: `_announced`), for everything else always. The hub's own pass has no `device`, so
-    it drops both; nothing is marked told, and the next report of such a device tells the waiting reason."""
-    from agent_hub.device.features import HOLD_FILES  # noqa: PLC0415 - kept local like `readying`
+    (`_knows_hub_ready`), for a waiting reason of `FILE_HOLDS` only when it announced `hold.files` and for `UNREAD` only
+    when it announced `notice.checks_unread` (read only for such a reason, at most once per report: `_announced`), for
+    everything else always. The hub's own pass has no `device`, so it drops all of these; nothing is marked told, and
+    the next report of such a device tells the waiting reason."""
+    from agent_hub.device.features import CHECKS_UNREAD, HOLD_FILES  # noqa: PLC0415 - kept local like `readying`
 
     if tell["event"] == NOT_READY:
         return _knows_hub_ready(connection, device, prefetched)
-    if tell["event"] != WAITING_EVENT or tell["reason"] not in FILE_HOLDS:
+    if tell["event"] != WAITING_EVENT or tell["reason"] not in (*FILE_HOLDS, UNREAD):
         return True
-    return HOLD_FILES in _announced(connection, device, prefetched)[0]
+    needed = CHECKS_UNREAD if tell["reason"] == UNREAD else HOLD_FILES
+    return needed in _announced(connection, device, prefetched)[0]
 
 
 def _runner(connection: Connection, device: UUID | None, prefetched: Prefetched) -> Runner:

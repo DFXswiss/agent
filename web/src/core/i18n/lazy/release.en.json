@@ -298,7 +298,7 @@
   "reviews.title": "Reviews of this release",
   "reviews.all.title": "Reviews of the release {name}: every organization",
   "reviews.all.search": "Search organization",
-  "reviews.all.sort.own": "In the order of your organizations",
+  "reviews.all.sort.hub": "As on the pull request",
   "reviews.all.sort.name": "By name",
   "reviews.all.empty": "None of your organizations keeps this release as open.",
   "reviews.type.release_review": "Release-Review",

@@ -448,6 +448,7 @@ class HubAssessor:
         if decision is not None and decision.tell is not None:
             frames.send([decision.tell])  # after the commit: the job finds this decision stored and tells nobody
             wake(HOLD_JOB)  # nor does it begin the job that stores what holds the merge
+            decide.stored(decision, self.clock)  # nor does it know when the view stored here reaches its age
         generation = None if decision is None else decision.generation
         return replace(judged(decision, request, str(row[0]), refused), generation=generation)
 

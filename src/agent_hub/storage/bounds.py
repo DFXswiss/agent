@@ -509,6 +509,16 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per change that moves a stored total; the job workgroups.list_totals counts and deletes them every 2 s"
             " (KONZEPT E-101, 20261229204500_list_totals)",
         ),
+        "release_total": (
+            "latest",
+            "one row per person and release pull request an organization of the person keeps: its newest totals"
+            " (KONZEPT E-101, 20270101203000_release_total)",
+        ),
+        "release_total_due": (
+            "retention",
+            "one per change that moves a stored total of a release; the job release.totals counts and deletes them"
+            " right after its commit (KONZEPT E-101, 20270101203000_release_total)",
+        ),
         "session_figure_delta": (
             "retention",
             "the changes of the sessions' figures since the last fold; the job analysis.session_figures folds and"

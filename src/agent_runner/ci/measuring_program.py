@@ -132,8 +132,15 @@ def result(part: dict[str, Any], output: str, default: float, own: float | None 
 
 
 def works(ready: str | None, root: Path) -> bool:
-    """Whether the VM itself still works, as the repository's command says; true when it names none."""
-    return ready is None or ran(ready, root, time.monotonic() + READY_LIMIT_S)[0] == 0
+    """Whether the VM itself still works, as the repository's command says; true when it names none. A VM that cannot
+    even start the command does not work, and the rows before it stay."""
+    if ready is None:
+        return True
+    try:
+        return ran(ready, root, time.monotonic() + READY_LIMIT_S)[0] == 0
+    except OSError as error:
+        print(f"ready: {type(error).__name__}: {error}", file=sys.stderr, flush=True)
+        return False
 
 
 def measured(

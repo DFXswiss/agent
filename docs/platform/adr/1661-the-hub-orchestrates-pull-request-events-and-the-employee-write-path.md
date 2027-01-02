@@ -118,6 +118,7 @@ The workflow files of the other core repositories are not scanned here; part 5 c
 - `review_1`, `review_2` and `fix_review` order the review runs and their fixes, as the coordinator's jobs do today.
 - `ci_dispatch` starts the light checks of the head once per open cycle (changed by section 8), after a clean Review 1 (ADR-902), never for a fork's head and never for a chain branch.
 - `ci_approve` approves the initial runs GitHub holds for a fork's head once per head and open cycle, where the hub's own facts allow it as the guard's `workflow_approval` does (the addendum of the fork run approval below); it starts and re-runs nothing.
+  Since #5132 it is never planned for a repository whose light checks the platform runs itself (`coordinator.light.PLATFORM`, DFXswiss/backend): no runner takes the GitHub runs an approval would release.
 - `conflict` orders the base merge of the coordinator (ADR-1417, ADR-1469) once per head when GitHub reports a conflict for exactly that head, which only the reader's snapshot carries; nothing else is planned for the head.
 - On DFXswiss/agent the ten-minute automatic budget leaves retries to a person (ADR-1467 section 2).
   A failed run gets `fix_checks` directly.
@@ -314,6 +315,7 @@ The second review of this ADR's first pull request found seven defects, and the 
 
 - GitHub holds the `pull_request` runs of a fork's head (`action_required`) until someone approves them; the guard's `workflow_approval` (`agent_cli.workflow_approval`) approves the initial ones after the local report gate and the review rule of Ready, where the trusted `.github/pr-guard.json` enables it.
 - The orchestration now plans and carries out that approval itself: the intent `ci_approve`, once per head and open cycle, for an open fork pull request on the ordinary route whose assessment of exactly the head allows it (`Assessment.fork_approval_allowed`) and holds nothing; never for a head of the repository itself.
+- Amended by #5132: never for a repository whose light checks the platform runs itself (`coordinator.light.PLATFORM`), whose GitHub runs no runner takes (`prflow.plan`).
 - The assessor decides it from the hub's own facts only (`agent_hub.prflow.facts`), fail closed: the head is an open fork's into a base the guard enforces as the trusted file's A38 scope decides it (`evaluate_a38_scope`, enforce without the file), and the trusted file enables `workflow_approval`.
 - The report gate holds as the guard decides it for a public repository with `public_ci_on_github`, and the head changes no workflow, no action and not `.github/pr-guard.json`, whose change the guard refuses without a maintainer's approval (`check_pr_guard_config_migration`); a rename to or from these paths counts as a change.
 - Review 1 and Review 2 of exactly the head are clean, for every fork (amended by #2801, before: Review 1 alone was enough for an opener of `one_review_authors`).
