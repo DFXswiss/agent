@@ -633,8 +633,8 @@ so the largest valid announcement is 79 tokens and 80 leaves room for one. Both 
 less cuts one more token for each, one of 48 `model.program_personal` as well, only of a fully configured central
 executor.
 
-Since `log.agent_chain` (ADR-5003) every runner announces one more, so the largest valid announcement is 80 tokens. A hub
-of 80 keeps them all and has no room for another one, so the bound rises to 88
+Since `log.agent_chain` (ADR-5003) every runner announces one more, so the largest valid announcement is 80 tokens. A
+hub of 80 keeps them all and has no room for another one, so the bound rises to 88
 (contracts/changes/AGENT-FEATURES-BOUND.md): at most 2,903 bytes of header value, and `devices[].features` takes 88. The
 token sorts early and stays; a hub of 72 or less cuts one more token for it, only of a fully configured central
 executor."""

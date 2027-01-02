@@ -121,6 +121,8 @@ class Converting:
             agent=v.identity("bot"),
             agent_id=v.pid("bot"),
             identity=v.identity("alice"),
+            signer=v.identity("alice"),
+            actor=ALICE,
             user_id=ALICE,
             user_pub=v.pub("alice"),
             home=SimpleNamespace(save=lambda state: None),
