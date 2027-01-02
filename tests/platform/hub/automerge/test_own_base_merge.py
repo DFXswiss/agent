@@ -590,42 +590,116 @@ def test_a_check_without_a_result_is_told_where_only_one_list_reads(
 
 TIP = "7" * 40
 TREE, COMPARED = f"/repos/{REPO}/contents/.github/workflows", f"/repos/{REPO}/compare/{TIP}...{BUILT}"
+TIP_AT, JOBS = f"/repos/{REPO}/git/ref/heads/develop", f"/repos/{REPO}/actions/runs/9/attempts/1/jobs"
+AT = {"TIP": TIP_AT, "TREE": TREE, "COMPARED": COMPARED, "RUNS": RUNS, "MERGED": MERGED, "JOBS": JOBS}
+LOST, MISSING = GitHubAppError("unavailable", 502), GitHubAppError("not_found", 404)
+GONE, OTHER_YML = ".github/workflows/gone.yml", ".github/workflows/other.yml"
 PAGE = {"files": [{"filename": f"{at}.md", "status": "added"} for at in range(hubfacts.COMPARE_FILES)]}
+SKIP = run_("lint", "skipped", suite=9, ident=13)
+ELSEWHERE = {**SKIP, "app": {"id": 1, "slug": "another"}}
+JOB = {"id": 13, "run_id": 9, "run_attempt": 1, "status": "completed", "conclusion": "skipped",
+       "html_url": f"https://github.com/{REPO}/actions/runs/9/job/13"}  # fmt: skip
 
 
-@pytest.mark.parametrize(
-    ("count", "lasting", "answer"),
-    [
-        (hubfacts.COMPARE_FILES, TREE, GitHubAppError("not_found", 404)),
-        (hubfacts.COMPARE_FILES, RUNS, GitHubAppError("unavailable", 502)),
-        (hubfacts.COMPARE_FILES, MERGED, GitHubAppError("unavailable", 502)),
-        (2, COMPARED, PAGE),  # fewer files than entries: a type change is two entries
-    ],
-    ids=["no listing", "no workflow runs", "no merge commit", "full comparison"],
-)
-def test_a_skipped_check_no_build_can_ever_leave_out_is_told_after_an_unread_list(
-    checkpoints: Checkpoints, rules: Rules, count: int, lasting: str, answer: Any
-) -> None:
-    """One report after the other: the checks of the head do not read, then they do and name a skipped run, while
-    `lasting` gives `answer` for good. With that many files no later build can prove that the base deleted its workflow.
-    Red before (#5589): it stayed unread for ever, so no notice named the check after the first one."""
-    rules.config = {**CONFIG, "lifecycle": REQUIRED_ONLY}
-    moved(checkpoints, handed(checkpoints))
+def one_file(**item: Any) -> dict[str, Any]:
+    return {"files": [item]}
+
+
+def judged(**answers: Any) -> Any:
+    """GitHub's answers for a head whose workflow `gone.yml` was skipped and is no longer on the base, all of them
+    whole, so the skipped run `SKIP` is left out, but for `answers` by the name of a path in `AT`. `files` is the
+    count of the pull request, `skip` the skipped check run, `suite` the one the workflow run names."""
     read = passed()
     [passing] = read.answers[RUNS]["workflow_runs"]
-    gone = {"id": 9, "path": ".github/workflows/gone.yml", "check_suite_id": 9, "conclusion": "skipped"}
-    read.answers[RUNS] = {"workflow_runs": [passing, {**passing, **gone}]}
-    read.answers[f"/repos/{REPO}/git/ref/heads/develop"] = {"object": {"sha": TIP}}
+    run = {"id": 9, "path": GONE, "check_suite_id": answers.pop("suite", 9), "conclusion": "skipped", "run_attempt": 1}
+    read.answers[RUNS] = {"workflow_runs": [passing, {**passing, **run}]}
+    read.answers[LIGHT] = {"check_runs": [run_("check"), answers.pop("skip", SKIP)]}
+    read.answers[TIP_AT] = {"object": {"sha": TIP}}
     read.answers[TREE] = [{"name": "check.yml", "path": ".github/workflows/check.yml"}]
-    read.answers[lasting] = answer
-    read.pulls = [pull(changed_files=count)]
-    read.answers[LIGHT] = GitHubAppError("unavailable", 502)
-    seen, tells = shows(checkpoints, read, running=False)
-    assert (seen["checks"], seen[checks.UNREAD], tells) == ("failure", True, [told(checks.UNREAD), None])
-    read.answers[LIGHT] = {"check_runs": [run_("check"), run_("lint", "skipped", suite=9, ident=13)]}
-    for tell in (told("checks"), None):
+    read.answers[COMPARED] = one_file(filename="a.py", status="modified")
+    read.answers[JOBS] = {"total_count": 1, "jobs": [JOB]}
+    read.pulls = [pull(changed_files=answers.pop("files", 1), additions=0, deletions=0)]
+    read.answers.update({AT[name]: answer for name, answer in answers.items()})
+    return read
+
+
+def reports(checkpoints: Checkpoints, rules: Rules, lifecycle: dict[str, Any], read: Any) -> Iterator[tuple[Any, ...]]:
+    """What is found and told, one report after the other: the checks of the head do not read, then twice `read`."""
+    rules.config = {**CONFIG, "lifecycle": lifecycle}
+    moved(checkpoints, handed(checkpoints))
+    whole, read.answers[LIGHT] = read.answers[LIGHT], LOST
+    for turn in range(3):
         seen, tells = shows(checkpoints, read, running=False)
-        assert (seen["checks"], checks.UNREAD in seen, tells) == ("failure", False, [tell, None])
+        read.answers[LIGHT] = whole
+        assert seen["checks"] == "failure", turn
+        yield checks.UNREAD in seen, *tells
+
+
+MANY = hubfacts.COMPARE_FILES
+DEFINITE: dict[str, dict[str, Any]] = {
+    "many files, no listing": {"files": MANY, "TREE": MISSING},
+    "many files, no workflow runs": {"files": MANY, "RUNS": LOST},
+    "many files, no merge commit": {"files": MANY, "MERGED": LOST},
+    "full comparison": {"files": 2, "COMPARED": PAGE},  # fewer files than entries: a type change is two entries
+    # a small pull request adds the first workflow of the repository
+    "added, no listing": {"TREE": MISSING, "COMPARED": one_file(filename=GONE, status="added")},
+    "added, listing unread": {"TREE": LOST, "COMPARED": one_file(filename=GONE, status="added")},
+    "changed, listing unread": {"TREE": LOST, "COMPARED": one_file(filename=GONE, status="modified")},
+    "deleted, listing unread": {"TREE": LOST, "COMPARED": one_file(filename=GONE, status="removed")},
+    "renamed, listing unread": {
+        "TREE": LOST, "COMPARED": one_file(filename=OTHER_YML, status="renamed", previous_filename=GONE)
+    },
+    "renamed to it, listing unread": {
+        "TREE": LOST, "COMPARED": one_file(filename=GONE, status="renamed", previous_filename=OTHER_YML)
+    },
+    "many files, listing unread": {"files": 2, "TREE": LOST, "COMPARED": PAGE},
+    "no workflow on the base": {"TREE": MISSING},
+    "empty listing": {"TREE": []},
+    "listing out of form": {"TREE": [{"name": "check.yml"}]},
+    "no comparison": {"COMPARED": MISSING},
+    "another comparison": {"files": 2},
+    "a run without a suite": {"suite": None},
+    "a run with a malformed suite": {"suite": "9"},
+    "no jobs": {"JOBS": MISSING},
+    "jobs cut": {"JOBS": {"total_count": 2, "jobs": [JOB]}},
+    "another app, no workflow runs": {"skip": ELSEWHERE, "RUNS": LOST},
+    "another app, no merge commit": {"skip": ELSEWHERE, "MERGED": LOST},
+}  # fmt: skip
+"""Answers no later build can change at this head and base (`hubfacts._place`): of none the base deleted the workflow.
+This reader keeps no time, so an answer that proves nothing has settled."""
+
+
+@pytest.mark.parametrize("name", DEFINITE)
+def test_a_skipped_check_no_build_can_ever_leave_out_is_told_after_an_unread_list(
+    checkpoints: Checkpoints, rules: Rules, name: str
+) -> None:
+    """Red before (#5589): it stayed unread for ever, so no notice named the check after the first one."""
+    found = list(reports(checkpoints, rules, REQUIRED_ONLY, judged(**DEFINITE[name])))
+    assert found == [(True, told(checks.UNREAD), None), (False, told("checks"), None), (False, None, None)]
+
+
+@pytest.mark.parametrize("name", AT)
+def test_a_skipped_check_a_later_read_can_leave_out_stays_unread_until_then(
+    checkpoints: Checkpoints, rules: Rules, name: str
+) -> None:
+    """The read fails and then works: nothing was told as a failure, and the head is no longer held."""
+    found = list(reports(checkpoints, rules, REQUIRED_ONLY, judged(**{name: LOST})))
+    assert found == [(True, told(checks.UNREAD), None), (True, None, None), (True, None, None)]
+    assert built(judged(), asked=False)["checks"] == "success"
+
+
+@pytest.mark.parametrize("name", ["RUNS", "MERGED"])
+@pytest.mark.parametrize("required", [False, True], ids=["not required", "required"])
+def test_many_files_say_nothing_of_a_check_that_may_be_ignored(
+    checkpoints: Checkpoints, rules: Rules, name: str, *, required: bool
+) -> None:
+    """They settle whether the base deleted the workflow, not whether the lifecycle ignores it, which only the workflow
+    runs say; a required check is none of an ignored workflow."""
+    skip = {**SKIP, "name": "check"} if required else SKIP
+    lifecycle: Any = CONFIG["lifecycle"]
+    found = list(reports(checkpoints, rules, lifecycle, judged(files=MANY, skip=skip, **{name: LOST})))
+    after = [(False, told("checks"), None), (False, None, None)] if required else [(True, None, None)] * 2
+    assert found == [(True, told(checks.UNREAD), None), *after]
 
 
 @pytest.mark.parametrize("lost", [LIGHT, MERGED], ids=["head unread", "merge commit unread"])

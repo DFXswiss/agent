@@ -660,8 +660,11 @@ Then the hub orders the merge at once, with the head and the method in the attem
    These proofs are for the notice alone: an incomplete list counts as unread for the merge, the facts key and every kept result.
    Own check runs of the platform whose newer green status may not have read are no proof.
    A check that ended skipped or neutral counts there as well, unless it is not required and the lifecycle ignores workflows whose runs did not read: nobody knows then whether it is one of them.
-   The same holds for a failed or cancelled check, and for a skipped one that may belong to a workflow the base deleted while that did not read.
-   Where the pull request or its comparison names 300 files or more, no later read can prove that either, so such a skipped check is told as a failure whatever else did not read.
+   The same holds for a failed or cancelled check, and for a skipped one that may belong to a workflow the base deleted while a read that can still prove that is missing.
+   Every answer that no later build can change at this head and base decides at once whether the base deleted the workflow, and a skipped check it does not leave out is told as a failure, whatever else did not read (`hubfacts._place`, with the table of all causes).
+   Such an answer is a pull request that changes the workflow itself, 300 files or more in the pull request or its comparison, a listing of the workflows GitHub does not find twice, and a workflow run without a check suite.
+   A comparison or a list of jobs that answers but proves nothing counts as unread for 30 seconds and then as such an answer; every build asks for it again all the same.
+   This settles only whether the base deleted the workflow: while the lifecycle ignores workflows and the workflow runs did not read, a skipped check that is not required still counts as unread, also with 300 files or more.
    A required workflow whose only run on the head had no job proves no failure beside a list that did not read.
    A rule of the gate or an ignored row that did not read is told only once no check runs any more, since the gate holds the head until then anyway.
    Facts a build of an earlier release kept do not say whether a `failure` only did not read: `checks`, `guard` and `migrations` are told from the next build of the head on, which is due within eight minutes anyway (`tell_check`).

@@ -359,16 +359,9 @@ STAYS: dict[str, Change] = {
 }
 
 
-REALLY = {
-    "the base still has it",
-    "the pull request adds it",
-    "the pull request changes it",
-    "the pull request deletes it",
-    "the pull request renames it",
-    "the comparison may be cut",
-}
-"""Those of `STAYS` that prove the skipped run a check of the head, or that no later build can leave it out; after any
-other one nobody knows what it is."""
+PASSES = {"the tree does not read", "the tip does not read", "the comparison does not read"}
+"""Those of `STAYS` a later read can still decide; GitHub answered every other one, and that answer stands here: this
+reader keeps no time, so an answer that proves nothing has lasted (`hubfacts.AppRead.lasted`)."""
 
 
 def known(facts: dict[str, Any], *, red: bool) -> None:
@@ -383,9 +376,93 @@ def test_what_is_not_proven_keeps_the_run_a_check_of_the_head(app: Rules, name: 
     read = head(GONE)
     STAYS[name](read)
     facts = built.build(read).facts
-    known(facts, red=name in REALLY)
+    known(facts, red=name not in PASSES)
     assert facts["check_details"]["helpers"] == []
     assert read.of_base().count((tip_at(), None)) == 1  # nothing was left out, so the end of the build asks nothing
+
+
+@pytest.mark.parametrize(
+    ("said", "left", "unsure"),
+    [
+        ([], {1, 2}, set()),
+        ([frozenset({"c"})], {1, 2}, set()),
+        ([frozenset({"a"})], {2}, set()),
+        ([hubfacts.OPEN], set(), {1, 2}),
+        ([hubfacts.NEVER], set(), set()),
+        # what is decided stays decided beside a read that is missing, in whatever order they come
+        ([hubfacts.OPEN, frozenset({"a"})], set(), {2}),
+        ([frozenset({"b"}), hubfacts.OPEN], set(), {1}),
+        ([hubfacts.OPEN, hubfacts.NEVER], set(), set()),
+        ([hubfacts.NEVER, hubfacts.OPEN], set(), set()),
+    ],
+)
+def test_one_place_decides_what_an_answer_makes_of_a_skipped_run(
+    said: list[hubfacts.Said], left: set[int], unsure: set[int]
+) -> None:
+    gone = {1: frozenset({"a"}), 2: frozenset({"b", "d"})}
+    assert hubfacts._place(gone, said) == (frozenset(left), frozenset(unsure))
+
+
+@pytest.mark.parametrize("name", ["it has the workflow", "its configuration names it", "its configuration is refused"])
+def test_a_definite_answer_of_the_default_branch_decides_beside_an_unread_listing_of_the_base(
+    app: Rules, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    """Red before (#5589): the first read that failed ended the questions, so the run was told as unread."""
+    read = beside_main()
+    read.trees[TIP] = UNREADABLE
+    read.trees[OTHER] = [*NAMES, entry(FILE)] if name == "it has the workflow" else NAMES
+    at = {"its configuration names it": lifecycle(**CONDITIONAL), "its configuration is refused": ValueError("x")}
+    configured(monkeypatch, app, {OTHER: at[name]} if name in at else {})
+    known(built.build(read).facts, red=True)
+    read.trees[OTHER] = NAMES
+    configured(monkeypatch, app, {})
+    known(built.build(read).facts, red=False)  # the listing of the base can still read
+    del read.trees[TIP]
+    assert built.build(read).facts["checks"] == "success"
+
+
+@pytest.mark.parametrize("name", ["comparison", "jobs"])
+@pytest.mark.parametrize("kind", ["404", "it proves nothing"])
+def test_an_answer_that_goes_on_proving_nothing_is_told_as_a_failure(app: Rules, name: str, kind: str) -> None:
+    """GitHub may lag behind a push, so the first such answer proves nothing yet; one that is the same after
+    `DEFINITION_SETTLES_S` has settled. The next build asks again all the same, so a proof still releases the head. A
+    read that failed before starts no time. Red before (#5589): the head stayed unread for ever."""
+    read, kept = head(GONE), KeptAnswers()
+    path = compare_at() if name == "comparison" else jobs_at(1100)
+    whole = read.answers[path]
+    short = {"files": [FILES[0]]} if name == "comparison" else {**whole, "total_count": 2}
+    lasting = GitHubAppError("not_found", 404) if kind == "404" else short
+    settles = timedelta(seconds=hubfacts.DEFINITION_SETTLES_S)
+    turns = [
+        (GitHubAppError("unavailable", 502), 0 * settles, False),
+        (lasting, 1 * settles, False),
+        (lasting, 1.5 * settles, False),
+        (GitHubAppError("unavailable", 502), 2 * settles, False),
+        (lasting, 2 * settles, True),
+        (lasting, 9 * settles, True),
+    ]
+    for answer, after, red in turns:
+        read.answers[path] = answer
+        facts, faults = one_pass(read, kept, NOW + after)
+        known(facts, red=red)
+        assert hubfacts.UNFIT in faults
+    read.answers[path] = whole
+    assert one_pass(read, kept, NOW + 9 * settles)[0]["checks"] == "success"
+
+
+@pytest.mark.parametrize("more", [0, 1])
+def test_a_first_404_of_the_listing_hides_no_workflow_the_pull_request_adds(app: Rules, more: int) -> None:
+    """The first workflow of a repository, over the reader that waits for a second `404`. Red before (#5589): the
+    `404` ended the questions before the comparison was asked, and the run was told as unread."""
+    read, kept = head(GONE), KeptAnswers()
+    fails(listing_at, "not_found", 404)(read)
+    read.answers[f"/repos/{built.REPO}/commits/{TIP}"] = {"sha": TIP}
+    read.pulls = [pulled(changed_files=2 + more, additions=3 + 4 * more)]
+    read.answers[compare_at()] = {"files": [*FILES, ADDED][: 2 + more]}
+    for after, red in ((0, bool(more)), (hubfacts.DEFINITION_SETTLES_S, True)):
+        facts, faults = one_pass(read, kept, NOW + timedelta(seconds=after))
+        known(facts, red=red)
+        assert (hubfacts.UNPROVEN in faults) is (after == 0)
 
 
 # ------------------------------------------------------------------------- a list GitHub names more entries of
@@ -588,7 +665,7 @@ def test_the_configuration_at_the_tip_decides_not_the_one_by_the_branch_s_name(
     """The answer by the name may be up to 30 seconds old (`MEMO_S`)."""
     read = head(GONE)
     refs = configured(monkeypatch, app, {TIP: found})
-    known(built.build(read).facts, red=isinstance(found, dict))
+    known(built.build(read).facts, red=found is not UNREADABLE)  # a file at a commit that is refused stays refused
     assert refs == ["develop", TIP]
 
 
@@ -635,7 +712,7 @@ def test_a_workflow_another_default_branch_still_has_is_not_deleted(app: Rules, 
     """Red before: only the listing of the base was read, so a workflow of the default branch counted as deleted."""
     read = beside_main()
     read.trees[OTHER] = listing
-    known(built.build(read).facts, red=isinstance(listing, list) and bool(listing))
+    known(built.build(read).facts, red=isinstance(listing, list))
     assert of_jobs(read) == []
     read.trees[OTHER] = NAMES
     assert built.build(read).facts["checks"] == "success"
@@ -700,7 +777,7 @@ def test_a_lagging_404_at_a_fresh_tip_heals_without_a_move_of_it(name: str) -> N
             raise GitHubAppError("not_found", 404)
         return RestAnswer(answers[at], "")
 
-    def found() -> tuple[Any, list[str]]:
+    def found() -> tuple[hubfacts.Said, list[str]]:
         read = hubfacts.AppRead(cast(Any, SimpleNamespace(rest=rest)), lambda: clock[0], settled=kept)
         faults: list[str] = []
         token = hubfacts.FAULTS.set(faults)
@@ -711,14 +788,15 @@ def test_a_lagging_404_at_a_fresh_tip_heals_without_a_move_of_it(name: str) -> N
         finally:
             hubfacts.FAULTS.reset(token)
 
-    assert found() == (None, [hubfacts.UNPROVEN])  # not remembered, built again at the waits of `told.AGAIN_S`
+    still = (hubfacts.OPEN, [hubfacts.UNPROVEN])
+    assert found() == still  # not remembered, built again at the waits of `told.AGAIN_S`
     assert hubfacts.UNPROVEN in hubfacts.PASSING
-    assert found() == (None, [hubfacts.UNPROVEN])
+    assert found() == still
     assert asked == [path, commit]  # no request while the answer settles
     clock[0] += timedelta(seconds=hubfacts.DEFINITION_SETTLES_S)
     if name == guard_config.CONFIG_PATH:
         for _ in range(2):
-            assert found() == (set(), [])  # said twice: the repository has none
+            assert found() == (frozenset[str](), [])  # said twice: the repository has none
     else:
         answers[path] = NAMES
         for _ in range(2):
@@ -738,12 +816,13 @@ def recorded(base: str, **change: Any) -> dict[str, Any]:
     return pulled(base=named, **change)
 
 
-def one_pass(read: Noted, kept: KeptAnswers) -> tuple[dict[str, Any], list[str]]:
-    """The facts of a build in a pass of its own, over the answers the passes before it `kept`, and its faults."""
+def one_pass(read: Noted, kept: KeptAnswers, now: datetime = NOW) -> tuple[dict[str, Any], list[str]]:
+    """The facts of a build in a pass of its own at `now`, over the answers the passes before it `kept`, and its
+    faults."""
     faults: list[str] = []
     token = hubfacts.FAULTS.set(faults)
     try:
-        app = hubfacts.AppRead(cast(Any, Paged(read)), lambda: NOW, settled=kept)
+        app = hubfacts.AppRead(cast(Any, Paged(read)), lambda: now, settled=kept)
         return asyncio.run(hubfacts.build(app, built.REPO, NUMBER, protected=(), now=NOW)).facts, faults
     finally:
         hubfacts.FAULTS.reset(token)
@@ -975,7 +1054,10 @@ JOBS_UNREAD = {
     "it does not read",
     "it is not found",
 }
-"""Those of `NO_JOBS` that say nothing of the check run; every other one names something else in its place."""
+"""Those of `NO_JOBS` that say nothing of the check run, which the first of them leaves open; every other one names
+something else in its place."""
+FULL = {"total_count": 101, "jobs": [job(at, 1100) for at in range(1, 101)]}
+"""A whole page of skipped jobs of a run with one more, which no build reads."""
 
 
 @pytest.mark.parametrize("name", NO_JOBS)
@@ -1008,20 +1090,29 @@ def test_each_attempt_of_a_run_is_asked_once_however_often_the_lists_name_it() -
 @pytest.mark.parametrize("name", sorted(NO_JOBS.keys() - {"another check run", "no job"}))
 def test_the_jobs_of_one_run_never_hide_the_unproven_list_of_another(name: str) -> None:
     """Two workflow runs of one suite. Red before: the valid list of the first named every check run, so what the
-    second one's answer did not say was lost."""
+    second one's answer did not say was lost. Only a list that did not read can still prove the job (`OPEN`)."""
     read, run = head(), workflow(GONE, 9)
     read.answers[jobs_at(1100)] = NO_JOBS[name]
     for flows in ((run, {**run, "id": 1100}), ({**run, "id": 1100}, run)):
         found = left_of(read, *flows)
-        assert (found.deleted, found.unsure) == (frozenset(), frozenset({9} if name in JOBS_UNREAD else ()))
+        assert (found.deleted, found.unsure) == (frozenset(), frozenset({9} if name == "it does not read" else ()))
     read.answers[jobs_at(1100)] = jobs_of(job(12, 1100))
     assert left_out(read, run, {**run, "id": 1100}) == frozenset({9})
 
 
+def test_a_run_with_more_jobs_than_one_page_is_a_check_for_good(app: Rules) -> None:
+    """Red before (#5589): its page is never whole, so the head was told as unread for ever."""
+    read = head(GONE)
+    read.answers[jobs_at(1100)] = FULL
+    known(one_pass(read, KeptAnswers())[0], red=True)
+
+
 @pytest.mark.parametrize("change", [{"id": 0}, {"id": None}, {"run_attempt": 0}, {"run_attempt": None}])
 def test_a_workflow_run_without_an_id_or_attempt_in_form_proves_no_job(change: dict[str, Any]) -> None:
+    """Nor is it unread, red before (#5589): there is no list to read."""
     read = head()
-    assert left_out(read, {**workflow(GONE, 9), **change}) == frozenset()
+    found = left_of(read, {**workflow(GONE, 9), **change})
+    assert (found.deleted, found.unsure) == (frozenset(), frozenset())
     assert of_jobs(read) == []
     # nor does it beside a run of the suite whose jobs read; red before
     assert left_out(head(), workflow(GONE, 9), {**workflow(GONE, 9), **change}) == frozenset()
@@ -1166,13 +1257,13 @@ def test_a_budget_that_holds_the_reader_holds_the_build(app: Rules) -> None:
             built.build(read)
 
 
-def test_beside_a_workflow_run_of_an_unknown_suite_nobody_knows_a_skipped_one() -> None:
-    """It may be one of any suite; a suite that ran something else stays a check whatever it is."""
-    read, odd = head(), workflow(GONE, None)
-    assert left_of(read, workflow(GONE, 9), odd).unsure == frozenset({9})
-    assert left_of(read, workflow(PR_YML, 9), odd).unsure == frozenset()
-    ran = hubfacts._runs_in([run_("job", "skipped", 9), run_("job", "success", 9)])
-    assert left_of(read, workflow(GONE, 9), odd, check_runs=ran).unsure == frozenset()
+@pytest.mark.parametrize("suite", [None, 0, -1, "9", 2**63])
+def test_beside_a_workflow_run_of_an_unknown_suite_every_skipped_one_stays_a_check(suite: Any) -> None:
+    """It may be one of any suite, and GitHub's answer did read: no later build finds another suite there, so the run is
+    told as a failure; red before (#5589). Nothing is asked for it."""
+    read, odd = head(), {**workflow(GONE, None), "check_suite_id": suite}
+    found = left_of(read, workflow(GONE, 9), odd)
+    assert (found.deleted, found.unsure, read.of_base()) == (frozenset(), frozenset(), [])
 
 
 def left_out(read: Noted, *flows: dict[str, Any], **change: Any) -> frozenset[int]:
@@ -1268,7 +1359,7 @@ def test_a_value_out_of_form_leaves_nothing_out(kind: str, value: Any) -> None:
             assert hubfacts._file_facts([FILES[0], item], figures) is None
         read = head()
         lists(*NAMES, {"name": value, "path": f"{DIRECTORY}{value}"})(read)
-        assert asyncio.run(hubfacts._base_workflows(read, built.REPO, TIP)) is None
+        assert asyncio.run(hubfacts._base_workflows(read, built.REPO, TIP)) == hubfacts.NEVER
         assert left_out(head(), {**workflow(GONE, 9), "path": value}) == frozenset()
     elif kind == "id":
         odd = {**workflow(GONE, 9), "check_suite_id": value}
@@ -1377,7 +1468,7 @@ def test_a_head_costs_one_comparison_for_each_commit_of_the_base() -> None:
         github.world.answers[f"/repos/{requests.REPO}/compare/{base}...{requests.HEAD}"] = {"files": FILES}
         read = requests.reader(github, cache)
         found = asyncio.run(hubfacts._changed_at(read, requests.STORED, base, requests.HEAD, pulled()))
-        assert found == (["src/a.py", "b.md", "c.md"], False)
+        assert found == frozenset({"src/a.py", "b.md", "c.md"})
     assert github.asked == 2
 
 
