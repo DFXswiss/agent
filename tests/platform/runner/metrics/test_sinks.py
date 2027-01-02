@@ -244,7 +244,7 @@ def test_every_metric_has_help_and_type_and_labels_are_ids() -> None:
     assert names == expected
     labelled = [line[line.index("{") + 1 : line.index("}")] for line in text.splitlines() if "{" in line]
     labels = {pair.split("=")[0] for inner in labelled for pair in inner.split(",")}
-    assert labels == {"vm", "wg", "state", "session", "direction", "window", "reason", "result"}
+    assert labels == {"vm", "wg", "state", "session", "direction", "window", "reason", "result", "kind"}
     for line in text.splitlines():
         if line.startswith("#"):
             continue
