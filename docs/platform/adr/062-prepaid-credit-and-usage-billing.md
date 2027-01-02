@@ -140,8 +140,9 @@ device can therefore neither cause nor avoid a charge.
   An item not sent before that power cut, or written only after it, may stay uncharged then, which its name in the log tells.
   A store that loses also the commits from before the conflict was found, or any other repair of a conflict after the items were sent, gives them new numbers once more, and they are charged twice.
   The same holds when the hub is restored to before the stop's position after the stop, the items follow the restored position, and the store then loses that commit too.
-  Charged twice is also the running time behind an event whose sealed bytes, or whose wait for its key, a power cut takes from the store after the hub got the items behind it: the event then meets a conflict and is repaired like a lost tail, with all behind it.
-  Where the store still has the items of an earlier conflict to settle, this holds only for running time written behind them that took the number of a waiting event: it goes again under its former number.
+  The running time behind an event may also be charged twice when a power cut takes the event's sealed bytes, or its wait for the key, from the store after the hub got the items behind it: when the event or a later item then meets a conflict, it is repaired like a lost tail, with all behind it.
+  Without a conflict only running time that goes under a number the hub does not have yet is charged again, which happens when a lost wait had given the items behind the event lower numbers.
+  Where the store still has the items of an earlier conflict to settle, those keep their numbers, and of the running time behind them only the last ones, whose former numbers lie behind the hub's position, are charged again.
   An item written after the stop is charged under the number it gets, however far ahead the hub is.
   When the hub is then restored to before that position, such an item follows the restored position; a push still under way under its former number that arrives after the hub reached that number again charges it twice, as after every other repaired conflict.
   The same questions follow when a conflict of several items is narrowed, also by a later process, and a combined one of them written less than half an hour ago is `replayed` without a receipt.

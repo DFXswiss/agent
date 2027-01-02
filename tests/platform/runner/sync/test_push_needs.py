@@ -1260,11 +1260,16 @@ def test_a_lost_tail_that_cannot_be_repaired_stops_and_charges_nothing(harness: 
     run(body)
 
 
-@pytest.mark.parametrize("lost", ["the-wait", "the-sealed-bytes", "the-sealed-bytes-and-the-key"])
-def test_an_event_that_lost_its_seal_has_the_running_time_behind_it_charged_twice(harness: Harness, lost: str) -> None:
+@pytest.mark.parametrize(
+    "lost", ["the-wait", "the-sealed-bytes", "the-sealed-bytes-and-the-key", "the-sealed-bytes-and-the-receipt"]
+)
+def test_an_event_that_lost_its_seal_may_have_the_running_time_behind_it_charged_twice(
+    harness: Harness, lost: str
+) -> None:
     """Two cases 05-runner.md section 2.3 names. An event without its key left its number to the running time behind it,
     and a power cut takes that commit once the hub has the latter; or the store lost the sealed bytes of an event the
-    hub has. Either way the event, or the item that took its number, meets a conflict like a lost tail."""
+    hub has. Either way the event, or the item that took its number, meets a conflict like a lost tail. Without the
+    receipt there is no conflict, and the running time is charged once."""
 
     async def body() -> None:
         async with harness.env() as env:
@@ -1288,9 +1293,12 @@ def test_an_event_that_lost_its_seal_has_the_running_time_behind_it_charged_twic
             if waits:
                 await scope.install(env)
             await put_back(env, steps.kept[0], steps.kept[-1])
+            pruned = lost == "the-sealed-bytes-and-the-receipt"
+            if pruned:
+                env.hub.prune()
             await env.sync.pusher.drain()
-            assert charged() == expected(sent, sent)
-            assert "runner.alert outbox_conflict_recovered pushed=0 " in env.log()
+            assert charged() == expected(*[sent] * (1 if pruned else 2))
+            assert ("runner.alert outbox_conflict_recovered pushed=0 " in env.log()) is not pruned
 
     run(body)
 
@@ -1328,31 +1336,32 @@ def test_an_event_of_an_open_range_that_lost_its_sealed_bytes_moves_alone(harnes
     run(body)
 
 
-def test_running_time_behind_a_range_that_took_the_number_of_a_waiting_event_is_charged_twice(harness: Harness) -> None:
-    """The case 05-runner.md section 2.3 names: behind the closed range an event without its key left its number to the
-    running time, and a power cut takes both commits once the hub has the latter."""
+def test_of_the_running_time_behind_a_range_and_a_waiting_event_the_last_is_charged_twice(harness: Harness) -> None:
+    """The case 05-runner.md section 2.3 names: behind the range an event without its key left its number to two items
+    of running time, and a power cut takes that commit and the close once the hub has both. The hub's position covers
+    the former number of the first one, not that of the second."""
 
     async def body() -> None:
         async with harness.env() as env:
-            scope, sent = Scope(), combined_runtime(session_id=uuid())
+            scope, sent = Scope(), [combined_runtime(session_id=uuid()) for _ in range(2)]
             await behind_two_lost(env)
             charged = book(env)
             prune_at_a_conflict(env)
             while "conflict_range" not in env.log():
                 await env.sync.pusher.push_once()
             assert await env.enqueue("event", scope.draft()) == 4
-            assert await env.enqueue("runtime", sent) == 5
+            assert [await env.enqueue("runtime", item) for item in sent] == [5, 6]
             steps = Steps(env)
             await steps.keep()
-            for hub in (4, 5):
+            for hub, again in ((5, []), (6, sent[1:])):
                 with pytest.raises(SyncFatal, match="origin_seq_conflict"):
                     await env.sync.pusher.drain()
                 async with env.pool.connection() as conn:
                     await outbox.clear_fatal(conn)
                 await env.sync.pusher.drain()
-                assert charged() == expected(*[sent] * (hub - 3))
+                assert charged() == expected(*sent, *again)
                 assert env.hub.last == hub
-                if hub == 4:
+                if hub == 5:
                     await steps.keep()
                     async with env.pool.connection() as conn:
                         await conn.execute("DELETE FROM runner.outbox_held")
