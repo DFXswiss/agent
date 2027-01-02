@@ -1226,6 +1226,12 @@ def _quiet(new: Sequence[Planned], *, spent: bool) -> bool:
     return quiet
 
 
+def _name_audits(push: PushContext, bodies: Sequence[object]) -> None:
+    """What the first `audit` item of the part reads for all of them (`agent_hub.outbox.handlers_audit`)."""
+    push.audit_bodies = [body for body in bodies if isinstance(body, AuditBody)]
+    push.turned = frozenset(UUID(body.session_id) for body in bodies if isinstance(body, SessionTransitionBody))
+
+
 def _reached(items: Sequence[RawItem]) -> int:
     """The last `origin_seq` of the items a push compared or took so far: the most it may acknowledge (rule 2)."""
     return max(item.origin_seq for item in items)
@@ -1321,12 +1327,7 @@ def process(
     phase, checked = _take_events(push, new, parsed, phase, mixes=mixes)
     # ADR-631 section 1: the rooms of the session transitions, before an item takes the audit lock
     handlers_session.prepare(push, [entry.item for entry in new])
-    push.audit_bodies = [body for entry in new if isinstance(body := parsed[entry.origin_seq], AuditBody)]
-    push.turned = frozenset(
-        UUID(body.session_id)
-        for entry in new
-        if isinstance(body := parsed[entry.origin_seq], SessionTransitionBody)
-    )
+    _name_audits(push, [parsed[entry.origin_seq] for entry in new])
     kinds = {entry.item.item_kind for entry in new}
     first = audited and kinds != {"event"} and not any(own_rows(entry.item) for entry in new)
     # a part with events and `REPORTS` takes the lock before its first item that may need it, not before the
