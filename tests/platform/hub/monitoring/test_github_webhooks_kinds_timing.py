@@ -90,6 +90,8 @@ HANDED_ON = (
     # the hand-off to the pull reader, rolled back alone when it fails (`handoff.hand_off_safely`)
     "savepoint of the hand-off",
     "read of the listed repositories the hand-off is for",
+    # the rows of a repository not listed now, whose branch moved too (`handoff.UNLISTED`, #4884)
+    "read of the kept rows of the repository's name",
     "release of the hand-off",
     # the covered repositories, rolled back alone when they fail; a push writes nothing there (ADR-4518, #4518)
     "savepoint of the covered repositories",
