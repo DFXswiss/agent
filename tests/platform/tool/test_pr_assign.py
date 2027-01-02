@@ -15,8 +15,10 @@ from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
 from .fakes.pulls import device_link, index
-from .hubfake import HubFake, User
+from .hubfake import HubFake, Request, User
 from .seeding import default_wg, new_task, reader
+
+PERSON = uuid7()
 
 
 def bodies(hub: HubFake) -> list[Any]:
@@ -57,6 +59,26 @@ def test_pr_assign_sets_a_member_and_back_to_the_task(tool: Tool, hub: HubFake, 
     # who may only read the workgroup is refused by the hub (task:write)
     refused = other.run("pr", "assign", "--task", task, "--pr", "Octo/Repo#5", "--as-task")[1]
     assert (refused["error"], refused["hub_error"]) == ("hub_refused", "forbidden")
+
+
+@pytest.mark.parametrize("older", [False, True])
+def test_pr_assign_takes_the_answer_with_and_without_the_responsible_person(
+    tool: Tool, hub: HubFake, account: User, older: bool
+) -> None:
+    """The hub names the link's responsible person (`person_id`) beside the one set by hand while its feature
+    `pulls_stale_by_person` is on; the tool takes both answers and prints the same."""
+    index(hub).older_person = older
+    wg = default_wg(hub, account)
+    task = new_task(tool, wg)
+    link = device_link(hub, account, task, "Octo/Repo", 5)
+    path = f"/v1/workgroups/{wg}/pr-links/{link['epoch']}/{link['tag']}/assignee"
+    for argv, held in ((("--assignee", "me"), account.id), (("--as-task",), None)):
+        # the answer the hub double gives, read past the tool; as the task, the person is the task's owner
+        answer = hub.route(Request("PUT", path, {}, account.id, None, b""), {"assignee_id": held})
+        assert answer == (200, {"assignee_id": held} | ({} if older else {"person_id": account.id}))
+        code, done = tool.run("pr", "assign", "--task", task, "--pr", "5", *argv)
+        assert (code, done["assignee_id"], done["as_task"]) == (0, held, held is None), done
+        assert "person_id" not in done
 
 
 def test_pr_assign_refusals(tool: Tool, hub: HubFake, account: User) -> None:
@@ -104,6 +126,12 @@ def test_pr_assign_passes_on_the_hubs_refusal(tool: Tool, hub: HubFake, account:
         {"assignee_id": None, "extra": 1},
         {"assignee_id": "bob"},
         {"assignee_id": 1},
+        {"person_id": PERSON},
+        {"assignee_id": None, "person_id": None},
+        {"assignee_id": None, "person_id": "bob"},
+        {"assignee_id": None, "person_id": 1},
+        {"assignee_id": "bob", "person_id": PERSON},
+        {"assignee_id": None, "person_id": PERSON, "extra": 1},
     ],
 )
 def test_pr_assign_checks_the_hubs_answer(tool: Tool, hub: HubFake, account: User, answer: Any) -> None:
