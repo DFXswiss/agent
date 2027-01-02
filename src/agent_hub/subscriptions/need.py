@@ -25,16 +25,17 @@ device that renews them, in an item of its own beside their readings:
   (`ref` = `<blocker>:<record ID>:<cause>`), unless the same notification is still unread. The row stays until the
   subscription can be measured again; it never expires.
 - a new cause with the same blocker is told as well, whichever it is, so an early word that a login ends does not
-  silence its end: once per cause while the need lasts, and only to who has no unread notification about the
-  subscription (`TOLD_OF`). The hub's own `unreadable` says less than a need with the blocker `manual` before it, so it
-  is not told after one (`refused`).
+  silence its end: once per cause while the need lasts (`TOLD_SINCE`). It takes the place of an unread notification
+  about the cause before it, which is marked read, so a person always sees the newest one. The hub's own `unreadable`
+  says less than a need with the blocker `manual` before it, so it is not told after one (`refused`).
 - the admins of an organization are not told one by one of subscriptions that need a person at the same time: with the
   second one, an admin's unread notifications of the organization's subscriptions are marked read and one takes their
-  place (`several:<organization ID>:logins`), and while it is unread no further one is written (`_tell_admin`). It opens
+  place (`several:<organization ID>:logins`), and while it is unread no further one is written (`_tell_one`). It opens
   the list of the organizations' subscriptions that wait for a person, which names each with its reason and since when;
   the hub cannot name them itself, because it reads no name of a subscription. No lock is needed: one device at a time
-  measures an organization and pushes its reports one after the other. `address_unknown` and `provider_refused` stay
-  apart (`APART`): their writers look for their own notifications.
+  measures an organization and pushes its reports one after the other. A subscription that list does not name is always
+  told alone, with its own link, and never counted with the others (`_alone`): a record from before without an address
+  (`address_unknown`, or any other need of it). So is `provider_refused`: its writer looks for its own notifications.
 - `login_incomplete` (ADR-1892 section 6e) names the version of the record the device opened. Its whole item changes
   nothing (`counts`) unless what the hub itself knows proves that it is about the stored record; the report's time, the
   device's own, never proves it (its clock may have run ahead then and be right now). So it changes nothing
@@ -68,7 +69,7 @@ from agent_hub.notifications import rules
 from agent_hub.notifications.rules import Notification
 from agent_hub.notifications.view import LOGINS, SEVERAL
 from agent_hub.subscriptions import order
-from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, REMOVED, UNSHOWN
+from agent_hub.subscriptions.outcomes import ADDRESS_UNKNOWN, INCOMPLETE, REMOVED, UNFINISHED, UNSHOWN
 from agent_hub.subscriptions.reported import KEPT_BY_OWNER, kind_of
 
 Connection = psycopg.Connection[Any]
@@ -272,12 +273,27 @@ def read(connection: Connection, *, owner: UUID, record: UUID, fetched_at: datet
     connection.execute(CLEAR_READ, (record, owner, fetched_at))
 
 
-TOLD_OF = (
-    "SELECT 1 FROM hub.notification WHERE recipient_id = %(person)s AND kind = %(kind)s"
-    " AND ((read_at IS NULL AND split_part(ref, ':', 2) = %(record)s) OR (ref = %(ref)s AND created_at >= %(since)s))"
-    " LIMIT 1"
+TOLD_SINCE = f"{TOLD} AND created_at >= %s LIMIT 1"
+"""A person was told of this cause since the need began."""
+APART = (ADDRESS_UNKNOWN, "provider_refused")
+"""The causes whose notifications stay one per subscription (module docstring)."""
+_UNREAD_OF = (
+    f"FROM hub.notification n WHERE n.recipient_id = %s AND n.kind = '{KIND}' AND n.read_at IS NULL"
+    " AND split_part(n.ref, ':', 3) <> ALL(%s::text[])"
 )
-"""A person has an unread notification about the subscription, or was told of this cause since the need began."""
+"""The unread notifications of a person about subscriptions but those of `APART`, by the partial index
+`notification_subscription_unread`, which needs the kind as a literal."""
+_ABOUT = f"SELECT n.id {_UNREAD_OF} AND split_part(n.ref, ':', 2) = %s AND n.ref <> %s"
+"""Those about one subscription that say something else than the given one."""
+_UNLISTED = f"SELECT 1 FROM hub.credential c WHERE c.id = %s AND {UNFINISHED}"
+_OPEN = (
+    f"WITH unread AS MATERIALIZED (SELECT n.id, split_part(n.ref, ':', 2) AS record {_UNREAD_OF})"
+    " SELECT u.id, c.id FROM unread u JOIN hub.credential c ON c.id::text = u.record AND c.owner_id = %s"
+    f" JOIN hub.subscription_need w ON w.credential_id = c.id AND w.blocker IS NOT NULL WHERE NOT {UNFINISHED}"
+)
+"""The unread notifications of a person about the subscriptions of an organization that wait for a person and that the
+list of several names (`UNFINISHED`)."""
+_REPLACED = f"UPDATE hub.notification SET read_at = %s WHERE id = ANY(%s::uuid[]) RETURNING {rules.COLUMNS}"
 
 
 def _tell(
@@ -288,38 +304,43 @@ def _tell(
     admins = _admins(connection, owner)
     people = admins or [owner]
     if since is not None:
-        names = {"kind": KIND, "record": str(record), "ref": ref, "since": since}
-        people = [who for who in people if connection.execute(TOLD_OF, {**names, "person": who}).fetchone() is None]
-    if not admins:
-        return [row for person in people for row in notify(connection, person, ref, now)]
-    return [row for person in people for row in _tell_admin(connection, person, ref, now, org=owner, record=record)]
+        people = [
+            who for who in people if connection.execute(TOLD_SINCE, (who, KIND, ref, since)).fetchone() is None
+        ]
+    org = owner if admins and not _alone(connection, record, ref) else None
+    changed = since is not None
+    return [row for who in people for row in _tell_one(connection, who, ref, now, record, org=org, changed=changed)]
 
 
-APART = (ADDRESS_UNKNOWN, "provider_refused")
-"""The causes whose notifications stay one per subscription (module docstring)."""
-_OPEN = (
-    "SELECT n.id, c.id FROM hub.notification n JOIN hub.credential c ON c.id::text = split_part(n.ref, ':', 2)"
-    " JOIN hub.subscription_need w ON w.credential_id = c.id AND w.blocker IS NOT NULL"
-    " WHERE n.recipient_id = %s AND n.kind = %s AND n.read_at IS NULL AND c.owner_id = %s"
-    " AND split_part(n.ref, ':', 3) <> ALL(%s::text[])"
-)
-"""The unread notifications of a person about the subscriptions of an organization that wait for a person."""
-_REPLACED = f"UPDATE hub.notification SET read_at = %s WHERE id = ANY(%s::uuid[]) RETURNING {rules.COLUMNS}"
+def _alone(connection: Connection, record: UUID, ref: str) -> bool:
+    """The subscription is told by a notification of its own, never by the one about several, because the list that one
+    opens does not name it: a cause of `APART`, or a record that is in no list (`UNFINISHED`)."""
+    return ref.rpartition(":")[2] in APART or connection.execute(_UNLISTED, (record,)).fetchone() is not None
 
 
-def _tell_admin(
-    connection: Connection, person: UUID, ref: str, now: datetime, *, org: UUID, record: UUID
+def _tell_one(
+    connection: Connection, person: UUID, ref: str, now: datetime, record: UUID, *, org: UUID | None, changed: bool
 ) -> list[Notification]:
-    """The notification of one admin about a subscription of the organization, or the one about several (module
-    docstring), after the ones it took the place of, which are read now."""
-    several = f"{SEVERAL}:{org}:{LOGINS}"
-    if _unread(connection, person, several):
+    """The notification of one person about a subscription, or, for an admin of its organization `org`, the one about
+    several (module docstring), after the ones it took the place of, which are read now: with `changed`, a new cause
+    alone, also the unread one about the cause before it."""
+    if org is not None:
+        several = f"{SEVERAL}:{org}:{LOGINS}"
+        if _unread(connection, person, several):
+            return []
+        found = connection.execute(_OPEN, (person, list(APART), org)).fetchall()
+        if any(about != record for _notice, about in found):
+            replaced = _replaced(connection, [notice for notice, _about in found], now)
+            return [*replaced, *notify(connection, person, several, now)]
+    before = connection.execute(_ABOUT, (person, list(APART), str(record), ref)).fetchall() if changed else []
+    return [*_replaced(connection, [row[0] for row in before], now), *notify(connection, person, ref, now)]
+
+
+def _replaced(connection: Connection, notices: Sequence[UUID], now: datetime) -> list[Notification]:
+    """The notifications another one takes the place of, read now."""
+    if not notices:
         return []
-    found = connection.execute(_OPEN, (person, KIND, org, list(APART))).fetchall()
-    if all(about == record for _notice, about in found):
-        return notify(connection, person, ref, now)
-    replaced = connection.execute(_REPLACED, (now, [notice for notice, _about in found])).fetchall()
-    return [*(rules.row(values) for values in replaced), *notify(connection, person, several, now)]
+    return [rules.row(values) for values in connection.execute(_REPLACED, (now, list(notices))).fetchall()]
 
 
 def recipients(connection: Connection, owner: UUID) -> list[UUID]:
