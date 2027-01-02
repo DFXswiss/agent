@@ -59,7 +59,7 @@ def fresh_position() -> Iterator[None]:
     decide._after[0], decide._OUTDATED[0], decide._LOOKED[0] = decide.FIRST, False, decide.NO_LOOK
     decide._ASKED.clear()
     decide._LEFT.clear()
-    decide._LEFT_AT[0] = float("inf")
+    decide._LEFT_EVERY[0], decide._LEFT_AT[0] = False, float("inf")
 
 
 def _facts() -> dict[str, Any]:

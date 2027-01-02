@@ -67,7 +67,7 @@ def fresh_position() -> Iterator[None]:
         decide._EVERY[0], decide._OUTDATED[0], decide._BATCH_AT[0] = False, False, 0.0
         decide._BEGAN[0] = -decide.SPACING_SECONDS
         decide._LEFT.clear()
-        decide._LOOK_AGAIN[0], decide._LEFT_AT[0] = False, float("inf")
+        decide._LEFT_EVERY[0], decide._LOOK_AGAIN[0], decide._LEFT_AT[0] = False, False, float("inf")
         decide._LOOKED[0] = decide.NO_LOOK
         decide._BEGINS[0] = float("-inf")
         forget()
@@ -438,6 +438,7 @@ def test_a_pass_that_breaks_off_tells_what_it_committed_and_keeps_what_it_did_no
     pool = FakePool([], {})
     pool.opened = None
     pool.aged = [(REPO_ID, 43, NOW, VIEW, True, ORG_ID)]
+    decide._BATCH_AT[0] = 0.0  # due again: the sweep before came as far as its tail, which counts as a batch
     waits: list[float] = []
     monkeypatch.setattr(decide, "next_pass", lambda _name, seconds: waits.append(seconds))
     with pytest.raises(TypeError):
@@ -477,7 +478,114 @@ def test_a_pull_request_that_failed_after_an_overrun_is_decided_by_the_next_pass
     for number in (2, 42):
         decide._ASKED[(REPO_ID, number)] = None
     decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY), batch=False)
-    assert (decide._LEFT, decide._EVERY) == ({}, [True]), "more than are kept become a pass over all, as ever"
+    left = (decide._LEFT, decide._EVERY, decide._LEFT_EVERY)
+    assert left == ({}, [False], [True]), "more than are kept become a pass over all, at the time of the retry"
+
+
+class Overflow:
+    """The open pull requests 41 to 45, of which the `broken` ones fail, where two names are kept; `run` is a pass of
+    the job `later`. A further sweep on the same worker is an error: no view ages and no batch is due."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.at, self.waits, self.opened = 1000.0, list[float](), list(range(41, 46))
+        monkeypatch.setattr(decide, "ASKED_MAX", 2)
+        monkeypatch.setattr(decide, "BATCH", 2)
+        monkeypatch.setattr(decide, "_monotonic", lambda: self.at)
+        monkeypatch.setattr(decide, "next_pass", lambda _name, seconds: self.waits.append(round(seconds, 3)))
+        monkeypatch.setattr(decide, "_sleep", self.no_further_sweep)
+        frames_of(monkeypatch)
+        wakes_of(monkeypatch)
+        self.broken = set(self.opened)
+        self.decided = telling(monkeypatch, lambda number: number in self.broken)
+        pool = FakePool([(REPO_ID, number) for number in self.opened], {})
+        pool.paged = True
+        self.context = context(pool, E93_AGENT_DB_AUTHORITY)
+        decide._BATCH_AT[0] = self.at + decide.INTERVAL_SECONDS
+
+    @staticmethod
+    def no_further_sweep(_seconds: float) -> None:
+        raise AssertionError("the job swept again at once")
+
+    def run(self, later: float = 0.0) -> list[int]:
+        """What the pass decided."""
+        self.at += later
+        self.decided.clear()
+        decide.run(self.context)
+        return list(self.decided)
+
+
+@pytest.mark.parametrize("fails", ["once", "every time"])
+def test_more_failures_than_are_kept_begin_their_walk_at_the_time_of_the_retry(
+    monkeypatch: pytest.MonkeyPatch, fails: str
+) -> None:
+    """Review 2 of #5439, ADR-1153. Names of events beyond the bound begin the first walk at once. Every decision of it
+    fails, so more are left than are kept: the worker is handed back, no event begins their walk sooner, and decisions
+    that fail every time are tried once per `RETRY_SECONDS`. Red before: the same pass walked again without an end."""
+    job = Overflow(monkeypatch)
+    for number in job.opened[:3]:
+        decide.again(REPO_ID, number)
+    assert job.run() == job.opened
+    assert (decide._EVERY, decide._LEFT_EVERY) == ([False], [True])
+    last = [44, 45]
+    assert [number for _repo, number in decide._LEFT] == last, "what failed after the overflow keeps its name as well"
+    decide.again(REPO_ID, 7)
+    assert job.run(1.0) == [7], "an event is decided, and brings the walk no sooner"
+    assert job.waits == [decide.RETRY_SECONDS, decide.RETRY_SECONDS - 1.0]
+    if fails == "once":
+        job.broken.clear()
+        assert job.run(decide.RETRY_SECONDS - 1.0) == last + job.opened
+        assert job.waits[2:] == [decide.INTERVAL_SECONDS - decide.RETRY_SECONDS], "nothing is left"
+        assert (job.run(decide.RETRY_SECONDS), decide._LEFT_EVERY) == ([], [False])
+        return
+    later = decide.RETRY_SECONDS - 1.0
+    for _walk in range(3):
+        assert set(job.run(later)) == set(job.opened)
+        later = decide.RETRY_SECONDS
+    assert job.waits[2:] == [decide.RETRY_SECONDS] * 3
+
+
+def test_more_names_of_events_than_are_kept_wait_for_no_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Their walk begins at once, also while the walk of more failures than are kept waits for its time."""
+    job = Overflow(monkeypatch)
+    decide._LEFT_EVERY[0], decide._LEFT_AT[0] = True, job.at + decide.RETRY_SECONDS
+    for number in job.opened[:3]:
+        decide.again(REPO_ID, number)
+    assert decide._EVERY == [True]
+    assert job.run(1.0) == job.opened
+    assert (job.waits, decide._LEFT_EVERY) == ([decide.RETRY_SECONDS - 1.0], [True])
+
+
+def test_a_tail_that_leaves_for_a_walk_tells_and_keeps_what_it_owes(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The tail of a sweep decides what a look found, and more events come than names are kept: it leaves the further
+    finds to the next sweep, which walks over all. The ended decision is told and owed no longer, the failed one waits
+    for its retry, and the further find is decided once."""
+    job = Overflow(monkeypatch)
+    sent, woken = frames_of(monkeypatch), wakes_of(monkeypatch)
+    decided: list[int] = []
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        decided.append(number)
+        if number == 50:
+            for name in (1, 2, 3):
+                decide.again(REPO_ID, name)
+            raise RuntimeError("lost connection")
+        return "not_open" if number == 42 else "wait"
+
+    monkeypatch.setattr(decide, "decide_switched", one)
+    job.context.pool.ended = 1
+    decide.again(REPO_ID, 42)
+    woken.clear()
+    work = decide._Pass(job.context)
+    work.find([(REPO_ID, 50), (REPO_ID, 51)])
+    work.sweep(batch=False)
+    assert (decided, work.renewed) == ([42, 50], [(REPO_ID, 51)])
+    assert (decide._LEFT, decide._LEFT_AT[0]) == ({(REPO_ID, 50): None}, job.at + decide.RETRY_SECONDS)
+    assert (decide._EVERY, decide._LEFT_EVERY, work.owed, work.ending) == ([True], [False], {}, set())
+    assert (sent, woken.count(HOLD_JOB)) == ([{ORG_ID}], 1)
+    decided.clear()
+    work.sweep(batch=False)
+    assert sorted(decided) == [41, 42, 43, 44, 45, 51]
+    assert (decide._LEFT, decide._EVERY) == ({(REPO_ID, 50): None}, [False])
 
 
 def test_after_a_failure_the_next_pass_begins_soon(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -824,9 +824,11 @@ class Stored:
     (written before the facts of the head named that check). It equals GitHub's rollup, so the reconciliation reads the
     pull request for this alone (`reader._differs`), once - the read writes `none`, or the checks that do count."""
     unidentified: bool = False
-    """The open pull request has no node ID: a delivery that did not prove the same one took it
-    (`handoff._same_pull`), and no release of an admin holds until a read wrote the present one (ADR-1153). The read
-    queued with that delivery does; where it was lost, the reconciliation orders it (`reader._differs`)."""
+    """The pull request has no node ID: a delivery that did not prove the same one took it (`handoff._same_pull`), and
+    no release of an admin holds until a read wrote the present one (ADR-1153). The read queued with that delivery
+    does; where it was lost, the reconciliation orders it, for an open one (`reader._differs`) and for one that ended
+    (`reader._unidentified`). An ended one counts only where a delivery took the ID (`unidentified_since`): a row that
+    ended before the hub kept node IDs is not read for it."""
     unread: bool = False
     """A `pull_request` delivery wrote the row and no read since: the read queued with it is still to come, or lost."""
     superseded_by: frozenset[int] = frozenset()
@@ -902,7 +904,8 @@ def _stored(records: bool) -> str:
         + _COUNTED
         + " AND "
         + _BEHIND
-        + " LIMIT 1) IS NULL ELSE false END, (p.state = 'open' AND p.node_id IS NULL),"
+        + " LIMIT 1) IS NULL ELSE false END,"
+        " (p.node_id IS NULL AND (p.state = 'open' OR p.unidentified_since IS NOT NULL)),"
         " p.written_by = 'delivery',"
         " CASE WHEN p.state = 'open' AND s.stopped AND p.ci IN ('failure', 'pending') THEN (SELECT"
         " jsonb_agg(jsonb_build_array(c.kind, c.workflow, c.name, c.github_id, c.conclusion, c.completed_at))"

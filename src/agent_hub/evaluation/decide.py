@@ -93,7 +93,8 @@ The names are kept in memory only, at most `ASKED_MAX`. None is ever dropped: wh
 once and goes through every pull request a name can stand for (`_Pass.everything`), the open ones and the ended ones
 with a kept view, in pages of `BATCH`, with what is named meanwhile before the next one. One whose own transaction
 failed, and an ended one whose decision the pass did not end yet, is kept apart at the end of that sweep
-(`_Pass.close`) and decided again `RETRY_SECONDS` later, which no event brings forward (`_LEFT_AT`); that pass also
+(`_Pass.close`) and decided again `RETRY_SECONDS` later, which no event brings forward (`_LEFT_AT`); where more are
+kept apart than `ASKED_MAX`, the walk over every pull request begins then and no sooner (`_LEFT_EVERY`). That pass also
 repeats a step back that failed (`_LOOK_AGAIN`). An event that changes for many pull requests whether their facts
 decide names none and calls `outdated`.
 
@@ -608,9 +609,13 @@ _EVERY = [False]
 _LEFT: dict[tuple[UUID, int], None] = {}
 """The pull requests whose decision failed or whose end is not stored yet (`_Pass.close`), apart from `_ASKED`: a pass
 that begins at once after an error or with an event leaves them alone until `_LEFT_AT` (under `_ASKED_LOCK`)."""
+_LEFT_EVERY = [False]
+"""Whether more of them were left than `ASKED_MAX`: the sweep at `_LEFT_AT` owes the walk over all for it, none before.
+Apart from `_EVERY`, whose walk begins at once, so decisions that fail every time keep no worker (`_name`, `_take`,
+under `_ASKED_LOCK`)."""
 _LEFT_AT = [float("inf")]
-"""By `_monotonic`, when a pass takes `_LEFT` and repeats what failed without a name (`_LOOK_AGAIN`, `_EVERY`); infinite
-while nothing waits for it (`_try_again`, under `_ASKED_LOCK`)."""
+"""By `_monotonic`, when a pass takes `_LEFT` and repeats what failed without a name (`_LOOK_AGAIN`, `_LEFT_EVERY`,
+`_EVERY`); infinite while nothing waits for it (`_try_again`, under `_ASKED_LOCK`)."""
 _monotonic = time.monotonic
 """The clock of the spacing and of the batch (a test replaces it)."""
 _sleep = time.sleep
@@ -1349,11 +1354,14 @@ def _take(
     `EVENTS` take the names and, when its look runs, `outdated`; `REST` says when the next pass begins, so a view said
     after it finds that time and wakes the job (`_keep_age`). The pass adds what it knows itself. What an error `left`
     undecided counts as named from here on, since no later look finds a view that is marked. From its time on a sweep
-    also takes what a pass could not finish (`_LEFT_AT`); of that the step back waits until a look may run."""
+    also takes what a pass could not finish (`_LEFT_AT`), with the walk that more of it than is kept orders
+    (`_LEFT_EVERY`); of that the step back waits until a look may run."""
     with _ASKED_LOCK:
         _ASKED.update(dict.fromkeys(left))
         now = _monotonic()
         tries = at is _At.SWEEP and now >= _LEFT_AT[0]
+        if tries:
+            _EVERY[0], _LEFT_EVERY[0] = _EVERY[0] or _LEFT_EVERY[0], False
         seen = _Snapshot(
             at,
             now,
@@ -1478,14 +1486,16 @@ def again(repo_id: UUID, number: int) -> None:
 
 
 def _name(keys: Iterable[tuple[UUID, int]], names: dict[tuple[UUID, int], None]) -> None:
-    """Keep these in `names` (`_ASKED` or `_LEFT`), or beyond `ASKED_MAX` the one that stands for all; nothing is
+    """Keep these in `names` (`_ASKED` or `_LEFT`), or beyond `ASKED_MAX` the one that stands for all: for what events
+    named the walk of the next sweep (`_EVERY`), for what was left the one at `_LEFT_AT` (`_LEFT_EVERY`). Nothing is
     woken."""
+    every = _LEFT_EVERY if names is _LEFT else _EVERY
     with _ASKED_LOCK:
         for key in keys:
             names[key] = None
             if len(names) > ASKED_MAX:
                 names.clear()
-                _EVERY[0] = True
+                every[0] = True
 
 
 def _try_again() -> None:

@@ -2949,7 +2949,7 @@ The backup exports none of them: a restored hub projects its audit again.
     a new row takes them from its delivery or read, and a kept row other ones only from a read: a delivery that does not prove the same pull request by one of them sets both to NULL until the read queued with it;
     a row from before has no `github_id` until its next delivery or read,
     `identity_seq` bigint NOT NULL default 0 (at least 0) and `unidentified_since` timestamptz NULL (hub migration `20270102060500_core_pull_identity_seq`, [ADR-1153](../adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)):
-    the number that grows with every `pull_request` delivery that writes the row and every read that gives it other IDs, so a read writes only beside the one it began with, and the database's time of the delivery that first left the row without a node ID, null while it has one,
+    the number that grows with every `pull_request` delivery that writes the row and every read that gives it other IDs, so a read writes only beside the one it began with, and the database's time of the delivery that first left the row without a node ID, null while it has one; the reconciliation reads such a row again, also of a pull request that ended,
     `open_blockers`, `todos_left` and `contained_open_todos` integer default 0, each CHECK >= 0 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)):
     the merge blockers of the review records of runs 1 and 2 at the current head
     (the sum of both records' counts: a finding has no identity across records, so a blocker both runs name counts twice;

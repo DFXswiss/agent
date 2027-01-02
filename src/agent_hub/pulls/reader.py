@@ -33,8 +33,9 @@ pass at a time. A pass:
    whose red or pending CI rests on runs that newer ones supersede, until one answer of GitHub lists all of these as
    stored, after three answers without that only once the last one is ten minutes old, and so a head with a green CI
    while a known failure is awaited, or with two results of a run whose ends have no order (`Reader._judged`),
-   and every one the hub holds open that GitHub no longer lists, into the dirty queue (`queue.QUEUE`, reason
-   `reconcile`);
+   every one the hub holds open that GitHub no longer lists, and every ended one whose IDs a delivery took and no read
+   brought back (`store.Stored.unidentified`), into the dirty queue (`queue.QUEUE`, reason `reconcile`), which is
+   bounded and of which a pass reads at most `TAKE`;
 3. reads the repositories again (a reconciliation may have written a default branch) and then what the dirty queue
    holds due: a pull request in full (all pages of its comments and checks), written by
    `store.write_pull`; a repository or a branch by a reconciliation of the repository. GitHub's merge state
@@ -868,9 +869,15 @@ class Reader:
                 break
             cursor = page.cursor
         queued.update(
-            self._find(repo, number, Found(_open, records, unsaid=True), row)
+            self._find(repo, number, Found(_open, records, unsaid=not _taken(row)), row)
             for number, row in stored.items()
             if row.state == "open" and number not in seen
+        )
+        # GitHub's list names no ended one: whether the read that brings its IDs was lost, the row alone says
+        queued.update(
+            self._find(repo, number, Found(_unidentified, records, unsaid=False), row)
+            for number, row in stored.items()
+            if row.state != "open" and row.unidentified and number not in seen
         )
         # a branch that moved while GitHub was asked was queued again, and its read completes the reconciliation
         if not refused:
@@ -1670,16 +1677,26 @@ def _open(stored: store.Stored | None) -> bool:
     return stored is not None and stored.state == "open"
 
 
+def _unidentified(stored: store.Stored | None) -> bool:
+    """Whether a delivery took the node ID of the pull request and no read brought one since."""
+    return stored is not None and stored.unidentified
+
+
+def _taken(stored: store.Stored) -> bool:
+    """Whether the newest write of the row is a delivery and the row has no node ID: the read queued with that delivery
+    brings what the payload lacks, and whether it was lost the time of the delivery says (`Reader._recovered`)."""
+    return stored.unidentified and stored.unread
+
+
 def _unsaid(stored: store.Stored | None, listed: Listed) -> bool:
     """Whether GitHub lists a pull request the hub does not hold open, or one with another time, head, CI or number of
     comments: what a delivery says too, unlike a merge state GitHub computed or a rule of the hub that changed. GitHub's
     rollup counts the entries the stored CI leaves out (`Stored.own`, `derive.with_own`). Of a row a delivery left
-    without its node ID nothing says it here: the read queued with that delivery brings what the payload lacks, and
-    whether it was lost the time of the delivery says (`Reader._recovered`)."""
+    without its node ID, open or ended, nothing says it here (`_taken`)."""
+    if stored is not None and _taken(stored):
+        return False
     if stored is None or stored.state != "open":
         return True
-    if stored.unidentified and stored.unread:
-        return False
     return (stored.updated_at, stored.head_sha, derive.with_own(stored.ci, stored.own), stored.comments) != (
         listed.updated_at,
         listed.head_sha,

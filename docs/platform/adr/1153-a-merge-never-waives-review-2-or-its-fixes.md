@@ -354,6 +354,14 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
     | the same, but the second delivery's read comes first | nothing read again, nothing logged | `second_read_came` |
     | another event is lost, a delivery comes during the reconciliation's read, its read is lost | read again, logged once | `test_what_was_found_stays_until_the_read_that_writes_it` |
     | the same, and the read that is queued again fails | the next reconciliation reads it, logged once | the same, `failed` |
+    | the pull request ended; older delivery of B, its read is lost, the reconciliation reads | IDs of B, logged once | `test_an_ended_pull_request_has_its_ids_read_again`, `read_lost` |
+    | the same, but the queued read fails | the same | the same, `read_failed` |
+    | the same, but the queued read comes | IDs of B, nothing read again, nothing logged | the same, `read_came` |
+    | the same, but the queued read still waits | IDs of B, nothing logged | the same, `read_waits` |
+    | delivery of B, its read waits; B is open where A ended, or ended where A is open; the reconciliation reads first | IDs and state of B, nothing logged | `test_a_waiting_read_is_no_loss_where_the_state_is_another_one` |
+
+    The reconciliation reads the IDs of an ended pull request again only where a delivery took them (`unidentified_since`), with the rows it reads anyway and through the same bounded queue as every other read.
+    One that ended before the hub kept IDs is not read for them.
 - **Which pull requests.**
   Those of a listed, coordinated core repository, never a release pull request and never one into `staging` or `main`.
   The write refuses the others with `409 conflict` and the reason `not_core`, `release_pull` or `release_base`, and every decision asks again, so one retargeted there since waits for both reviews.
@@ -384,6 +392,16 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   It asks the job `evaluation.decide` for a new decision of each, and that job's queue drops no name either: when more is asked for than it keeps, its next pass, begun at once, decides every open pull request and every ended one whose decision is still shown again (`decide.again`).
   A failure in that job loses nothing either: what the committed decisions owe the pages and the job `evaluation.hold` is sent all the same, and a named pull request it could not decide, or whose decision it could not end, is decided again a few seconds later (`decide.RETRY_SECONDS`).
   A look at the ageing views that failed is repeated within the same time, and what it had found before is decided all the same.
+  Where more names come or more decisions fail than it keeps (`decide.ASKED_MAX`), a pass over every pull request stands for them, in these orders, each with its test in `tests/platform/hub/evaluation/test_decide.py`:
+
+  | Order of events | When the pass over all begins | Test |
+  |---|---|---|
+  | events name more than are kept | at once | `test_more_names_than_are_kept_begin_a_pass_over_every_pull_request` |
+  | more decisions fail than are kept, once | after `RETRY_SECONDS`, whatever events come meanwhile; nothing is left after it | `test_more_failures_than_are_kept_begin_their_walk_at_the_time_of_the_retry`, `once` |
+  | the same, and they fail every time | once per `RETRY_SECONDS`, and the worker is free between them | the same, `every time` |
+  | more decisions failed than are kept, then events name more than are kept | at once for the events, and again at the time of the failures | `test_more_names_of_events_than_are_kept_wait_for_no_retry` |
+  | events name more than are kept while a sweep decides what a look found | with the next sweep; what the sweep committed is told, and what failed keeps its own time | `test_a_tail_that_leaves_for_a_walk_tells_and_keeps_what_it_owes` |
+
   The job `coordinator.next_steps` works every open one out again every few seconds, only as the safety net for a wake a restart lost.
   The stored decision keeps the level, the person and the time of the release it was taken with (`release` in `hub.core_pull_decision.rules`), and the tree names that one.
   So an old decision is never shown beside another admin or another release; a later one shows with the next decision, which every change of a release orders: the job `evaluation.decide` begins its pass at once and not with its timer.

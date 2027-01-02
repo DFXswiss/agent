@@ -89,6 +89,13 @@ class Orders:
         asked = self.scene.github.queries[count:]
         return sum(operation == "pull" and values["number"] == self.number for operation, values in asked)
 
+    def end(self) -> None:
+        """The pull request is closed at GitHub, and the hub has read it since."""
+        self.pull.state, self.pull.updated = "CLOSED", "2026-11-21T11:40:00Z"
+        self.pull.closed_at = self.pull.updated
+        assert self.read(self.scene.reader) is True
+        assert (self.ids(), self.scene.pull(self.number, "state")) == (A, ("closed",))
+
     def check_ends_now(self) -> None:
         self.pull.contexts[0]["completedAt"] = self.scene.clock().strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -211,6 +218,62 @@ def test_a_second_delivery_during_the_reconciliation_s_read(
     assert (orders.reconcile(60), lost(caplog)) == (0, [])
 
 
+async def _failing(*_args: Any, **_kwargs: Any) -> bool:
+    raise GitHubAppError("unavailable")
+
+
+@pytest.mark.parametrize("case", ["read_lost", "read_failed", "read_came", "read_waits"])
+def test_an_ended_pull_request_has_its_ids_read_again(
+    orders: Orders, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """A delivery of the other pull request, older by GitHub's time, takes the IDs of a closed one, which no list of
+    the reconciliation names. Red before: without the queued read no later one brought them, and no release of the pull
+    request could be saved any more."""
+    orders.end()
+    orders.scene.clock.advance(59)
+    orders.deliver(B, queued=case != "read_lost")
+    assert (orders.ids(), orders.scene.pull(11, "state")) == (NONE, ("closed",))
+    orders.present = B
+    lost(caplog)
+    if case == "read_failed":
+        with monkeypatch.context() as patch:
+            patch.setattr(orders.scene.reader, "read_pull", _failing)
+            orders.scene.run()
+        assert (orders.ids(), orders.scene.queue.stats()["waiting"]) == (NONE, 0)
+    if case == "read_came":
+        orders.scene.run()
+        assert orders.ids() == B
+    if case != "read_waits":
+        orders.taken_since(40)
+    assert orders.reconcile(1) == (case != "read_came")
+    assert (orders.ids(), orders.scene.pull(11, "state, unidentified_since")) == (B, ("closed", None))
+    assert len(lost(caplog)) == (case in {"read_lost", "read_failed"})
+    assert (orders.reconcile(60), lost(caplog), orders.two.job.found) == (0, [], {})
+
+
+@pytest.mark.parametrize("now", ["open", "closed"])
+def test_a_waiting_read_is_no_loss_where_the_state_is_another_one(
+    orders: Orders, caplog: pytest.LogCaptureFixture, now: str
+) -> None:
+    """The pull request that replaced a closed one is open, or the other way round: GitHub's list shows a state the hub
+    does not hold, and the read queued with the delivery that took the IDs is still to come."""
+    if now == "open":
+        orders.end()
+    orders.scene.clock.advance(59)
+    orders.deliver(B, queued=True)
+    orders.present = B
+    orders.pull.state, orders.pull.closed_at = now.upper(), None if now == "open" else "2026-11-21T11:30:00Z"
+    lost(caplog)
+    assert orders.reconcile(1) == 1
+    assert (orders.ids(), orders.scene.pull(11, "state"), lost(caplog)) == (B, (now,), [])
+
+
+def test_an_ended_row_from_before_the_ids_is_not_read_for_them(orders: Orders) -> None:
+    orders.end()
+    orders.scene.writer.execute("UPDATE hub.core_pull SET node_id = NULL, github_id = NULL WHERE number = 11")
+    assert (orders.reconcile(60), orders.ids()) == (0, NONE)
+
+
 @pytest.mark.parametrize("case", ["written", "failed"])
 def test_what_was_found_stays_until_the_read_that_writes_it(
     orders: Orders, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch, case: str
@@ -225,12 +288,8 @@ def test_what_was_found_stays_until_the_read_that_writes_it(
     assert (orders.scene.pull(11, "comments, written_by"), lost(caplog)) == ((3, "delivery"), [])
     wait = 3.0
     if case == "failed":
-
-        async def failing(*_args: Any, **_kwargs: Any) -> bool:
-            raise GitHubAppError("unavailable")
-
         with monkeypatch.context() as patch:
-            patch.setattr(orders.two.job, "read_pull", failing)
+            patch.setattr(orders.two.job, "read_pull", _failing)
             assert orders.reconcile(3) == 0
         assert lost(caplog) == []
         wait = 60.0
