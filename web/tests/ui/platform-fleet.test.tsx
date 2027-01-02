@@ -2474,7 +2474,7 @@ describe('platform overview: one device', () => {
     expect(within(device).getByTestId('platform-fleet.device.cpu.free')).toHaveTextContent(/^75% free$/);
     expect(within(device).getByTestId('platform-fleet.device.memory.free')).toHaveTextContent(/^75% free$/);
     expect(within(device).getByTestId('platform-fleet.device.disk.free')).toHaveTextContent('75%');
-    const agent = within(group('agent')).getByTestId('platform-fleet.vm');
+    const agent = within(group('agent')).getAllByTestId('platform-fleet.vm')[0]!;
     openValues(agent);
     expect(within(agent).getByTestId('platform-fleet.vm.memory')).toHaveTextContent('4.0 GiB of 8.0 GiB (50%)');
     expect(within(agent).getByTestId('platform-fleet.vm.memory.inside')).toHaveTextContent(

@@ -3100,8 +3100,7 @@
       "web/tests/ui/platform-fleet-charts.test.tsx"
     ],
     "web/src/core/platform/fleet-view.ts": [
-      "web/tests/core/platform/fleet-view.test.ts",
-      "web/tests/ui/platform-fleet.test.tsx"
+      "web/tests/core/platform/fleet-view.test.ts"
     ],
     "web/src/core/platform/fleet.ts": [
       "web/tests/core/platform/fleet.test.ts"

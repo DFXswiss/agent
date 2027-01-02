@@ -394,7 +394,9 @@ describe('parseFleet', () => {
       at: '2026-12-04T11:00:00.000Z',
       reason: 'Production release 0123456789ab',
     });
-    expect(fleet.vms.map((item) => item.group)).toEqual(['agent', 'stopped', 'broken', 'work']);
+    expect(fleet.vms.map((item) => item.group)).toEqual(['agent', 'agent', 'stopped', 'broken', 'work']);
+    // an agent VM without an organization and a workgroup stays in the list
+    expect(fleet.vms[1]).toMatchObject({ kind: 'agent', org_id: null, wg_id: null, sessions: 0, memory_share: null });
     const device = fleet.devices[0]!;
     // its CPU fully in use is its load score and no reason of the capacity warning (ADR-819)
     expect(device).toMatchObject({
@@ -408,7 +410,7 @@ describe('parseFleet', () => {
     expect(vm.memory_share).toBe(0.5);
     expect(vm.latest).toMatchObject({ mem_share: 0.5, disk_share: 0.25, guest_mem_available_share: 0.125 });
     expect(groupsOf(fleet, device).map((entry) => [entry.group, entry.count, entry.vms.length])).toEqual([
-      ['agent', 1, 1],
+      ['agent', 2, 2],
       ['work', 1, 1],
       ['ci', 0, 0],
       ['test_run', 0, 0],
