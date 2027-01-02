@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import tomllib
 from collections.abc import Iterator
+from importlib.metadata import version
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -110,3 +113,14 @@ def test_a_changed_object_drops_them(migrated_db: HubDatabase) -> None:
         owner.execute("DROP TABLE public.shape")
         owner.commit()
         assert prepared(owner) == set()
+
+
+def test_the_hub_pins_the_version_whose_private_calls_it_replaces() -> None:
+    """Before 3.3.11 psycopg did not call `validate` for a statement already prepared and recorded one as prepared that
+    an aborted pipeline never sent. An update is a change of its own: both pins, and the tests of this file."""
+    project = tomllib.loads((Path(__file__).parents[4] / "pyproject.toml").read_text(encoding="utf-8"))
+    extras = project["project"]["optional-dependencies"]
+    pin = f"psycopg[binary]=={version('psycopg')}"
+    assert pin in extras["hub"]
+    assert pin in extras["platform-test"]
+    assert version("psycopg-binary") == version("psycopg")

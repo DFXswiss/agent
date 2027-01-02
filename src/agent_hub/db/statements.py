@@ -14,7 +14,10 @@ again by itself after a change of what it reads. `KeptStatements` therefore drop
   when a migration changed the type of a column it answers: the next use prepares it anew. Without this the statement
   would fail on the connection until it is closed.
 
-What psycopg does at every other error stays: a statement whose first prepared use failed is closed again."""
+What psycopg does at every other error stays: a statement whose first prepared use failed is closed again.
+
+This replaces a private object of psycopg, so the extra `hub` pins its version exactly: before 3.3.11 psycopg did not
+call `validate` for a statement already prepared, and recorded one as prepared that an aborted pipeline never sent."""
 
 from __future__ import annotations
 
