@@ -51,6 +51,15 @@
         "reason": "model_access_unavailable",
         "since": "2026-11-21T11:30:00.000Z"
       }
+    },
+    {
+      "session_id": "0193002c-0000-7000-8000-00000000002c",
+      "parent_session_id": "01930028-0000-7000-8000-000000000028",
+      "state": "stopping",
+      "wait": {
+        "reason": "running_job",
+        "since": "2026-11-21T11:55:00.000Z"
+      }
     }
   ],
   "vm_class": "M6"

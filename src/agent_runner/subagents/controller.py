@@ -82,7 +82,8 @@
   no longer lists (unless it was created within `FRESH_S`: the desired state may predate its start) or marks
   `stopping`, or whose workgroup is no longer assigned (`unassigned`); a child it marks `stopping` with
   `end_keeps_jobs` - it ends it because its job is done, ADR-088 amendment PR-5819 - is stopped only once no job runs
-  that its end would end (`turns.Turns.end_ordered`; one whose stop began already goes on as every stop); stop in its
+  that its end would end (`turns.Turns.end_ordered`; one whose stop began already goes on as every stop), as soon as
+  the last such job ended (`_follow`); stop in its
   guest a child that ended while its VM did not run, once that VM runs again (`stop_left`); fail a child left in a
   start state without a
   start task (`device_shutdown`) and stop its guest session, unless its request still executes and takes the start up
@@ -163,6 +164,8 @@ ATTRIBUTE = "subagent_controller"
 STARTING = "agent_starting"
 """The start state in which a child's request is kept (`forget_started`)."""
 TICK_S = 1.0
+FOLLOW_S = 0.5
+"""The pause before a kept end is followed again after a look that still found a job (`Subagents._follow`)."""
 GRACE_S = 2.0
 SETTLE_S = 2.0
 SETTLE_MAX_S = 30.0
@@ -385,6 +388,8 @@ class Subagents:
         """When a person's terminal was last seen on a child's pane (`terminal.attached`, KONZEPT E-56): the idle
         suspension counts the child's rest from then (`_full`)."""
         self.ending: dict[str, asyncio.Task[None]] = {}
+        self.following: dict[str, asyncio.Task[None]] = {}
+        """Per child whose ordered end a job keeps the task that waits for the end of that job (`_follow`)."""
         self.final_seen: dict[str, float] = {}
         self.texts: dict[str, str] = {}
         self.notified: set[str] = set()
@@ -650,8 +655,31 @@ class Subagents:
 
     def _ended_task(self, child_id: str, task: asyncio.Task[None]) -> None:
         self.ending.pop(child_id, None)
-        if not task.cancelled() and task.exception() is not None:
+        if task.cancelled():
+            return
+        if task.exception() is not None:
             self.line(f"end_failed child_session_id={child_id} error={type(task.exception()).__name__}")
+        if child_id in self.turns.end_waits and child_id not in self.following:
+            self.following[child_id] = follower = asyncio.ensure_future(self._follow(child_id))
+            follower.add_done_callback(functools.partial(self._followed, child_id))
+
+    async def _follow(self, child_id: str) -> None:
+        """Carry out the end of a child that a job keeps (`turns.Turns.end_ordered`) as soon as that job ended, not with
+        the next periodic reconcile: wait for the end of a job or test run that may keep it, then look again, until the
+        child ended or only the hub's word keeps it (`turns.Turns.job_ended`). It takes no place in `ending`, so every
+        other stop of the child goes on meanwhile."""
+        while child_id in self.turns.end_waits and await self.turns.job_ended(child_id):
+            if child_id not in self.service.tasks and child_id not in self.ending:
+                self._spawn_end(child_id, self.turns.end_ordered(child_id))
+            if child_id in self.ending:
+                await asyncio.wait({self.ending[child_id]})
+            if child_id in self.turns.end_waits:
+                await self.sleep(FOLLOW_S)
+
+    def _followed(self, child_id: str, task: asyncio.Task[None]) -> None:
+        self.following.pop(child_id, None)
+        if not task.cancelled() and task.exception() is not None:  # the next reconcile looks again
+            self.line(f"follow_failed child_session_id={child_id} error={type(task.exception()).__name__}")
 
     async def tick(self) -> None:
         """One pass over the children (see the module docstring)."""
@@ -795,7 +823,7 @@ class Subagents:
                     self.line(f"tick_failed error={type(exc).__name__}")
                 await self._wait(stopping)
         finally:
-            pending = [*self.ending.values(), *self.queries]
+            pending = [*self.ending.values(), *self.following.values(), *self.queries]
             for task in pending:
                 task.cancel()
             await asyncio.gather(*pending, return_exceptions=True)

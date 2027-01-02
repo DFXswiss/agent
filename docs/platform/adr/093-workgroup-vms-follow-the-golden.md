@@ -850,6 +850,7 @@ The addendum PR-5102 left three gaps.
    The close of the task deletes it at once, as before.
 4. **The hub says whether a job runs below a `suspended` child:** `jobs_below` of the device state (`agent_hub.operations.resting.jobs_below`).
    It follows the sessions down over every device and ends at one that ends or ended, since everything below that one ends with it.
+   (Amended 2027-01-02, PR-5819:) a session below whose own end keeps the jobs is followed like a live one, and the hub says it also for a `stopping` child with `end_keeps_jobs`.
    It does not name such a child with `parent_rests`, so an older runner keeps it as well when the parent runs on another device.
 5. **The device of a child placed for a parent on another device reports `jobs` also for a job of a session below it there.**
    The hub gets no other report of such a job.

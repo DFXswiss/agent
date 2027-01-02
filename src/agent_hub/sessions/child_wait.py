@@ -7,6 +7,10 @@ answers a child of its own with (`agent_runner.subagents.retries.turn_refused`),
 parent's device then answers `unknown`, never `working` (KONZEPT E-106), as towards a hub that does not know the field
 or for a child whose runner reports no refusal.
 
+A child that is `stopping` because its job is done ends only once no job runs that its end would end
+(`agent_hub.sessions.job_end`, ADR-088 amendment PR-5819): the same field names that wait, `running_job` since the hub
+ordered the end.
+
 `tell_parent` hints the parent's device to read its state when such a wait began or changed."""
 
 from __future__ import annotations
@@ -25,9 +29,11 @@ from agent_hub.sessions.derive import (
     MODEL_STOP_REASONS,
     MODEL_STOPS,
     RETRY_STARTS_S,
+    STOPPING,
     SUSPENDED,
     WORKING,
 )
+from agent_hub.sessions.work import RUNNING_JOB, served
 
 RECONCILE_HINT = "reconcile"
 RESTS = (IDLE, SUSPENDED)
@@ -36,7 +42,7 @@ LOGIN = MODEL_STOPS["authentication_failed"]
 CONTINUED = MODEL_STOP_REASONS - {MODEL_STOPS["billing_error"]}
 """The refusals the platform continues after (`agent_hub.sessions.derive.continued_stop_sql`)."""
 _STOPS = ", ".join(f"'{reason}'" for reason in sorted(MODEL_STOP_REASONS))
-COLUMNS = "ws.reason, ws.received_at, c.retry_wait_until, wo.reason, wo.since, wo.until"
+COLUMNS = "ws.reason, ws.received_at, c.retry_wait_until, wo.reason, wo.since, wo.until, c.meaning"
 """The columns `wait_of` takes, over a child `c` and `JOINS`."""
 JOINS = (
     " LEFT JOIN LATERAL (SELECT x.reason, x.received_at FROM (SELECT n.state, n.reason, n.received_at"
@@ -58,8 +64,12 @@ def wait_of(state: str, found: Sequence[Any], now: datetime) -> dict[str, str] |
     """`wait` of a child in `state` from the values of `COLUMNS`: `{reason, since, until?}`, None when the hub knows
     none. First a refused sign-in, then an access that does not exist, then the refused turn with the time of its
     continuation - left out once that passed longer ago than a turn takes to start (`RETRY_STARTS_S`) -, then an access
-    that is used up. An order alone counts only for a suspended child: a resting one runs on the access it holds."""
-    stop, stopped_at, retry, reason, since, until = found
+    that is used up. An order alone counts only for a suspended child: a resting one runs on the access it holds. A
+    child whose end waits for a running job names that wait (`work.RUNNING_JOB`, `agent_hub.sessions.job_end`)."""
+    stop, stopped_at, retry, reason, since, until, kept = found
+    if state == STOPPING:
+        ends = served(state, kept)
+        return {"reason": RUNNING_JOB, "since": str(ends["since"])} if ends["cause"] == RUNNING_JOB else None
     if state not in RESTS:
         return None
     refused = stop in CONTINUED

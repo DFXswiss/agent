@@ -1466,10 +1466,15 @@ def control(context: HubContext, user: UUID, session_id: UUID, action: str) -> O
         outcome = Outcome(body={})
         if session.state not in FINAL:
             if session.device_id is not None:
-                if action == "stop" and not hub_transition(
-                    connection, task, session, STOPPING, now, actor=actor, effects=outcome.effects
-                ):
-                    job_end.at_once(connection, session.id)  # an end that kept the jobs: a person's stop ends it now
+                if (
+                    action == "stop"
+                    and not hub_transition(
+                        connection, task, session, STOPPING, now, actor=actor, effects=outcome.effects
+                    )
+                    and job_end.at_once(connection, session.id)
+                ):  # an end that kept the jobs: a person's stop ends it now, and it waits for no job any more
+                    frame = rows.session_frame(connection, session.id)
+                    outcome.effects.org_frame(task.org_id, "session", frame)
                 outcome.effects.hint(session.device_id, CONTROL_HINT, {"session_id": str(session_id), "action": action})
             elif action == "stop":
                 hub_transition(connection, task, session, STOPPED, now, actor=actor, effects=outcome.effects)

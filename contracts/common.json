@@ -1216,6 +1216,11 @@
               "$ref": "#/$defs/wait_cause"
             },
             {
+              "type": "string",
+              "const": "running_job",
+              "description": "only of a session that is stopping (contracts/changes/PR-5819.md): the hub ended this subagent because its job is done, and its end waits since then until no job runs that it would end. No part of its task waits with it, so wait_cause does not hold it"
+            },
+            {
               "type": "null"
             }
           ]

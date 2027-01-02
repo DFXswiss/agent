@@ -195,6 +195,17 @@ def test_a_session_without_a_stored_meaning_is_never_served_as_working(state: st
     assert work.served(state, None) == work.meaning(work.SESSIONS[state] if kept else work.UNKNOWN)
 
 
+def test_only_a_stopping_session_names_the_job_its_end_waits_for() -> None:
+    """ADR-088 amendment PR-5819: its own cause in the contract, and none a task can wait with."""
+    kept = work.meaning(work.WAIT, Wait(work.RUNNING_JOB, SINCE))
+    assert work.served("stopping", kept) == kept
+    for state in ("stopped", "failed"):
+        assert work.served(state, kept) == work.meaning(work.END)
+    assert work.RUNNING_JOB not in (*work.CAUSES, *work.UNKNOWNS)
+    causes = _defs()["session_meaning"]["properties"]["cause"]["anyOf"]
+    assert [cause["const"] for cause in causes if "const" in cause] == [work.RUNNING_JOB]
+
+
 def test_only_a_changed_meaning_is_written() -> None:
     session = str(SESSION)
     found = work.parts([_session("working")], None, NOW)

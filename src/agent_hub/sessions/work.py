@@ -28,6 +28,9 @@ The meaning of each live session is stored with it (`hub.session.meaning`, `chan
 - An instruction that waits behind a subagent that stands still (`agent_hub.sessions.derive.instruction_waits_sql`) and
   a session whose access order names no access because none exists are no part (ADR-4686): neither goes on by itself,
   so the attention record of the resting task names what holds them, never a wait that ends by itself.
+- A session the hub ended because its job is done ends only once no job runs that its end would end. Its row names that
+  wait and its beginning (`RUNNING_JOB`, written with the transition, `agent_hub.sessions.job_end`), but it is no part
+  of the task: its result is delivered, and nothing of the task waits for its end.
 - A wait time that has passed counts as no wait for GitHub, and for a continued turn once `RETRY_STARTS` passed after it
   (`github_wait_until`, `retry_wait_until`): a runner restarted during such a wait never reports its end. The hold of
   a session's model
@@ -50,7 +53,7 @@ from agent_hub.crypto.encoding import format_time
 WORK, WAIT, REST, END, UNKNOWN = "work", "wait", "rest", "end", "unknown"
 MEANINGS = (WORK, WAIT, REST, END, UNKNOWN)
 STARTUP = ("requested", "vm_assigning", "vm_ready", "sandbox_ready", "agent_starting", "prompt_delivering")
-RESUMING = "resuming"
+RESUMING, STOPPING = "resuming", "stopping"
 SESSIONS: Mapping[str, str] = MappingProxyType(
     {
         **dict.fromkeys(STARTUP, WAIT),
@@ -58,7 +61,7 @@ SESSIONS: Mapping[str, str] = MappingProxyType(
         "working": WORK,
         "idle": REST,
         "suspended": REST,
-        "stopping": END,
+        STOPPING: END,
         "stopped": END,
         "failed": END,
     }
@@ -79,6 +82,9 @@ QUEUED, STARTING, OPERATION, TEST_VM, WORK_VM = "queued", "starting", "operation
 GITHUB_WAIT, CHECKS, MAIL, HOST, SUBAGENT = "github_wait", "checks", "mail", "host", "subagent"
 MODEL_RETRY, QUOTA_WAIT, URGENCY_HOLD, DEVICE = "model_retry", "quota_wait", "urgency_hold", "device"
 CONFIRMATION = "confirmation"
+RUNNING_JOB = "running_job"
+"""The cause of the wait of a session that ends once a job has ended (`agent_hub.sessions.job_end`). It is none of
+`CAUSES`: it is never a part of a task, so no task waits with it."""
 DEVICE_SILENT, TEST_UNREPORTED = "device_silent", "test_unreported"
 UNKNOWNS = (DEVICE_SILENT, TEST_UNREPORTED)
 """Why the hub cannot know about a part: its device does not answer, or its runner is of a version that does not report
@@ -296,11 +302,11 @@ def meaning(kind: str, wait: Wait | None = None) -> Meaning:
 
 def served(state: str, kept: Meaning | None) -> Meaning:
     """What a row of a session names as its meaning, from its state and `hub.session.meaning`. An end is said by the
-    state itself, so a session of a closed task needs no write. A row without a stored meaning (a hub of the version
-    before wrote it, or its task was not derived yet) rests in a state of rest and is unknown in every other one, never
-    working."""
+    state itself, so a session of a closed task needs no write; only one that is `stopping` and whose end waits for a
+    job (`RUNNING_JOB`) names that wait. A row without a stored meaning (a hub of the version before wrote it, or its
+    task was not derived yet) rests in a state of rest and is unknown in every other one, never working."""
     kind = SESSIONS.get(state)
-    if kind == END:
+    if kind == END and not (state == STOPPING and kept is not None and kept.get("cause") == RUNNING_JOB):
         return meaning(END)
     if kept is not None:
         return kept

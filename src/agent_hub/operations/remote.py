@@ -29,8 +29,8 @@ parent's and the child's device locally before:
   with `reason`: the failure reason of a failed child, or why a child without a device waits, as the scheduler judged it
   last (`state_reason` of the waiting child, ADR-2928) - left out while no pass has judged it -, or `access_pending`
   (`agent_hub.models.pending.UNDECIDED`): the child has its device, and the hub has not decided its model access yet.
-  A child between two turns is listed with `wait` when the hub's record names what it waits for
-  (`agent_hub.sessions.child_wait`, ADR-4686).
+  A child between two turns, and one whose end waits for a running job, is listed with `wait` when the hub's record
+  names what it waits for (`agent_hub.sessions.child_wait`, ADR-4686).
 - **What keeps the task** (`busy`, for the release decision of ADR-631 section 2): a child on another device that
   is not `idle`, `suspended` or ended, or one that has not ended with an instruction routed to it that its device has
   neither accepted nor refused while its operation is `accepted` or `executing` (a refused instruction, or one whose
@@ -71,6 +71,7 @@ from agent_hub.outbox.bodies import ChildPromptBody
 from agent_hub.scheduler import load
 from agent_hub.sessions import child_wait, job_end
 from agent_hub.sessions.derive import FINAL, STOPPED, STOPPING
+from agent_hub.sessions.rows import session_frame
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
 
@@ -184,7 +185,7 @@ def handing(session_ids: list[str]) -> kept.Asking[dict[str, tuple[bool, list[di
 
 _CHILD_COLUMNS = (
     "id, parent_session_id, state, subagent_setting_model, state_reason, retry_of, origin_operation_id, device_id,"
-    " created_at, retry_wait_until"
+    " created_at, retry_wait_until, meaning"
 )
 _REMOTE_CHILD = (
     "parent_device_id = d.device AND parent_device_id IS NOT NULL AND parent_device_id IS DISTINCT FROM device_id"
@@ -367,24 +368,47 @@ def with_jobs_read(session_ids: list[str]) -> Read:
     )
 
 
-def jobs(connection: Connection, session_id: UUID | str, running: bool, now: datetime) -> None:
+KEPT_ABOVE_SQL = (
+    "WITH RECURSIVE above (id) AS ("
+    " SELECT s.parent_session_id FROM hub.session s WHERE s.id = %s AND s.parent_session_id IS NOT NULL"
+    " UNION SELECT a.parent_session_id FROM above b CROSS JOIN LATERAL"
+    " (SELECT s.parent_session_id FROM hub.session s WHERE s.id = b.id LIMIT 1) a"
+    " WHERE a.parent_session_id IS NOT NULL)"
+    " SELECT DISTINCT k.device_id FROM above b CROSS JOIN LATERAL (SELECT s.device_id FROM hub.session s"
+    f" WHERE s.id = b.id AND s.state = '{STOPPING}' AND s.state_reason = '{job_end.REASON}' LIMIT 1) k"
+    " WHERE k.device_id IS NOT NULL"
+)
+"""The devices of the sessions above a session whose ends wait for a job (`agent_hub.sessions.job_end`): one probe of
+the primary key per session of the chain up, whose length is the depth of the session."""
+
+
+def tell_kept_above(connection: Connection, session_id: UUID | str, effects: Any) -> None:
+    """A job of the session, or the session itself, ended, which may be what the end of a session above it waits for:
+    that session's device reads its state at once (ADR-088 amendment PR-5819), not with its next periodic reconcile."""
+    for row in connection.execute(KEPT_ABOVE_SQL, (session_id,)).fetchall():
+        effects.hint(row[0], RECONCILE_HINT, {})
+
+
+def jobs(connection: Connection, session_id: UUID | str, running: bool, now: datetime) -> bool:
     """The device of a child on another device than its parent reports whether a job runs in one of the child's work
     VMs or of a session below it there (`jobs` of its `session_transition`; the handler checked that the child runs on
     the pushing device). The report of any other session is left out: only a child elsewhere keeps its parent's task by
     it (`busy`).
     The hub deletes and overwrites nothing (E-66): a run is one row from its first running report (`reported_at`, kept
-    by every repeated one) to the report that none runs (`ended_at`); a running report after an end opens a new row."""
+    by every repeated one) to the report that none runs (`ended_at`); a running report after an end opens a new row.
+    True when the report ended a run."""
     if not running:
-        connection.execute(
+        ended = connection.execute(
             "UPDATE hub.child_jobs SET ended_at = %s WHERE session_id = %s AND ended_at IS NULL", (now, session_id)
         )
-        return
+        return ended.rowcount > 0
     connection.execute(
         "INSERT INTO hub.child_jobs (id, session_id, reported_at) SELECT %s, c.id, %s FROM hub.session c"
         f" JOIN hub.session p ON p.id = c.parent_session_id WHERE c.id = %s AND {ELSEWHERE}"
         " ON CONFLICT (session_id) WHERE ended_at IS NULL DO NOTHING",
         (uuid7(), now, session_id),
     )
+    return False
 
 
 def stopping_children(connection: Connection, task: TaskRow, session_id: UUID, now: datetime, *, effects: Any) -> None:
@@ -409,10 +433,12 @@ def _stop(connection: Connection, task: TaskRow, child: SessionRow, now: datetim
         # device ends it, so the hub does
         hub_transition(connection, task, child, STOPPED, now, actor=HUB, effects=effects)
         return
-    if hub_transition(connection, task, child, STOPPING, now, actor=HUB, effects=effects) or job_end.at_once(
-        connection, child.id
-    ):
+    stopped = hub_transition(connection, task, child, STOPPING, now, actor=HUB, effects=effects)
+    if not stopped and job_end.at_once(connection, child.id):
         # also a child that was ending with its jobs kept (`job_end`): the parent's stop ends it at once
+        stopped = True
+        effects.org_frame(task.org_id, "session", session_frame(connection, child.id))
+    if stopped:
         effects.hint(child.device_id, CONTROL_HINT, {"session_id": str(child.id), "action": "stop"})
 
 

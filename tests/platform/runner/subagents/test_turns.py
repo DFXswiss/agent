@@ -1334,26 +1334,30 @@ def test_a_child_stopped_within_its_turn_keeps_its_text(rig: Rig, monkeypatch: p
         real = results.final
         calls: list[int] = []
 
-        async def failing_once(*args: Any, **kwargs: Any) -> tuple[str, str | None]:
+        async def failing(*args: Any, **kwargs: Any) -> tuple[str, str | None]:
             calls.append(1)
-            if len(calls) == 1:
+            if len(calls) <= 3:
                 raise RuntimeError("store busy")
             found_result: tuple[str, str | None] = await real(*args, **kwargs)
             return found_result
 
-        monkeypatch.setattr(results, "final", failing_once)
+        monkeypatch.setattr(results, "final", failing)
         await found.tick()
         assert await kept_text(found, first) is None  # its last records may still come
         found.env.clock.now += SETTLE_S
         await found.tick()
         assert [p.ping_id for p in found.pinged] == [turns.ping_id(child, first)]
-        assert any(f"result_not_kept child_session_id={child} error=RuntimeError" in line for line in found.lines)
+        for _ in range(2):  # the store still fails: tried by every tick, written once
+            await found.tick()
+        said = f"result_not_kept child_session_id={child} error=RuntimeError"
+        assert sum(said in line for line in found.lines) == 1
+        assert len(calls) == 3
         assert found.controller.turns.unkept == {child}
         assert await kept_text(found, first) is None
         for _ in range(2):  # kept by the next tick, once
             await found.tick()
         assert found.controller.turns.unkept == set()
-        assert len(calls) == 2
+        assert len(calls) == 4
         assert len(found.pinged) == 1
         sealed = await kept_text(found, first)
         assert sealed is not None

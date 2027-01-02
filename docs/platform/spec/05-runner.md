@@ -3382,7 +3382,8 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   2026-12-12 holding it holds the wipe: `blobs` - since the ADR-072 addendum of 2026-12-12 no checkpoint records, writes
   or locks a blob); in one transaction every row of every table of the schema `runner` but
   `outbox_held` (held items still have to reach the hub) whose owner column (`taskwipe.wipe.OWNER_COLUMNS`: its own
-  `id`, its task, session, operation, checkpoint or event) holds one of the task's IDs is deleted - a mere reference
+  `id`, its task, session, operation, checkpoint or event; `TABLE_OWNERS`: of an instruction of a subagent also the
+  subagent's session) holds one of the task's IDs is deleted - a mere reference
   such as a notice's `ref` never makes a row the task's -, after a mark of each workgroup scope the task's kept read
   events (prompts, outputs, task whiteboard) and its `task.meta`/`task.agent_name` lay in (`runner.read_refetch`, by
   a digest of the task ID: a later read of the task by any session asks the hub for that range again, verifies it
@@ -7088,7 +7089,10 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   A child the hub lists `stopping` is stopped at once by the reconcile (step 55), whatever runs for it.
   The one exception is the hub's order: a `stopping` child listed with `end_keeps_jobs` is ended because its job is done, and that end ends no running job.
   The reconcile hands such a child to `Turns.end_ordered`, which asks under the child's lock what the end for a move asks (`Turns._ends_with`, §3.6 step 0): a job the hub names below the child on any device, a job or a call that may start one for the child or a session below it here, a job in a work VM the end deletes, and besides a test run of one of those sessions that has not ended.
-  While one of them runs the child stays as it is, and every later reconcile asks again.
+  While one of them runs the child stays as it is, and the end of that job or test run releases the end at once.
+  For a job or test run on this device the controller follows one of them (`Subagents._follow`): it waits for the result of the test run, or asks the work VM one question that stays open until the job ended (`WorkVms.job_ended`, at most 30 s each), and then looks again.
+  For a job below the child on another device the hub's word ends: the device state lists `jobs_below` on a `stopping` child with `end_keeps_jobs` as on a `suspended` one, and with the report that the job or its session ended the hub hints `reconcile` to the devices of the sessions above whose end waits (`agent_hub.operations.remote.tell_kept_above`).
+  The periodic reconcile asks again in any case, so a lost hint or an unreadable work VM delays the end and never loses it.
   The device writes `end_kept child_session_id=… reason=job` once, sends no transition for the kept end and refuses a further instruction for the child as for an ended one (`not_found`), by the hub's listing also before its first look at the jobs.
   It neither suspends such a child after its idle time nor resumes it (`Turns.ends`); the end of its running turn is still handled.
   Before the first device state of a restarted daemon nothing says whether the hub ends a child, so an instruction waits for that state and is handed over or refused by it.
@@ -7098,6 +7102,8 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   The hint `session.control` `stop` of a child session (`depth` > 0) therefore stops nothing itself: it begins a reconcile run at once (`Engine.request_start`), whose step 55 stops the child as the device state lists it.
   An older hub sends no field, and every `stopping` child is stopped at once as before.
   The hub sees the kept end in the heartbeat: the device names the child in the state it rests in, while the hub holds it `stopping`.
+  The wait is visible from the order on: the session's `meaning` is `wait` with the cause `running_job` and the time of the order, in every row of the session, and the parent's device of a child elsewhere reads the same in `remote_children[].wait`, so `get_subagent_result` answers `stopping` with that `cause` (03-api.md §6.1).
+  A child on the parent's own device keeps answering its result in the state it rests in.
   The hub's watchdog ends any other stop that has not ended after ten minutes (`stalled`); it leaves this one alone until the device names the child `stopping` or a complete heartbeat leaves it out (`agent_hub.failover.watchdog.end_kept`, 03-api.md §4.6.6).
   The device sends no `jobs` for such a child either, because the hub refuses a transition of a `stopping` session to the state the child rests in.
 - **A child that ended while its VM did not run** (ADR-088 amendment PR-5819).
@@ -7191,7 +7197,7 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   tried again at the next reconcile.
   A kept `operation.params` event is dropped a day after it arrived (the window of a
   received prompt event, §2.3), never while the hub lists its instruction; the parent's device drops the kept events of
-  a remote child an hour after the child ended and keeps its row, so `get_subagent_result` answers its final state for good, with the result text kept when the turn was closed ("Result" above; empty only for a turn that ended without a message or was never closed here).
+  a remote child an hour after the child ended and keeps its row, so `get_subagent_result` answers its final state for good, with the result text kept when the turn was closed, or with the drop itself for a turn never closed here (`keep_dropped`, "Result" above; empty only for a turn without a message and an instruction the child never accepted).
   From its
   start on it is a child like any other there.
   It ends with its parent: the hub lists it `stopping` when the parent

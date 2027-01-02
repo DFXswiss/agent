@@ -1943,6 +1943,39 @@ def test_the_wipe_removes_the_result_of_a_run_placed_here_for_a_session_of_anoth
     run(store_dsn, tmp_path / "home", body)
 
 
+def test_the_wipe_removes_the_result_text_of_a_child_placed_here_for_a_parent_of_another_device(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Review 1 of #5819: on the device of a child whose parent runs elsewhere the instruction's operation has no row,
+    and the child's session alone says whose the instruction is (`wipe.TABLE_OWNERS`). The wipe deletes the row with its
+    sealed result text; that of an open task's child stays."""
+
+    async def body(rig: Rig) -> None:
+        closed, still_open = uuid7(), uuid7()
+        for task in (closed, still_open):
+            child, operation = uuid7(), uuid7()
+            await rig.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, parent_id)"
+                " VALUES (%s, %s, %s, %s, 'stopped', 1, %s)",
+                *(child, task, uuid7(), uuid7(), uuid7()),
+            )
+            await rig.execute(
+                "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id,"
+                " created_at) VALUES (%s, %s, %s, %s)",
+                *(operation, child, uuid7(), AT),
+            )
+            async with rig.pool.connection() as conn, conn.transaction():
+                await subagent_results.keep(conn, task, operation, "the result")
+            if task == still_open:
+                kept = operation
+        await wiper(rig).note([closed], [])
+        assert await wiper(rig).attempt(await rig.row(closed), frozenset()) == "done"
+        left = await rig.rows("SELECT operation_id::text, final_text IS NOT NULL FROM runner.subagent_instruction")
+        assert left == [(kept, True)]
+
+    run(store_dsn, tmp_path / "home", body)
+
+
 def test_an_unreported_attempt_of_a_task_learned_gone_holds_no_wipe(store_dsn: str, tmp_path: Path) -> None:
     """Finding of Review 1 on 54e161e: the hub never ends an attempt of a task the device may no longer read (it
     assigns links only in workgroups the device serves), so the gate `auto_merge` does not hold a task learned `gone`:

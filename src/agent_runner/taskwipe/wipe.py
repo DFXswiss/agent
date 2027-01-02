@@ -83,7 +83,8 @@ other.
    the bulk-file pool (`bulkio.run`), never on the event loop.
 4. In one transaction, under the task's advisory lock (`taskseal.lock`, which the inbox holds while it keeps an event
    of the task): every row of every table of the schema `runner` (but `SKIPPED_TABLES`) one of whose owner
-   columns (`OWNER_COLUMNS`: the row's own ID or the task, session, operation, checkpoint or event it belongs to)
+   columns (`OWNER_COLUMNS`: the row's own ID or the task, session, operation, checkpoint or event it belongs to;
+   `TABLE_OWNERS`: of an instruction of a subagent also the subagent's session)
    holds one of the IDs (`delete_rows`; the table list is read from the catalog, so a table added later is covered
    without a change here). A column that only refers to another object (a notice's `ref`, the checkpoint a session
    was restored from, a duplicate's original) is never matched: a row of an open task that names the closed one
@@ -175,7 +176,11 @@ OWNER_COLUMNS = frozenset(
 """The columns that identify a row or the task, session, operation, checkpoint or event it belongs to: a row whose
 owner column holds one of the task's IDs is the task's. Every other column (a reference such as `ref`,
 `restored_object_id`, `duplicate_of`, `child_session_id`, `parent_id`, `wake_ref`, an author or actor) is never
-matched."""
+matched, but for those of `TABLE_OWNERS`."""
+TABLE_OWNERS: Mapping[str, frozenset[str]] = {"subagent_instruction": frozenset({"child_session_id"})}
+"""The further owner columns of single tables. A row of `subagent_instruction` is the child's and holds its sealed result
+text: on the device of a child whose parent runs elsewhere no operation of the task is known, so only the child's
+session says whose the row is."""
 SWEEP_S = 600.0
 """How often the device asks the hub for the state of the tasks it holds rows of without a listed session."""
 SWEEP_BATCH = 20
@@ -441,16 +446,18 @@ def _id_columns(cols: Mapping[str, str]) -> list[tuple[str, str]]:
     ]
 
 
-def owner_columns(cols: Mapping[str, str]) -> list[tuple[str, str]]:
-    """The columns of a table that say whose a row is (`OWNER_COLUMNS`, module docstring step 4). A reference to
-    another object (`ping.ref`, `context_session.restored_object_id`, `operation.duplicate_of`, ...) never makes a
-    row the task's: the row of an open task that names the closed one stays."""
-    return [(name, kind) for name, kind in _id_columns(cols) if name in OWNER_COLUMNS]
+def owner_columns(cols: Mapping[str, str], table: str | None = None) -> list[tuple[str, str]]:
+    """The columns of a table that say whose a row is (`OWNER_COLUMNS` and those of `table` in `TABLE_OWNERS`, module
+    docstring step 4). A reference to another object (`ping.ref`, `context_session.restored_object_id`,
+    `operation.duplicate_of`, ...) never makes a row the task's: the row of an open task that names the closed one
+    stays."""
+    owners = OWNER_COLUMNS | TABLE_OWNERS.get(table or "", frozenset())
+    return [(name, kind) for name, kind in _id_columns(cols) if name in owners]
 
 
 def naming(table: str, cols: Mapping[str, str]) -> sql.Composed | None:
     """`FROM runner.<table> WHERE <one of its owner columns holds one of %(ids)s>`, None for a table without one."""
-    found = owner_columns(cols)
+    found = owner_columns(cols, table)
     if not found:
         return None
     predicate = sql.SQL(" OR ").join(

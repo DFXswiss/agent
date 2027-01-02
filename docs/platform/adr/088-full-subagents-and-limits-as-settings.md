@@ -84,6 +84,9 @@ message when one is reached, reporting caps never make monitoring blind), rules 
   (Amended 2027-01-02, amendment PR-5819:) the hub may also end a child because its job is done (#5806).
   Only that end keeps the jobs: the device state names it to the child's device (`end_keeps_jobs` on the `stopping` child), and the device stops the child only once no job runs or starts that its end would end - in a work VM the end deletes, for a session below the child, or as a test run of one of them.
   Until then the child stays as it is: it takes no further instruction and is neither suspended nor resumed.
+  The end of the job carries the end out at once: the device follows the job or test run that holds it, and for a job on another device the hub hints the device as soon as that one reports the end; the periodic reconcile is only the fallback.
+  The wait has a cause and a beginning everywhere a session is shown (KONZEPT E-106): the hub stores the meaning `wait` with the cause `running_job` since its order, and names the same wait to the parent's device of a child elsewhere.
+  It is no wait of the task, because the child's result is delivered and nothing of the task depends on the end; so the cause is not among the causes a task can wait with.
   Which end keeps the jobs is the hub's word and never the device's (E-76): `subagent.stop`, a person's stop, the parent's end and the close of the task are carried out at once as before, also when they meet a child whose end is kept.
   The hub sees the kept end in the device's heartbeats, which name the child in the state it rests in while the hub holds it `stopping`.
   So the hub's watchdog, which ends any other stop after ten minutes (`stalled`), leaves such an end alone for as long as the job runs ([ADR-371](371-stuck-tasks-the-platform-repairs-itself.md), eighth addendum).

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from datetime import UTC, datetime, timedelta
@@ -191,11 +192,22 @@ def test_a_persons_stop_ends_at_once_a_session_whose_end_kept_its_jobs(desk: Des
     no more (`end_keeps_jobs`), and the hint makes the device carry it out at once."""
     _, session = desk.started()
     desk.walk(session, "prompt_delivering", "working")
-    desk.execute("UPDATE hub.session SET state = 'stopping', state_reason = %s WHERE id = %s", job_end.REASON, session)
+    waits = {"kind": "wait", "cause": "running_job", "since": "2026-11-21T12:00:00.123Z"}
+    desk.execute(
+        "UPDATE hub.session SET state = 'stopping', state_reason = %s, meaning = %s WHERE id = %s",
+        job_end.REASON,
+        json.dumps(waits),
+        session,
+    )
+    assert desk.session(session)["meaning"] == waits
     published.clear()
     response = desk.scene.writer.browser.post(f"/v1/sessions/{session}/control", json={"action": "stop"})
     assert (response.status_code, response.json()) == (200, {})
     assert desk.rows("SELECT state, state_reason FROM hub.session WHERE id = %s", session) == [("stopping", None)]
+    # it waits for no job any more, and everybody who looks at it reads that
+    ends = {"kind": "end", "cause": None, "since": None}
+    assert desk.session(session)["meaning"] == ends
+    assert [frame["meaning"] for frame in frames(published, "session")] == [ends]
     assert hints(published) == [{"type": "session.control", "session_id": session, "action": "stop"}]
 
 

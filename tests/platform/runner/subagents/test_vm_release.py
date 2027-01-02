@@ -25,6 +25,7 @@ from agent_runner.terminal import attached
 from agent_runner.vm import lima
 from agent_runner.vm.extensions import Retire, retire_hooks
 from agent_runner.vm.lifecycle import VmManager
+from agent_runner.workvm.jobs import WorkVmError
 
 from ..reconcile.rig import Rig
 from ..sessions.kit import OWNER
@@ -690,6 +691,151 @@ def test_an_end_the_hub_orders_with_its_jobs_kept_waits_for_a_test_run_of_a_sess
     run(rig, body)
 
 
+async def kept_end(found: SKit, child: str) -> None:
+    """The end of `child` as a reconcile hands it over; a job keeps it, and the controller follows that job."""
+    controller = found.controller
+    controller._spawn_end(child, controller.turns.end_ordered(child))
+    await asyncio.wait({controller.ending[child]})
+
+
+async def followed(found: SKit, child: str) -> None:
+    """Until the follower of `child` is through; nothing else of the daemon runs meanwhile, no tick and no reconcile."""
+    follower = found.controller.following.get(child)
+    if follower is not None:
+        await asyncio.wait_for(asyncio.wait({follower}), 10)
+        await asyncio.sleep(0)
+    assert found.controller.following == {}
+
+
+@pytest.mark.parametrize("what", ["job", "test_run"])
+def test_a_kept_end_is_carried_out_as_soon_as_its_job_ended_without_a_reconcile(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, what: str
+) -> None:
+    """ADR-088 amendment PR-5819: the end of the job itself releases the end it held, not the periodic reconcile."""
+    from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        work = _Vms(env, monkeypatch)
+        over = asyncio.Event()
+        waited: list[dict[str, Any]] = []
+        result_of_run: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+        runs = SimpleNamespace(active={})
+
+        async def wait(_vm: Any, arguments: dict[str, Any], _command: str | None = None) -> Any:
+            waited.append(arguments)
+            await over.wait()
+            return SimpleNamespace(state="exited")
+
+        work.vms._wait = wait  # type: ignore[method-assign]
+        if what == "job":
+            work.session[child] = work.vm("wvm-own", [{"job_id": "job-1", "state": "running"}])
+        else:
+            runs.active = {"run-1": SimpleNamespace(session_id=child, result=result_of_run)}
+            setattr(env.context, workvm_service.RUNS_ATTRIBUTE, runs)
+        await kept_end(found, child)
+        slept = len(found.env.clock.sleeps)
+        for _ in range(20):
+            await asyncio.sleep(0.01)
+        assert len(found.env.clock.sleeps) == slept  # it waits for the end itself, it does not ask again and again
+        assert (await found.stored(child)).state == "suspended"
+        assert child in found.controller.following
+        assert found.controller.ending == {}  # every other stop of the child has its place
+
+        if what == "job":
+            work.answers["wvm-own"] = ENDED
+            over.set()
+        else:
+            runs.active = {}
+            result_of_run.set_result(None)
+        await followed(found, child)
+        assert (await found.stored(child)).state == "stopped"
+        assert found.controller.turns.end_waits == set()
+        assert [one["job_id"] for one in waited] == (["job-1"] if what == "job" else [])
+
+    run(rig, body)
+
+
+def test_a_stop_goes_on_while_a_kept_end_is_followed(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A stop that ends running jobs takes the child at once; the follower finds it ended once the job is over."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        work = _Vms(env, monkeypatch)
+        over = asyncio.Event()
+
+        async def wait(*_args: Any) -> Any:
+            await over.wait()
+            return SimpleNamespace(state="exited")
+
+        work.vms._wait = wait  # type: ignore[method-assign]
+        work.session[child] = work.vm("wvm-own", [{"job_id": "job-1", "state": "running"}])
+        await kept_end(found, child)
+        assert found.controller.turns.end_waits == {child}
+        calls = len(controls(found))
+        await found.controller.turns.parent_ended(await found.stored(child))
+        assert (await found.stored(child)).state == "stopped"
+        over.set()
+        await followed(found, child)
+        assert controls(found)[calls:] == [(child, "stop")]
+        assert found.controller.turns.end_waits == set()
+
+    run(rig, body)
+
+
+def test_a_kept_end_looks_again_after_a_work_vm_that_does_not_answer_and_leaves_the_hubs_word_to_the_hub(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A work VM that does not say whether the job ended is asked again after a pause. A job the hub names on another
+    device ends with the hub's next word, so nothing here asks for it."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        controller, told = found.controller, found.ops.kit.session_env
+        work = _Vms(env, monkeypatch)
+        told.desired = {"sessions": [{"session_id": child, "jobs_below": True}]}
+        slept = len(found.env.clock.sleeps)
+        await kept_end(found, child)
+        await followed(found, child)
+        assert await controller.turns.job_ended(child) is False
+        assert controller.turns.end_waits == {child}
+        assert len(found.env.clock.sleeps) == slept
+
+        told.desired = None
+        work.session[child] = work.vm("wvm-own", WorkVmError("workvm_unreachable"))
+        assert await controller.turns.job_ended(child) is True
+        assert found.env.clock.sleeps[slept:] == [turns.JOBS_S]
+        work.answers["wvm-own"] = ENDED
+        assert await controller.turns.job_ended(child) is True
+        assert found.env.clock.sleeps[slept:] == [turns.JOBS_S]
+
+    run(rig, body)
+
+
+def test_a_follower_that_fails_is_logged_and_the_reconcile_stays(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        work = _Vms(env, monkeypatch)
+        work.session[child] = work.vm("wvm-own", RUNNING)
+
+        async def broken(_child_id: str) -> bool:
+            raise RuntimeError("store")
+
+        monkeypatch.setattr(found.controller.turns, "job_ended", broken)
+        await kept_end(found, child)
+        await followed(found, child)
+        assert any(f"follow_failed child_session_id={child} error=RuntimeError" in line for line in found.lines)
+        work.answers["wvm-own"] = ENDED
+        await found.controller.turns.end_ordered(child)  # as the next reconcile does
+        assert (await found.stored(child)).state == "stopped"
+
+    run(rig, body)
+
+
 def test_a_job_seen_only_at_the_end_keeps_the_child(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
     """The switch judged the child (`rests`) while no job ran, or by the hub's word alone; the end asks the work VM
     again, directly before it stops the session."""
@@ -728,8 +874,6 @@ def test_a_job_seen_only_at_the_end_keeps_the_child(rig: Rig, monkeypatch: pytes
 def test_only_a_job_the_end_of_the_child_would_end_keeps_it(
     rig: Rig, monkeypatch: pytest.MonkeyPatch, case: str, kept: bool
 ) -> None:
-    from agent_runner.workvm.jobs import WorkVmError  # noqa: PLC0415
-
     async def body(env: Any) -> None:
         found = await setup(env)
         parent, child, _first = await resting(found)

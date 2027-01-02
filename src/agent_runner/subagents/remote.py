@@ -1285,6 +1285,8 @@ class Remote:
             newest = (await instructions.newest(conn, [child.session_id])).get(child.session_id)
             if child.state in ENDING:
                 ended = await self._ended_view(conn, child, newest)
+                if ended["state"] == "stopping":
+                    return await retries.ends_elsewhere(conn, caller, ended, entry)
                 # why it failed, as the hub lists it (SUBAGENT-RETRY), for a guest that knows the fields
                 return await retries.explained(conn, caller, ended, code if ended["state"] == "failed" else None)
             if newest is None or newest.ended_at is None:

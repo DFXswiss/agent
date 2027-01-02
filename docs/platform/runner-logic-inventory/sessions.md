@@ -1012,13 +1012,14 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-66  When the end of a resting child for a move is held back for a job
 - where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, asked in `rests`, `_release` and `end_ordered`, `Turns._tests_run` and `Turns._end`; `src/agent_runner/workvm/manager.py` `WorkVms.under_way`, `end_begins`, `end_marks`, `_held_for_jobs`, `_settle_unsure`, `_forget_ended`, `older_job`, `_runs_unknown`, `_leaves_out`, `_busy`, `OLDER_AGAIN_SECONDS`
-- names: agent_runner.subagents.turns:JOBS_S, agent_runner.subagents.turns:Turns._ends_with, agent_runner.workvm.manager:OLDER_AGAIN_SECONDS, agent_runner.workvm.manager:WorkVms.older_job
+- names: agent_runner.subagents.controller:FOLLOW_S, agent_runner.subagents.turns:JOBS_S, agent_runner.subagents.turns:Turns._ends_with, agent_runner.workvm.manager:FOLLOW_SECONDS, agent_runner.workvm.manager:OLDER_AGAIN_SECONDS, agent_runner.workvm.manager:WorkVms.older_job
 - kind: local-state, threshold
 - decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it, and that no answer of the work VMs within 5 s, or an unreadable one, counts as a running job.
   It also decides that no job starts any more for a session whose end for the move has begun, and that the task VM stays after such an end while a job runs in it.
   After a restart of the daemon it asks the work VMs every 5 s for the jobs of the daemon before, for the report to the hub (ADR-093 addendum PR-5608).
   A job list that may leave a running job out counts as one, and the rows of the work VMs keep the hold over a restart (addendum PR-5764).
   Since ADR-088 amendment PR-5819 the same look, and a look at the test runs of the sessions that would go, holds back the stop of a `stopping` child the hub lists with `end_keeps_jobs` (`Turns.end_ordered`).
+  The end of that job or test run releases the end at once: one open question per held child waits for it (`Turns.job_ended`, `WorkVms.job_ended`, 30 s each, again 0.5 s after a look that still found one).
   Which end is held that way is the hub's order in the device state, and the hub sees the hold in the heartbeat; every other stop is carried out at once, and the device adds no bound of its own to the hold.
 - inputs:
   - the hub's order that the end of a `stopping` child ends no running job (`end_keeps_jobs` of the device state, ADR-088 amendment PR-5819);

@@ -1247,6 +1247,31 @@ def test_a_remote_child_that_waits_is_answered_idle_with_its_cause(
     run(rig, body)
 
 
+def test_a_remote_child_whose_end_waits_for_a_job_says_so(rig: Rig) -> None:
+    """ADR-088 amendment PR-5819: the hub names the wait of the end, the parent reads it with its beginning; an older
+    guest reads the plain state, and so does everyone for an end that waits for nothing."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        parent, child, _request = await placed_elsewhere(found)
+        wait = {"reason": "running_job", "since": SINCE}
+        cause = retries.CAUSE_KEPT_END.format(code="running_job", since=SINCE)
+        plain = {"session_id": child, "state": "stopping"}
+        for changes, more, expected in (
+            ((CAUSES,), {"wait": wait}, {**plain, "cause": cause}),
+            ((), {"wait": wait}, plain),
+            ((CAUSES,), {}, plain),
+        ):
+            await guest_knows(env, *changes)
+            state(found, remote_children=[{**listed(child, parent, "stopping"), **more}])
+            await found.controller.remote.reconcile(found.ops.kit.session_env.desired)
+            answer = await found.read(parent, {"session_id": child})
+            assert answer["result"] == expected
+            assert SCHEMAS.errors("mcp/tools/get_subagent_result.output.json", answer["result"]) == []
+
+    run(rig, body)
+
+
 @pytest.mark.parametrize("child_state", ["idle", "suspended"])
 def test_a_resting_remote_child_without_a_listed_wait_is_unknown_and_never_working(rig: Rig, child_state: str) -> None:
     """ADR-4686: an older hub sends no `wait`, and a child's older runner reports no refusal the hub could name. A guest

@@ -47,7 +47,8 @@ answers of `get_subagent_result`.
   reconcile hands such a child here instead of stopping it at once (`controller.Subagents.reconcile`): the look of an
   end for a move (`_ends_with`) and the test runs of the sessions that would go (`_tests_run`) are asked first. While
   one runs the child stays as it is (`end_kept`, said once), its next instruction is refused as for a child that ended,
-  and every later reconcile asks again until nothing runs; then it is stopped like every child (`_end`). The hub sees
+  and it is asked again as soon as one of them ended (`job_ended`, `controller.Subagents._follow`) and by every later
+  reconcile until nothing runs; then it is stopped like every child (`_end`). The hub sees
   the kept end in the heartbeat, which names the child in the state it rests in, and its watchdog waits. The device
   decides nothing by it (KONZEPT E-76): which end keeps the jobs is the hub's word, and a stop without it - by the
   parent, a person, the parent's end or the close of the task - is carried out at once as before.
@@ -419,8 +420,9 @@ class Turns:
         """End a child the hub ended because its job is done, with the order that this end ends no running job
         (`end_keeps_jobs` of its entry of the device state, module docstring): under the child's lock, so an instruction
         being handed over is through first. A job that runs or starts for it or for a session below it (`_ends_with`),
-        and a test run of one of them (`_tests_run`), keep it as it is; the reconcile asks again. A child another stop
-        took meanwhile is left to that stop."""
+        and a test run of one of them (`_tests_run`), keep it as it is; the controller asks again once one of them
+        ended (`job_ended`), and the reconcile does in any case. A child another stop took meanwhile is left to that
+        stop."""
         async with self.lock(child_id):
             async with store_session(self.env.db) as conn:
                 child = await records.get(conn, child_id)
@@ -438,13 +440,41 @@ class Turns:
         self.c.line(f"end_ordered child_session_id={child_id} stopped={int(stopped)}")
         self.c.wake()
 
+    async def job_ended(self, child_id: str) -> bool:
+        """Wait until something on this device that may keep the ordered end of the child (`end_ordered`) is over: a test
+        run of a session that goes with it, else a job in their work VMs (`WorkVms.job_ended`); at once when nothing of
+        the kind runs here. A work VM that does not say it is asked again after `JOBS_S`. True: the caller looks again.
+        False: a job runs below the child by the hub's word (`remote.jobs_below`), whose end brings the next device
+        state, and with it the next look."""
+        if child_id in remote.jobs_below(self.env.desired):
+            return False
+        async with store_session(reader(self.env.db)) as conn:
+            child = await records.get(conn, child_id)
+            below = await store.below(conn, child_id)
+        if child is None or child.state in ENDING:
+            return True
+        going = {child_id, *(one.id for one in below)}
+        tests = self._test_runs(going)
+        if tests:
+            await asyncio.wait({active.result for active in tests}, return_when=asyncio.FIRST_COMPLETED)
+            return True
+        vms = self._work_vms()
+        if vms is not None and not await vms.job_ended(going, await vms.ending_with(child, *below)):
+            await self.c.sleep(JOBS_S)
+        return True
+
     def _tests_run(self, going: set[str]) -> bool:
-        """A test run of one of the sessions `going` has not ended (`workvm.testrun.TestRuns.active`): the end of its
-        session cancels it (`workvm.session_state`). False on a device without work VMs."""
+        """A test run of one of the sessions `going` has not ended: the end of its session cancels it
+        (`workvm.session_state`)."""
+        return bool(self._test_runs(going))
+
+    def _test_runs(self, going: set[str]) -> list[Any]:
+        """The test runs of the sessions `going` that have not ended (`workvm.testrun.TestRuns.active`); none on a
+        device without work VMs."""
         from agent_runner.workvm import service as workvm_service  # noqa: PLC0415 - the work VM area is optional here
 
         runs = getattr(self.env.context, workvm_service.RUNS_ATTRIBUTE, None)
-        return runs is not None and any(active.session_id in going for active in runs.active.values())
+        return [] if runs is None else [active for active in runs.active.values() if active.session_id in going]
 
     async def rests(self, vm_id: str, child_ids: list[str]) -> dict[str, bool]:
         """Whether nothing of this area keeps each child of `child_ids` on the VM `vm_id`, which moves (the retire hook
@@ -754,7 +784,8 @@ class Turns:
         `controller.Subagents._ended`): the answer `_ended_view` gives, of the newest instruction the child accepted,
         while the outbox drafts still hold it (`_kept`). Nothing for a `failed` child, whose answer has no text, and
         nothing for an instruction it never accepted, which has no turn. A failure holds back neither the end's ping nor
-        the other children: the next tick tries again (`unkept`)."""
+        the other children: the next tick tries again (`unkept`), and the log names a failure once per child until its
+        text is kept."""
         if child.state != "stopped":
             return
         try:
@@ -764,8 +795,9 @@ class Turns:
                     if newest is not None and newest.accepted_at is not None:
                         await self._kept(conn, child, newest)
         except Exception as exc:
-            self.unkept.add(child.id)
-            self.c.line(f"result_not_kept child_session_id={child.id} error={type(exc).__name__}")
+            if child.id not in self.unkept:  # once per child: each tick tries again while the store fails
+                self.unkept.add(child.id)
+                self.c.line(f"result_not_kept child_session_id={child.id} error={type(exc).__name__}")
             return
         self.unkept.discard(child.id)
 
