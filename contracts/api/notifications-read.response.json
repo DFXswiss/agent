@@ -13,7 +13,7 @@
     "counted_at": {
       "type": "integer",
       "minimum": 1,
-      "description": "when unread was counted, in microseconds of the database's clock since 1970: of two counts the one with the later time is right, in whatever order they arrive"
+      "description": "when unread was counted, in microseconds of the database's clock since 1970: of two counts the one with the later time is right, in whatever order they arrive; absent when the hub could not count after the commit, unread is then the count of the marking's transaction"
     }
   },
   "required": [

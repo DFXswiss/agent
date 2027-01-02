@@ -17,13 +17,15 @@ clock) on the caller's unread rows among `ids` (or on all of them); IDs that are
 user are ignored, so the answer never tells whether a foreign ID exists. The answer is the caller's unread count after
 the commit of the marking (`unread`), the number `GET /v1/me` (`unread_notifications`) and every `notification` frame
 carry as well, and when it was counted (`counted_at`, `agent_hub.push.store.counted`): the bell shows the one counted
-last, since a notice can commit and reach the browser while the marking is under way. The read log
-`read.notifications` is written by the pipeline.
+last, since a notice can commit and reach the browser while the marking is under way. When the hub cannot count after the
+commit, the marking stands and the answer is still a success: `unread` is then the count of the marking's transaction,
+without `counted_at`. The read log `read.notifications` is written by the pipeline.
 """
 
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any, Literal, cast
 from uuid import UUID
 
@@ -37,8 +39,9 @@ from agent_hub.events.routes import parse_count
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications.rules import COLUMNS, row
-from agent_hub.push.store import counted
+from agent_hub.push.store import counted, unread
 
+LOG = logging.getLogger("agent_hub.notifications")
 router = HubRouter()
 LIST_DEFAULT = 50
 LIST_MAX = 200
@@ -128,25 +131,35 @@ def _scope(ids: list[str] | None, account: bool) -> str:
 
 
 def _read(context: HubContext, user: UUID, ids: list[str] | None, account: bool) -> dict[str, int]:
-    """Mark read (module docstring); the user's unread count after the commit and when it was counted."""
+    """Mark read (module docstring); the user's unread count after the commit and when it was counted. Once the marking
+    is committed the answer is a success: without that count it holds the one of the marking's own transaction."""
     now = context.clock()
-    with context.pool.connection() as connection:
-        with connection.transaction():
-            marked = mark_read(connection, user, ids, now, account=account)
-            # every marking is audited (ADR-063 section 2); the row of an agent's request names the agent (KOR-24)
-            append_audit(
-                connection,
-                AuditRow(
-                    at=now,
-                    actor_kind="user",
-                    actor_id=user,
-                    action=READ_ACTION,
-                    result="ok",
-                    detail={"marked": marked, "scope": _scope(ids, account)},
-                ),
-            )
-        unread, at = counted(connection, user)
-    return {"unread": unread, "counted_at": at}
+    committed: dict[str, int] | None = None
+    try:
+        with context.pool.connection() as connection:
+            with connection.transaction():
+                marked = mark_read(connection, user, ids, now, account=account)
+                left = unread(connection, user)  # before the audit row, whose lock every writer waits for
+                # every marking is audited (ADR-063 section 2); the row of an agent's request names the agent (KOR-24)
+                append_audit(
+                    connection,
+                    AuditRow(
+                        at=now,
+                        actor_kind="user",
+                        actor_id=user,
+                        action=READ_ACTION,
+                        result="ok",
+                        detail={"marked": marked, "scope": _scope(ids, account)},
+                    ),
+                )
+            committed = {"unread": left}
+            count, at = counted(connection, user)
+            committed = {"unread": count, "counted_at": at}
+    except Exception:
+        if committed is None:
+            raise
+        LOG.exception("notifications: the unread count after a committed marking could not be read")
+    return committed
 
 
 @router.post("/v1/notifications/read", auth="browser", right="user")

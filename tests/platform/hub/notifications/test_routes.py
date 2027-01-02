@@ -5,10 +5,13 @@ the unread rows (03-api.md sections 4.1 and 4.9; contracts validated by the harn
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
+import psycopg
 import pytest
 
 from agent_hub.audit.chain import append_audit
@@ -121,6 +124,51 @@ def test_the_answer_of_a_marking_counts_after_its_commit(
     assert answer["counted_at"] > written[0]
     with hub.pool.connection() as connection:
         assert store.counted(connection, UUID(str(reader.id)))[1] > answer["counted_at"]
+
+
+def _audited(board: Board) -> int:
+    count: int = board.rows("SELECT count(*) FROM hub.audit WHERE action = 'notification.read'")[0][0]
+    return count
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["the count fails", "the connection is lost"])
+def test_a_marking_stands_when_the_count_after_its_commit_fails(
+    board: Board, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, *, lost: bool
+) -> None:
+    """The marking and its audit row are committed, so the answer is a success with the count of that transaction and
+    without a time; an error would tell the caller that nothing was marked."""
+    _notify(board, 3)
+    reader, before = board.scene.reader, _audited(board)
+    first = _page(reader)["notifications"][0]["notification_id"]
+
+    def fails(connection: Any, _user: UUID) -> tuple[int, int]:
+        if lost:
+            connection.close()
+        raise psycopg.OperationalError("the count failed")
+
+    with monkeypatch.context() as patched, caplog.at_level(logging.ERROR, logger="agent_hub.notifications"):
+        patched.setattr(routes, "counted", fails)
+        response = reader.browser.post("/v1/notifications/read", json={"ids": [first]})
+    assert (response.status_code, response.json()) == (200, {"unread": 2})
+    assert (_unread(reader), _audited(board)) == (2, before + 1)
+    assert "after a committed marking" in caplog.text
+
+
+def test_a_marking_that_fails_before_its_commit_marks_nothing(
+    board: Board, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _notify(board, 1)
+    reader, before = board.scene.reader, _audited(board)
+
+    def fails(_connection: Any, _row: Any) -> None:
+        raise psycopg.OperationalError("the audit row failed")
+
+    context: Any = SimpleNamespace(pool=hub.pool, clock=hub.clock)
+    with monkeypatch.context() as patched:
+        patched.setattr(routes, "append_audit", fails)
+        with pytest.raises(psycopg.OperationalError):
+            routes._read(context, UUID(str(reader.id)), None, account=False)
+    assert (_unread(reader), _audited(board)) == (1, before)
 
 
 def test_invalid_read_bodies_are_refused(board: Board) -> None:
