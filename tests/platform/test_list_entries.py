@@ -9,6 +9,7 @@ import functools
 import hashlib
 import importlib.util
 import io
+import itertools
 import json
 import re
 import secrets
@@ -1115,6 +1116,124 @@ def test_a_row_that_came_back_takes_the_runs_of_other_branches(made: List, order
     made.branch("two", lambda: made.renew("a", 20), lambda: made.renew("a", 30))
     made.merged(*order)
     assert made.time("a") == at(30)
+
+
+def run_of(form: Any, minutes: float, *, bad: bool = False) -> tuple[str, ...]:
+    """A run of a row of this form at that minute, a failure or a value over the maximum for `bad`."""
+    if form is TESTS:
+        return ran(minutes, "fail" if bad else "pass")
+    return ("650.0" if bad else "7.0", times.written(at(minutes)), "")
+
+
+def clock_ahead(made: List) -> dict[str, tuple[str, ...]]:
+    """The rows of the list on develop once its CSV file holds a run of `a` from a clock that was far ahead."""
+    git(made.root, "checkout", "-q", "develop")
+    if made.form is TESTS:
+        runs = {name: results.Run(*ran(10**6 if name == "a" else 0)) for name in made.rows}
+        made.file.write_text(results.text_of(runs), encoding="utf-8")
+    else:
+        rows = [times.Row(name, "5.0", at(10**6 if name == "a" else 0), "", *made.fixed) for name in sorted(made.rows)]
+        made.file.write_text(times.text_of(rows), encoding="utf-8")
+    made.commit()
+    return made.held()
+
+
+def taken_in(made: List, into: str, taken: str) -> dict[str, str]:
+    """The entries after the branch `into` took the branch `taken` in, as git merges them."""
+    git(made.root, "checkout", "-q", "-B", "result", into)
+    git(made.root, "merge", "-q", "--squash", taken)
+    made.commit()
+    found: dict[str, str] = entries.held(made.file)
+    return found
+
+
+SECOND = f"{at(30):%Y%m%dT%H%M%SZ}-"
+MARKS = {
+    "one": ("00000000", "11111111", "22222222", "33333333"),
+    "two": ("ffffffff", "44444444", "55555555", "66666666"),
+}
+"""The marks each branch below gets: one for the entry its call tries first, then those of its three entries."""
+
+
+@ORDERS
+@pytest.mark.parametrize("newer", ["one", "two"])
+def test_two_branches_that_correct_a_run_in_the_same_second_keep_the_newer_one(
+    made: List, order: tuple[str, str], newer: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The CSV file holds a run from a clock that was ahead, which no run replaces, so each branch takes the row away,
+    brings it back and gives it its run: three entries with the time of the call. Both do so in the same second, and
+    the marks of one branch are all below those of the other. Red on the old state where the newer run has the lower
+    marks: the removal of the other branch stood behind it by its name and took it away, the older run counted, and
+    the next call removed the entry of the newer one."""
+    form, base = made.form, clock_ahead(made)
+    runs = {name: run_of(form, 20 if name == newer else 10, bad=name == newer) for name in MARKS}
+    real = secrets.token_hex
+
+    def enter(name: str) -> None:
+        entries.write(form, made.file, base, base | {"a": runs[name]}, at(30))
+
+    for name, marks in MARKS.items():
+        given = iter(marks)
+        monkeypatch.setattr(secrets, "token_hex", lambda count, of=given: next(of) if count == 4 else real(count))
+        made.branch(name, functools.partial(enter, name))
+        assert next(given, None) is None
+        assert sorted(one[-12:-4] for one in entries.held(made.file)) == list(marks[1:])
+        assert made.held() == base | {"a": runs[name]}
+    monkeypatch.undo()
+    held = taken_in(made, *order)
+    assert len(held) == 6
+    assert {name[:-12] for name in held} == {SECOND}
+    assert made.held() == base | {"a": runs[newer]}
+    (run,) = (name for name, content in held.items() if entries.read(form, name, content)["a"] == runs[newer])
+    assert run in entries.merged(form, base, held).used
+    assert run not in entries.superseded(form, base, held)
+    made.renew("b", 40)  # the next call tidies what the merge left
+    assert made.held()["a"] == runs[newer]
+    assert run in entries.held(made.file)
+    assert len(entries.held(made.file)) == 4
+
+
+@ORDERS
+def test_two_branches_that_write_in_the_same_second_merge_and_read_the_same(made: List, order: tuple[str, str]) -> None:
+    """Their entries have one time and marks that say nothing of each other. One branch takes a row away that the
+    other one renews, both renew a second one, and a third one had gone and comes back on both."""
+    form, base = made.form, made.held()
+    git(made.root, "checkout", "-q", "develop")
+    entries.write(form, made.file, base, {name: row for name, row in base.items() if name != LONGEST}, at(5))
+    made.commit()
+    one = {"a": run_of(form, 20, bad=True), LONGEST: run_of(form, 14)}
+    two = {"a": run_of(form, 10), "b": run_of(form, 12), LONGEST: run_of(form, 16)}
+
+    def enter(rows: dict[str, tuple[str, ...]]) -> None:
+        entries.write(form, made.file, base, rows, at(30))
+
+    for name, rows in (("one", one), ("two", two)):
+        made.branch(name, functools.partial(enter, rows))
+        assert made.held() == rows
+        assert {name[:-12] for name in entries.held(made.file)} >= {SECOND}
+    held = taken_in(made, *order)
+    assert len([name for name in held if name.startswith(SECOND)]) == 4
+    assert made.held() == {"a": run_of(form, 20, bad=True), LONGEST: run_of(form, 16)}
+    entries.write(form, made.file, base, made.held() | {"a": run_of(form, 40)}, at(41))
+    assert made.held() == {"a": run_of(form, 40), LONGEST: run_of(form, 16)}
+
+
+def test_of_one_second_a_removal_is_read_before_what_follows_it() -> None:
+    """Whatever the marks of the three entries are; the time of an entry decides before that, as it did."""
+    lines = {
+        "gone": text(TESTS, a=(*TESTS.never[:-1], entries.GONE)),
+        "new": text(TESTS, a=(*TESTS.never[:-1], entries.NEW)),
+        "run": text(TESTS, a=ran(5)),
+    }
+    for marks in itertools.permutations("123"):
+        files = {file(6, mark * 8): lines[kind] for mark, kind in zip(marks, lines, strict=True)}
+        found = entries.merged(TESTS, {"a": ran(0)}, files)
+        assert found.rows == {"a": ran(5)}
+        assert found.used == files.keys()
+    later = {file(6, "1" * 8): lines["run"], file(6, "2" * 8): lines["new"], file(7, "0" * 8): lines["gone"]}
+    assert entries.merged(TESTS, {"a": ran(0)}, later).rows == {}
+    earlier = {file(5, "f" * 8): lines["gone"], file(6, "1" * 8): lines["run"], file(6, "0" * 8): lines["new"]}
+    assert entries.merged(TESTS, {"a": ran(0)}, earlier).rows == {"a": ran(5)}
 
 
 def test_a_row_that_came_back_without_a_run_holds_its_value_of_production(tmp_path: Path) -> None:
