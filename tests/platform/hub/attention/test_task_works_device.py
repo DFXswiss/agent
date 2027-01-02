@@ -1,8 +1,8 @@
 """U-HUB-tasks (ADR-4581, the follow-up of its reviews): the task state follows a device through the real paths - the
 device socket that connects, sends a heartbeat and goes away (`agent_hub.stream.service`) and the route that retires a
 device (`agent_hub.platform.retire`) -, in batches, with a batch that fails; the comparison of the job of the
-operations runs in every pass of `operations.expire`, corrects a batch per transaction and logs only what it
-corrected, once and outside the audit lock; a session row keeps the stop of its last turn through a pause and a resume
+operations runs in every pass of `operations.expire`, corrects every task in transactions bounded by the time they hold
+the audit lock and logs only what it corrected, once and outside the audit lock; a session row keeps the stop of its last turn through a pause and a resume
 without a turn; and `GET /v1/tasks/{task}` names the continuation the runner scheduled whichever record wins, and the
 refused last turn of the task's main session whatever its row names. A heartbeat that clears an offline time announces
 the device as a connect does, and the tasks that depend on the device follow at once, also one that has no running
@@ -10,8 +10,11 @@ operation and whose session is being woken."""
 
 from __future__ import annotations
 
+import itertools
 import logging
+import math
 import threading
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import wait as wait_all
 from dataclasses import fields
@@ -444,7 +447,7 @@ def test_the_tasks_follow_a_retired_device_and_a_failing_batch_is_logged_and_lef
     tasks with a running operation on the device rest. The second of three batches fails: it is logged with its tasks,
     the batch after it still runs, and the comparison of the job corrects what is left and logs it."""
     monkeypatch.setattr(session_signals, "BATCH", BATCH)
-    monkeypatch.setattr(operation_jobs, "BATCH", BATCH)
+    monkeypatch.setattr(operation_jobs, "HOLD_SECONDS", math.inf)  # the two tasks are one part, however slow
     tasks = _resting(situation)
     device = situation.scene.device
     unbound()  # the sweep of the scheduler's subscriber would end the sessions: the states follow the device alone here
@@ -564,30 +567,155 @@ def test_every_pass_of_the_expiry_job_runs_the_comparison(
     assert _lagging_lines(caplog) == []
 
 
-def test_more_lagging_tasks_than_a_batch_take_several_transactions_each_logged_once(
-    situation: Situation, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+class Clock:
+    """The clock of the comparison in place of `time`: it goes on only with a pause, which then calls `paused`, and
+    with the time a test adds."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+        self.paused: Callable[[], None] = lambda: None
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += seconds
+        self.paused()
+
+
+def _timed(monkeypatch: pytest.MonkeyPatch, seconds: float) -> tuple[Clock, list[str]]:
+    """The comparison on a `Clock` by which each task takes `seconds` under the audit lock; the tasks it settled, in
+    their order."""
+    clock = Clock()
+    seen: list[str] = []
+    real = operation_jobs.settle_all
+
+    def settled(connection: Any, tasks: Any, now: datetime, actor: Any, effects: Effects) -> list[UUID]:
+        seen.extend(str(task) for task in tasks)
+        clock.now += seconds
+        found: list[UUID] = real(connection, tasks, now, actor, effects)
+        return found
+
+    monkeypatch.setattr(operation_jobs, "time", clock)
+    monkeypatch.setattr(operation_jobs, "settle_all", settled)
+    return clock, seen
+
+
+def _logged(caplog: pytest.LogCaptureFixture) -> list[list[str]]:
+    """The tasks of each line of the comparison."""
+    return [line.split("tasks=")[1].split(":")[0].split(",") for line in _lagging_lines(caplog)]
+
+
+@pytest.mark.parametrize(
+    ("seconds", "batch", "sizes"),
+    [
+        (0.001, 10, [5]),  # all fit into one hold
+        (0.001, BATCH, [2, 2, 1]),  # no part has more tasks than a batch
+        (0.02, 10, [2, 2, 1]),  # a third task would end after the bound
+        (0.3, 10, [1, 1, 1, 1, 1]),  # a task longer than the bound is a part of its own
+    ],
+)
+def test_the_comparison_holds_the_audit_lock_by_time_and_corrects_every_task_in_one_pass(
+    situation: Situation,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    seconds: float,
+    batch: int,
+    sizes: list[int],
 ) -> None:
-    monkeypatch.setattr(operation_jobs, "BATCH", BATCH)
+    """However many tasks lag, a transaction begins no further one once it would hold the lock longer than the bound.
+    Between two parts the lock is free and what the part corrected is committed; each part is logged once."""
+    monkeypatch.setattr(operation_jobs, "BATCH", batch)
     tasks = _resting(situation)
     _offline_unseen(situation)
     context = situation.hub.app.state.hub
-    seen = _batches(monkeypatch, operation_jobs)
+    clock, seen = _timed(monkeypatch, seconds)
+    committed: list[int] = []
+
+    def between() -> None:
+        with situation.hub.pool.connection() as other, other.transaction():
+            chain.try_audit_lock(other)  # raises while the comparison holds the lock
+        states = _states(situation, tasks)
+        assert states == [SILENT] * len(seen) + [WORKING] * (TASKS - len(seen))
+        committed.append(len(seen))
+
+    clock.paused = between
     with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
         assert operation_jobs.settle_lagging(context) == TASKS
         assert _states(situation, tasks) == [SILENT] * TASKS
         assert operation_jobs.settle_lagging(context) == 0
-    assert seen == [tasks[0:2], tasks[2:4], tasks[4:5]]
-    lines = _lagging_lines(caplog)
-    assert [line.split("tasks=")[1].split(":")[0] for line in lines] == [
-        ",".join(tasks[0:2]),
-        ",".join(tasks[2:4]),
-        tasks[4],
-    ]
+    assert seen == tasks
+    ends = list(itertools.accumulate(sizes))
+    assert committed == ends[:-1]
+    assert _logged(caplog) == [tasks[end - size : end] for end, size in zip(ends, sizes, strict=True)]
+
+
+def test_a_held_audit_lock_does_not_end_the_comparison_before_its_retry_time(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Another writer holds the lock for 0.9 s before every part, longer in all than `RETRY_SECONDS`: the time counts
+    from the last part, so the same pass still corrects every task."""
+    tasks = _resting(situation)
+    _offline_unseen(situation)
+    context = situation.hub.app.state.hub
+    clock, seen = _timed(monkeypatch, 0.3)
+    with situation.hub.pool.connection() as holder:
+        holder.autocommit = True
+        busy = {"until": 0.9, "parts": 0}
+
+        def writer() -> None:
+            if busy["until"] and clock.now >= busy["until"]:
+                holder.execute("SELECT pg_advisory_unlock(%s)", (AUDIT_LOCK,))
+                busy["until"] = 0.0
+            elif not busy["until"] and len(seen) > busy["parts"]:
+                holder.execute("SELECT pg_advisory_lock(%s)", (AUDIT_LOCK,))
+                busy.update(until=clock.now + 0.9, parts=len(seen))
+
+        clock.paused = writer
+        holder.execute("SELECT pg_advisory_lock(%s)", (AUDIT_LOCK,))
+        try:
+            with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+                assert operation_jobs.settle_lagging(context) == TASKS
+        finally:
+            holder.execute("SELECT pg_advisory_unlock_all()")
+            holder.autocommit = False
+    assert seen == tasks
+    assert clock.now > TASKS * 0.9
+    assert _states(situation, tasks) == [SILENT] * TASKS
+    assert _logged(caplog) == [[task] for task in tasks]
+
+
+def test_the_comparison_takes_no_audit_lock_for_tasks_that_were_settled_after_the_search(
+    situation: Situation, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Each part is compared once more without a lock, so what the event path settled meanwhile costs no writer a
+    wait and is no finding."""
+    tasks = _resting(situation)
+    _offline_unseen(situation)
+    context = situation.hub.app.state.hub
+    search = operation_jobs._lagging
+
+    def searched(found_by: Any, now: datetime) -> dict[UUID, bool]:
+        found = search(found_by, now)
+        assert session_signals.follow_device(context, UUID(situation.scene.device.id)) == TASKS
+        return found
+
+    def tried(_connection: Any) -> None:
+        raise AssertionError("the comparison tried the audit lock")
+
+    monkeypatch.setattr(operation_jobs, "_lagging", searched)
+    monkeypatch.setattr(operation_jobs, "try_audit_lock", tried)
+    with caplog.at_level(logging.WARNING, logger="agent_hub.operations"):
+        assert operation_jobs.settle_lagging(context) == 0
+    assert _states(situation, tasks) == [SILENT] * TASKS
+    assert _lagging_lines(caplog) == []
 
 
 def test_the_comparison_never_waits_for_the_audit_lock_and_logs_nothing_while_it_is_held(
     situation: Situation, caplog: pytest.LogCaptureFixture
 ) -> None:
+    """It only tries the lock, again and again for `RETRY_SECONDS`, and then leaves the task to the next pass."""
     task, _operation = _resting_with_operation(situation)
     _offline_unseen(situation)
     context = situation.hub.app.state.hub
