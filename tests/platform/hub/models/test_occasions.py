@@ -929,6 +929,48 @@ def test_the_periodic_job_decides_when_a_release_time_has_passed(
     assert (job.interval_seconds, job.run) == (60.0, occasions.review)
 
 
+def test_the_looks_of_a_pass_read_an_organizations_subscriptions_once(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job looks at every live session on a subscription of the organization. Their looks share the organization's
+    prepared subscriptions (`occasions._looked`); a decision reads them again under its locks."""
+    scene, hub = keys.bill.scene, keys.hub
+    _settings(keys, "subscription")
+    first, second = _further(keys, scene.reader.id, 20), _further(keys, scene.reader.id, 30)
+    sessions = [_placed(keys)[0] for _ in range(3)]
+    used = {session: _current(keys, session)[3] for session in sessions}
+    assert set(used.values()) <= {first, second}
+    reads: list[str] = []
+    read, decide_again = access.candidate_rows.read, access.decide_again
+
+    def counted(*args: Any, **options: Any) -> Any:
+        reads.append("read")
+        return read(*args, **options)
+
+    def decided(connection: Any, asked: Any, now: Any, **options: Any) -> Any:
+        assert options["verified"].shared is None  # nothing of a look reaches a decision
+        reads.append("decide")
+        return decide_again(connection, asked, now, **options)
+
+    monkeypatch.setattr(access.candidate_rows, "read", counted)
+    monkeypatch.setattr(access, "decide_again", decided)
+    # three looks, one read
+    assert occasions.review(hub) == 3
+    assert reads == ["read"]
+    # the next pass reads again and sees what ended since: each session of the ended release is decided again, with a
+    # read of its own under the locks, and the others keep their order
+    reads.clear()
+    gone = used[sessions[0]]
+    kept = second if gone == first else first
+    keys.execute("DELETE FROM hub.subscription_use WHERE credential_id = %s", gone)
+    moved = [session for session in sessions if used[session] == gone]
+    assert occasions.review(hub) == 3
+    assert reads.count("decide") == len(moved)
+    assert reads.count("read") == 1 + len(moved)
+    assert {_current(keys, session)[3] for session in sessions} == {kept}
+    assert {session for session in sessions if _current(keys, session)[0] == 2} == set(moved)
+
+
 def test_the_periodic_job_asks_for_a_session_whose_access_got_a_limit_after_its_order(
     keys: Keys, published: MemoryPublisher
 ) -> None:
