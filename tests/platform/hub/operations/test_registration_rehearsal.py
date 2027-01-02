@@ -12,10 +12,12 @@ import psycopg
 import pytest
 
 from agent_core.record.connection import parse_connection_string
+from agent_hub.attention import store as attention
+from agent_hub.capacity import marks
 from agent_hub.db import pool as pool_module
 from agent_hub.db.kept import every_list
 from agent_hub.models import access
-from agent_hub.operations import placement
+from agent_hub.operations import placement, rehearsal
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
 
@@ -45,6 +47,32 @@ def test_a_warmed_connection_has_the_reads_prepared_and_its_own_settings(migrate
     assert len(found) >= READS
     assert {own for _one, own in found.values()} == {0}
     assert settings == ("0", "0", "off", "auto")
+
+
+def test_the_reads_are_prepared_without_jit_compilation(
+    migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Where the session has JIT compilation on, the first and the last read of the rehearsal still run without it, and
+    the session keeps its own setting (`rehearsal.BEGIN`)."""
+    seen: list[Any] = []
+
+    def noting(real: Any) -> Any:
+        def read(connection: psycopg.Connection[Any], *args: Any) -> Any:
+            seen.append(connection.execute("SELECT current_setting('jit')", prepare=False).fetchone())
+            return real(connection, *args)
+
+        return read
+
+    monkeypatch.setattr(marks, "moving", noting(marks.moving))
+    monkeypatch.setattr(attention, "rehearse", noting(attention.rehearse))
+    with caplog.at_level(logging.WARNING, logger="agent_hub.db"), psycopg.connect(migrated_db.writer_url) as connection:
+        connection.execute("SET jit = on")
+        connection.commit()
+        rehearsal.prepare(connection)
+        after = connection.execute("SELECT current_setting('jit')", prepare=False).fetchone()
+    assert seen == [("off",), ("off",)]
+    assert after == ("on",)
+    assert caplog.records == []
 
 
 def test_the_served_hub_has_them_on_every_connection_of_both_lanes(migrated_db: HubDatabase) -> None:

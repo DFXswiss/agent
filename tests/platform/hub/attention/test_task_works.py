@@ -417,7 +417,9 @@ def test_the_record_names_the_wait_that_decides_with_its_time(situation: Situati
 
 
 def test_a_held_subagent_behind_many_waits_is_not_counted_as_active(situation: Situation) -> None:
-    """The counter reads what the derivation stored of each session, not the bounded list of waits."""
+    """The counter reads what the derivation stored of each session, not the bounded list of waits. That list always
+    holds the oldest wait of each cause, so the held subagent is left out of it only behind an older wait of its own
+    cause: another subagent waits for the model quota longer."""
     task, _session, child = _helped(situation)
     situation.step(child, "idle")
     record = situation.record(task)
@@ -427,27 +429,37 @@ def test_a_held_subagent_behind_many_waits_is_not_counted_as_active(situation: S
     record = situation.record(task)
     assert record is not None
     assert record.subagents_active == 1
-    second = _second_helper(situation, task)
-    _many_waits(situation, second, 30)
+    older, newer = (_another_helper(situation, task, name) for name in ("older", "newer"))
+    _hold(situation, older)
+    _many_waits(situation, newer, 30)
     situation.hub.clock.advance(60)
-    now = situation.hub.clock()
-    situation.desk.execute(
-        "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s", now + timedelta(hours=1), now, second
-    )
-    # a cause no other wait has is always listed: an older wait of the same cause takes the place of the newer one
+    _hold(situation, newer)
     _derive(situation, task)
+    ((waits,),) = situation.desk.rows("SELECT waits FROM hub.task WHERE id = %s", task)
+    assert [wait["cause"] for wait in waits] == ["quota_wait"] + ["mail"] * (WAITS_MAX - 1)
+    assert waits[0]["session_id"] == older  # the wait of the newer one is not in the list
     record = situation.record(task)
     assert record is not None
-    assert (record.kind, record.subagents_total, record.subagents_active) == (("working", "subagents"), 2, 1)
-    ((meaning,),) = situation.desk.rows("SELECT meaning ->> 'cause' FROM hub.session WHERE id = %s", second)
-    assert meaning == "quota_wait"
+    assert (record.kind, record.subagents_total, record.subagents_active) == (("working", "subagents"), 3, 1)
+    for held in (older, newer):
+        assert situation.desk.rows("SELECT meaning ->> 'cause' FROM hub.session WHERE id = %s", held) == [
+            ("quota_wait",)
+        ]
 
 
-def _second_helper(situation: Situation, task: str) -> str:
+def _hold(situation: Situation, session: str) -> None:
+    """The model requests of the session are held from now on for an hour."""
+    now = situation.hub.clock()
+    situation.desk.execute(
+        "UPDATE hub.session SET wait_until = %s, wait_at = %s WHERE id = %s", now + timedelta(hours=1), now, session
+    )
+
+
+def _another_helper(situation: Situation, task: str, name: str) -> str:
     """Another subagent of the task's main session, whose turn runs."""
     ((session,),) = situation.desk.rows("SELECT id::text FROM hub.session WHERE task_id = %s AND depth = 0", task)
     situation.hub.clock.advance(1)
-    operation, answer = situation.ops.decide(session, "subagent.request", dedupe="second")
+    operation, answer = situation.ops.decide(session, "subagent.request", dedupe=name)
     child: str = answer["child_session_id"]
     situation.scene.sessions[child] = (task, situation.desk.wg)
     situation.ops.finish(operation)

@@ -60,6 +60,7 @@ Amends [ADR-4581](4581-a-task-works-while-anything-of-it-works.md) (section 2: t
 ### 2. The hub continues what no runner continues
 
 - The job `models.refusal_wake` (`agent_hub.sessions.model_wake`, every 15 seconds) reads the `idle` tasks whose reason is a rate limit, an overload or a server error.
+  It also reads the `pending` tasks with the reason `model_retry`, the form of such a task while a continuation is due ([ADR-4759](4759-a-wait-has-a-state-of-its-own.md) section 5).
   With no such task and none due, a pass is two reads of partial indexes and no write.
 - It continues the newest main session once 30 seconds passed after the stop and after the time the runner named.
 - It leaves out a session that waits for an access, that the urgency rule holds, or that a person stopped or interrupted.
