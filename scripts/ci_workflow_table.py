@@ -46,10 +46,12 @@ agent-resources: cpus=1
 from __future__ import annotations
 
 import argparse
+import itertools
 import json
 import math
 import os
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -115,11 +117,56 @@ CHECK = re.compile(
 """What the ID or the name of a job that checks something, or an action it uses, names."""
 TO_TEST = re.compile(r"(?:deploy|roll ?out)[ _-](?:to[ _-])?(?:the[ _-])?test(?![a-z])", re.IGNORECASE)
 """The deployment to an environment that is called test, which is no check."""
+CHECKER = re.compile(
+    r"lint|trivy|codeql|snyk|sonar|golangci|shellcheck|semgrep|grype|gitleaks|codecov|pytest|cypress|playwright",
+    re.IGNORECASE,
+)
+"""A tool that checks something, in the name of an action."""
 CHECKING = re.compile(
     r"\b(?:npm|pnpm|yarn|bun)(?: run)? (?:tests?|lint|type-?check|check)\b|\b(?:go|cargo|make|dotnet|flutter) test\b"
     r"|(?:^\s*|[;&|] *|\b(?:npx|-m) )(?:pytest|ruff|mypy|eslint|jest|vitest|playwright test)\b"
 )
-"""A command of a step that tests or lints. A job with one has checks in it, and checks are never exempt."""
+"""The plain form of a check, wherever it stands in a line, also in a quoted text: a refusal is seen, a missed check is
+not. What it does not find `runs_check` reads word by word."""
+TOOL = re.compile(
+    r"[\w-]*lint(?:-cli\d?)?|py\.?test|unittest|ruff|mypy|pyright|tox|nox|jest|vitest|cypress|rspec|shellcheck|trivy"
+    r"|semgrep|gitleaks|(?:lint|tests?)\.(?:sh|py|m?js|ts)"
+)
+"""A command that only checks."""
+TOOL_WITH = {
+    "node": {"--test"},
+    "cargo": {"--check"},
+    "playwright": {"test"},
+    "tsc": {"--noEmit", "-noEmit"},
+    "vue-tsc": {"--noEmit", "-noEmit"},
+    "prettier": {"--check", "-c"},
+    "black": {"--check"},
+}
+"""A command that checks only with one of these words: a plain `tsc` compiles, so it is a build."""
+SUBCOMMANDS = {"go", "cargo", "dotnet", "flutter", "deno"}
+TARGETS = {"make", "mvn", "mvnw", "gradle", "gradlew", "turbo", "nx"}
+RUNNERS = {"npm", "pnpm", "yarn", "bun"} | SUBCOMMANDS | TARGETS
+"""The commands that run the script or target they name: those of `TARGETS` several, and for those of `SUBCOMMANDS`
+`run` starts a program, not a script."""
+VALUED = {"-C", "-f", "-F", "-x", "--prefix", "--filter", "--dir", "--cwd", "--workspace", "--exclude-task"}
+"""The options of such a command whose next word is a value."""
+TARGET = re.compile(r"(?:type)?checks?|tests?(?:[A-Z]\w*)?|lint|vet|clippy|analyze|verify|e2e")
+NO_CHECK = re.compile(r"build|migrate|release|push|seed|start|sync")
+"""The first part of a script whose last part `test` names an environment, as in `build:test`."""
+SILENT = {"echo", "printf", "rm", "cp", "mv", "mkdir", "cat", "cd", "export", "grep", "git"} | {
+    "aws",
+    "curl",
+    "gsutil",
+    "rsync",
+    "scp",
+    "wget",
+}
+"""The commands whose words run nothing."""
+IMAGE = {"push", "pull", "tag", "image", "build", "buildx"}
+"""The commands of docker that run nothing of what they name."""
+PREFIX = re.compile(r"\w+=.*|if|then|else|elif|while|until|do|!|\{|sudo|time|env", re.DOTALL)
+INSTALLERS = {"npm", "pnpm", "yarn", "bun", "pip", "pip3", "pipx", "uv", "poetry", "apt", "apt-get", "apk", "brew"}
+INSTALLING = {"install", "add", "ci"}
 BUILD = re.compile(r"(?<![a-z])build(?![a-z])", re.IGNORECASE)
 ASKED = re.compile(r"\b(?:pr|pull request) #?[0-9]+\b", re.IGNORECASE)
 """The title of a run that names its pull request: a gate the platform starts on the default branch does."""
@@ -217,8 +264,9 @@ def part_errors(at: str, part: Json) -> list[str]:
     """What is wrong with the recorded runs or the reading of one part of a cell."""
     runs = part.get("runs", [])
     errors = [f"{at}: a reading beside recorded runs"] if runs and "mean" in part else []
-    if "mean" in part and not re.fullmatch(r"[0-9]+\.[0-9]", str(part["mean"])):
-        errors.append(f"{at}: the reading {part['mean']} is no time in minutes with one decimal")
+    if "mean" in part and not (isinstance(part["mean"], str) and re.fullmatch(r"[0-9]+\.[0-9]", part["mean"])):
+        # a JSON number is no exact decimal, so 2.2 would be shown as 2.3
+        errors.append(f"{at}: the reading {part['mean']} is no time in minutes with one decimal, written as text")
     if len(runs) > MAX_RUNS:
         errors.append(f"{at}: {len(runs)} runs, at most {MAX_RUNS}")
     if len({run[0] for run in runs}) != len(runs):
@@ -274,19 +322,116 @@ def commands(job: Json) -> list[str]:
     return re.sub(r"\\\n\s*", " ", "\n".join(lines)).splitlines()
 
 
+def without_comment(line: str) -> str:
+    """A line up to its comment; a `#` in a quoted text or inside a word starts none."""
+    quote = ""
+    for at, char in enumerate(line):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (at == 0 or line[at - 1].isspace()):
+            return line[:at]
+    return line
+
+
+def words_of(line: str) -> list[list[str]]:
+    """The words of each simple command of a line; a quoted text is one word."""
+    reader = shlex.shlex(line, posix=True, punctuation_chars=True)
+    reader.whitespace_split, reader.commenters = True, ""
+    try:
+        words = list(reader)
+    except ValueError:  # a quote that ends on another line
+        words = [word.strip("'\"") for word in re.findall(r"[();<>|&]+|[^\s();<>|&]+", line)]
+    found: list[list[str]] = [[]]
+    for word in words:
+        if set(word) <= set("();<>|&"):
+            found.append([])
+        else:
+            found[-1].append(word)
+    return found
+
+
+def is_target(word: str) -> bool:
+    """Whether a script or target checks something: `test:e2e`, `check-deploy`, `test/unit` and `:app:testDebug`, not
+    `deploy:test` or `build:test`, which name an environment."""
+    parts = [part for part in re.split(r"[:_.-]", re.split(r"[/$]", word)[0]) if part]
+    if not parts or TARGET.fullmatch(parts[0]):
+        return bool(parts)
+    environment = parts[-1] == "test" and NO_CHECK.fullmatch(parts[0])
+    return bool(TARGET.fullmatch(parts[-1])) and not DEPLOYMENT.search(word) and not environment
+
+
+def runs_check(words: list[str]) -> bool:
+    """Whether one simple command tests or lints. A tool counts wherever it stands, also behind `timeout`, `npx` or
+    `docker run`, unless the command only installs it or prints its name."""
+    start = next((at for at, word in enumerate(words) if not PREFIX.fullmatch(word)), len(words))
+    words = words[start:]
+    if not words or words[0] in SILENT or (words[0] == "docker" and IMAGE & set(words[1:2])):
+        return False
+    names = [word.rsplit("/", 1)[-1].split("@")[0] for word in words]
+    for at, (word, name) in enumerate(zip(words, names, strict=True)):
+        if word in INSTALLING and words[at - 1] not in VALUED and INSTALLERS & set(names[:at]):
+            return False
+        tool = TOOL.fullmatch(name) and words[at + 1 : at + 2] != ["install"]
+        if tool or (name in TOOL_WITH and TOOL_WITH[name] & set(words[at + 1 :])):
+            return True
+        if name in RUNNERS and names_target(name, words[at + 1 :]):
+            return True
+        if " " in word and line_checks(word):
+            return True  # the script of a shell, as in `sh -c "npx jest"`
+    return False
+
+
+def names_target(runner: str, words: list[str]) -> bool:
+    """Whether the arguments of a runner name a script or target that checks something: no option, no value of one, no
+    variable, and nothing after `--`. What follows the script of a runner is its argument, as in `npm publish --tag
+    test` or `npm run build -w test`; only a command that takes several targets may name a check there."""
+    several = runner in TARGETS
+    valued = script = deployed = False
+    for word in words:
+        if valued or word.startswith(("-", "+")) or "=" in word:
+            if word == "--":
+                return False
+            valued = not valued and (word in VALUED or (word == "-w" and runner == "npm"))
+            continue
+        if word == "workspace":
+            valued = True
+            continue
+        if TARGET.fullmatch(word) if deployed else is_target(word):
+            return True
+        deployed = deployed or DEPLOYMENT.search(word) is not None
+        named = script or word == "build" or (word == "run" and runner in SUBCOMMANDS)
+        if not several and (named or deployed or word in INSTALLING):
+            return False
+        script = word in ("run", "run-script")
+    return False
+
+
+def line_checks(line: str) -> bool:
+    """Whether a line tests or lints: by the plain form anywhere in it, or by one of its commands."""
+    return CHECKING.search(line) is not None or any(runs_check(words) for words in words_of(without_comment(line)))
+
+
 def deploying_action(step: Json) -> bool:
     uses, settings = str(step.get("uses") or ""), step.get("with") or {}
     if "build-push-action" in uses:  # without a push it is the check that the image builds
         pushes = str(settings.get("push", "false")).lower() != "false"
         return pushes or re.search(r"\bpush=true\b", str(settings.get("outputs"))) is not None
-    return bool(DEPLOYMENT.search(uses)) and not CHECK.search(uses)
+    return bool(DEPLOYMENT.search(uses)) and not checking_action(step)
+
+
+def checking_action(step: Json) -> bool:
+    uses = str(step.get("uses") or "").split("@")[0]
+    return bool(CHECK.search(uses) or CHECKER.search(uses))
 
 
 def has_checks(name: str, job: Json, files: dict[str, Json]) -> bool:
-    """Whether a job tests or checks something, by what it is called and by its commands."""
+    """Whether a job tests or checks something, by what it is called, by its actions and by its commands."""
     return (
         CHECK.search(TO_TEST.sub("", f"{name} {job.get('name', '')}")) is not None
-        or any(CHECKING.search(line) for line in commands(job))
+        or any(checking_action(step) for step in job.get("steps") or [])
+        or any(line_checks(line) for line in commands(job))
         or any(has_checks(child, body, files) for child, body in called(job, files).items())
     )
 
@@ -320,8 +465,14 @@ def needed(name: str, jobs: dict[str, Json]) -> set[str]:
     return found
 
 
-def exempt(name: str, jobs: dict[str, Json], files: dict[str, Json]) -> bool:
-    """Whether a job belongs to a deployment: it deploys, or it builds what a job that waits for it deploys."""
+def exempt(name: str, jobs: dict[str, Json], files: dict[str, Json], paths: tuple[str, ...] = ()) -> bool:
+    """Whether a job belongs to a deployment: it deploys, or it builds what a job that waits for it deploys. That job
+    may also call a workflow of which the record names a deployment job: `paths` are the ones it names from here on,
+    each judged by itself."""
+
+    def delivers(other: str, body: Json) -> bool:
+        return deploys(other, body, files) or ("uses" in body and any(path.startswith(f"{other}/") for path in paths))
+
     job = jobs[name]
     if deploys(name, job, files):
         return True
@@ -329,7 +480,7 @@ def exempt(name: str, jobs: dict[str, Json], files: dict[str, Json]) -> bool:
         return False
     if "uses" in job and not called(job, files):
         return False
-    return any(name in needed(other, jobs) and deploys(other, body, files) for other, body in jobs.items())
+    return any(name in needed(other, jobs) and delivers(other, body) for other, body in jobs.items())
 
 
 def resolve(path: str, jobs: dict[str, Json], files: dict[str, Json]) -> list[tuple[str, dict[str, Json]]] | None:
@@ -358,9 +509,11 @@ def deploy_errors(row: Json, files: dict[str, Json]) -> list[str]:
         errors.append(f"{row['name']}: a release check is no deployment")
     for path in row.get("deploy_jobs", []):
         steps = resolve(path, jobs, files)
+        above = path[: path.rfind("/") + 1]
+        beside_it = tuple(one.removeprefix(above) for one in row["deploy_jobs"] if one.startswith(above))
         if steps is None:
             errors.append(f"{row['name']}: no job {path} in its workflow files")
-        elif not exempt(*steps[-1], files):
+        elif not exempt(*steps[-1], files, beside_it):
             name, beside = steps[-1]
             hint = f"; name those that do as `{path}/<job>`" if "uses" in beside[name] else ""
             errors.append(f"{row['name']}: the job {path} carries out no deployment, or has checks in it{hint}")
@@ -437,8 +590,6 @@ def starts(file: str, files: dict[str, Json], record: Json) -> set[str]:
 
     found = on_branches("push")
     for event in ("pull_request", "pull_request_target"):
-        if (on.get(event) or {}).get("types") in ("closed", ["closed"]):
-            continue
         bases = on_branches(event)
         found |= {"PR"} if bases - set(record["release"].values()) else bases
     return found
@@ -505,9 +656,17 @@ def value_at(record: Json | None, row: Json, column: str) -> Fraction | None:
 def judge(record: Json, base: Json | None, changed: set[str]) -> tuple[list[str], list[str]]:
     """The values over a limit: those the change itself brings, and the open defects. A change brings the time of a
     workflow file or platform check among `changed` that is higher than at the base, and a total that rose in a column
-    with such a time. A time the base did not measure proves no change, so it is an open defect."""
+    with such a time. A time the base did not measure proves no change, so it is an open defect, and a total that is
+    over the limit only with such times is one too."""
     red: list[str] = []
     defects: list[str] = []
+
+    def proven(column: str) -> Fraction:
+        """The total without the times the base did not measure."""
+        cells = [(row, row["cells"][column]) for row in record["rows"] if column in row["cells"]]
+        times = [minutes(cell) for row, cell in cells if has_check(cell) and value_at(base, row, column) is not None]
+        return sum((time for time in times if time is not None), Fraction(0))
+
     slower = {
         (name, column)
         for row in record["rows"]
@@ -519,7 +678,9 @@ def judge(record: Json, base: Json | None, changed: set[str]) -> tuple[list[str]
     }
     for name, column, value in over_limit(record):
         limit = TOTAL_LIMIT if name == "Total" else RUN_LIMIT
-        own = (name, column) in slower and (name != "Total" or value > total(base, column))
+        own = (name, column) in slower
+        if own and name == "Total":
+            own = proven(column) > limit and proven(column) > total(base, column)
         (red if own else defects).append(f"{name}, {column}: {shown(value)}, at most {limit} min")
     return red, defects
 
@@ -535,6 +696,20 @@ def workflow_files(root: Path) -> dict[str, Json]:
         for path in sorted((root / WORKFLOWS).iterdir())
         if path.suffix in (".yml", ".yaml")
     }
+
+
+def with_callers(changed: set[str], files: dict[str, Json]) -> set[str]:
+    """The changed workflow files and those that call one of them, whose runs its jobs belong to."""
+    while True:
+        calls = {
+            file
+            for file in files
+            for job in jobs_in(files, [file]).values()
+            if str(job.get("uses") or "").removeprefix(f"./{WORKFLOWS}") in changed
+        }
+        if calls <= changed:
+            return changed
+        changed = changed | calls
 
 
 def platform_checks(root: Path) -> dict[str, Json]:
@@ -603,6 +778,7 @@ def check(root: Path, base: str | None) -> int:
             red, defects = [text for text in errors if text not in kept], [text for text in errors if text in kept]
             if record:
                 changed = {path.removeprefix(WORKFLOWS) for path in paths if path.startswith(WORKFLOWS)}
+                changed = with_callers(changed, workflow_files(root))
                 checks = platform_checks(then) if before else {}
                 changed |= {name for name, entry in platform_checks(root).items() if checks.get(name) != entry}
                 over, known = judge(record, before, changed)
@@ -731,37 +907,129 @@ def spans(run: Json, jobs: list[Json], deploy: list[str]) -> tuple[Json | None, 
     )
 
 
-def listed(names: list[str]) -> str | None:
-    """The pattern of the names GitHub lists a job with, whose name and those of the jobs that call it are given:
-    `<name> / <job>` for a job of a called workflow, `<name> (<value>)` for one of a matrix, and any text for an
-    expression. None for a name that is only an expression: it would name every job, so its time counts as a check."""
-    any_text = r"(?:(?! / ).)*"
+def combinations(job: Json) -> tuple[list[str], list[Json]] | None:
+    """The keys of the matrix of a job and its combinations as GitHub builds them: each one of the listed values without
+    those of `exclude`, and with `include` added to the ones it fits or as new ones. A job without a matrix has one
+    empty combination. A list that is an expression stands as that one value; None: nothing is known."""
+    matrix = (job.get("strategy") or {}).get("matrix") or {}
+    if not isinstance(matrix, dict):
+        return None
+    lists: dict[str, list[Json]] = {
+        key: value if isinstance(value, list) else ["${{ }}"] for key, value in matrix.items()
+    }
+    include, exclude = lists.pop("include", []), lists.pop("exclude", [])
+    if not all(isinstance(entry, dict) for entry in include):
+        return None
+    rows: list[Json] = [dict(zip(lists, values, strict=True)) for values in itertools.product(*lists.values())]
+    for out in exclude:
+        if isinstance(out, dict):
+            rows = [row for row in rows if any(key not in row or row[key] != value for key, value in out.items())]
+    if include and not lists:
+        rows = []
+    added = []
+    for entry in include:
+        own = {key: value for key, value in entry.items() if key in lists}
+        if any("${{" in str(row[key]) + str(value) for row in rows for key, value in own.items()):
+            return None  # it may fit a combination or be a new one
+        fits = [row for row in rows if all(row[key] == value for key, value in own.items())]
+        for row in fits:
+            row.update(entry)
+        added += [] if fits else [dict(entry)]
+    return [*lists], rows + added
+
+
+ANY_TEXT = r"(?:(?! / ).)*"
+"""The pattern of a part of a job's name that is not known."""
+
+
+def value_pattern(value: Json) -> str:
+    """The pattern of a value of a matrix as GitHub writes it into a name."""
+    if isinstance(value, dict | list):
+        return ANY_TEXT
+    if isinstance(value, bool):
+        value = str(value).lower()
+    if isinstance(value, float) and value.is_integer():
+        value = int(value)
+    return ANY_TEXT.join(map(re.escape, re.split(r"\$\{\{.*?\}\}", "" if value is None else str(value))))
+
+
+def expression_pattern(expression: str, row: Json) -> str:
+    """The pattern of an expression in a name: the value of `${{ matrix.<key> }}` in a combination, else any text."""
+    path = re.fullmatch(r"\$\{\{\s*matrix((?:\.[\w-]+)+)\s*\}\}", expression)
+    if path is None:
+        return ANY_TEXT
+    value = row
+    for key in path[1].split(".")[1:]:
+        if not isinstance(value, dict) or key not in value:
+            return ANY_TEXT
+        value = value[key]
+    return value_pattern(value)
+
+
+def suffix_pattern(keys: list[str], row: Json, *, named: bool) -> str:
+    """The pattern of the ` (<value>, <value>)` GitHub adds to the name of a job with a matrix. It may leave out what
+    `include` added to a combination, and the whole of it when the job is `named` by an expression."""
+    if not row:
+        return ""
+    values = [", ".join(map(value_pattern, row.values()))]
+    own = [value_pattern(row[key]) for key in keys if key in row]
+    values += [", ".join(own)] if own else []
+    return rf"(?: \((?:{'|'.join(values)})\))" + ("?" if named else "")
+
+
+def listed(steps: list[tuple[str, Json]], *, check: bool = False) -> str | None:
+    """The pattern of the names GitHub lists a job with, given with its name after the jobs that call it: `<name> /
+    <job>` for a job of a called workflow, `<name> (<value>)` for one of a matrix, and for an expression its values or
+    any text. None for a name of which nothing is known. That of a `check` rules names out, so it stands for every name
+    there is then, and has the values of a matrix only where the job has one."""
     patterns = []
-    for name in names:
-        parts = re.split(r"\$\{\{.*?\}\}", name)
-        if not "".join(parts).strip():
-            return None
-        patterns.append(any_text.join(map(re.escape, parts)) + rf"(?: \({any_text}\))?")
-    return " / ".join(patterns) + r"(?: / .*)?"
+    for name, job in steps:
+        found = combinations(job)
+        keys, rows = found or ([], [{"": "${{ }}"}])
+        names = []
+        for row in rows:
+            texts = re.split(r"(\$\{\{.*?\}\})", name)
+            title = "".join(
+                expression_pattern(text, row) if text.startswith("${{") else re.escape(text) for text in texts
+            )
+            if not check and not title.replace(ANY_TEXT, "").strip("\\ "):
+                return None
+            suffix = suffix_pattern(keys, row, named="${{" in name) if check else rf"(?: \({ANY_TEXT}\))?"
+            names.append(title + suffix)
+        patterns.append(f"(?:{'|'.join(dict.fromkeys(names))})")
+    # a job that calls a workflow, or one of another repository of which only the name is known, may have jobs below it
+    below = bool(steps) and ("uses" in steps[-1][1] or not steps[-1][1])
+    return " / ".join(patterns) + (r"(?: / .*)?" if below else "")
 
 
 def job_patterns(row: Json, files: dict[str, Json]) -> list[str]:
-    """The patterns of the names GitHub lists the deployment jobs of a row with."""
+    """The patterns of the names GitHub lists the deployment jobs of a row with. A name that could also be the one of a
+    check is none of them: what cannot be told apart counts as a check."""
+    jobs, deploy = jobs_in(files, row["files"]), row.get("deploy_jobs", [])
+
+    def steps(path: str) -> list[tuple[str, Json]]:
+        found = resolve(path, jobs, files) or []
+        return [(str(beside[name].get("name", name)), beside[name]) for name, beside in found]
+
+    checks = [
+        listed(steps(path), check=True)
+        for path in check_paths(jobs, files, deploy)
+        if not any(one.startswith(f"{path}/") for one in deploy)  # a caller whose other jobs cannot be read
+    ]
+    known = rf"(?!(?:{'|'.join(filter(None, checks))})$)" if checks else ""
+    patterns = [listed(steps(path)) for path in deploy if steps(path)]
+    return [known + pattern for pattern in patterns if pattern]
+
+
+def check_paths(jobs: dict[str, Json], files: dict[str, Json], deploy: list[str], above: str = "") -> list[str]:
+    """The jobs, also those of a called workflow, that are none of the deployment jobs."""
     found = []
-    for path in row.get("deploy_jobs", []):
-        steps = resolve(path, jobs_in(files, row["files"]), files) or []
-        pattern = listed([str(jobs[name].get("name", name)) for name, jobs in steps]) if steps else None
-        found += [pattern] if pattern else []
+    for name, job in jobs.items():
+        if above + name in deploy:
+            continue
+        inner = called(job, files)
+        found += check_paths(inner, files, deploy, f"{above}{name}/") if inner else [above + name]
     return found
-
-
-def leaves_checks(jobs: dict[str, Json], files: dict[str, Json], deploy: list[str], above: str = "") -> bool:
-    """Whether a job, also one of a called workflow, is none of the deployment jobs."""
-    return any(
-        above + name not in deploy
-        and (not (inner := called(job, files)) or leaves_checks(inner, files, deploy, f"{above}{name}/"))
-        for name, job in jobs.items()
-    )
 
 
 def measured(
@@ -805,7 +1073,7 @@ def measure(root: Path, get: Get, repo: str, since: str | None) -> None:
             print(f"{row['name']}: no workflow file, its times stay")
             continue
         deploy = job_patterns(row, files)
-        others = leaves_checks(jobs_in(files, row["files"]), files, row.get("deploy_jobs", []))
+        others = bool(check_paths(jobs_in(files, row["files"]), files, row.get("deploy_jobs", [])))
         for column in row["cells"]:
             row["cells"][column] = measured(
                 get, repo, row, column, record["release"], since=since, deploy=deploy, others=others
