@@ -2787,6 +2787,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     - Anfrage-Nonces: ein Zufallswert des Signierenden, den nur die Replay-Prüfung 600 Sekunden lang braucht.
     - Rohmesswerte, die der Rollup ihres Fünf-Minuten-Fensters aufgenommen hat: Der Rollup hält Mittel, Maximum und letzten Wert.
       Rohmesswerte ohne Rollup (eine Arbeits-VM, die nicht lief, ein verspäteter Wert, ein Fenster ohne Rollup) kommen weiter ins Archiv und bleiben 90 Tage (Klasse `sample-unrolled-expired` von `agent-hub storage-cleanup`).
+      Replaced by the supplement of 2027-01-02 below: no raw sample is copied any more.
   - **Bleibt unter E-66:** Anhänge, Rollups, der letzte Checkpoint jeder Session, die Metadaten entfernter Objekte, `hub.row_history`, die Ereignisse und das Audit.
     Keine Audit-Zeile wird geändert oder entfernt; `audit verify` ist nicht berührt.
     Für das Audit ist die Ergänzung „Löschen mit neuem Ankerpunkt“ vom 2026-12-15 (unten) seither seine einzige Ausnahme davon; was weitere Ergänzungen vom 2026-12-15 entfernen, nennen sie selbst.
@@ -2855,6 +2856,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     Das ersetzt den Teil des Entscheids B vom 2026-12-14, nach dem der letzte Checkpoint jeder Session ohne Grenze im Archiv blieb.
     Ereignisse der Arten `session.hook` und `platform.read` löscht der Job `storage.event_retention` 14 Tage nach dem Speichern, erst nachdem das Audit sie gezählt hat, und bucht sie in `hub.event_pruned`.
     `workvm.run` und `workvm.state` schreibt kein Runner mehr, und der Hub speichert keine mehr; die gespeicherten bleiben, darüber ist nicht entschieden.
+    The supplement of 2027-01-02 below settles it for `workvm.run`: they stay.
   - **Warum:** Das Archiv verschob nur, was eine Aufbewahrungsregel entfernte, und machte weder die Datenbank noch ihre Sicherung kleiner; ausser dem Export einer Organisation liest es niemand.
     Was von den beiden Ereignisarten bleiben muss, steht im Audit (`hook.denied`, `read.session.<tool>`).
   - **Wo:** die Regeln stehen in der Datenbank (`hub.context_archive_expired`, `hub.event_expired`, Migration `20261226200100_bounded_retention`), die Jobs in `agent_hub.storage.jobs`.
@@ -2877,6 +2879,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Settled by it:** the deletion of a community message by its author or a moderator is triggered by a person, so erasing its content is no deviation ([ADR-069](adr/069-community-chat.md)).
     The same holds for `agent-hub reports-reset`, which an operator runs by hand ([ADR-906](adr/906-work-management.md) §7).
   - **Implementation:** open – the built hub keeps a copy of most of what a person deletes; the places stand under [Offene Abweichungen](#d-offen).
+- **Supplement of 2027-01-02 – tool records and the contents of named reads stay 14 days, two copies end (express exception):**
+  - **Decision** of the owner of 2027-01-02, on one condition: nothing is deleted without the owner's yes to the final deletion list, which stands in pull request #5350.
+    The rules take effect with the release of that pull request, and it is merged only after this yes.
+  - **What goes,** of the software's own accord and only this:
+    - events of the kind `session.tool` 14 days after the hub stored them;
+    - the events `operation.params` and `operation.result` of the operation types a list names, 14 days after their operation ended: reads of GitHub, to-dos and notes, and of `dfx.debug` and `loki.query` only the result;
+    - rows of `hub.audit_read_wait` that have had their place in the audit chain for a day;
+    - the copies of raw samples in `hub.metric_sample_removed`: a migration empties them once, and a removed sample leaves no copy any more.
+  - **Why:** these rows made most of the database's growth; what the reads returned stands at its source, a chained row stands in `hub.audit`, and nothing but the export read the copies of the samples.
+  - **Stays:** the conversation and the files of every session, the stored `workvm.run`, every audit row, every rollup, every operation with its type, state, times and error code, and the contents of every operation type the list does not name, also of every later one.
+  - **How it is seen:** the pages and the agent tool say what is no longer stored.
+  - **Where:** [ADR-3022](adr/3022-what-the-hub-stops-keeping.md) points 7 to 9, the lists in `hub.operation_event_deletable` and `agent_hub.storage.expired.CONTENTS`, the migrations `20270101210000_event_retention_rules`, `20270101210100_audit_read_wait_retention` and `20270101210200_metric_sample_archive_ends`.
+  - **Back** after these periods only from a backup.
 
 <a id="e-67"></a>
 
@@ -5862,6 +5877,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte.
     Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads.
     Ergänzt am 2026-12-26 ([E-66](#e-66), [ADR-3022](adr/3022-what-the-hub-stops-keeping.md)): `context_chunk_removed` behält 72 Stunden, die Ereignisse `session.hook` und `platform.read` bleiben 14 Tage; beides ist keine offene Abweichung, sondern in der Ergänzung vom 2026-12-26 geregelt.
+    Added on 2027-01-02 ([E-66](#e-66), supplement of that day): `metric_sample_removed` takes no row any more, `session.tool` and the contents of the named reads stay 14 days, and a chained row of `audit_read_wait` stays a day; this is no open deviation.
     Ergänzt am 2026-12-15 (zweiter Entscheid, [E-66](#e-66)): Fünf Klassen von `agent-hub storage-cleanup` (`checkpoint-oversized` bis `log-archive`) entfernen von Hand Live-Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, und Protokolle, angenommen vor dem 2026-12-13, beide von Tasks, an denen keine Session arbeitet, mit ihren archivierten Chunks.
     Added on 2027-01-01 ([E-66](#e-66), supplement of that day): (b) is no deviation any more, because a person triggers the deletion of a community message.
   - Schließt: (a), (d), (e) and (f) stay for the reason given; (b) is settled by the supplement of 2027-01-01; (c) needs a decision between E-46 and E-66; storage needs the measurement before the rollout

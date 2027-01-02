@@ -4710,7 +4710,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-1191): `audit_piece_window` (positions are only added until its audit row is written, `20261225101500_audit_piece_window`)
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_day` (changes of a kind only add up, `20261223040233_pr_outcome_compare`), `pr_link_outcome_report_day` (the device's items for links the hub booked only add up, `20261223171153_pr_outcome_booking`)
 - Class: `kept`
-  - Meaning: the hub never deletes or overwrites the row
+  - Meaning: the hub never deletes or overwrites the row; the one exception is `audit_read_wait`, whose row goes once `audit` has held it for a day
   - Tables: `github_limit_change` (`20261221151506_github_capacity`, ADR-1914), `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`;
     `boot_key` and `boot_sig` set with the row, `20261216063512_operation_handover`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `renewal_handover` (the confirmation is set once, `20261211140635_renewal_handover`),
     `minted_handover` (the confirmation is set once, `20261215193222_minted_handover`), `support_access`,

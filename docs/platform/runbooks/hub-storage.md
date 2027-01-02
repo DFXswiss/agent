@@ -58,7 +58,7 @@ The database therefore grows; section 6 says how to size the disk.
   - Bound of the live table: `input`, `result_summary` and `input_summary` at most 8192 characters; a `session.file` holds no patch since the owner decision of 2026-12-12 (ADR-025 addendum);
     `workvm.run` and `test.run` no output and only the command's program name (with its size, SHA-256 and line count) since the owner decision of 2026-12-12 (before: the output's head and tail, 8192), the whole output in its log
   - Where: the runner before sealing
-  - What is kept: the events (append-only)
+  - What is kept: the events (append-only); those of `session.tool` go 14 days after the hub stored them (above)
   - Removed by the owner's decision of 2026-12-15: the events of before 2026-12-14 above 8192 sealed bytes, by the class
     `event-contents-2026-12` after the owner's dry-run decision (section 3); each leaves a placeholder in
     `hub.event_removed`
@@ -362,6 +362,7 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
   again after that release (the `growth` line names each archive that exists).
   Expected (section 1): receipts and nonces nothing, the chunks of the last checkpoint of each session and the samples
   no rollup took in an estimated 0.1 to 1.1 GB a day (ADR-111 addendum B, **Expected**).
+  Since `20270101210200_metric_sample_archive_ends` no sample is archived any more.
   Replace it by the measurement within the first two weeks after the release: the line `growth` of
   `storage-cleanup --measure` gives the rows and bytes each keep table took per day of the last 14 days, and
   `agent_hub_table_bytes` the day's growth of `event` and `audit`; set the threshold (`agent-platform.yaml`, refId C)
@@ -371,7 +372,8 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 
 ## 6. Growth under E-66 and sizing the disk
 
-Under E-66 nothing the hub received is deleted, so the database grows, except for what [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) bounds: archived context chunks go after 72 hours, the events `session.hook` and `platform.read` after 14 days, and work VMs write no events.
+Under E-66 nothing the hub received is deleted, so the database grows, except for what [ADR-3022](../adr/3022-what-the-hub-stops-keeping.md) bounds: archived context chunks go after 72 hours, the events `session.hook`, `platform.read` and `session.tool` after 14 days, and work VMs write no events.
+The contents of the operation types it names go 14 days after their operation ended, a read row a day after it has its place in the audit chain, and a raw sample leaves no copy.
 The figures of this section were measured before that decision, so the checkpoint archive below now holds about three days of its daily growth, once the backlog of the first day is gone.
 That is no fixed maximum: the job removes at most 28,800 chunks a day (200 per pass, 144 passes), so more than that a day, or a job that stands still, lets it grow.
 The file keeps its largest size until `agent-hub storage-reclaim` gives the space back (section 4): size the disk for the peak, not for the three days.
@@ -392,6 +394,7 @@ request until then, exported with the owner of its key; on production only those
 `20261215011719_empty_six_archives` emptied them at 03:40 UTC on 2026-12-15, #1256, section 8) until the classes
 `receipt-archive` and `nonce-archive` remove them; the raw samples add only those no rollup took in, and the checkpoint archive only the chunks of the last
 checkpoint of each session, of logs and uploads.
+Since `20270101210200_metric_sample_archive_ends` the raw samples add nothing either.
 The repository names no
 count of signed requests, sessions, devices or subscriptions: measure them (the signed requests of the last 600 s:
 `SELECT count(*) FROM hub.request_nonce;`, the live replay window).

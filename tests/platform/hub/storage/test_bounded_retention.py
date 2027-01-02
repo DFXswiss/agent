@@ -119,7 +119,7 @@ def test_expired_events_go_and_are_accounted_per_scope(store: Store) -> None:
     assert store.pruned(OTHER) == (1, other, 5)
     assert expired.prune(pool, store.now(), events=2) == Pruned(2, 40)
     assert kept(store) == sorted([*onward, *stay])
-    # the other function goes through the events of every kind and takes the tool and work VM records
+    # the other function goes through the events of every kind and takes the tool records, never those of work VMs
     assert expired.prune_onward(pool, store.now(), events=2) == Pruned(2, 40)
     assert kept(store) == stay
     assert store.pruned() == (4, reduce(xor, [*gone, *onward]), 80)
