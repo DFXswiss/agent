@@ -870,6 +870,24 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([held, value]) => ho
         ("hans@xn--mller-kva.ch", "hans@m\u00fcller.ch", True),
         ("hans@xn--mller-kva.c", "hans@m\u00fcller.ch", False),
         ("p@ss", "p@ss/w\u00f6rd", False),
+        ("abc@xn--r8jz45g.xn--zckzah", "abc@\u4f8b\u3048\u3002\u30c6\u30b9\u30c8", True),
+        ("abc@xn--r8jz45g.xn--zckza", "abc@\u4f8b\u3048\u3002\u30c6\u30b9\u30c8", False),
+        ("a@xn--mller-kva.ch,b@xn--mller-kva.ch", "a@m\u00fcller.ch, b@m\u00fcller.ch", True),
+        ("+41 079 123 45 6", "079 123 45 61", False),
+        ("+41 (079) 123 45 6", "079 123 45 61", False),
+        ("0041 079 123 45 6", "079 123 45 64", False),
+        ("+41 079 123 45 61", "079 123 45 61", True),
+        ("+41 (0)79 123 45 6", "+41 79 123 45 60", False),
+        ("1,234,567", "1'234'567", True),
+        ("1 234 567", "1\u2019234\u2019567", True),
+        ("1 234567", "1'234'567", False),
+        ("1,234,56", "1'234'567", False),
+        ("+41 (79) 123 45 67", "(+41) (0)791234567", True),
+        ("+41 (79) 123 45 6", "(+41) (0)79123456 7", False),
+        ("0041 79 123 45 67", "(0041)(0)791234567", False),  # shorter, and the brackets are gone
+        ("(0041) 79 123 45 67", "(0041)(0)791234567", True),
+        ("+41 79 123 45 67 ", "+41-(0)79-1234567", True),
+        ("+41 79 123 45 67", "\uff10\uff17\uff19 1234567", True),
     ]
     pairs = json.dumps([case[:2] for case in cases])
     ran = subprocess.run(
@@ -931,9 +949,10 @@ def test_what_the_page_keeps_of_a_refused_text_is_masked(fresh: Helper, site: st
     assert "12-" not in json.dumps(typed)
 
 
-def test_a_field_for_an_address_keeps_one_of_an_international_domain(fresh: Helper, site: str) -> None:
+@pytest.mark.parametrize("address", ["hans@m\u00fcller.ch", "abc@\u4f8b\u3048\u3002\u30c6\u30b9\u30c8"])
+def test_a_field_for_an_address_keeps_one_of_an_international_domain(fresh: Helper, site: str, address: str) -> None:
     fresh.call("browser_navigate", url=f"{site}/fields")
-    typed = fresh.call("browser_type", target="#mail", secret=sealed(fresh, site, "hans@m\u00fcller.ch"))
+    typed = fresh.call("browser_type", target="#mail", secret=sealed(fresh, site, address))
     assert typed["ok"] is True, typed["error"]
     told = fresh.call("browser_click", target="#written")
     assert "It is \u2022\u2022\u2022\u2022" in told["snapshot"]

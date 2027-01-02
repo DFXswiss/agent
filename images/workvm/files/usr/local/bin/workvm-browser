@@ -441,7 +441,7 @@ function maskSecrets(value, forms) {
   return result;
 }
 
-const SEPARATOR_RE = /[.,:;/()+_-]/; // what a field puts between the characters of a number or a date
+const SEPARATOR_RE = /[.,:;/()+_'-]/; // what a field puts between the characters of a number or a date
 const DOT_RE = /[\u2022\u25cf\u2219*]/; // what a field shows in place of a character
 
 const STROKES = { '\u00d8': 'O', '\u0141': 'L', '\u0110': 'D', '\u0126': 'H', '\u0166': 'T', '\u00c6': 'AE', '\u0152': 'OE', '\u1e9e': 'SS' };
@@ -523,14 +523,14 @@ function holdsPlainly(held, value) {
 // dialled from abroad; anywhere else its zero is a digit of the number
 const SHORT_CODE = '1|7|2[07]|3[0-469]|4[013-9]|5[1-8]|6[0-6]|8[1246]|9[0-58]';
 const CODE = `(?:${SHORT_CODE}|(?!${SHORT_CODE})[2-9]\\d\\d)`;
-const TRUNK_RE = new RegExp(`^(\\s*(?:\\+|00)\\s*${CODE}\\s*)\\(0\\)`);
+const TRUNK_RE = new RegExp(`^([\\s(]*(?:\\+|00)[\\s(]*${CODE}[\\s)./-]*)\\(\\s*0\\s*\\)`);
 const CODE_RE = new RegExp(`^${CODE}`);
 
-// whether the number `held`, written with a country code, is a cut `digits`: behind the code stand at least six of
-// them in order, but not all. Any other text with a sign or two zeros is no phone number of it
+// whether the number `held`, written with a country code, is a cut `digits`: behind the code and the first zeros stand
+// at least six of them in order, but not all. Any other text with a sign or two zeros is no phone number of it
 function cutBehindCode(held, digits) {
-  const rest = held.replace(CODE_RE, '');
-  if (rest === held || rest.length < 6 || rest.length >= digits.length) return false;
+  const rest = held.replace(CODE_RE, '').replace(/^0+/, '');
+  if (!CODE_RE.test(held) || rest.length < 6 || rest.length >= digits.length) return false;
   let at = 0;
   for (const digit of digits) if (digit === rest[at]) at += 1;
   return at === rest.length;
@@ -542,7 +542,7 @@ function holdsAll(held, value) {
   // a phone number: what stands before it in its international form makes up for none of its digits; a code that begins
   // with three zeros is none
   const digits = (string) => string.replace(TRUNK_RE, '$1').replace(/\D/g, '');
-  const [shown, typed] = [held, value].map((string) => string.replace(/[\u2010-\u2015\u2212]/g, '-'));
+  const [shown, typed] = [held, value].map((string) => string.normalize('NFKC').replace(/[\u2010-\u2015\u2212]/g, '-'));
   const number = /^[\s(]*\+?[\d\s./()-]*\d\s*$/.test(typed) && /[1-9]/.test(typed) && !digits(typed).startsWith('000');
   if (number && /^[\d\s./()+-]+$/.test(shown)) {
     const abroad = typed.includes('+');
@@ -551,14 +551,14 @@ function holdsAll(held, value) {
     if (sign) {
       const all = digits(typed).replace(/^0+/, '');
       if (digits(shown).replace(/^0+/, '').endsWith(all)) return true;
-      if (!abroad && cutBehindCode(digits(shown).slice(sign === '00' ? 2 : 0), all)) return false;
+      const own = abroad ? all.replace(CODE_RE, '').replace(/^0+/, '') : all; // without the country code
+      if (cutBehindCode(digits(shown).slice(sign === '00' ? 2 : 0), own)) return false;
     }
   }
   if (holdsEach(held, value)) return true;
-  // a field for an e-mail address writes its domain in ASCII
-  const [, name, domain] = /^(.+@)([\p{L}\p{M}\p{N}.-]+)$/u.exec(value.trim()) || [];
-  const ascii = domain && /[^\x00-\x7f]/.test(domain) ? domainToASCII(domain) : '';
-  return ascii !== '' && holdsEach(held, name + ascii);
+  // a field for e-mail addresses writes their domains in ASCII; a domain has no other ASCII character than these
+  const ascii = value.replace(/(?<=@)(?:[\w.-]|[^\x00-\x7f\s])+/gu, (domain) => domainToASCII(domain) || domain);
+  return ascii !== value && holdsEach(held, ascii);
 }
 
 // runs inside the page: the characters of the field are drawn as dots
