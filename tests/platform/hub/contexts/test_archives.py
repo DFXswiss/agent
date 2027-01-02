@@ -240,12 +240,13 @@ def test_the_object_limit_of_32_mib_holds_for_an_archive(checkpoints: Checkpoint
 def used(checkpoints: Checkpoints) -> dict[bool, int]:
     """The stored bytes the quota reads: False the checkpoints of main sessions, True the archives of subagents."""
     desk = checkpoints.outbox.desk
-    kept = {row[0]: row[1] for row in desk.rows("SELECT archive, bytes FROM hub.context_use WHERE org_id = %s", desk.org)}
+    rows = desk.rows("SELECT archive, bytes FROM hub.context_use WHERE org_id = %s", desk.org)
+    kept = {row[0]: row[1] for row in rows}
     summed = {
         row[0]: row[1]
         for row in desk.rows(
-            "SELECT s.depth > 0, sum(o.size)::bigint FROM hub.context_object o JOIN hub.session s ON s.id = o.session_id"
-            " WHERE o.org_id = %s AND o.kind = 'context' GROUP BY 1",
+            "SELECT s.depth > 0, sum(o.size)::bigint FROM hub.context_object o"
+            " JOIN hub.session s ON s.id = o.session_id WHERE o.org_id = %s AND o.kind = 'context' GROUP BY 1",
             desk.org,
         )
     }

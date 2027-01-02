@@ -82,8 +82,8 @@ restored rows of `subscription_usage` (migration `20261225031248_subscription_us
 constraints of a workgroup are worth, from its restored settings events and constraints (migration
 `20261231214800_merge_constraints_state`), and the community figures of each reader, from the restored members and
 messages (migration `20270101140428_community_reader`), the stored bytes of an organization, from the restored
-checkpoints and archives (migration `20270102140412_context_use`), and the tasks that took part in a pull request with their
-number, from the restored involvement rows and links (migration `20270102011538_pr_task_part`), so the
+checkpoints and archives (migration `20270102140412_context_use`), and the tasks that took part in a pull request
+with their number, from the restored involvement rows and links (migration `20270102011538_pr_task_part`), so the
 restored hub holds the source's rows."""
 COMPUTED_EXCLUDED = "task_figure"
 """The table no export carries whose row the trigger of `hub.task` gives every restored task, still without a figure:

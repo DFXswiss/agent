@@ -395,20 +395,7 @@ class Checkpointer:
         """The new object, None for an unchanged archive; `_Stop` when no checkpoint is taken now."""
         env = self.env
         sid = due.session_id
-        async with env.sessions.transaction() as conn:
-            session = await records.get(conn, sid)
-        if session is None:
-            raise _Stop("session_gone")
-        child = session.depth != 0
-        if child and session.vm_id is None:
-            raise _Stop("never_started")  # no guest ever held it: nothing to archive, and the hub learns why
-        vm = None if session.vm_id is None else await vm_records.get(env.db, session.vm_id)
-        if vm is None or vm.state == "deleted":
-            raise _Stop("vm_gone")
-        if vm.state != "running":
-            raise _Stop("vm_not_running", wait=True)
-        if child:
-            await self._archivable(session)
+        session, vm = await self._exportable(sid)
         # the hub's rule of what the checkpoint leaves out: to the guest with the order, else applied by `strip`
         ordered, applied = await self._exclude(vm.id)
         tips, body, counted, modes = await self._trees(sid, vm.id, ordered)
@@ -460,7 +447,7 @@ class Checkpointer:
             state = archive.git_state(stripping.unsaved)
             stored = await bulkio.run(self._seal, session, key, sealed_tar)
             references = [_reference(tip).json() for tip in tips]
-            if child:
+            if session.depth != 0:
                 # marked only now: `_new_object` builds every object alike, and the row is written with the mark
                 stored = replace(stored, child=True)
             counted_files = None if stripping.unsaved is None else stripping.unsaved.files
@@ -480,6 +467,25 @@ class Checkpointer:
             f" bytes={stored.bytes} workspace={state} {stripping.line()}"
         )
         return stored
+
+    async def _exportable(self, sid: str) -> tuple[records.LocalSession, vm_records.VmRow]:
+        """The session and its running VM; `_Stop` when nothing can be exported now."""
+        env = self.env
+        async with env.sessions.transaction() as conn:
+            session = await records.get(conn, sid)
+        if session is None:
+            raise _Stop("session_gone")
+        child = session.depth != 0
+        if child and session.vm_id is None:
+            raise _Stop("never_started")  # no guest ever held it: nothing to archive, and the hub learns why
+        vm = None if session.vm_id is None else await vm_records.get(env.db, session.vm_id)
+        if vm is None or vm.state == "deleted":
+            raise _Stop("vm_gone")
+        if vm.state != "running":
+            raise _Stop("vm_not_running", wait=True)
+        if child:
+            await self._archivable(session)
+        return session, vm
 
     async def _archivable(self, session: records.LocalSession) -> None:
         """`_Stop` when no final archive of the subagent can be taken now (`final_archive`), asked before the export,

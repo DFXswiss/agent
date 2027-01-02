@@ -120,13 +120,12 @@ def test_an_end_no_guest_reported_is_archived_or_its_reason_recorded(rig: Rig) -
         main = await ck.pk.add_session(5, state="idle")
         now = ck.contexts.now()
         async with env.pool.connection() as conn:
-            await conn.execute("UPDATE runner.session SET state = 'stopped', ended_at = %s WHERE id = %s", (now, sid))
+            ended = "UPDATE runner.session SET state = 'stopped', ended_at = %s WHERE id = %s"
+            for at, session in ((now, sid), (now - store.ENDED_WITHIN, before), (now, main)):
+                await conn.execute(ended, (at, session))
             await conn.execute(
                 "UPDATE runner.session SET state = 'failed', ended_at = %s, vm_id = NULL WHERE id = %s", (now, unplaced)
             )
-            long_ago = now - store.ENDED_WITHIN
-            await conn.execute("UPDATE runner.session SET state = 'stopped', ended_at = %s WHERE id = %s", (long_ago, before))
-            await conn.execute("UPDATE runner.session SET state = 'stopped', ended_at = %s WHERE id = %s", (now, main))
         worker = Checkpointer(ck.contexts)
         assert await worker.round() == 2
         found = {item["session_id"]: item["detail"] for item in await ck.audits(ACTION)}
