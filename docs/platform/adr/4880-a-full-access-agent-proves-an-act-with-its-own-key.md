@@ -53,6 +53,9 @@ A revocation takes the same order, so it comes either before the act, which is t
 Every statement of the hub that locks or changes an agent's row comes after the audit lock, whether it ends the agent or not.
 The one exception is the time of the agent's last use (`agents.keys.touch`): a single update in a transaction of its own, which waits for nothing while it holds the row.
 `tests/platform/hub/contexts/test_row_locks.py` lists these statements with their order (`AGENT_WRITES`) and fails for a new one.
+A confirmation and a conversion also append to the logs of the person's organizations.
+They lock the rows of these organizations before the audit lock, in the order of their IDs (`orgs.logs.lock_orgs`), because every append to a log takes the two in this order.
+`tests/platform/hub/agents/test_org_rows_lock_order.py` runs both against a writer that holds such a row.
 
 ### 3. The agent's own signature
 

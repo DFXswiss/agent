@@ -309,6 +309,30 @@ export interface RequestView {
   /** The relayed picture of a check for humans of a subscription login (`openPicture`); null or absent without a
    * verified one. */
   readonly picture?: LoginPicture | null;
+  /** An automatic login that waits for memory on its device (`agent_hub.requests.places`); null or absent when it does
+   * not wait. */
+  readonly waits?: Waits | null;
+}
+
+/** Since when a login waits (Unix ms) and its place in the queue, both as the hub stored them. */
+export interface Waits {
+  readonly since: number;
+  readonly place: number;
+}
+
+/** `waits` of `GET /v1/device-requests/{id}`; an older hub sends none, and a malformed one is no answer. */
+function readWaits(value: unknown): Waits | null {
+  if (value === undefined || value === null) return null;
+  if (!isRecord(value) || !Number.isSafeInteger(value.place)) throw new HubError('unavailable', 200);
+  return { since: readTime(value.since), place: value.place as number };
+}
+
+function readTime(value: unknown): number {
+  try {
+    return parseTime(value);
+  } catch {
+    throw new HubError('unavailable', 200);
+  }
 }
 
 function checkResponseHeader(header: Fields, prepared: PreparedRequest, userId: string, seq: number): void {
@@ -352,15 +376,12 @@ export async function readRequest(context: RequestsContext, prepared: PreparedRe
   ) {
     throw new HubError('unavailable', 200);
   }
-  let expiresAt: number;
-  try {
-    expiresAt = parseTime(view.expires_at);
-  } catch {
-    throw new HubError('unavailable', 200);
-  }
-  const responses = await Promise.all(view.responses.map((item) => openOne(context, prepared, item)));
+  const expiresAt = readTime(view.expires_at);
+  const waits = readWaits(view.waits);
+  const opened = await Promise.all(view.responses.map((item) => openOne(context, prepared, item)));
+  const responses = opened.sort((a, b) => a.seq - b.seq);
   const picture = await openPicture(context, prepared, view.picture);
-  return { id: prepared.id, state: view.state, expiresAt, responses: responses.sort((a, b) => a.seq - b.seq), picture };
+  return { id: prepared.id, state: view.state, expiresAt, responses, picture, waits };
 }
 
 /** The kinds a device sends a picture for (`agent_hub.requests.store.PICTURE_KINDS`). */

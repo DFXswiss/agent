@@ -328,7 +328,7 @@ def test_a_run_of_repository_deliveries_settles_the_figures_once_at_the_end_of_t
 
 
 @pytest.mark.timing
-def test_the_page_of_150_repositories_and_1000_open_pull_requests_stays_below_100_ms(
+def test_the_page_of_150_repositories_and_1000_open_pull_requests_stays_below_the_maximum(
     desk: Desk, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setitem(limits.PER_MINUTE, "session", 100_000)

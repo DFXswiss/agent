@@ -12,6 +12,7 @@ Amended by [ADR-3245](3245-two-branches-never-conflict-in-a-result-list.md) (202
 Its point 23 is amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md): the rows of the heavy runs and the repair of a red run come after a clean Review 1 as well; the rows keep the reviews since ADR-3588, the repair does not.
 Amended by [ADR-4405](4405-a-review-record-follows-the-true-head-and-an-admins-task-may-give-it.md) (2026-12-29): outside the core repositories a head only a session's read named is compared once the hub's own read or a registration names it, however late that registration arrives.
 Amended on 2026-12-29: the hub carries no review to a head that changes no file against its base, because nothing of what was reviewed is left; the comparison names `own_change`.
+Amended on 2027-01-02, on the owner's order of that day: every clean merge of the base branch keeps the reviews, and where the comparison cannot prove one, that is a defect of the hub ([amendment](#amendment-of-2027-01-02-every-clean-merge-keeps-the-reviews)).
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-87](../KONZEPT.md#e-87), [E-93](../KONZEPT.md#e-93)
 - Deviates from DESIGN.md: no
@@ -44,7 +45,7 @@ Amended on 2026-12-29: the hub carries no review to a head that changes no file 
    Only the line numbers may differ, and where the base branch changed the file as well, the unchanged and removed lines of each hunk have to stand exactly once in the file at the old and at the new merge base.
    The base branch has to have left the lines around them alone, on each side up to a line that stands only once in both texts or to the end of the file.
    Every shortest line diff between the file at the two merge bases has to leave these lines where they are, so no other reading of what the base branch did puts the change elsewhere.
-   Where the place is not certain, or the base branch removed and added more than 500 lines of the file, the head gets a new review.
+   Where the place is not certain, or the base branch removed and added more than 500 lines of the file, the built comparison proves nothing and carries no review; for a clean merge that is a defect (amendment of 2027-01-02).
    Otherwise a merge could put the same lines beside another place that looks the same, also where the base branch changed the reviewed place and an equal one was left over or came new elsewhere.
    A file for which GitHub gives no patch, such as an image or a renamed file, is the same when its content is the same at both heads and at both merge bases.
    A patch that does not hold every added and removed line GitHub counts for the file is read as none.
@@ -55,7 +56,8 @@ Amended on 2026-12-29: the hub carries no review to a head that changes no file 
 3. A conflict resolution therefore voids the review, because it changes the patch.
    So does an edit of the base branch within the three lines around a change, unless the file is the automatic merge of both sides (point 19).
 4. The exceptions are CSV files and the Markdown files that were in conflict ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)).
-5. Anything else voids the review, and so does everything the hub cannot tell: an own commit that changes another file than CSV, a merge of another branch, more than 20 commits, 300 files or more, a file whose content GitHub does not give, or a repeated refusal of GitHub.
+5. An own commit that changes another file than CSV and a merge of another branch void the review.
+   The built comparison also carries nothing where the hub cannot tell: more than 20 commits, 300 files or more, a file whose content GitHub does not give, or a repeated refusal of GitHub; for a clean merge each of these is a defect (amendment of 2027-01-02).
 6. This holds for Review 1 and Review 2, and only for a review record without an open merge blocker.
    While the newest record of either run names a merge blocker, neither run is carried, whichever was recorded first: taking the base branch in never clears a blocker.
    So a run is carried again only once the other one was repeated without a blocker.
@@ -117,10 +119,27 @@ Amended on 2026-12-29: the hub carries no review to a head that changes no file 
     The rows alone need no new review ([ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) point 6).
 24. The rule is defined in `docs/a38.md` (section "Review records") alone, for every repository; another repository only refers to it.
 
-What stays uncovered: a file both sides changed with only blank or repeated lines between the two changes, and any file over 5 MiB whose text the comparison needs, get a new review.
+What the comparison does not cover yet, a defect since the amendment of 2027-01-02: a file both sides changed with only blank or repeated lines between the two changes, and any file over 5 MiB whose text the comparison needs.
 A text file between 1 MB and 5 MiB is compared like a smaller one: GitHub's answer for its path holds no text, so the hub reads its blob and takes it only in its full size.
 Before that was added, 20 of the 268 heads compared on 2026-12-27 lost their reviews as `too_large`; the ones a clone could still show all changed `docs/platform/spec/03-api.md` (1.2 MB).
 The harm accepted with it: where code reads a CSV file as its data or configuration, a head can change its rows without a review; the checks at the new head are what covers it.
+
+## Amendment of 2027-01-02: every clean merge keeps the reviews
+
+The owner's rule of 2027-01-02:
+
+25. A review judges what the pull request changes.
+    A new commit on the base branch never invalidates Review 1 or Review 2 of a feature branch.
+26. A head that took the base branch in without a change made by hand keeps both reviews, also when the merge touches files the pull request changes, and the hub carries their records over without a new review.
+27. Only the author's own new content needs a review: a new commit of the branch's own, or a conflict resolved by hand, and of a conflict only the resolved hunks ([ADR-3099](3099-the-review-of-a-conflict-resolution-reads-only-the-resolution.md)).
+    The exceptions for CSV files and for Markdown conflicts ([ADR-3588](3588-csv-files-are-no-change-and-a-markdown-conflict-keeps-the-reviews.md)) stay, and so does an open merge blocker (point 6), which was never a clean review.
+28. At the new head the light checks have to be green, and the rows of the heavy runs are owed as their rules say.
+29. The comparison of points 1 to 3 and 19 is how the hub tells a clean merge from one with a change made by hand.
+    It may not ask for more than that: where it carries nothing over to a clean merge, that is a priority 1 defect of the hub, repaired in the comparison and never answered by a new rule that asks for the review.
+    The limits of points 2 and 5, the several merge bases of ADR-3588 point 9 and a review given after a change of the base that is not carried (point 6, `retargeted`) are such defects.
+    A review given before the pull request moved to the working branch read another change, so it is not carried; that is no effect of a new commit on `develop`.
+30. Until a defect is repaired the hub carries no record it cannot prove, because a change made by hand in a merge commit must not pass as a clean merge.
+    The head then still gets a review, and the defect is reported.
 
 ## Alternatives not taken
 

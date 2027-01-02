@@ -35,7 +35,8 @@ Never printed: keys, tokens, codes, decrypted content.
 
 `last_origin_seq` is the highest number the device assigned: the highest stored item, or the hub position adopted by a
 wiped store that has not written an item since (DR-01; the outbox is empty then, KOR-10); `next_origin_seq` is the
-number the next item takes (`sync.outbox.enqueue`). `position=unknown`: the store has not learned the hub's position
+number the next item takes (`sync.outbox.enqueue`), while a range of items is open the one behind it
+(`sync.outbox.UNPROVEN`). `position=unknown`: the store has not learned the hub's position
 yet (fresh or wiped, before the first reconnect); `pushed_origin_seq` is shown as 0 then and the numbers are not final
 (the items are renumbered to follow the hub's position when it is adopted).
 """
@@ -69,6 +70,7 @@ EXIT_OK = 0
 EXIT_FAILURE = 1
 WS_LAST_CONNECT = "hub_ws_last_connect"
 PUSHED = "pushed_origin_seq"
+UNPROVEN = "outbox_unproven"
 PLATFORM_STOPPED = "platform_stopped"
 
 
@@ -212,7 +214,7 @@ def cmd_status(_args: argparse.Namespace, ctx: Any) -> int:
         {
             "position": "known" if PUSHED in state else "unknown",
             "last_origin_seq": found["last"],
-            "next_origin_seq": found["last"] + 1,
+            "next_origin_seq": max(found["last"], int(state.get(UNPROVEN, "0") or 0)) + 1,
             "pushed_origin_seq": int(state.get(PUSHED, "0") or 0),
             "backlog": found["backlog"],
         },

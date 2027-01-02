@@ -331,6 +331,9 @@
     "agent_runner.quota.claims": {
       "/v1/device/renewal-claims": "credential"
     },
+    "agent_runner.login.slots": {
+      "/v1/device/sign-in-places": "execution:support"
+    },
     "agent_runner.requests.service": {
       "/v1/device/requests/{}": "execution:support",
       "/v1/device/requests/{}/{}": "execution:support"
