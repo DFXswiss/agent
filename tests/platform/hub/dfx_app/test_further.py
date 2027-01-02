@@ -15,6 +15,7 @@ import asyncio
 import itertools
 import logging
 import threading
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -40,7 +41,7 @@ from agent_hub.dfx_app.provider import (
 )
 from agent_hub.dfx_app.reader_app import ReaderApp
 from agent_hub.dfx_app.tokens import HubTokens
-from agent_hub.github_access import INSTALLED_RETRY_SECONDS, Scope
+from agent_hub.github_access import INSTALLED_RETRY_SECONDS, Scope, Seen
 from agent_hub.github_budgets import hub_meter
 from agent_hub.pulls.github_app import GitHubAppError
 from tests.platform.hub.dfx_app.support import (
@@ -378,7 +379,9 @@ def test_without_a_further_installation_nothing_is_asked(world: World, key: rsa.
         ({"account": {"id": GIFTS.account_id, "login": "gift-org", "type": "User"}}, "further_mismatch"),
         ({"app_id": APP_ID + 1}, "further_mismatch"),
         ({"id": 1}, "further_mismatch"),
-        ({"permissions": None}, "further_mismatch"),  # no permission dictionary: no grant (Review 2 of #4357)
+        ({"permissions": None}, "further_unclear"),  # no permission dictionary: no grant (Review 2 of #4357)
+        ({"account": {"id": 0, "login": "gift-org", "type": "Organization"}}, "further_unclear"),
+        ({"suspended_at": 0}, "further_unclear"),
     ],
 )
 def test_a_definite_refusal_ends_that_installation_and_no_other(
@@ -391,6 +394,7 @@ def test_a_definite_refusal_ends_that_installation_and_no_other(
     outcome = made.verify_further()
     assert outcome[7373] == code
     assert isinstance(outcome[8484], Further)
+    assert made.further_pending() == (code == "further_unclear")  # an answer out of its form is asked for again soon
     assert _code(made) == "repo_outside_account"
     with pytest.raises(DfxAppError) as raised:  # also a client made before
         client.request("GET", f"/repos/{GIFT}/pulls")
@@ -398,6 +402,61 @@ def test_a_definite_refusal_ends_that_installation_and_no_other(
     assert not [kept for kept in made.kept_keys() if kept.installation_id == 7373]
     assert _rest(_reader(world, made), "third-org/site").data == {}
     _own_works(world, made)
+
+
+def _looking(world: World, made: DfxAppProvider) -> Callable[[], Seen]:
+    """A look at the scope a hundred seconds later, after the organization's list and GitHub's answer were read."""
+    scope = Scope(TENANT, reach=made.reach_answer, clock=lambda: world.own.clock[0], wall=lambda: world.own.clock[0])
+    listed = SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchall=lambda: [(GIFT,)]))
+
+    def look() -> Seen:
+        world.own.clock[0] += 100
+        scope.refresh(listed)
+        scope.refresh_installed(anew=True)
+        return scope.seen()
+
+    return look
+
+
+def test_what_the_hub_reaches_holds_from_the_oldest_read_of_the_further_installations(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    """Their part of an answer comes from their last check, good or a refusal, and from the organization's list."""
+    began = world.own.clock[0]
+    made = _verified(world, key)
+    look = _looking(world, made)
+    seen = look()
+    assert (seen.permission(TENANT, GIFT), seen.read_on) == (True, began)
+    world.failing.append("gifts")
+    made.verify_further()  # no answer: the last check still counts
+    assert look().read_on == began
+    world.failing.clear()
+    world.gifts.installation_status = 404
+    refused = world.own.clock[0]
+    made.verify_further()
+    seen = look()
+    assert (seen.permission(TENANT, GIFT), seen.read_on) == (False, refused)
+    world.named = ()
+    unnamed = world.own.clock[0]
+    made.verify_further()
+    seen = look()
+    assert (seen.permission(TENANT, GIFT), seen.read_on) == (False, unnamed)
+
+
+def test_an_answer_out_of_its_form_does_not_decide_what_the_installation_reaches(
+    world: World, key: rsa.RSAPrivateKey
+) -> None:
+    made = _verified(world, key)
+    look = _looking(world, made)
+    whole = dict(world.gifts.installation)
+    world.gifts.installation["account"] = {"id": 0, "login": "gift-org", "type": "Organization"}
+    assert made.verify_further() == {7373: "further_unclear"}
+    seen = look()
+    assert (seen.reaches(GIFT), seen.permission(TENANT, GIFT)) == (False, None)
+    _own_works(world, made)
+    world.gifts.installation.update(whole)
+    assert look().permission(TENANT, GIFT)  # the next answer asks for it by itself
+    assert not made.further_pending()
 
 
 def test_a_removed_installation_and_a_withdrawn_name_end_it(world: World, key: rsa.RSAPrivateKey) -> None:

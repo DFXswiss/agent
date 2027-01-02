@@ -233,9 +233,11 @@ Amended on 2027-01-02 ([#5644](https://github.com/DFXswiss/agent/pull/5644)): th
     The pull request lists each row such a VM had to measure under "Not finished", and the run names the repository and the code.
     For good are the answers 301, 308, 404, 410 and 451, a repository the hub has no name for, one the organization does not list or did not give to its installation, and an installation that is missing, suspended, not chosen or not the one of the hub's setting.
     The repositories and the permissions of the installation are what the hub read at GitHub up to ten minutes ago, so a refusal by them ends a run only when they were read after a VM of it asked for its source.
+    What an installation on a further account reaches comes from the last check of that installation, so the oldest of these reads counts.
     Until then the VM waits: the hub reads them again every five minutes, so a repository that was just added or renamed gets its run.
+    The failure ends the run only while the VM it was found for is still placed, which the hub reads again once it holds the run: when that VM ended meanwhile, the run goes on to its next step.
     Any other failure may be over soon: the VM waits for its source for ten minutes at most and is repeated once (point 6).
-    Such are an error of GitHub, a limit of requests, a 403, a temporary redirect (307), a 302 without an address the hub trusts, which it never follows, an answer about the App or its installation that lacks a fact (`identity_unclear`), and lists of the organization or its accounts that are not read completely yet.
+    Such are an error of GitHub, a limit of requests, a 403, a temporary redirect (307), a 302 without an address the hub trusts, which it never follows, an answer about the App or its installation that lacks a fact or has one out of its form (`identity_unclear`), and lists of the organization or its accounts that are not read completely yet.
     A code the hub does not know counts as such a failure, so it ends no run.
 20. A run under way that nothing moved for 2 hours and 15 minutes stands still, and the hub says so (`agent_hub.measuring.standstill`).
     A run moves with its start, its plan, and every VM of it that is there, ends after its start or is lost.

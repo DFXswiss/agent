@@ -254,7 +254,8 @@ class Answer:
     failed_at: float | None = None
     """When the last read failed (None: the last read answered); the next is due after `INSTALLED_RETRY_SECONDS`."""
     began_on: float | None = None
-    """The wall time at which the ask of that answer began (None: never)."""
+    """The wall time from which that answer holds: when its ask began, or an older read its source says the answer rests
+    on as well, as the last check of a further installation (`Scope._ask`); None: never."""
     answered_on: float | None = None
     failed_on: float | None = None
     answers: int = 0
@@ -347,7 +348,8 @@ class Scope:
         self._reach = reach
         """The source of several installations (ADR-2842), asked in place of `installed`: the repositories and, in the
         same answer, whether it may lack those of a further installation; a third value, where the source gives one, is
-        what the same answer said of each repository beside its name (`_ask`)."""
+        what the same answer said of each repository beside its name, and a fourth the wall time of the oldest earlier
+        read the answer rests on (`_ask`)."""
         self._clock = clock
         self._wall = wall
         self._listed: frozenset[str] = frozenset()
@@ -416,21 +418,23 @@ class Scope:
         kept = INSTALLED_RETRY_SECONDS if last.partial else INSTALLED_SECONDS
         return last.installed_at is None or now - last.installed_at >= kept
 
-    def _ask(self) -> tuple[frozenset[str], bool, Mapping[str, Any] | None] | None:
-        """The source's answer: the repositories, whether it may lack some, and what the same answer said of each
-        beside its name (None: a source that says none, `_publish`); None for no answer."""
+    def _ask(self) -> tuple[frozenset[str], bool, Mapping[str, Any] | None, float | None] | None:
+        """The source's answer: the repositories, whether it may lack some, what the same answer said of each beside its
+        name (None: a source that says none, `_publish`), and when the oldest earlier read it rests on began (None: it
+        rests on this ask alone); None for no answer."""
         if self._reach is not None:
             reached = self._reach()
             if reached is None:
                 return None
             # the one answer of the shared App carries the facts of its names (`DfxAppProvider.reach_answer`)
-            return reached[0], reached[1], reached[2] if len(reached) > 2 else None
+            facts = reached[2] if len(reached) > 2 else None
+            return reached[0], reached[1], facts, reached[3] if len(reached) > 3 else None
         whole = getattr(self._source, "answer", None)
         if whole is not None:  # the names with their facts, of one ask (`InstalledRepositories.answer`)
             answered = whole()
-            return None if answered is None else (answered[0], False, answered[1])
+            return None if answered is None else (answered[0], False, answered[1], None)
         found = None if self._source is None else self._source()
-        return None if found is None else (found, False, None)
+        return None if found is None else (found, False, None, None)
 
     def refresh_installed(self, *, anew: bool = False) -> bool:
         """Ask GitHub again which repositories the installation reaches when due (never inside a request or a
@@ -452,7 +456,9 @@ class Scope:
             if found is None:
                 self._publish(asked, now, None)
                 return verified and not anew
-            self._publish(asked, now, (found[0], found[1]), facts=found[2], began=began)
+            repos, partial, facts, read_on = found
+            began = began if read_on is None else min(began, read_on)
+            self._publish(asked, now, (repos, partial), facts=facts, began=began)
         return verified
 
     def _number(self) -> int:
@@ -470,8 +476,8 @@ class Scope:
         facts: Mapping[str, Any] | None = None,
         began: float | None = None,
     ) -> None:
-        """Put the result of ask number `asked`, begun at `now` (`began` by the wall clock, None: just now), in place of
-        the last one (None: a failed ask, which keeps GitHub's last answer); a result that comes after the one of a
+        """Put the result of ask number `asked`, begun at `now` (`began`: `Answer.began_on`, None: just now), in place
+        of the last one (None: a failed ask, which keeps GitHub's last answer); a result that comes after the one of a
         later ask is dropped. `facts` are what the same answer said of each repository beside its name: they take their
         place in the same assignment as the names, under the same check of the ask's number, so a dropped or failed
         result changes neither. None is an answer that says none, which keeps the facts there are."""

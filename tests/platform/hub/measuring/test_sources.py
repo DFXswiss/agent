@@ -478,6 +478,39 @@ def test_a_repository_is_refused_for_good_only_by_an_answer_from_after_the_vm_as
 
 
 @pytest.mark.parametrize("granted", [True, False])
+def test_a_repository_on_a_further_account_is_refused_only_by_a_check_from_after_the_vm_asked(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, key: rsa.RSAPrivateKey, granted: bool
+) -> None:
+    """GitHub's answer was asked for after the VM asked, but its part of a further account is that of the last check."""
+
+    def wall() -> float:
+        return float(scene.now().timestamp())
+
+    checked: list[tuple[frozenset[str], float]] = [(frozenset({"dfxswiss/other"}), wall())]
+    scope = github_access.Scope(
+        app.TENANT, reach=lambda: (checked[0][0], False, {}, checked[0][1]), clock=wall, wall=wall
+    )
+
+    def read_all() -> None:
+        later(scene, timedelta(seconds=1))
+        read_list(scope, NAME)
+        scope.refresh_installed(anew=True)
+
+    github = app.GitHub(answers={("GET", TARBALL): (302, b"", {"location": LINK})})
+    read_all()
+    run, device = asked_after(scene, monkeypatch, reader_of(github, key, scope))
+    read_all()
+    assert fetched(scene) == 0
+    assert ask(scene, *device)["state"] == "waiting"
+    assert kept(scene, run) == ("measuring", None, None, None)
+    checked[0] = (frozenset({NAME}) if granted else checked[0][0], wall())
+    read_all()
+    assert fetched(scene) == int(granted)
+    assert ask(scene, *device)["state"] == ("ready" if granted else "gone")
+    assert kept(scene, run)[3] == (None if granted else "not_permitted")
+
+
+@pytest.mark.parametrize("granted", [True, False])
 def test_a_permission_is_missing_for_good_only_by_a_verification_from_after_the_vm_asked(
     scene: Moves, monkeypatch: pytest.MonkeyPatch, key: rsa.RSAPrivateKey, granted: bool
 ) -> None:
@@ -505,10 +538,17 @@ def test_a_permission_is_missing_for_good_only_by_a_verification_from_after_the_
     [
         ({"account": {"login": "DFXswiss", "type": "Organization"}}, None),
         ({"permissions": None}, None),
+        ({"account": {"id": 0, "login": "DFXswiss", "type": "Organization"}}, None),
+        ({"app_id": 0}, None),
+        ({"target_type": ""}, None),
+        ({"suspended_at": 0}, None),
+        ({"permissions": {**app.FULL, "contents": 0}}, None),
         ({"app_id": 1}, "installation_mismatch"),
+        ({"account": {"id": 9999, "login": "DFXswiss", "type": "Organization"}}, "installation_mismatch"),
+        ({"suspended_at": "2026-12-26T00:00:00Z"}, "installation_suspended"),
     ],
 )
-def test_an_answer_about_the_installation_that_lacks_a_fact_ends_no_run(
+def test_an_answer_about_the_installation_that_lacks_a_fact_or_its_form_ends_no_run(
     scene: Moves, monkeypatch: pytest.MonkeyPatch, key: rsa.RSAPrivateKey, change: dict[str, Any], code: str | None
 ) -> None:
     github = app.GitHub(answers={("GET", TARBALL): (302, b"", {"location": LINK})})

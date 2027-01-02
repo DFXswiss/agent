@@ -182,7 +182,7 @@ NO_CLIENT = frozenset(
         *("installation_mismatch", "installation_missing", "installation_suspended"),
         *("head_read_unverified", "head_read_stale", "head_read_mismatch", "head_read_not_configured"),
         *("head_read_unbound", "head_read_ambiguous", "head_read_same_as_primary", "head_read_suspended"),
-        *("head_read_installation_missing", "identity_unclear"),
+        *("head_read_installation_missing", "head_read_unclear", "identity_unclear"),
     }
 )
 """The lasting refusals of the provider while the client of a start is made (`DfxAppProvider._client`), before its first

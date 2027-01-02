@@ -269,12 +269,17 @@ def unsourced(
     """A placed VM cannot get the source of the repository `lacks`, for the reason `why`, and so no later VM of its run
     can: keep both at the run and end its jobs but for the VMs that have their source, whose results count as ever. The
     next `settle` moves the run on. The devices that hold an ended VM, as `stop` names them; None, and nothing done,
-    when the job is not placed so any more."""
-    found = connection.execute(
-        "SELECT run_id FROM hub.measuring_job WHERE id = %s AND attempts = %s AND state = 'placed'", (job_id, placement)
-    ).fetchone()
+    when the job is not placed so any more. That is read under the lock of the run, which `settle` needs to move it on:
+    while this VM is placed, the run has no job of its next state that the failure could end."""
+    found = connection.execute("SELECT run_id FROM hub.measuring_job WHERE id = %s", (job_id,)).fetchone()
     run = None if found is None else _run(connection, found[0])
     if run is None or run[2] not in (rules.MEASURING, rules.ENTERING):
+        return None
+    placed = connection.execute(
+        "SELECT 1 FROM hub.measuring_job WHERE id = %s AND attempts = %s AND state = 'placed' FOR UPDATE",
+        (job_id, placement),
+    ).fetchone()
+    if placed is None:
         return None
     connection.execute("UPDATE hub.measuring_run SET lacks = %s, lacks_why = %s WHERE id = %s", (lacks, why, run[0]))
     devices = _end_jobs(connection, run[0], rules.SOURCE_MISSING, now, but=_SOURCED)

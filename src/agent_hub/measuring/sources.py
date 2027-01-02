@@ -76,7 +76,8 @@ LASTING = frozenset(
 
 `not_permitted` and `permission_missing` rest on what the hub read at GitHub some minutes ago, which may be over, as
 after a repository was added to the installation or renamed. They end a run only when that was read after a VM of it
-asked for its source (`_lacking`); until then the VM waits, and the hub reads both again within `GIVE_UP`.
+asked for its source (`_lacking`); until then the VM waits, and the hub reads each part of it again every few minutes:
+its own installation, the further ones and their list. The oldest of these reads counts (`Scope.seen`).
 
 Every other code counts as one that may pass, also an unknown one, so it never ends a run. Out on purpose:
 

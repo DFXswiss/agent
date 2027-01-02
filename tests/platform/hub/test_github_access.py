@@ -410,6 +410,17 @@ def test_a_look_at_the_scope_says_when_the_older_of_its_two_reads_began() -> Non
     assert scope.seen().read_on == 105 + github_access.INSTALLED_SECONDS  # now the list is the older one
 
 
+@pytest.mark.parametrize(("earlier", "holds"), [(40.0, 40.0), (None, 100.0), (140.0, 100.0)])
+def test_an_answer_that_rests_on_an_earlier_read_holds_from_that_read(earlier: float | None, holds: float) -> None:
+    """As the repositories of a further installation, which come from its last check; never from after the ask."""
+    answer: tuple[Any, ...] = (frozenset({"synthetic-org/alpha"}), False, {}, earlier)
+    scope = github_access.Scope(ORG_A, reach=lambda: answer, clock=lambda: 100.0, wall=lambda: 100.0)
+    scope.refresh(SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchall=list)))
+    scope.refresh_installed()
+    assert scope.seen().read_on == holds
+    assert scope.answered_on == 100.0
+
+
 def _wait(done: Callable[[], bool]) -> bool:
     """Whether `done` came true within ten seconds: only the order of the threads is waited for, no interval."""
     ends = time.monotonic() + 10

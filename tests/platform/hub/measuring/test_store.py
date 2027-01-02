@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shutil
+import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -350,6 +352,79 @@ def test_a_missing_source_ends_what_waits_for_it_alone(writer: psycopg.Connectio
     assert store.lost(writer, take(writer), "vm_lost", NOW)
     assert store.lost(writer, take(writer), "vm_lost", NOW)
     assert state(writer, run_id) == ("failed", "enter_unfinished")  # not for the source its tests lacked
+
+
+@pytest.mark.parametrize("ends", ["done", "lost", "nothing"])
+def test_a_missing_source_ends_nothing_once_its_vm_is_gone(
+    writer: psycopg.Connection[Any],
+    repo: UUID,
+    migrated_db: HubDatabase,
+    monkeypatch: pytest.MonkeyPatch,
+    ends: str,
+) -> None:
+    """The last VM of the run ends, and `settle` makes the jobs that enter its results, right before the run is locked
+    for the failure of that VM: those jobs stay. A VM that was lost meanwhile keeps its repetition."""
+    run_id, jobs = measuring(writer, repo)
+    for name in ("pulls", "times"):
+        assert store.finished(writer, jobs[name], [report(PULLS)] if name == "pulls" else [], NOW)
+    last, lacks, locks = jobs["tasks"], (listed(writer, "invented-org/beside"), "not_permitted"), store._run
+
+    def meanwhile(connection: psycopg.Connection[Any], ident: UUID) -> store.Run | None:
+        monkeypatch.setattr(store, "_run", locks)
+        with migrated_db.connect(migrated_db.writer_role, autocommit=True) as other:
+            if ends == "done":
+                assert store.finished(other, last, [report(TASKS)], NOW)
+            elif ends == "lost":
+                assert store.lost(other, last, "vm_lost", NOW)
+            assert store.settle(other, NOW) == ([run_id] if ends == "done" else [])
+        return locks(connection, ident)
+
+    monkeypatch.setattr(store, "_run", meanwhile)
+    with writer.transaction():
+        told = store.unsourced(writer, last.job_id, last.number, *lacks, now=NOW)
+    assert told == ([DEVICE] if ends == "nothing" else None)
+    kept = writer.execute("SELECT state, lacks, lacks_why FROM hub.measuring_run WHERE id = %s", (run_id,)).fetchone()
+    if ends == "nothing":
+        assert kept == ("measuring", *lacks)
+        return
+    assert kept == ("entering" if ends == "done" else "measuring", None, None)
+    [waits] = store.waiting(writer, 5)
+    assert waits.kind == (rules.ENTER if ends == "done" else rules.TEST)
+    assert store.finished(writer, take(writer), [], NOW)
+    assert state(writer, run_id) == ("publishing" if ends == "done" else "entering", None)
+
+
+def test_a_missing_source_waits_for_a_report_under_way(
+    writer: psycopg.Connection[Any], repo: UUID, migrated_db: HubDatabase
+) -> None:
+    """The device reports the end of the VM in a transaction that is still open: the failure holds the run and waits
+    for the job, the report needs nothing of the run, and then the failure ends nothing."""
+    run_id, jobs = measuring(writer, repo)
+    for name in ("pulls", "times"):
+        assert store.finished(writer, jobs[name], [], NOW)
+    last, beside = jobs["tasks"], listed(writer, "invented-org/beside")
+    with (
+        ThreadPoolExecutor(max_workers=1) as threads,
+        migrated_db.connect(migrated_db.writer_role, autocommit=True) as other,
+        migrated_db.admin() as admin,
+    ):
+
+        def fails() -> list[UUID] | None:
+            with other.transaction():
+                return store.unsourced(other, last.job_id, last.number, beside, "not_permitted", now=NOW)
+
+        with writer.transaction():
+            assert store.finished(writer, last, [report(TASKS)], NOW)
+            failure = threads.submit(fails)
+            until = time.monotonic() + 30
+            asks = "SELECT cardinality(pg_blocking_pids(%s))"
+            while admin.execute(asks, (other.info.backend_pid,)).fetchone() == (0,):
+                assert time.monotonic() < until
+                time.sleep(0.01)
+            assert store.settle(writer, NOW) == []  # the run is locked: it is left to the next pass
+        assert failure.result(timeout=30) is None
+    assert job(writer, last.job_id, "state") == ("done",)
+    assert state(writer, run_id) == ("entering", None)
 
 
 def test_a_job_its_device_never_started_has_no_end(writer: psycopg.Connection[Any], repo: UUID) -> None:

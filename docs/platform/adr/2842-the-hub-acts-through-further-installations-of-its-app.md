@@ -34,6 +34,7 @@ Amended by [ADR-3765](3765-the-platform-decides-who-reaches-a-repository.md) (20
    - Its requests and holds go into a rate guard and a meter identity of its own.
    - The reader answers a hold there as `unavailable`, because `throttled` and `rate_limited` end the pass over all repositories.
    - A definite refusal (missing, suspended, another account, no longer named) ends it and drops its tokens.
+     An answer that lacks a fact or has one out of its form ends it as well, but does not decide what it reaches: the hub asks again every 30 seconds.
    - When GitHub gives no answer, its last verification stays; once that is older than 600 seconds, its tokens are refused, and its repositories stay in the scope.
    - When GitHub gave no answer since a start, the hub asks again every 30 seconds, and a merge request or another write there waits or goes back to its session instead of ending as outside the scope.
      Such a write holds no write to another account.
