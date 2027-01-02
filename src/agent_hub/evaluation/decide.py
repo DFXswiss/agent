@@ -1611,8 +1611,11 @@ class _Pass:
         self.renewed: list[tuple[UUID, int]] = []
         """The pull requests the looks and the step back found to decide, until their turn."""
         self.undecided: dict[tuple[UUID, int], None] = {}
-        """All of them, and all an event named, whose decision did not begin yet, wherever the pass keeps them: what an
+        """All of them that were not decided yet and whose own turn did not come, wherever the pass keeps them: what an
         error would lose."""
+        self.named: dict[tuple[UUID, int], None] = {}
+        """All an event named whose decision did not begin yet: an error would lose them too. Apart from `undecided`,
+        since one of them that failed has no turn of its own to come."""
         self.looked = False
         """Whether a look alone, or what events named, went ahead of the next step already, so it runs beside any
         further look (`_next`)."""
@@ -1624,8 +1627,9 @@ class _Pass:
 
     def close(self) -> None:
         """The end of a sweep, also of one that broke off: what is still owed is kept for a later one, which no wake
-        brings forward, so a failure never loops (`_LEFT_AT`), and the pages of what it committed are told."""
-        owed, self.owed, self.ending = self.owed, {}, set()
+        brings forward, so a failure never loops (`_LEFT_AT`), and the pages of what it committed are told. A find whose
+        own turn is still to come, in the next sweep or after an error, is not kept twice (`undecided`)."""
+        owed, self.owed, self.ending = [key for key in self.owed if key not in self.undecided], {}, set()
         if owed:
             _name(owed, _LEFT)
             _try_again()
@@ -1676,7 +1680,8 @@ class _Pass:
         """What runs next (`_take`); after an error what it left undecided goes over to the names."""
         left: dict[tuple[UUID, int], None] = {}
         if at is _At.RAISED:
-            left, self.undecided, self.renewed = self.undecided, {}, []
+            left = self.named | self.undecided
+            self.named, self.undecided, self.renewed = {}, {}, []
         return _take(at, batch=batch, looked=self.looked, renewed=bool(self.renewed), left=left)
 
     def step[T](self, work: Callable[[], T], at: _At = _At.STATEMENT) -> T:
@@ -1743,23 +1748,25 @@ class _Pass:
         self.step(partial(self._decide, key, named=named), at)
 
     def found(self, key: tuple[UUID, int], at: _At) -> None:
-        """Decide a pull request a look found, once: not when an event named it and the pass decided it since, also when
-        that happened right before this step."""
+        """The own turn of a pull request a look found: decide it, unless an event named it and the pass decided it
+        since, also when that happened right before this step. When that decision failed, this one repeats it once."""
 
         def work() -> None:
             if key in self.undecided:
-                self._decide(key, named=True)
+                self._decide(key, named=True, own=True)
 
         if key in self.undecided:
             self.step(work, at)
 
-    def _decide(self, key: tuple[UUID, int], *, named: bool) -> None:
+    def _decide(self, key: tuple[UUID, int], *, named: bool, own: bool = False) -> None:
+        """One decision, whose failure is logged and counted. A find whose decision failed stays `undecided` for its
+        `own` turn; when that fails, it waits for the retry (`owed`), so a failure is no loop."""
         changed: list[Decision] = []
         reviewed: UUID | None = None
         repo_id, number = key
         named = named or key in self.owed  # the cycle may come to one that is still owed
         self.ending.discard(key)
-        self.undecided.pop(key, None)
+        self.named.pop(key, None)
         try:
             with transaction(self.context.pool) as connection:
                 connection.execute(_DERIVED)
@@ -1779,6 +1786,8 @@ class _Pass:
             outcome, changed, reviewed = "failed", [], None
             if named:
                 self.owed[key] = None
+        if own or outcome != "failed":
+            self.undecided.pop(key, None)
         self.counted[outcome] = self.counted.get(outcome, 0) + 1
         for decision in changed:
             stored(decision, self.context.clock)
@@ -1794,12 +1803,12 @@ class _Pass:
         after `outdated` every view is looked at once more (`_Snapshot.walks`). At a `TURN` the
         first of what the looks found follows, and the others wait for the next one: so a stream of finds makes a walk
         twice as long at most."""
-        self.undecided.update(dict.fromkeys(seen.named))
+        self.named.update(dict.fromkeys(seen.named))
         if seen.walks:
             self.renewed = self.age(look=True)
-        self.renewed = [key for key in self.renewed if key not in seen.named]
         for key in sorted(seen.named):
             self.decide(key, named=True)
+        self.renewed = [key for key in self.renewed if key in self.undecided]
         if seen.at is _At.TURN:
             self.late(one=True)
         self.tell()
@@ -1884,7 +1893,7 @@ class _Pass:
         first, seen = self.next(_At.SWEEP, batch=batch)
         if not self.switches.enabled(E93_AGENT_DB_AUTHORITY):
             return
-        self.undecided.update(dict.fromkeys(seen.named))
+        self.named.update(dict.fromkeys(seen.named))
         try:
             self._sweep(sorted(seen.named), batch=batch, look=first is _Next.LOOK, walks=seen.walks)
         finally:
