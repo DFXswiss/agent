@@ -395,7 +395,8 @@ def confirm(
     (`changed` False). A remote pairing needs `handover_ct` (`400 handover_required`), a loopback pairing
     refuses it (`400 handover_unexpected`). The new form (`own`) is checked by `check_own`; the old form (`bundle_ct`)
     only from the agent of an account without a passkey (a browser gets `409 client_outdated`). The log batches of
-    the new form are the caller's (`agents.identity`)."""
+    the new form are the caller's (`agents.identity`). The audit lock comes before the agent's row, as in every writer
+    of one (`agents.fullaccess`, **Locks**)."""
     if by_agent:
         lock_user(connection, user)
         if has_passkey(connection, user):
@@ -407,6 +408,7 @@ def confirm(
             # agent (ADR-082 section 9.10); the old tab reloads
             raise HubError("client_outdated")
         lock_user(connection, user)
+    fullaccess.lock_audit(connection)
     row = connection.execute(
         "SELECT state, user_id, expires_at, bundle_ct, label_ct, claim_hash, remote, handover_ct, gen, cert, user_ct,"
         " kem_pub, sig_pub, session_id FROM hub.agent WHERE id = %s FOR UPDATE",

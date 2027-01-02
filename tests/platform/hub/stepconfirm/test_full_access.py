@@ -21,7 +21,6 @@ import pytest
 
 from agent_hub.agents import fullaccess, orchestrator, proof, revocation, store
 from agent_hub.agents import jobs as agent_jobs
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
 from agent_hub.auth import jobs as auth_jobs
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto import agent as agent_format
@@ -31,11 +30,16 @@ from agent_hub.crypto.keys import Identity
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.notifications.rules import Notification
-from tests.platform.hub.agents.support import TestAgent, agent_row, stored_agent, user_with_identity
+from tests.platform.hub.agents.support import (
+    TestAgent,
+    agent_row,
+    behind_the_audit_lock,
+    stored_agent,
+    user_with_identity,
+)
 from tests.platform.hub.auth.authenticator import FakeBrowser, seed_invite
 from tests.platform.hub.conftest import HubHarness, uuid7
 from tests.platform.hub.contexts.support import Checkpoints
-from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.merging.support import hosted_client, session_client
 
 ASK = proof.Ask.of("example_act", "example_target:1", b'{"exact":"content"}')
@@ -439,17 +443,11 @@ def test_the_end_of_a_devices_certification_voids_the_proofs_of_its_orchestrator
 
 
 def ends_behind_the_audit_lock(hub: HubHarness, agent_id: UUID, end: Callable[[], object]) -> None:
-    """`end` waits for the audit lock without the agent's row (`agents.fullaccess`, **Locks**): an act that holds the
-    lock reads the row at once. The other order would close a cycle."""
-    thread = threading.Thread(target=end)
-    with transaction(hub.pool) as holding:
-        holding.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
-        thread.start()
-        until_waiting(hub.pool, what="the end of the agent")
-        found = holding.execute("SELECT state FROM hub.agent WHERE id = %s FOR SHARE NOWAIT", (agent_id,)).fetchone()
-        assert found is not None
-        assert found[0] in ("confirmed", "active")
-    thread.join(20)
+    """`end` waits for the audit lock without the agent's row (`behind_the_audit_lock`), then ends the agent."""
+    with behind_the_audit_lock(hub, agent_id, end):
+        held = agent_row(hub, agent_id)
+        assert held is not None
+        assert held["state"] in ("confirmed", "active")
     row = agent_row(hub, agent_id)
     assert row is None or row["state"] == "revoked"
 

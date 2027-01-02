@@ -22,9 +22,11 @@ that of the root and, for a certification, the two of the device's enrollment. W
 the longest to verify, so a batch holds at most `rules.MAX_CERTIFICATIONS` of them.
 
 Lock order of the transaction: `PLATFORM_LOG_LOCK`, the rows of the organizations, the audit lock, which every writer of
-the chain waits for, and last the rows of the agents on a decertified device. Every revocation takes those two in this
-order (`agent_hub.agents.fullaccess`, Locks), so an append that holds the audit lock waits for an agent's row only while
-a transaction holds it that does not wait for the audit lock.
+the chain waits for, and last the rows of the agents on a decertified device. Every statement of the hub that locks or
+changes an agent's row comes after the audit lock (`agent_hub.agents.fullaccess`, Locks), but for the time of an
+agent's last use (`agent_hub.agents.keys.touch`), a single update in a transaction of its own. So no transaction waits
+for the audit lock while it holds an agent's row it locked or changed. `AGENT_WRITES` in
+`tests/platform/hub/contexts/test_row_locks.py` lists these statements, and its test fails for a new one.
 
 Stored entries were verified when they were appended; the batch is verified on top of the verified state of the stored
 log (`agent_hub.orgs.logs.platform_state`, kept per process at its head), and the route keeps the state after the batch
