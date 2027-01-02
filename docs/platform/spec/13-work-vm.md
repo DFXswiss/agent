@@ -1085,6 +1085,10 @@ block drop out quick on ! utunN proto udp from any to any user unknown
 `dns:` Cloudflare's two public resolvers (set per clone), no `param`; the clone gets fresh SSH host keys and
 machine-id at first boot (cloud-init new instance-id).
 ## 7. Capacity, lifetime, restart (temporary VMs, ADR-059 decisions 8 and 11)
+
+> Target of [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (2027-01-02, rule [E-112](../KONZEPT.md#e-112)): a work VM that has done its work is deleted completely, no idle work VM is stopped with a kept disk, and only a work VM its session expressly ordered kept stays, stored centrally and not on a device.
+> This section changes with the pull requests of steps 3, 5 and 6 of ADR-5898 and describes today's state until each of them is merged.
+
 - RAM budget of 05 §3.4 shared: a work VM holds `memory_mib` while `starting|running|deleting`.
   A new work VM is
   admitted by the device admission (05 §3.8: RAM above the host reserve, enough cores really idle - the host's reserve

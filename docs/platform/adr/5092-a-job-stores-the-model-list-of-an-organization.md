@@ -137,7 +137,8 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     The order of a round: first the rows whose time has come and the kept changes, then the batches from the newest to the older ones, each with half of the pairs the pass may still take, and one of every 4 pairs the job computes is of the oldest batch.
     What was named last is therefore computed next, and the oldest batch goes on under a steady stream of names until it is through and the next one is the oldest.
     A round asks with one statement for the urgent pairs and one per batch, for at most 4 batches: the 3 newest and the oldest; a batch between them waits until newer ones are through or it is the oldest.
-    A pair a pass stored is not computed again by the same pass for a kept change its row already holds: only when the time its new row names has come, when a further change is kept, or by the pass that follows the margin of such a change.
+    A pair a pass stored is not computed again by the same pass for a kept change its row already holds: only when the time its stored row names has come, when a further change is kept, or by the pass that follows the margin of such a change.
+    That time is read from the row as it is stored when the round asks, so a nearer time the sweep stored for the pair meanwhile is computed by the running pass as well.
     The sweep keeps its pause after each pair and ends no pass early: where the runner has a single thread for both jobs, a pass of the sweep still holds up the named job for its up to 40 pairs, which this decision does not change.
 16. **A stored row is answered only while it is valid for its pair and the current membership** (amendment of 2027-01-02, after findings of the review of #5584; migration `20270102073147_org_model_list_valid`).
     The mark of decision 14 says that the jobs live; it says nothing about one pair, so a row carries two facts of its own and one rule reads them (`agent_hub.models.lists.ANSWERED`), for the request, the frame of decision 7 and the order of the sweep.
@@ -149,9 +150,12 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
     A row with it is answered by its age alone, so it runs out five minutes after its own computation however long the failure lasts, as every row did before decision 14; the row of a computation that began after the failure clears it.
     The job that finds the failure stores it on the row at once; where that write fails as well, the failure stays owed in the memory of the process, and the sweep stores it before it renews its mark or does not renew it.
     The sweep computes a pair without a row that stands - none, one of an earlier membership, or one with a failed computation since - in its own share of every pass, after the minute a failed pair is left out.
+    A job leaves out at most 1,200 pairs at a time (`agent_hub.models.lists.MOST_LEFT_OUT`, as many as its pauses allow it to compute in that minute); beyond that number the pair that failed longest ago is left out no more and is due again, as its row says that a computation failed.
+    The statements that find the pairs (`DUE`, `NAMED`) read the pairs that are left out once into a set and look every member up in it, so their time does not grow with that number times the members, also as a prepared statement of a connection whose plan holds no values (amendment of 2027-01-02, #5887).
     The columns are nullable and no stored row is rewritten: a row from before the migration names no membership and is answered to nobody until it is computed again, which the sweep does in the share of the pairs without a list.
     The memory of what is owed is kept per hub process.
     The mark vouches only for what a pass established: the sweep renews it after the reads every pair depends on, its pairs and what they share, and not at the beginning of the pass as decision 14 first said.
+    The text of migration `20270102023127_org_model_list_alive` still names the beginning of every pass; this decision says when the mark is written.
     A pass that fails before it could judge its pairs renews nothing, so while passes keep failing every row runs out by its own age after five minutes, and the first pass that succeeds begins the mark anew.
     The named job writes no mark.
     A frame that fails after the commit of a row is logged (`models.lists_unannounced`) and is no failed computation of that row.
@@ -183,8 +187,9 @@ Status: Accepted (2027-01-01), to repair a finding by rule E-101 that a later re
   After an outage longer than five minutes at that volume the last row is answered again only when the sweep has computed all of them, about 40 minutes with one worker; a list is empty meanwhile and the frame follows its row.
 - Measured at a volume of 40,904 pairs in a test VM (`tests/platform/hub/models/test_model_lists_timing.py`): a pass over 40 pairs takes 0.5 to 0.75 s of work and 2 s of pauses, so a pair takes about 15 ms there.
   After an entry of the log of an organization of 300 people who are each in three organizations, the last of 960 rows follows after 24 passes, 13.4 to 13.8 s of work and 48 s of pauses.
-- The reads of the pairs (`DUE`, `NAMED`) take every active human member and every stored row in each call: 84.7 ms and 66.0 ms at that volume (rows `WORK models.lists` and `WORK models.lists_named`), growing with the members of the hub.
+- The reads of the pairs (`DUE`, `NAMED`) take every active human member and every stored row in each call: 64.6 ms and 69.0 ms at that volume (rows `WORK models.lists` and `WORK models.lists_named`), growing with the members of the hub.
   The upsert of a failed pair (`FAILED`) takes 0.7 to 1.8 ms there, as the insert of a row and as the update of one.
+  While a job leaves out its 1,200 pairs and 3,600 rows say that a computation failed, `DUE` with every row asked for takes 49.4 to 354.6 ms and `NAMED` 17.7 to 80.3 ms there over two measurements, within the maximum whether the statement is planned with the values of a call or for any values (#5887; rows `WORK models.lists` 64.6 ms and `WORK models.lists_named` 69.0 ms).
   The earliest time a row names and the organizations that show a record of a named one are read by the indexes of migration `20270101235528_model_list_indexes`.
 - A change the person made is found for five seconds after the row's time, so a change committed while the row was computed is not lost; the person's rows are computed by each pass in that time, and one pass follows 5.5 s after a pass that computed rows.
 - The hub does not delete (E-66): the row of a person who left stays and is read by nobody, also after that person joined again (decision 16).

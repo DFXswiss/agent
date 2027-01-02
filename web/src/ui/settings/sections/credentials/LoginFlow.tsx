@@ -38,6 +38,7 @@ import { providerName } from '../../../../core/subscriptions/subscriptions';
 import type { TasksContext } from '../../../../core/tasks/pull';
 import { LoginTakeOver } from '../../../browser/TakeOver';
 import { Info, InfoRow } from '../../../calm/Info';
+import { TimeSentence } from '../../../calm/TimeSentence';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { failureCode, useRefusal } from '../../../subscriptions/refusal';
@@ -276,6 +277,15 @@ export function LoginRequest({
       {progress.step === 'waiting' && (
         <p aria-live="polite" data-testid={`${id}.waiting`}>
           {t('credentials.waiting')}
+        </p>
+      )}
+      {progress.step === 'queued' && (
+        <p aria-live="polite" data-testid={`${id}.queued`} data-place={progress.place}>
+          <TimeSentence
+            text={(time) => t('credentials.claude.queued', { place: String(progress.place), time })}
+            at={progress.since}
+            testId={`${id}.queued.since`}
+          />
         </p>
       )}
       {progress.step === 'progress' && (
