@@ -53,7 +53,7 @@ The database therefore grows; section 6 says how to size the disk.
 - Data: Commands and states of work VMs (`workvm.run`, `workvm.state`)
   - Bound of the live table: no new one is stored ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md))
   - Where: the runner writes none; the hub acknowledges those of an older runner and stores none
-  - What is kept: the `workvm.state` stored before, until it is decided whether they go
+  - What is kept: the `workvm.run` stored before (ADR-3022 point 7), and the `workvm.state`, until it is decided whether they go
 - Data: Tool, file and run events
   - Bound of the live table: `input`, `result_summary` and `input_summary` at most 8192 characters; a `session.file` holds no patch since the owner decision of 2026-12-12 (ADR-025 addendum);
     `workvm.run` and `test.run` no output and only the command's program name (with its size, SHA-256 and line count) since the owner decision of 2026-12-12 (before: the output's head and tail, 8192), the whole output in its log
