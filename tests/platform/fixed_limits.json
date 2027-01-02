@@ -1450,11 +1450,16 @@
    "DUE_PAGE_LIMIT": "page"
   },
   "src/agent_hub/notices/repair.py": {
+   "ESCAPED_MAX": "size",
    "LIST_MAX": "answer",
    "NAME_MAX": "size"
   },
   "src/agent_hub/notices/routes.py": {
    "CODE_MAX": "size"
+  },
+  "src/agent_hub/notices/row_repair.py": {
+   "ESCAPED_MAX": "size",
+   "LIST_MAX": "answer"
   },
   "src/agent_hub/notifications/pings.py": {
    "STATE_LIMIT": "page"
