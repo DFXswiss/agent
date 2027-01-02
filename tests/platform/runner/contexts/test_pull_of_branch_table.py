@@ -1347,8 +1347,8 @@ def test_the_reduced_read_answers_as_the_full_read_over_random_rows(rig: Rig, se
 
 def test_the_pull_requests_of_a_number_do_not_depend_on_the_order_of_their_rows() -> None:
     """#5626: two pull requests of one number begin at the same moment, a third one later. Whether the third one ends
-    the first is the same for every order the store gives the rows in. Red before: in the 8 of 24 orders where the row of
-    the first came after both rows of the second, it stood next to the third and was over at the third one's
+    the first is the same for every order the store gives the rows in. Red before: in the 8 of 24 orders where the row
+    of the first came after both rows of the second, it stood next to the third and was over at the third one's
     beginning."""
     start = datetime(2027, 1, 1, tzinfo=UTC)
 
@@ -1363,6 +1363,46 @@ def test_the_pull_requests_of_a_number_do_not_depend_on_the_order_of_their_rows(
         for order in permutations(rows)
     }
     assert found == {((("a-10",), None, None), (("b-10", "b-40"), None, None), (("c-30",), None, None))}
+
+
+@pytest.mark.parametrize("stale", [None, 5], ids=["a read without IDs", "a read with the ID of a head"])
+def test_a_stale_read_at_the_moment_of_an_adoption_leaves_the_adoption_open(rig: Rig, stale: int | None) -> None:
+    """Review 2 of #5626: the task adopts #1 of branch a (no ID of its head's repository), another task's read of the
+    same moment names #1 with branch b, and a later one names it with a and that ID. The later read ends the stale b
+    next to it, not the adoption, so the push after it belongs to #1, also when its registration comes only after #1
+    closed and the task opened #2 of the same branch."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        start = ck.contexts.now() - timedelta(days=1)
+        other = str(uuid.uuid5(uuid.UUID(TASK), "stale/other"))
+        seen = {"repo": REPO, "number": 1}
+        made = {"repo": REPO, "head": "a", "base": "develop"}
+        old = {"head": {"ref": "b"}, "state": "open"} | ({} if stale is None else {"head_repo_id": stale})
+        new = {"head": {"ref": "a"}, "state": "open", "head_repo_id": 7}
+        rows: list[tuple[str, str, dict[str, Any], dict[str, Any], int]] = [
+            (TASK, CREATE, made, {"number": 1, "existing": True, "id": 2001}, 10),
+            (other, "github.get_pull_request", seen, old, 10),
+            (other, "github.get_pull_request", seen, new, 30),
+            (other, "github.update_issue", seen | {"state": "closed"}, {}, 45),
+            (TASK, CREATE, made, {"number": 2, "existing": False, "id": 2002, "head_repo_id": 7}, 50),
+        ]
+        ids = random.Random(5626)
+        inserts = [
+            (_seeded_id(ids), session_id(1), task, WG, ORG, kind, Jsonb(params), Jsonb(result), _at(start, at))
+            for task, kind, params, result, at in rows
+        ]
+        asked = {"task_id": TASK, "repo": REPO, "branch": "a", "at": _at(start, 40), "others": False}
+        async with ck.contexts.sessions.transaction() as conn, conn.cursor() as cur:
+            await cur.executemany(INSERT, inserts)
+            answers = await _both(conn, asked | {"head_repo": REPO, "head_repo_id": 7, "head_repo_kept": False})
+        assert [answer and answer[0] for answer in answers] == [1, 1]
+
+    run(rig, body)
+
+
+def _at(start: datetime, seconds: int) -> datetime:
+    return start + timedelta(seconds=seconds)
 
 
 HISTORIES = 300

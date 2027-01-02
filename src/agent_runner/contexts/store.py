@@ -1118,13 +1118,14 @@ def _openings(rows: list[_Known]) -> list[_Known]:
 def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
     """The pull requests of the rows of one number by their facts, in the order they began, and the rows `_pulls`
     places by time (`_joined`): the parts between the creations that did not find their pull request open, each split
-    by its facts. Those that began at the same moment follow each other by their last proof, then by their facts, which
-    no two of them share: never by the order the store gave the rows in, which no statement defines."""
+    by its facts. Those that began at the same moment follow each other by what identifies them (`_known_by`), then by
+    their last proof, then by their facts, which no two of them share: never by the order the store gave the rows in,
+    which no statement defines."""
     opening = _openings(rows)
     parts: dict[int, list[_Known]] = {}
     for row in rows:
         parts.setdefault(sum(1 for made in opening if made.at <= row.at), []).append(row)
-    found: list[tuple[list[tuple[str, ...]], _Span]] = []
+    found: list[tuple[int, list[tuple[str, ...]], _Span]] = []
     bare: list[_Known] = []
     for part in parts.values():
         joined, loose = _joined(part)
@@ -1134,9 +1135,22 @@ def _spans(rows: list[_Known]) -> tuple[list[_Span], list[_Known]]:
             begun = min(row.at for row in proving)
             opened = any(row.at == begun and row in opening for row in proving)
             facts = sorted({tuple(fact or "" for fact in _facts(row)) for row in proving})
-            found.append((facts, (begun, opened, max(row.at for row in proving), members if sound else None)))
-    found.sort(key=lambda pull: (pull[1][0], pull[1][2], pull[0]))
-    return [span for _facts_named, span in found], bare
+            span = (begun, opened, max(row.at for row in proving), members if sound else None)
+            found.append((_known_by(members), facts, span))
+    found.sort(key=lambda pull: (pull[2][0], pull[0], pull[2][2], pull[1]))
+    return [span for _by, _named, span in found], bare
+
+
+def _known_by(members: list[_Known]) -> int:
+    """What identifies a pull request of `_joined`, for the order of those that began at the same moment (`_spans`): 0
+    its creations or adoptions alone, 1 an observation with an ID as well, 2 a creation by its branch alone, 3 an
+    observation by its branch alone. The next pull request of the number ends only its neighbour (`_pulls`), so a read
+    of another branch at the moment of an adoption, which may be stale, stands between the adoption and what follows."""
+    identified = [row for row in members if _facts(row)[0] is not None or None not in _facts(row)[1:]]
+    creations = [row.kind == "github.create_pull_request" for row in identified or members]
+    if identified:
+        return 0 if all(creations) else 1
+    return 2 if any(creations) else 3
 
 
 def _moments(rows: list[_Known]) -> list[datetime]:
