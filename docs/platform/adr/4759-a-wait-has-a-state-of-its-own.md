@@ -205,6 +205,7 @@ The state is derived at every write that can change it, and its frame is sent at
 The job of the operations compares the stored states every 30 seconds beside this path, repairs each difference and logs it as a lag it corrected, whose signal was still queued or lost by the path (ADR-4581 section 1).
 It finds the differences without a lock and repairs them in parts, each at once in a transaction of its own.
 The first part has one task, and each further one as many as fit into a hold of the audit lock of 50 ms by the time the part before took, at least one and at most ten (`HOLD_SECONDS`, `BATCH`).
+The 50 ms are a target and no limit: a part whose tasks are slower than those of the part before holds the lock longer, and the next part is smaller then.
 Between two parts the lock is free for 10 ms, so another writer waits for one part and not for the whole repair.
 The pass goes on until no difference it found is left; only when the audit lock stays held for one second in a row does it leave the rest to the next pass.
 Only the known end of a wait for GitHub, for a continued turn or for a confirmation nobody gave passes without an event, so the same job ends that wait without the log entry.

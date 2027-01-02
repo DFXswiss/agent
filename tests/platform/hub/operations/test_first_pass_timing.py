@@ -2,9 +2,10 @@
 (`jobs.settle_lagging`, ADR-4759 section 6), alone and while the hub is in use.
 
 After a release that changes what is derived, every open task differs from its stored state and every working session
-from its stored meaning. The comparison corrects them in parts, each a transaction that begins no further task once it
-would hold the audit lock longer than `jobs.HOLD_SECONDS`, and pauses between two parts. Every process of the hub runs
-that job. The test measures one pass alone, and then, over as many tasks again:
+from its stored meaning. The comparison corrects them in parts of one to `jobs.BATCH` tasks, each part at once by one
+call of `settle_all` in a transaction of its own, and pauses between two parts. A part has as many tasks as fit into
+`jobs.HOLD_SECONDS` by the time the part before took, so it holds the audit lock longer when its tasks are slower.
+Every process of the hub runs that job. The test measures one pass alone, and then, over as many tasks again:
 
 - the passes of `PROCESSES` hub processes side by side, each with connections of its own, until nothing differs,
 - a device that reports for `PUSHES` tasks, one push each, that the command of a test starts

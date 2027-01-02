@@ -9,8 +9,8 @@ sequential scan.
   `WORK taskstate.device_tasks`.
 - The time a batch of ten tasks holds the global audit lock while their states are derived again (`settle_all`, ten
   times `refresh_task` with the task's frame and attention record): row `WORK taskstate.settle_batch`. Every audited
-  writer of the hub waits for that time. The comparison itself ends a part earlier, by `jobs.HOLD_SECONDS`
-  (`test_first_pass_timing.py` measures its parts).
+  writer of the hub waits for that time. The comparison itself sizes its parts by `jobs.HOLD_SECONDS`, up
+  to ten tasks (`test_first_pass_timing.py` measures them).
 
 The rows of the response times alone judge the figures (ADR-3753). The volume: `RUNNING` tasks with a running operation
 of a resting session on one device, `LAGGING` of them stored `idle` against the derivation; `RESTING` further resting
