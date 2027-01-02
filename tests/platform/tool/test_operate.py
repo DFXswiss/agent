@@ -940,6 +940,36 @@ def test_a_signed_request_and_its_repeat_go_out_only_in_time(
     assert sent == ["/v1/tasks"] * attempts
 
 
+def test_the_probe_of_the_healing_needs_no_time_and_new_connections_ask_for_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent, asked = list[str](), list[float]()
+
+    class Gone(httpx.AsyncBaseTransport):
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            sent.append(request.url.path)
+            raise httpx.ConnectError("closed")
+
+    def late(wait: float) -> None:
+        asked.append(wait)
+        raise PlatformError("browser_failed")
+
+    monkeypatch.setattr("agent_platform.hub.relay.transport", Gone)
+    client = AgentClient("https://hub.test", uuid7(), Identity.generate(), bytes(Identity.generate().sig_public()))
+    client.before_request = late
+    try:
+        signed = client._client
+        assert client._loop.run_until_complete(signed._probe()) == "ConnectError"
+        assert (len(sent), asked) == (1, [])
+        monkeypatch.setattr(signed, "_probe", AsyncMock(return_value=None))
+        lane = signed._lanes[http.CONTROL]
+        client._loop.run_until_complete(signed._heal(lane, 1.0))
+        assert lane.rebuilds == 1
+        with pytest.raises(PlatformError, match="browser_failed"):
+            client._request("GET", "/v1/me", None)
+    finally:
+        client.close()
+    assert (len(sent), asked) == (1, [0.0])
+
+
 @pytest.mark.parametrize(("clock", "sent"), [(2.0, 1), (3.0, 0)])
 def test_the_step_that_opens_is_sent_only_in_time(monkeypatch: pytest.MonkeyPatch, clock: float, sent: int) -> None:
     talk: Any = AsyncMock()
