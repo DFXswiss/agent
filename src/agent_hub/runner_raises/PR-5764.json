@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "The runner writes on the work VMs that they wait for a running job before it ends a resting child for a move; an older runner forgets this with a restart of its daemon and may delete the work VM with the job."}
