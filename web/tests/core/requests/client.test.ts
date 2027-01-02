@@ -175,6 +175,9 @@ describe('readRequest against the vectors', () => {
       { state: 3 },
       { responses: null },
       { expires_at: 'soon' },
+      { waits: 'yes' },
+      { waits: { since: EXPIRES } },
+      { waits: { since: 'soon', place: 1 } },
     ]) {
       v.client.routes.clear();
       v.serve([], extra);
@@ -183,6 +186,19 @@ describe('readRequest against the vectors', () => {
     v.client.routes.clear();
     v.client.on(`GET /v1/device-requests/${v.prepared.id}`, () => null);
     await expect(readRequest(v.context, v.prepared)).rejects.toMatchObject({ code: 'unavailable' });
+  });
+
+  it('reads since when a login waits for its device and its place, and none from an older hub', async () => {
+    const v = await vectorWorld();
+    for (const [extra, waits] of [
+      [{}, null],
+      [{ waits: null }, null],
+      [{ waits: { since: EXPIRES, place: 2 } }, { since: Date.parse(EXPIRES), place: 2 }],
+    ] as const) {
+      v.client.routes.clear();
+      v.serve([], extra);
+      expect((await readRequest(v.context, v.prepared)).waits).toEqual(waits);
+    }
   });
 
   it('reports responses as unverifiable after a sign-out', async () => {
