@@ -94,7 +94,7 @@
 - decides: deletes the existing VM of the scope and starts a larger one, never shrinks, backs off while a job runs, cancels a smaller start in flight, and forces a workspace mirror for the first job.
 - inputs: the declared size, the VM's size and state, calls and jobs in progress, the in-memory marks `enlarged`, `claimed` and `own_scope`.
 - hub knows today: only the outcome (a sealed `workvm.state` `deleted` with reason `resized`, and the billing meter).
-- two devices differ: a restart forgets `own_scope` and `enlarged`, so the session falls back to the task VM or skips the forced mirror; versions differ on when a VM with installed state is destroyed.
+- two devices differ: a restart forgets `enlarged`, so the session skips the forced mirror (the own scope is read from the rows, `records.keeps_own_scope`); versions differ on when a VM with installed state is destroyed.
 - verdict: moves
 - why: destroying a VM with the session's installed state and ordering a larger one is a hub order ("replace VM X by size Y"); the device reports "in use" and carries out.
 - adr538: none
