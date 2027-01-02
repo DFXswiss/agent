@@ -4,6 +4,7 @@ Status: Accepted (2027-01-02), on the owner's decision of that day (rule [E-110]
 This record draws the boundary between a runner device and its VMs and orders the steps that reach it; it builds nothing, and each step after the first is a later pull request.
 It sharpens [ADR-820](820-a-device-decides-nothing.md) (section 3, the last lock) and [ADR-2020](2020-a-runner-device-runs-only-a-minimal-vm-launcher-on-macos.md) (the launcher) by naming the one subject of a device.
 It narrows decision 9 of [ADR-2928](2928-a-device-takes-work-by-what-its-disk-really-holds.md) to the start of a VM.
+It amends section 8 of [ADR-819](819-one-load-score-per-device.md): of the refusals kept there, `turn` and the room check of `vm.room` leave the device with steps 4 and 5.
 Each of them carries its note of 2027-01-02, and each keeps describing the built state until the step that changes it is merged.
 
 - [KONZEPT](../KONZEPT.md): [E-110](../KONZEPT.md#e-110), [E-76](../KONZEPT.md#e-76), [E-96](../KONZEPT.md#e-96), [E-78](../KONZEPT.md#e-78), [E-92](../KONZEPT.md#e-92), [E-71](../KONZEPT.md#e-71), [E-84](../KONZEPT.md#e-84), [E-109](../KONZEPT.md#e-109)
@@ -69,6 +70,7 @@ It holds no row about a session: it names no session in a choice, in a judgement
 - It measures the device and each VM from outside (memory, disk, load, the state of the hypervisor) and reports the raw figures.
 - It refuses the order to create or start a VM when memory or disk is short at that moment; it does not refuse for its CPU ([ADR-819](819-one-load-score-per-device.md)).
   A Mac also refuses a macOS VM beyond the two its licence allows ([ADR-819](819-one-load-score-per-device.md) section 8, item SE-06); that limit concerns the VM and stays.
+  For the start of a work, browser, test or CI VM the built state still answers for the CPU (`src/agent_runner/admission.py`, left unchanged by ADR-819 section 8); that is a limit of the VM as well, and this record does not change it.
   The refusal names the order, the measured figures and the figure the VM needs, and it reaches the hub at once.
 - It keeps the checks that protect the device against a dishonest hub ([ADR-820](820-a-device-decides-nothing.md) section 3) and refuses an order that fails them.
 - It refuses an order that is incomplete or malformed, for example one without the VM of its session ([ADR-820](820-a-device-decides-nothing.md) section 4).
@@ -111,10 +113,10 @@ Each step is a pull request of its own or several, and none is built behind a fe
    The hub stores each refusal and shows it with its cause.
    The three other refusals of a placed start leave the device in this step: the hub orders the starts on a device one after the other instead of the device ranking them (`turn`) and timing one out (`workgroup_busy`), and it orders a start only onto a device that reported a ready image (`golden`).
    Item VM-60 of the inventory changes its verdict from staying to moving in the same pull request, and with it the refusal as `memory` after a wait for the turn; the items VM-04, VM-05 and SE-02 of package WP-LOAD belong to this step as far as they refuse a placed start.
-   Today the placement itself makes a device without an image build one; before the hub orders starts only onto devices with a ready image, it orders that first image itself.
+   Today the placement itself makes a device of an organization without an image build one, while a device of the platform builds by itself; before the hub orders starts only onto devices with a ready image, it orders that first image itself.
    The refusal as `room` for a missing size goes with step 3, where every order names its VM and its size.
 6. **The guard.**
-   The entries of these items leave the allow-lists in `tests/platform/runner_decisions/` (the files of WP-01, WP-06 and WP-07), and each `ceiling` falls by the same count; `tests/platform/test_runner_decisions.py` reads them.
+   The entries of these items leave the allow-lists in `tests/platform/runner_decisions/` (the files of WP-01, WP-06 and WP-07, and `stays.json` for VM-60, whose entries move in step 5), and each `ceiling` falls by the same count; `tests/platform/test_runner_decisions.py` reads them.
    A test proves for every calling place that the device takes the named VM and no other, and that an order without a VM is refused.
 
 ## Consequences

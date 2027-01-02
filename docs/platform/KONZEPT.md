@@ -5126,7 +5126,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
     The device may report the memory, disk and load of a VM as it sees them from outside.
     The sentence "this VM is full" is a judgement, and a device never forms it.
   - **The refusal for want of room in point 5 is the last lock of [E-76](#e-76)**, narrowed to its subject.
-    It names memory and disk and no cores: a device does not refuse for its CPU ([E-71](#e-71)).
+    For a session VM it names memory and disk and no cores: a device does not turn a placed session away for its CPU ([E-71](#e-71)).
+    Where the built state still answers for the CPU at the start of a VM of another kind, that is a limit of the VM, and this rule does not change it.
     It guards against an order the hardware cannot carry out, and it is reached only when the state of the device changed after its last report.
     A hub that sends orders into that lock again and again calculates differently from the device, and that difference is a defect of the hub.
   - Neither the rule nor any step towards it has a feature switch.
@@ -5134,7 +5135,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-78](#e-78) (devices are interchangeable hosts of VMs) and [E-92](#e-92) (every VM is self-contained and placed independently).
   Keeps [E-71](#e-71) and [E-84](#e-84): the hub places by what is really free, and the size of a VM is the hub's.
   Goes together with [E-109](#e-109): once no agent rests, no resumed session has to be placed, and until then the place a session continues on is named by the hub like the place of a start.
-- **Umsetzung:** offen – [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (the boundary, the built state against it, the ordered steps); the items and their work packages are in [runner-logic-inventory.md](runner-logic-inventory.md) (VM-09 to VM-13 in package WP-01, SE-08 and SE-09 in WP-06, SE-35, SE-39 and SE-52 in WP-07).
+- **Umsetzung:** offen – [ADR-5880](adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (the boundary, the built state against it, the ordered steps); the items and their work packages are in [runner-logic-inventory.md](runner-logic-inventory.md) (VM-09 to VM-13 in package WP-01, SE-08 and SE-09 in WP-06, SE-35, SE-39 and SE-52 in WP-07, VM-04, VM-05 and SE-02 in WP-LOAD, and VM-60).
   What contradicts the rule today is listed under [Offene Abweichungen](#d-offen).
   The rule texts of `CONTRIBUTING.md` and `REVIEW.md` come in a pull request of their own, because rules documents change only alone ([E-108](#e-108)).
 
@@ -5567,7 +5568,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The hub ends only a finished review subagent, and only where it leads the pull requests.
     Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
   - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
-- Regel / Stelle: [E-110](#e-110) A runner device manages its Lima VMs and nothing inside them
+- Regel / Stelle: [E-78](#e-78), [E-110](#e-110) A runner device manages its Lima VMs and nothing inside them
   - Gebauter Stand heute (`develop` 170e69b4): The runner on the operating system of a device chooses the VM of a session in five places (start, start set up again, resume, subagent start and terminal wake), all through `VmManager.ensure_vm` (`src/agent_runner/vm/lifecycle.py`).
     It judges from the guest's figures whether one more session fits into a VM and passes VMs over (`src/agent_runner/vm/room.py`), and it holds a resume back with `vm_full`.
     The hub sends only a preference for a VM (`vm_id_pref`); the device may take another VM, and the hub learns the VM only afterwards, with the report that it is ready.
