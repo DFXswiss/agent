@@ -726,6 +726,45 @@ def test_a_row_another_hub_adds_late_from_an_older_batch_does_not_outlive_the_de
     assert covered.unreadable() == []
 
 
+def test_a_name_another_repository_takes_between_the_add_and_the_batch_gets_the_id_of_that_repository(
+    covered: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5565 (to-do 01a2d616-024a-7661-9426-423c061ca53e): a pass adds the row of a new name with GitHub's
+    ID 1 of its delivery (`add_seen`), and before it reads the batch again (`note`) a delivery of another repository
+    comes under the same name, with ID 2. The batch names the row's name with that newer delivery now, and the row
+    says an ID already, so its body was passed over: the cursor moved past it with ID 1. A later delivery of
+    repository 1 under another name then retired this name as its old one, though repository 2 has it. The pass reads
+    the body again where the delivery is no longer the one the row was added from (`repos.ADDED_AT`). Red before: ID 1
+    stayed, and the name was retired."""
+    hook = covered.one("SELECT id FROM hub.github_hook WHERE owner = 'second-org'")[0]
+    reused, renamed = "second-org/a-reused", "second-org/b-renamed"
+    covered.pass_()
+    covered.delivered(hook, reused, github_id=1)
+    add, came = repos.add_seen, list[str]()
+
+    def then_reused(pool: Any, org_id: Any, rows: Any, now: Any) -> None:
+        add(pool, org_id, rows, now)
+        if rows and not came:  # the row is committed, and the batch is not read again yet
+            came.append(reused)
+            covered.delivered(hook, reused, github_id=2)
+
+    monkeypatch.setattr(repos, "add_seen", then_reused)
+    covered.pass_(60)
+    monkeypatch.setattr(repos, "add_seen", add)
+    assert came == [reused]
+    kept = "SELECT state, github_id FROM hub.covered_repo WHERE full_name = %s"
+    assert covered.one(kept, reused) == ("not_installed", 2)
+    assert covered.one("SELECT seq FROM hub.covered_cursor") == (covered.seq,)
+    assert (UUID(ORG), reused) in repos.ADDED_AT  # forgotten once a pass reads the cursor that passed the delivery
+    # the repository before delivers under another name: the name it had is no old name of it
+    covered.delivered(hook, renamed, github_id=1)
+    covered.pass_(60)
+    assert (UUID(ORG), reused) not in repos.ADDED_AT
+    assert covered.one(kept, reused) == ("not_installed", 2)
+    assert covered.one(kept, renamed) == ("not_installed", 1)
+    assert {(reused, "not_installed"), (renamed, "not_installed")} <= set(covered.unreadable())
+
+
 @pytest.mark.parametrize(
     "statement",
     [
