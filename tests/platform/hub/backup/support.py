@@ -360,6 +360,39 @@ class Estate:
                 " %s, 'confirmed', 'AAAA', %s, '{\"act\": \"merge\"}', '{\"ct\": \"AAAA\"}')",
                 (new_id(), writer.id, new_id(), secrets.token_bytes(32), now, now + timedelta(minutes=5), now, now),
             ),
+            # two proofs of an agent's own key, one acted on and one voided, together every column filled (ADR-4880)
+            (
+                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge,"
+                " created_at, expires_at, signed_at, signature, acted_at)"
+                " VALUES (%s, %s, %s, 'deploy_approve', 'target-1', %s, %s, %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(32),
+                    secrets.token_bytes(32),
+                    now,
+                    now + timedelta(minutes=5),
+                    now,
+                    "A" * 86,
+                    now,
+                ),
+            ),
+            (
+                "INSERT INTO hub.agent_proof (id, agent_id, user_id, act, target, content_sha256, challenge,"
+                " created_at, expires_at, voided_at)"
+                " VALUES (%s, %s, %s, 'deploy_approve', 'target-2', %s, %s, %s, %s, %s)",
+                (
+                    new_id(),
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(32),
+                    secrets.token_bytes(32),
+                    now,
+                    now + timedelta(minutes=5),
+                    now,
+                ),
+            ),
             # the claim, a lead and a watched task of the writer's orchestrators, ended, every column filled
             (
                 "INSERT INTO hub.orchestrator_claim (user_id, holder_agent, holder_name, since, expires_at, way,"

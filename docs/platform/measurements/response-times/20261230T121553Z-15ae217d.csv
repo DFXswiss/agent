@@ -1,5 +1,0 @@
-15ae217d,2026-12-30T12:11:09.208Z,6.9,,GET /v1/orgs/{org}/measuring-runs
-15ae217d,2026-12-30T12:13:14.371Z,49.9,,POST /v1/device/ci-placements/room
-15ae217d,2026-12-30T12:11:19.827Z,11.7,,POST /v1/device/measuring-jobs/{id}/end
-15ae217d,2026-12-30T12:11:33.618Z,11.7,,POST /v1/orgs/{org}/measuring-runs/{id}/stop
-15ae217d,2026-12-30T12:11:46.357Z,10.1,,PUT /v1/orgs/{org}/measuring-setting

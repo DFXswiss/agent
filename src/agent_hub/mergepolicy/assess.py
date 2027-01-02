@@ -299,10 +299,12 @@ def _feature_rules(facts: Facts, conditions: Conditions, now: datetime) -> tuple
 def _open_blockers(inputs: Inputs, facts: Facts) -> int | None:
     """The merge blockers that hold the head: those of every review recorded at it (`Inputs.open_blockers`), also where
     Review 2 follows the merge. There a head without a count of its own but with a clean Review 1 (carried by the
-    visual baseline, ADR-1525) has none: no review of exactly the head exists that could name one."""
-    if inputs.open_blockers is None and inputs.conditions.review2_after is True and facts.review1 == "clean":
-        return 0
-    return inputs.open_blockers
+    visual baseline, ADR-1525) has none: no review of exactly the head exists that could name one. The same holds for
+    a head whose whole change is result rows of test runs (`Facts.rows_only`, `agent_hub.pulls.result_rows`): it is
+    owed no review, so no record of it is no unknown count. A count the hub read always stays as it is."""
+    if inputs.open_blockers is not None or facts.review1 != "clean":
+        return inputs.open_blockers
+    return 0 if inputs.conditions.review2_after is True or facts.rows_only is True else None
 
 
 def _with_blockers(rules: tuple[Rule, ...], open_blockers: int | None) -> tuple[Rule, ...]:

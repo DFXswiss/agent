@@ -344,6 +344,28 @@ def test_a_moved_head_a_new_policy_and_a_failed_assessment_stop_the_merge(checkp
     assert writer.calls == []
 
 
+def test_a_request_pinned_to_the_previous_revision_of_the_rules_is_refused(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Revision 10 of the assessment's rules (`merge_engine.ENGINE`: a head of result rows alone without a review record
+    has no unknown count of merge blockers) is another policy version than revision 9, so a request pinned before it
+    is refused instead of merged under the changed rules."""
+    with monkeypatch.context() as earlier:
+        earlier.setattr(merge_engine, "ENGINE", "9")
+        previous = merge_engine._version()
+    assert int(merge_engine.ENGINE) >= 10
+    assert previous != merge_engine.VERSION
+    assert merge_engine._version() == merge_engine.VERSION
+    engine, writer = Engine(version_now=previous), Writer()
+    ident = queued(checkpoints, 4310, engine)
+    [(pinned,)] = checkpoints.outbox.desk.rows("SELECT policy_version FROM hub.merge_request WHERE id = %s", ident)
+    assert pinned == previous
+    engine.version_now = merge_engine.VERSION
+    run(checkpoints, engine, writer)
+    assert state(checkpoints, ident)[:2] == ("refused", "policy_changed")
+    assert writer.calls == []
+
+
 @pytest.mark.parametrize(
     ("refused", "reason"),
     [
@@ -936,11 +958,11 @@ def test_a_request_recorded_before_the_executor_is_wired_is_pinned_to_the_hubs_r
 def test_a_request_pinned_by_a_hub_of_the_revision_before_is_refused(
     checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch, pinned_before: bool
 ) -> None:
-    """Revision 9 let a person's pull request on a release path pass without the two conditions of the rules documents
+    """Revision 10 let a person's pull request on a release path pass without the two conditions of the rules documents
     (ADR-4767), so what it queued is never merged under the rules of now, and a hub of it that still runs beside this
-    one merges nothing this one queued. Red while `ENGINE` stays "9": both hubs name one version and it is merged."""
+    one merges nothing this one queued. Red while `ENGINE` stays "10": both hubs name one version and it is merged."""
     with monkeypatch.context() as patch:
-        patch.setattr(merge_engine, "ENGINE", "9")
+        patch.setattr(merge_engine, "ENGINE", "10")
         before = merge_engine._version()
     pinned, decides = (before, merge_engine.VERSION) if pinned_before else (merge_engine.VERSION, before)
     ident, writer = queued(checkpoints, 80, Engine(version_now=pinned)), Writer()
