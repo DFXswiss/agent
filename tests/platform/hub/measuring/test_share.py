@@ -39,15 +39,22 @@ from tests.platform.hub.measuring.test_place import (
     vms,
 )
 from tests.platform.hub.measuring.test_precedence import ALL_THE_TIME, one_host, renews, requested, started
-from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.orgs.support import Actor, World, new_id
 
 NIGHT = date(2027, 1, 14)
 HALF = 16384
 """The free share of a device of 32 GiB, in MiB."""
 OF_TWO, OF_FOUR, OF_EIGHT = 4096, 8192, 16384
 """The memory of a VM of so many cores in MiB."""
-TAKEN = {**works.ROOMY, "vm_memory_used_mib": 32768}
-"""A device with disk whose VM memory is all in use."""
+
+
+def filled(used: int, figures: dict[str, int] = ROOM) -> dict[str, int]:
+    """A device whose VMs use `used` MiB of its 32 GiB, with the rest of them as its measured free RAM."""
+    return {**figures, "vm_memory_used_mib": used, "memory_free_mib": 32768 - used}
+
+
+TAKEN = filled(32768, works.ROOMY)
+"""A device with disk whose memory is all in use."""
 
 
 @pytest.fixture
@@ -75,6 +82,17 @@ def kept(scene: Moves, waited: timedelta = timedelta()) -> dict[str, int]:
     with scene.desk.hub.pool.connection() as connection:
         found = share.kept(connection, scene.now(), online, since=scene.now() - waited)
     return {device: room.memory_mib for device, room in found.items()}
+
+
+def paused(scene: Moves, device: Actor) -> None:
+    """A person closes the device for new placements."""
+    scene.desk.execute(
+        "UPDATE hub.device SET placement_paused_at = %s, placement_paused_by = %s,"
+        " placement_pause_reason = 'maintenance' WHERE id = %s",
+        scene.now(),
+        new_id(),
+        device.id,
+    )
 
 
 def test_room_is_kept_only_while_a_vm_of_a_night_or_a_renewal_waits(scene: Moves) -> None:
@@ -118,7 +136,7 @@ def test_the_devices_nearest_to_having_the_room_are_kept(scene: Moves) -> None:
     assert kept(scene).keys() == {devices[1].id, devices[3].id}
     scene.desk.offline(devices[3])
     assert kept(scene).keys() == {devices[1].id}
-    scene.desk.execute("UPDATE hub.device SET placement_paused_at = %s WHERE id = %s", scene.now(), devices[1].id)
+    paused(scene, devices[1])
     scene.desk.online(devices[3], ROOM)
     assert kept(scene).keys() == {devices[3].id}
 
@@ -147,7 +165,7 @@ def test_a_paused_device_does_not_count(scene: Moves) -> None:
     waiting(scene, 9)
     assert len(kept(scene)) == 2
     assert devices[0].id in kept(scene)
-    scene.desk.execute("UPDATE hub.device SET placement_paused_at = %s WHERE id = %s", scene.now(), devices[0].id)
+    paused(scene, devices[0])
     [found] = kept(scene)
     assert found != devices[0].id
 
@@ -196,15 +214,16 @@ def test_a_device_that_hosts_a_vm_keeps_the_free_share_alone(scene: Moves) -> No
 
 
 def test_no_further_device_is_kept_once_the_cores_in_all_are_used(scene: Moves) -> None:
-    for _ in range(6):
+    """Ten devices and a share of 5 VMs, of which 16 cores in all allow 4."""
+    for _ in range(8):
         further(scene)
-    scene.desk.execute("UPDATE hub.measuring_setting SET total_cores = 12")
+    scene.desk.execute("UPDATE hub.measuring_setting SET total_vms = 10, total_cores = 16")
     waiting(scene, 9)
-    assert placed(scene) == 3
+    assert placed(scene) == 4
     hosts = {row[0] for row in scene.desk.rows("SELECT device_id::text FROM hub.measuring_job WHERE state = 'placed'")}
     assert kept(scene).keys() == hosts
     scene.desk.execute("UPDATE hub.measuring_setting SET total_cores = 24")
-    assert len(kept(scene)) == 4
+    assert len(kept(scene)) == 5
 
 
 @pytest.mark.parametrize("held", [True, False])
@@ -225,7 +244,7 @@ def test_the_share_is_reached_while_checks_and_a_test_run_wait_all_the_time(
         later(scene, timedelta(seconds=5))
         for device in devices:
             used[device.id] = max(used[device.id] - OF_TWO, ROOM["vm_memory_used_mib"])
-            scene.desk.online(device, {**ROOM, "vm_memory_used_mib": used[device.id]})
+            scene.desk.online(device, filled(used[device.id]))
         for _ in devices:
             requested(scene)
         checks.decided(scene)
@@ -234,7 +253,7 @@ def test_the_share_is_reached_while_checks_and_a_test_run_wait_all_the_time(
         for (target,) in targets:
             used[target] += OF_TWO
             [device] = [one for one in devices if one.id == target]
-            scene.desk.online(device, {**ROOM, "vm_memory_used_mib": used[target]})
+            scene.desk.online(device, filled(used[target]))
         scene.desk.execute("UPDATE hub.ci_placement SET state = 'ended', ended_at = %s", scene.now())
         placed(scene)
     assert running(scene) == ([[4]] * 4 if held else [])
