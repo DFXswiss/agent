@@ -8,19 +8,23 @@ rules of `agent_hub.log.platform` on top of the verified stored log, applies the
 (`agent_hub.platform.rules`: invitation lifetimes of ADR-005, known organizations, unique invitation IDs across platform
 and org invitations, device IDs, the features of the runners), inserts the rows and updates the projections
 (`agent_hub.platform.projection`) and the audit chain in the same transaction. The support roster (ADR-096) is
-projected from the verified state after the batch (`agent_hub.support.store.sync_people`); when a person joined or left,
-the admins of every org with an active release are notified (`support.people`, also an audit row of that org), and the
-rotations the releases now owe are added to those orgs' `rotation_pending` under their row locks, in org order.
+projected from the verified state after the batch (`agent_hub.support.store.sync_people`), so a person that left reads
+nothing from the commit on. When a person joined or left, the append stores one row for all orgs with an active release
+(`agent_hub.support.people`); the job `support.tell_people`, woken after the commit, adds the rotations the releases
+now owe to each org's `rotation_pending`, audits the change there and notifies its admins (`support.people`).
 
 A batch is stored as a whole (ADR-1191): its rules are read, and its rows, projections and audit rows written, in a
 number of statements that does not grow with its entries. Before, each invitation took six statements, and a batch of
 500 of them 3,007 and about nine tenths of the request's time. The first entry that fails still decides the refusal,
-whether the log's verification or a rule of the hub refuses it. Every signature of every entry is verified here: that
-of the root and, for a certification, the two of the device's enrollment. With three of them a certification takes the
-longest to verify, so a batch holds at most `rules.MAX_CERTIFICATIONS` of them.
+whether the log's verification or a rule of the hub refuses it. Neither do the statements grow with the support
+releases or with the session orchestrators on the decertified devices. Every signature of every entry is verified here:
+that of the root and, for a certification, the two of the device's enrollment. With three of them a certification takes
+the longest to verify, so a batch holds at most `rules.MAX_CERTIFICATIONS` of them.
 
-Lock order of the transaction: `PLATFORM_LOG_LOCK`, the rows of the organizations, those of the agents, and last the
-audit lock, which every writer of the chain waits for; so an append waits for no row while it holds that one.
+Lock order of the transaction: `PLATFORM_LOG_LOCK`, the rows of the organizations, the audit lock, which every writer of
+the chain waits for, and last the rows of the agents on a decertified device. Every revocation takes those two in this
+order (`agent_hub.agents.fullaccess`, Locks), so an append that holds the audit lock waits for an agent's row only while
+a transaction holds it that does not wait for the audit lock.
 
 Stored entries were verified when they were appended; the batch is verified on top of the verified state of the stored
 log (`agent_hub.orgs.logs.platform_state`, kept per process at its head), and the route keeps the state after the batch
@@ -40,17 +44,16 @@ import psycopg
 
 from agent_hub import collector
 from agent_hub.agents import orchestrator
-from agent_hub.audit.chain import AuditRow, append_audits, held, hold
+from agent_hub.audit.chain import AuditRow, held, hold
 from agent_hub.audit.invites import invite_use_row
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import ERROR_STATUSES, HubError
 from agent_hub.log.entries import Head
 from agent_hub.log.platform import AppliedEntry, PlatformState, apply_batch
-from agent_hub.notifications.rules import Notification
 from agent_hub.orgs import logs as org_logs
 from agent_hub.platform import projection, rules
-from agent_hub.support import notify as support_notify
+from agent_hub.support import people
 from agent_hub.support import store as support
 
 PLATFORM_LOG_LOCK = 742180102
@@ -72,8 +75,9 @@ class AppendResult:
     """`(user, agent)` of the session orchestrators on a decertified device (ADR-082 section 9.6)."""
     hints: tuple[tuple[UUID, UUID], ...] = field(default=())
     """`(device, session)` of those orchestrators: the hint `session.orchestrator` after the commit."""
-    notices: tuple[Notification, ...] = field(default=())
-    """`support.people` rows to publish after the commit (ADR-096)."""
+    support_due: UUID | None = None
+    """The row that names the organizations to be told of a change of the support roster: the job `support.tell_people`
+    is to be woken for it after the commit (ADR-096)."""
 
 
 def hub_error(error: CryptoError, pointer: str | None = None) -> HubError:
@@ -157,10 +161,10 @@ def _append(
         projection.mark_lost_access(connection, before, bodies)
         if decertified:
             projection.mark_rotation_pending(connection, decertified)
-        notices, told = _support_changes(connection, final, now)
-        if decertified:  # its audit rows take the audit lock: after every row of an organization (module docstring)
+        joined, left = support.sync_people(connection, final, now)
+        support_due = people.note(connection, joined, left, now)
+        if decertified:  # it takes the audit lock: after every row of an organization (module docstring)
             revoked = orchestrator.revoke_unfit(connection, now, decertified=decertified)
-        append_audits(connection, told)  # behind the kept ones, where no revocation has appended those already
     return AppendResult(
         head=final.head_value(),
         state=final,
@@ -168,7 +172,7 @@ def _append(
         decertified=tuple(decertified),
         revoked=tuple(revoked),
         hints=tuple(orchestrator.session_hints(connection, [agent for _user, agent in revoked])),
-        notices=tuple(notices),
+        support_due=support_due,
     )
 
 
@@ -187,40 +191,6 @@ def _insert(connection: psycopg.Connection[Any], verified: Sequence[AppliedEntry
             [_subject(item.body) for item in verified],
         ),
     )
-
-
-def _support_changes(
-    connection: psycopg.Connection[Any], state: PlatformState, now: datetime
-) -> tuple[list[Notification], list[AuditRow]]:
-    """ADR-096: project the roster; on a change notify the orgs with a release and mark their owed rotations. The
-    notifications, and the audit rows of those orgs for the caller to append."""
-    joined, left = support.sync_people(connection, state, now)
-    if not joined and not left:
-        return [], []
-    roster = support.roster(state)
-    told: list[AuditRow] = []
-    orgs = connection.execute("SELECT DISTINCT org_id FROM hub.support_release ORDER BY org_id").fetchall()
-    for found in orgs:
-        org = org_logs.org_row(connection, UUID(str(found[0])), lock=True)
-        if org is None:  # a release row without its org (a damaged table): nothing to rotate
-            continue
-        log = org_logs.verified_log(connection, org, state)
-        support.merge_pending(connection, org.id, support.owed(connection, log.state, roster))
-        told += [
-            AuditRow(
-                at=now,
-                actor_kind="operator",
-                action="support.people",
-                result="ok",
-                org_id=org.id,
-                target_kind="user",
-                target_id=user,
-                detail={"change": change},
-            )
-            for change, users in (("joined", joined), ("left", left))
-            for user in users
-        ]
-    return support_notify.people_notices(connection, joined, left, now), told
 
 
 def _audit_rows(body: dict[str, object], seq: int, now: datetime) -> list[AuditRow]:

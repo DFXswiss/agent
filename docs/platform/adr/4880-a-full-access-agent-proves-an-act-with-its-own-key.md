@@ -50,8 +50,7 @@ Everybody else gets the refusals of today: `401 key_revoked` for a revoked agent
 
 The order of the locks is fixed: the rows of the act, the audit lock, the agent's row, the rows of the proof.
 A revocation takes the same order, so it comes either before the act, which is then refused, or after it.
-The revocation by the person and the report of a device that its orchestrator is lost (`agents.orchestrator.report_claim`) keep it.
-Two other ways that revoke an agent, `platform.log.append` and `tasks.service._end_parked`, do not take the locks in this order yet; they are brought into it before the first step is opened.
+Every way that ends an agent keeps it: the revocation by the person, the report of a device that its orchestrator is lost (`agents.orchestrator.report_claim`), the end of a session or of its task, the end of a device's certification (`platform.log.append`), the missed claim and the release of an unfinished registration.
 
 ### 3. The agent's own signature
 

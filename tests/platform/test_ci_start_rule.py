@@ -54,14 +54,16 @@ LIGHT_JOBS = frozenset(
         ("platform-static.yml", "static"),
         ("platform-pr-check.yml", "begin"),
         ("platform-pr-check.yml", "platform"),
+        ("platform-pr-check.yml", "tests1"),
+        ("platform-pr-check.yml", "tests2"),
         ("platform-pr-check.yml", "web"),
         ("platform-pr-check.yml", "check"),
     }
 )
 """Light jobs: format, lint, types, build, unit tests without services, each on its own runner, all automatic jobs of
 an event within the default CI budget of 10 runner-minutes in total (tests/platform/test_ci_budget.py). The parts
-`platform` and `web` of platform-pr-check, its first job `begin` beside them and its required job `check` after them
-(ADR-1998, amendment on runners of their own)."""
+`platform`, `tests1`, `tests2` and `web` of platform-pr-check, its first job `begin` beside them and its required job
+`check` after them (ADR-1998, amendment on runners of their own)."""
 LIGHT_FILES = frozenset(name for name, _job in LIGHT_JOBS)
 HEAVY_REMOVED = frozenset(
     {
@@ -163,8 +165,8 @@ CONTROL_SCRIPTS = {
     "scripts/last_test_results.py": "41cb61cc200f45f8cde4d04f023bd814baec8fa75c49f1a8ee1a825df47336d7",
     "scripts/list_entries.py": "669ce725f693d4e0b9052d23d904f9253c7abb2a07cbb6cf136487e5d45f2930",
     "scripts/measure_response_time.py": "a39aa51c4f3354bc2f17e093ba49404488f7eb122c9c26194bbc8dcfc33ae1b2",
-    "scripts/response_times.py": "8dc8b5e772b354bf50cb743c29afb8c199628f4e86b572a388ac5922b8b84829",
-    "scripts/response_times_check.py": "d6fa92acfbab26b60b9e22c1d1e054c31195fde8fa459a061418e5bf87cb5b0e",
+    "scripts/response_times.py": "2dcd6a14833a25f827b7934dfc3303da672e64a294f26acefb325a5eeea0cfbb",
+    "scripts/response_times_check.py": "7db53d6678f0c9ede46b6dac08ee1fa13bf2733ae465f0aa856938bf6e42fdaa",
     "scripts/response_times_recorder.py": "ae0ff8daa49cbc85df47765c07333a8897f068419f136f21c622b6ed91acf246",
     "tests/platform/hub_call_inventory.py": "aab52faa18286f2b609b46baa7e39f297216dce63c8a2344057e7a922e128707",
 }
@@ -224,7 +226,7 @@ GATE_SCRIPT_CHANGED = "the gate's script is not the pinned script"
 GATE_SCRIPT_EXPRESSION = "the gate's script holds a ${{ expression"
 """Every value of the event reaches the gate's script through the step's `env`; an expression in the script would
 paste a comment's body, a title or a branch name into the code (script injection)."""
-LIGHT_NEEDS: dict[str, Any] = {"platform-pr-check.yml/check": ["begin", "platform", "web"]}
+LIGHT_NEEDS: dict[str, Any] = {"platform-pr-check.yml/check": ["begin", "platform", "tests1", "tests2", "web"]}
 """The exact `needs` of each light job (`<file>/<job>` -> value): only the required job `check` of platform-pr-check
 waits for the jobs before it, every other light job has none, so any other `needs` is refused."""
 LIGHT_RUNS_ON = "ubuntu-latest"
@@ -1010,10 +1012,11 @@ TESTING_SENTENCES = (
     "approval gate's `agent/approval` judges A38.",
     "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
     "`platform-static`, which the hub dispatches for every ordinary pull request (a release pull request takes it "
-    "from the push run of its head on every commit), and `platform-pr-check`, two parts on runners of their own and "
+    "from the push run of its head on every commit), and `platform-pr-check`, four parts on runners of their own and "
     "the required job `check` after them, which runs no test and is green only when every part is green.",
-    "Its part `platform tests` runs the fast consistency tests of `tests/platform/light-consistency.json`, and its "
-    "part `web checks and release build`, when the change touches what the release build reads, also the release "
+    "Its parts `platform consistency tests 1 of 2` and `platform consistency tests 2 of 2` share the fast consistency "
+    "tests of `tests/platform/light-consistency.json`, and its part `web checks and release build`, when the change "
+    "touches what the release build reads, also the release "
     "build checks of the web client (`npm run build:check`, the check of `make platform-web-check`).",
 )
 """Review 1 pass 7: the CI definitions of the testing spec, as ADR-902 and the workflows have them."""
@@ -2094,10 +2097,12 @@ LIGHT_ACTIONS: dict[str, frozenset[str]] = {
     # those of the web client and the release build checks of the web client (each one's `runs`: `main` and `post`, no
     # `pre`); each part runs on a runner of its own, and the job `check` after them checks out nothing (ADR-1998,
     # amendment on runners of their own). ADR-2775: the part `platform` restores and saves its Python environment and
-    # mypy's cache, the part `web` only restores the environment.
+    # mypy's cache, the other parts only restore the environment.
     "platform-pr-check.yml/platform": frozenset(
         {CHECKOUT_ACTION, SETUP_PYTHON_ACTION, CACHE_RESTORE_ACTION, CACHE_SAVE_ACTION}
     ),
+    "platform-pr-check.yml/tests1": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, CACHE_RESTORE_ACTION}),
+    "platform-pr-check.yml/tests2": frozenset({CHECKOUT_ACTION, SETUP_PYTHON_ACTION, CACHE_RESTORE_ACTION}),
     "platform-pr-check.yml/web": frozenset(
         {CHECKOUT_ACTION, SETUP_PYTHON_ACTION, SETUP_NODE_ACTION, CACHE_RESTORE_ACTION}
     ),
@@ -7260,7 +7265,12 @@ def test_every_check_of_the_definition_names_its_kind_and_is_light() -> None:
 # (ADR-2559). The job itself never
 # stands skipped (`NEED_CONDITION`).
 
-PARTS_JOBS = {"platform": "platform tests", "web": "web checks and release build"}
+PARTS_JOBS = {
+    "platform": "platform tests",
+    "tests1": "platform consistency tests 1 of 2",
+    "tests2": "platform consistency tests 2 of 2",
+    "web": "web checks and release build",
+}
 """The parts of platform-pr-check, each a job on a runner of its own with a safety net of 10 minutes against a hung job
 (ADR-1998, amendment on runners of their own), by ID and name; the job `check` after them is the required check."""
 WEB_STEP = "The web checks and the release build checks of the web client"
@@ -7300,7 +7310,7 @@ of docs/platform/test-results.csv documents the last result (tests/platform/test
 is no longer seen on a pull request."""
 LAUNCHER_GUARD_RUN = "python3 -I scripts/light_consistency.py launcher"
 """The guard of tests/platform/launcher that reads the launcher's build, which the same heavy run starts right after
-the check wrote that build (`run_launcher` of scripts/light_consistency.py). The platform tests of the job `platform`
+the check wrote that build (`run_launcher` of scripts/light_consistency.py). The platform tests of the light jobs
 skip it (`LAUNCHER_CHECK=skipped`): no light job builds the launcher."""
 WEB_CHECK_PATHS = ("web", "src/agent_platform/guide.md", "Makefile", ".github/workflows/platform-pr-check.yml")
 """What `make platform-web-check` reads: the web client, the guide it writes as `agents.md`, the Makefile target and
@@ -7402,8 +7412,8 @@ def test_the_required_light_check_runs_the_release_build_checks_of_the_web_clien
     for name, title in PARTS_JOBS.items():
         assert jobs[name]["name"] == title
         assert jobs[name]["timeout-minutes"] == 10
-    assert normal(jobs["web"]["if"]) == normal(LIGHT_GATE)
-    assert jobs["web"]["permissions"] == dispatch_status.PART_PERMISSIONS
+        assert normal(jobs[name]["if"]) == normal(LIGHT_GATE)
+        assert jobs[name]["permissions"] == dispatch_status.PART_PERMISSIONS
     assert jobs["check"]["needs"] == [dispatch_status.BEGIN, *PARTS_JOBS]
     steps = _pr_check_steps()
     step = _web_check_step()
@@ -7485,6 +7495,9 @@ def test_a_test_command_of_a_package_manager_is_heavy_in_every_spelling(command:
         "make -j4 --output-sync=target PYTHON=python3 platform-static-web",
         "make platform-web-check",
         "python3 -I scripts/light_consistency.py platform",
+        "python3 -I scripts/light_consistency.py platform guards",
+        "python3 -I scripts/light_consistency.py platform 1/2",
+        "python3 -I scripts/light_consistency.py platform 2/2",
         "python3 -I scripts/light_consistency.py web",
     ],
 )
@@ -7605,14 +7618,15 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     assert step["run"].partition(PARTS_END)[2] == BUILD_RUNNER
     assert step["env"] == {"EVENT": "${{ github.event_name }}", "REF": "${{ github.ref }}"}
     assert "nice" not in step["run"]
-    # the platform tests run in the part `platform`, with the launcher guard skipped; the deciding step of the part
-    # `web` holds the rule which runs have them alone (`ALONE_RULE`), and the verdict of `check` needs every part green
-    platform = _pr_check_steps(job="platform")
-    assert {
-        "name": "The fast consistency tests of the platform",
-        "env": {"LAUNCHER_CHECK": "skipped"},
-        "run": "python3 -I scripts/light_consistency.py platform",
-    } in platform
+    # the platform tests run in the parts `tests1` and `tests2`, with the launcher guard skipped; the deciding step of
+    # the part `web` holds the rule which runs have them alone (`ALONE_RULE`), and the verdict of `check` needs every
+    # part green
+    for job, piece in (("tests1", "1/2"), ("tests2", "2/2")):
+        assert {
+            "name": "The fast consistency tests of the platform",
+            "env": {"LAUNCHER_CHECK": "skipped"},
+            "run": f"python3 -I scripts/light_consistency.py platform {piece}",
+        } in _pr_check_steps(job=job)
     need = steps[1]
     assert need["name"] == NEED_STEP
     assert need["id"] == "need"
@@ -7624,7 +7638,7 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
     assert all(item.get("if") == NEED_CONDITION for item in steps[2:])
     verdict = _named_step(None, "check", "Every part that had to run passed")
     assert "alone" not in verdict["run"]
-    assert set(verdict["env"]) == {"PLATFORM", "WEB", "BEGIN"}
+    assert set(verdict["env"]) == {"PLATFORM", "TESTS1", "TESTS2", "WEB", "BEGIN"}
     index = steps.index(step)
     assert any(item.get("uses") == SETUP_NODE_ACTION for item in steps[:index])
     install = {"if": NEED_CONDITION, "run": 'python3 -m pip install -q -e ".[platform,platform-test,login]"'}
@@ -7649,8 +7663,9 @@ def test_the_required_light_check_runs_the_static_checks_of_the_web_client() -> 
 
 
 def test_the_part_platform_runs_the_static_checks_and_platform_static_none() -> None:
-    """ADR-2775: the static checks run in the part `platform`, right after its install and before its consistency tests;
-    the job `check` posts their result as the commit status of a dispatched run (ADR-2111). platform-static runs its
+    """ADR-2775: the static checks run in the part `platform`, right after its install and before its guards, and the
+    consistency tests in the parts `tests1` and `tests2` beside it (ADR-1998, amendment of 2027-01-02); the job `check`
+    posts the result of the static checks as the commit status of a dispatched run (ADR-2111). platform-static runs its
     head check and one shell step."""
     platform = _pr_check_steps(job="platform")
     checks = {
@@ -7660,7 +7675,10 @@ def test_the_part_platform_runs_the_static_checks_and_platform_static_none() -> 
     }
     at = platform.index(checks)
     assert platform[at - 1] == {"run": 'python3 -m pip install -q -e ".[platform,platform-test,login]"'}
-    assert platform[at + 1]["name"] == "The fast consistency tests of the platform"
+    assert platform[at + 1] == {
+        "name": "The guards of what this change touches",
+        "run": "python3 -I scripts/light_consistency.py platform guards",
+    }
     assert [step.get("uses") for step in platform[at + 2 : at + 4]] == [CACHE_SAVE_ACTION, CACHE_SAVE_ACTION]
     # after the saves, so that an old row on develop costs no later run its cache
     assert platform[at + 4]["name"] == dispatch_status.LISTS_STEP

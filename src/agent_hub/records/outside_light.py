@@ -40,6 +40,7 @@ import logging
 import re
 from collections.abc import Callable, Mapping
 from datetime import datetime
+from functools import partial
 from typing import Any, LiteralString
 from uuid import UUID
 
@@ -79,9 +80,14 @@ HELD: LiteralString = (
 )
 """One marked row by its primary key, held to the end of the claim; none while another process holds it."""
 OUTCOME: LiteralString = (
-    "UPDATE hub.pull_record_pull SET light_outcome = %s, updated_at = %s WHERE id = %s AND light_head = %s"
+    "UPDATE hub.pull_record_pull p SET light_outcome = o.name, updated_at = o.at,"
+    " light_at = CASE WHEN o.name = 'done' THEN GREATEST(o.at, p.read_at) ELSE p.light_at END"
+    " FROM (SELECT %s::text AS name, %s::timestamptz AS at) o WHERE p.id = %s AND p.light_head = %s"
 )
-"""The outcome of exactly the start the pass read, on the row by its primary key."""
+"""The outcome of exactly the start the pass read, on the row by its primary key. `light_at` of a start that was sent is
+the time of that or, when later, of a read written while it was sent: no read up to then tells the checks it brings
+(`outside_merge._STARTED`; `outside_read.WRITE` moves it on for a read that began before it). Every other one keeps the
+time it was asked for."""
 UNSETTLED = "unsettled"
 """The outcome of a start a stopped hub left `claimed` (`SETTLE`): it may have been sent, so it is never sent again."""
 SETTLE: LiteralString = (
@@ -212,34 +218,42 @@ def _carried_out(row: Any, writer: Dispatches) -> str:
     return "done"
 
 
-def _one(pool: Any, pending: Any, now: datetime, writer: Dispatches) -> str:
-    """Steps 2 and 3 of the module docstring for one marked row; the name it is counted by."""
+def _one(pool: Any, pending: Any, clock: Callable[[], datetime], writer: Dispatches) -> str:
+    """Steps 2 and 3 of the module docstring for one marked row; the name it is counted by. Each commit that changes
+    what is known of the start wakes the holds at once (`outside_hold.wake`), since it changes what a head lacks: a slow
+    call of this row or of a later one keeps no page waiting (KONZEPT E-105). The outcome has the time after the call,
+    not the one the pass began at."""
     try:
         with outside_hold.announced(pool) as connection:
-            outcome, row = _claim(connection, pending, now, writer)
+            outcome, row = _claim(connection, pending, clock(), writer)
             owner = () if row is None else outside_write.owner_of(connection, row[0])
+        if outcome not in (None, WAIT):
+            outside_hold.wake()
         if row is not None:
             outcome = _carried_out(row, writer)
-            key = (row[0], row[8])
+            key, now = (row[0], row[8]), clock()
             with outside_hold.announced(pool) as connection:  # `WAIT` has no outcome: a later pass takes the row again
                 kept = None if outcome == WAIT else outcome
                 outside_write.settle(connection, OUTCOME, key, kept, records.LIGHT_REFUSED, now=now, owner=owner)
+            outside_hold.wake()
     except Exception:  # one start's failure is logged and never stops the others; a claim is never run again
         LOG.exception("records.outside_light row=%s failed", pending[0])
         outcome = "error"
     return "locked" if outcome is None else outcome
 
 
-def run_pass(pool: Any, now: datetime, writer: Dispatches) -> dict[str, int]:
+def run_pass(pool: Any, clock: Callable[[], datetime], writer: Dispatches) -> dict[str, int]:
     """One pass (module docstring): the stuck claims (`SETTLE`), then the waiting starts; the count of each outcome."""
+    now = clock()
     with transaction(pool) as connection:
         settled = connection.execute(SETTLE, {"now": now, "before": now - outside_write.STUCK, "limit": LIMIT})
         unsettled = len(settled.fetchall())
+    if unsettled:
+        outside_hold.wake()
     counted: dict[str, int] = {UNSETTLED: unsettled} if unsettled else {}
     waits = (WAIT, "locked")
-    outside_write.in_pages(pool, PENDING, LIMIT, lambda row: _one(pool, row, now, writer), waits=waits, counted=counted)
-    if set(counted) - set(waits):  # a start that began, or came to nothing, changes what a head lacks
-        outside_hold.wake()
+    carry = partial(_one, pool, clock=clock, writer=writer)
+    outside_write.in_pages(pool, PENDING, LIMIT, carry, waits=waits, counted=counted)
     if counted:
         LOG.info("records.outside_light %s", " ".join(f"{name}={count}" for name, count in sorted(counted.items())))
     return counted
@@ -250,7 +264,7 @@ def sweep(context: Any) -> dict[str, int]:
     if not outside_read.acting_in(context):
         return {}
     config = context.config
-    return run_pass(context.pool, context.clock(), Dispatches(lambda: github_access.scope_for(config)))
+    return run_pass(context.pool, context.clock, Dispatches(lambda: github_access.scope_for(config)))
 
 
 JOBS = (Job("records.outside_light", INTERVAL_SECONDS, sweep, initial_delay_seconds=INTERVAL_SECONDS),)

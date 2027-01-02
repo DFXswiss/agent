@@ -54,27 +54,31 @@ Lock order of the writers of a pull request's links (stated here alone):
    writer that marks, re-roots or removes a link, or changes the time of a link that may be counted, takes it before
    it reads the links of the pull request: a device's link (`marked` with `aliases`, else `group`;
    `agent_hub.contexts.store.link_pr`, whose replacement of a person's link gives it a new time, then `settle`), an
-   involvement row with `aliases` (`marked`, `record`; `agent_hub.contexts.involvement.register`), `POST
+   involvement row with `aliases` (`marked`, `record`; `agent_hub.contexts.involvement.register`) or of a creation or
+   an adoption (`group`; the creator's takes over the adoption's link, `store.take_adopted`), `POST
    .../pr-links/same` (`record`) and a person's unlink (`hold`, `agent_hub.contexts.store.unlink`). So the set a
    writer reads cannot change before it commits: a link marked or re-rooted by another writer is committed before the
    read, never between the read and the delete or the mark.
-2. The link rows, `FOR UPDATE` in one statement, in `wg_id, epoch, tag COLLATE "C"` order (`_MEMBERS`, `_HOLD`);
-   `POST /v1/device/pr-outcomes` locks its page in the same order (`agent_hub.tasks.completion`).
+2. The link rows, `FOR UPDATE` in one statement, in `wg_id, epoch, tag COLLATE "C"` order (`_MEMBERS`, `_HOLD`). A
+   writer of an outcome locks them here as well, `FOR NO KEY UPDATE` in the same order (`hold_rows`): `POST
+   /v1/device/pr-outcomes` its page, the watch's and the hub's own bookings their one link
+   (`agent_hub.tasks.completion`, `agent_hub.tasks.hub_booking`).
 3. The lock of the workgroup's stored states and figures (`agent_hub.contexts.linkstates.hold`), by a member's request
    that makes, removes, assigns or marks links, right before the audit lock; an unlink takes it before the delete.
    Every other writer takes it as the first lock of a transaction of its own, so nobody waits for it under the audit
    lock: the job, and after their commit a naming, an auto-merge setting and the outcome report.
-4. The audit lock (`agent_hub.audit.chain`), after the rows (`agent_hub.contexts.watch._reread`). The outcome report
-   takes it before the rows of its page, as every writer of a task's rows does (`agent_hub.sessions.taskstate`).
+4. The audit lock (`agent_hub.audit.chain`), after the rows, and after it the rows of the tasks
+   (`agent_hub.sessions.taskstate`). So nobody waits for a stored link's row while holding the audit lock:
+   `agent_hub.contexts.watch._reread` takes only rows nobody holds.
 
-A writer that changes no mark takes no workgroup lock: an involvement row without `aliases` (`new_link`), a person's
-new link and the outcome report add an unmarked link or a fact of a link, and never remove a link, change a mark or
-change the time of a stored link, so they cannot break the invariant.
+Any other writer that changes no mark takes no workgroup lock: an involvement row of another role without `aliases`
+(`new_link`), a person's new link and the outcome report add an unmarked link or a fact of a link, and never remove a
+link, change a mark or change the time of a stored link, so they cannot break the invariant.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -135,6 +139,25 @@ _SERIALIZE = "SELECT pg_catalog.pg_advisory_xact_lock(hashtextextended(%s, 0))"
 def serialize(connection: Connection, wg_id: UUID) -> None:
     """The workgroup's lock of the writers of marks (module docstring, "Lock order", step 1), held to the commit."""
     connection.execute(_SERIALIZE, (f"pr_link_same:{wg_id}",))
+
+
+_HOLD_ROWS = (
+    "SELECT l.task_id, l.session_id, l.wg_id, l.epoch, l.tag FROM hub.pr_link l"
+    " JOIN unnest(%b::uuid[], %b::int[], %b::text[]) AS k(wg_id, epoch, tag)"
+    " ON l.wg_id = k.wg_id AND l.epoch = k.epoch AND l.tag = k.tag"
+    ' ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C" FOR NO KEY UPDATE OF l'
+)
+
+
+def hold_rows(connection: Connection, links: Iterable[tuple[UUID, int, str]]) -> psycopg.Cursor[Any]:
+    """Lock the rows of `links` for a writer of their outcome, before the audit lock (module docstring, "Lock order",
+    step 2): the lock its update takes, which leaves the key share of a watch report free
+    (`agent_hub.contexts.watch._lock`). The cursor names of each `(task, session, wg, epoch, tag)` as it is under the
+    lock, so the caller sees a link that became another session's since it looked; read in a pipeline with what is sent
+    after it, it costs no wait of its own."""
+    keys = list(dict.fromkeys(links))
+    columns = ([key[0] for key in keys], [key[1] for key in keys], [key[2] for key in keys])
+    return connection.execute(_HOLD_ROWS, columns)
 
 
 _SET_MARKS = (

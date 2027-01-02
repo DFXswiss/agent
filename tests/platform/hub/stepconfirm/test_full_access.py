@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import timedelta
 from typing import Any
@@ -18,7 +19,10 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.agents import fullaccess, proof, revocation, store
+from agent_hub.agents import fullaccess, orchestrator, proof, revocation, store
+from agent_hub.agents import jobs as agent_jobs
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
+from agent_hub.auth import jobs as auth_jobs
 from agent_hub.auth.keys import Principal
 from agent_hub.crypto import agent as agent_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
@@ -28,8 +32,10 @@ from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.notifications.rules import Notification
 from tests.platform.hub.agents.support import TestAgent, agent_row, stored_agent, user_with_identity
+from tests.platform.hub.auth.authenticator import FakeBrowser, seed_invite
 from tests.platform.hub.conftest import HubHarness, uuid7
 from tests.platform.hub.contexts.support import Checkpoints
+from tests.platform.hub.lock_waits import until_waiting
 from tests.platform.hub.merging.support import hosted_client, session_client
 
 ASK = proof.Ask.of("example_act", "example_target:1", b'{"exact":"content"}')
@@ -397,6 +403,100 @@ def test_every_way_an_agent_is_revoked_voids_its_proofs(hub: HubHarness) -> None
     assert agent.user_id is not None
     asked = issued(hub, agent)
     assert hub.browser(agent.user_id).delete("/v1/me/agents").json() == {"revoked": 1}
+    assert rows(hub, STATE, UUID(asked["proof_id"])) == [(None, None, hub.clock())]
+
+
+def test_the_revocation_of_many_agents_at_once_voids_the_proofs_of_each(hub: HubHarness) -> None:
+    """`store.revoke_locked` revokes the agents of several persons with one statement (ADR-1191); what each of them left
+    open ends with it, and an agent that is not among them keeps its own."""
+    first, second, other = (stored_agent(hub) for _ in range(3))
+    asked = [issued(hub, agent) for agent in (first, second, other)]
+    prove(hub, second, asked[1])
+    pairs = [(agent.user_id, agent.agent_id) for agent in (first, second) if agent.user_id is not None]
+    with transaction(hub.pool) as connection:
+        store.revoke_locked(connection, pairs, hub.clock(), reason="session_ended")
+    ended = [rows(hub, STATE, UUID(each["proof_id"]))[0][2] for each in asked]
+    assert ended == [hub.clock(), hub.clock(), None]
+    assert code(lambda: act(hub, second, asked[1])) == "key_revoked"
+    prove(hub, other, asked[2])
+
+
+def test_the_end_of_a_devices_certification_voids_the_proofs_of_its_orchestrator(checkpoints: Checkpoints) -> None:
+    """`orchestrator.revoke_unfit` revokes without `store.revoke`: the hosted orchestrator has full access, so what it
+    left open ends there as well."""
+    hub, user = checkpoints.outbox.hub, checkpoints.scene.writer.id
+    hosted = principal_of(hosted_client(checkpoints, user))
+    agent_id = hosted.attributes["agent_id"]
+    with transaction(hub.pool) as connection:
+        asked = proof.issue(connection, hosted, ASK, hub.clock())
+    ((device,),) = rows(
+        hub, "SELECT s.device_id FROM hub.session s JOIN hub.agent a ON a.session_id = s.id WHERE a.id = %s", agent_id
+    )
+    with transaction(hub.pool) as connection:
+        revoked = orchestrator.revoke_unfit(connection, hub.clock(), decertified=[device])
+    assert revoked == [(UUID(user), agent_id)]
+    assert rows(hub, STATE, UUID(asked["proof_id"])) == [(None, None, hub.clock())]
+
+
+def ends_behind_the_audit_lock(hub: HubHarness, agent_id: UUID, end: Callable[[], object]) -> None:
+    """`end` waits for the audit lock without the agent's row (`agents.fullaccess`, **Locks**): an act that holds the
+    lock reads the row at once. The other order would close a cycle."""
+    thread = threading.Thread(target=end)
+    with transaction(hub.pool) as holding:
+        holding.execute(WAIT_AUDIT_LOCK, (AUDIT_LOCK,))
+        thread.start()
+        until_waiting(hub.pool, what="the end of the agent")
+        found = holding.execute("SELECT state FROM hub.agent WHERE id = %s FOR SHARE NOWAIT", (agent_id,)).fetchone()
+        assert found is not None
+        assert found[0] in ("confirmed", "active")
+    thread.join(20)
+    row = agent_row(hub, agent_id)
+    assert row is None or row["state"] == "revoked"
+
+
+def test_the_end_of_a_certification_takes_the_audit_lock_before_the_agent(checkpoints: Checkpoints) -> None:
+    hub = checkpoints.outbox.hub
+    agent_id = principal_of(hosted_client(checkpoints, checkpoints.scene.writer.id)).attributes["agent_id"]
+    ((device,),) = rows(
+        hub, "SELECT s.device_id FROM hub.session s JOIN hub.agent a ON a.session_id = s.id WHERE a.id = %s", agent_id
+    )
+
+    def end() -> None:
+        with transaction(hub.pool) as connection:
+            orchestrator.revoke_unfit(connection, hub.clock(), decertified=[device])
+
+    ends_behind_the_audit_lock(hub, agent_id, end)
+
+
+@pytest.mark.parametrize("way", ["fifth wrong claim", "missed deadline"])
+def test_a_missed_claim_takes_the_audit_lock_before_the_agent(hub: HubHarness, way: str) -> None:
+    agent = stored_agent(hub, state="confirmed")
+    with hub.pool.connection() as connection:
+        connection.execute(
+            "UPDATE hub.agent SET own_identity = true, gen = 1, cert = %s, user_ct = %s, bundle_ct = NULL,"
+            " claim_misses = %s WHERE id = %s",
+            (bytes(64), bytes(64), store.MAX_CLAIM_MISSES - 1, agent.agent_id),
+        )
+
+    def claim() -> None:
+        with transaction(hub.pool) as connection:
+            store.claim(connection, agent.agent_id, bytes(32), hub.clock())
+
+    if way == "missed deadline":
+        hub.clock.advance(store.PAIRING_SECONDS)
+        ends_behind_the_audit_lock(hub, agent.agent_id, lambda: agent_jobs.purge(hub.app.state.hub))
+    else:
+        ends_behind_the_audit_lock(hub, agent.agent_id, claim)
+
+
+def test_the_release_of_a_registration_ends_its_agents_like_a_revocation(hub: HubHarness) -> None:
+    """The agents of an unfinished registration are deleted, not revoked: in the same order of the locks, and what they
+    left open is void."""
+    agent = stored_agent(hub, UUID(FakeBrowser(hub).register(seed_invite(hub)).user_id))
+    hub.clock.advance(auth_jobs.ORPHAN_SECONDS)
+    asked = issued(hub, agent)
+    ends_behind_the_audit_lock(hub, agent.agent_id, lambda: auth_jobs.release_orphan_registrations(hub.app.state.hub))
+    assert agent_row(hub, agent.agent_id) is None
     assert rows(hub, STATE, UUID(asked["proof_id"])) == [(None, None, hub.clock())]
 
 

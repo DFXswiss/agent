@@ -41,12 +41,15 @@ _KEPT: set[asyncio.Task[Any]] = set()
 """The running calls of `kept`: an event loop holds its tasks only weakly."""
 
 
-async def kept[T](call: Coroutine[Any, Any, T]) -> T:
+async def kept[T](call: Coroutine[Any, Any, T], ended: Callable[[], None] | None = None) -> T:
     """The answer of `call`, which runs as a task of its own to its end, also when the request that waits for it is
-    cancelled."""
+    cancelled. `ended` is called once that task is done, however it ended: also a task cancelled before it ever ran,
+    whose own code, a `finally` included, never runs."""
     task = asyncio.get_running_loop().create_task(call)
     _KEPT.add(task)
     task.add_done_callback(_KEPT.discard)
+    if ended is not None:
+        task.add_done_callback(lambda _done: ended())
     return await asyncio.shield(task)
 
 
@@ -75,7 +78,9 @@ class Turns:
             finally:
                 turns.release()
 
-        return await kept(held())
+        # the wait ends with the task at the latest: one cancelled before it ran never reaches the `finally` above, and
+        # the owner went on counting its wait; a wait that ended there is not counted again (`TurnWait.ended`)
+        return await kept(held(), waiting.ended)
 
     def _of(self, loop: asyncio.AbstractEventLoop) -> asyncio.Semaphore:
         """The turns of the loop. A semaphore a call waited for holds its loop, so the closed ones are dropped here."""

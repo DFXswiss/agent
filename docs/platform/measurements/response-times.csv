@@ -1795,6 +1795,8 @@ WORK coordinator.carry_due,0,0,,500,
 
 WORK coordinator.next_steps,0,0,,500,
 
+WORK coordinator.next_steps_note,0,0,,500,
+
 WORK coordinator.next_steps_page,0,0,,500,
 
 WORK coordinator.saved_settings,0,0,,500,
@@ -1961,11 +1963,15 @@ WORK step_wake.missed,0,0,,500,
 
 WORK store.executed,0,0,,500,
 
+WORK stream.heartbeat,0,0,,500,
+
 WORK subscriptions.overview,0,0,,500,
 
 WORK tasks.counts_backlog,0,0,,500,
 
 WORK taskstate.device_tasks,0,0,,500,
+
+WORK taskstate.first_pass,0,0,,500,
 
 WORK taskstate.lagging,0,0,,500,
 

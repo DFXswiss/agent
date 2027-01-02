@@ -171,8 +171,8 @@ stores a `program.login` that names one of them only for such a device; every ot
 primary record and logs that one in, as before.
 
 `wait.self_pull` (ADR-1191): the runner asks for its own pull wherever it waits for one, so the hub leaves out the
-`events` hint of a kind no device consumes for a connection that announced it (`SELF_PULL`); a device without it gets
-every hint as before.
+`events` hint of a kind no device waits for (`agent_hub.events.notify.HINTED_KINDS`) for a connection that announced it
+(`SELF_PULL`); a device without it gets every hint as before.
 
 `loki.pending` (ADR-1191, ADR-775): the runner takes the answer `pending` of `POST /v1/device/loki/query` and asks again
 (`LOKI_PENDING`); the hub answers it only to such a device, and the request of a device without it waits for the log
@@ -432,8 +432,8 @@ follows the frame `run.relay` that answers its `run.open`. The hub sends that fr
 on their present connection (`agent_hub.relay.paths`); otherwise the frames pass over the device sockets as before."""
 SELF_PULL = "wait.self_pull"
 """The runner asks for its own pull wherever it waits for one (`agent_runner.subagents.remote`, `_settled` and `_late`),
-so it needs no `events` hint of a kind it does not consume (ADR-1191): the hub leaves those hints out only for a
-connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
+so it needs no `events` hint of a kind it does not consume or fetches by name (ADR-1191): the hub leaves those hints out
+only for a connection that announced it, read from the socket in memory (`agent_hub.stream.service`, `UNCONSUMED` of
 `agent_hub.stream.publish`); every other runner still gets them. The name sorts after every other token but
 `work.placed`, so a hub of an older, smaller `MAX_FEATURES` cuts these two before any other."""
 PROGRAM_SESSIONS = "program.sessions"

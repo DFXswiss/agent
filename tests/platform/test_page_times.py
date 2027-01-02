@@ -280,6 +280,31 @@ def test_check_fails_on_a_row_without_a_maximum_or_a_reason_also_when_it_is_igno
     assert capsys.readouterr().out.count("without maximum") == len(ROWS)
 
 
+@pytest.mark.parametrize(
+    ("fixed", "message"),
+    [
+        (",", "without maximum"),
+        ("x,why", "without maximum"),
+        ("900,", f"over {MAX:g} ms without reason"),
+        ("900,it draws the whole log", ""),
+        (f"{MAX:g},", ""),
+    ],
+)
+def test_check_holds_a_row_of_no_held_page_to_its_maximum_as_well(
+    files: tuple[Path, Path], capsys: pytest.CaptureFixture[str], fixed: str, message: str
+) -> None:
+    """No measurement is due for it, but the maximum of every row of the list is judged."""
+    path, _ = files
+    measured(files)
+    other = "volume route:/gone visit"
+    with path.open("a", encoding="utf-8") as file:
+        file.write(f"\n{other},0,0,,{fixed}\n")
+    capsys.readouterr()
+    assert run(files, "--check") == (1 if message else 0)
+    said = f"page times: not passed\n- {other}: {message}\n" if message else "page times: passed\n"
+    assert capsys.readouterr().out == said
+
+
 def test_a_value_within_its_maximum_takes_the_ignore_back_and_a_slower_one_keeps_it(files: tuple[Path, Path]) -> None:
     path, _ = files
     assert run(files, "--pages") == 0
