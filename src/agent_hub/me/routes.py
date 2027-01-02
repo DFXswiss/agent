@@ -439,6 +439,8 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
         # the named notification preferences are set, the others stay; a changed one is part of the audit row
         notified = preferences.put(connection, user_id, settings.work_notifications, switches)
         body |= notified.answer
+        if notified.audit:
+            effects.signal(preferences.CHANGED, user_id=user_id)
         after = (body["fallback"]["own_to_dfx"], body["fallback"]["operator_to_platform"])
         former = (*DEFAULT_FALLBACK, DEFAULT_ACCESS, None) if before is None else tuple(before[:4])
         if former != (*after, body["model_access"], body["model_id"]):

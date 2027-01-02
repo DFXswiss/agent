@@ -74,7 +74,7 @@
     },
     "notify_branches": {
       "type": "boolean",
-      "description": "branch.red and branch.green, a listed branch turned red or is green again (ADR-4979)"
+      "description": "branch.red and branch.green, a listed branch turned red or is green again (ADR-4979), and branch.expiring, rows of develop are soon too old and nobody renews them (ADR-2852)"
     }
   },
   "required": [

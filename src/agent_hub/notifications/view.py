@@ -1,8 +1,9 @@
 """The structured detail and the target of a notification row (03-api.md section 4.9, rule E-58 of KONZEPT: a business
 figure, state or rule is computed once, by the hub).
 
-A row keeps its reference `ref` (for clients of before E-58), which is made of IDs and fixed words; only that of
-`branch.red` and `branch.green` also holds the names of a repository and a branch (ADR-4979). The hub splits it once
+A row keeps its reference `ref` (for clients of before E-58), which is made of IDs, numbers and fixed words; only that
+of `branch.red` and `branch.green` also holds the names of a repository and a branch (ADR-4979), and that of
+`branch.expiring` the name of a repository (ADR-2852). The hub splits it once
 into `detail`, an object of checked IDs and words per kind, and names `target`, where opening the row leads. Clients
 show the hub's values and split nothing themselves.
 
@@ -36,10 +37,11 @@ show the hub's values and split nothing themselves.
 The kinds of work management (ADR-906 section 9) are not in this table: each is an entry of the registry
 `agent_hub.notifications.kinds` (`<area>/notification_kinds.py:KINDS`), which names the split of its `ref`; a row of
 such a kind names its task and opens it (`task`), or its entry names the target (`target`: `branch.red` and
-`branch.green`, ADR-4979). The first four are those of `agent_hub.watchers.notification_kinds`.
+`branch.green`, ADR-4979; `branch.expiring`, ADR-2852). The first four are those of
+`agent_hub.watchers.notification_kinds`.
 
 `detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub); that of
-`branch.red` and `branch.green` is then not answered either (`reference`). `target` is
+`branch.red`, `branch.green` and `branch.expiring` is then not answered either (`reference`). `target` is
 `{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
 other account-level row), `board` (`level`, `org`, `wg`, `task` as the level has them), `task` (`org`, `task`), `org`,
 `members`, `devices`, `workgroups` (`org`), `workgroup_settings` (`org`, `wg`), `messages` (`org`, `with`: the

@@ -308,6 +308,7 @@
     "watching.mention.too-many": "error",
     "watching.note.failed": "error",
     "watching.note.locked": "error",
+    "watching.preference.branches": "label",
     "watching.preference.changed": "label",
     "watching.preference.conflict_fixes": "label",
     "watching.preference.offer": "label",

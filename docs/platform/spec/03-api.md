@@ -4469,7 +4469,11 @@ The kinds `measuring.standstill` and `measuring.standstill_over` (ADR-2852: a ru
 The kinds `branch.red` and `branch.green` (ADR-4979) have the `ref` `<red phase>:<causes>:<owner>/<name>:<branch>` and the detail `{red, causes, repo, branch}`.
 They open the page of everything behind the repository's red branches (target kind `repo_branches` `{org, owner, name}`); they are not pushed.
 A `ref` with a name of another form is answered as null, has no detail and opens the organization's home.
-Their preference `branches` holds whether work management is on or not; `GET /v1/me` answers it and `PUT /v1/me/settings` takes it only while it is on, as every key of `work_notifications`.
+Their preference `branches`, which `branch.expiring` shares, holds whether work management is on or not; `GET /v1/me` answers it and `PUT /v1/me/settings` takes it only while it is on, as every key of `work_notifications`.
+
+The kind `branch.expiring` (ADR-2852, to the organization's admins, once per repository and episode) has the `ref` `<repository>:<until>:<rows>:<first>:<reasons>:<owner>/<name>` and the detail `{repo, rows, due_at, reasons}`.
+The detail says how many rows of its develop are soon too old and not renewed in time, when the first one is, and why: for example `not_measured` for a repository the hub does not measure, and `ignore_ends` for a row that is red for its result and whose ignore ends.
+It opens the page of the organization's measuring runs (target kind `measuring` `{org}`) and is not pushed; a `ref` with a name of another form is answered as null and has no detail.
 
 Detail, target and unread count (rule E-58: computed once, by the hub, `agent_hub.notifications.view`): every
 notification row keeps its content-free `ref` for older clients and carries `detail`, the hub's split of `ref` per

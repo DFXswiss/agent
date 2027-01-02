@@ -56,7 +56,8 @@
 //   same target) | `{run}` |
 // | the kinds of the hub's registry of notification kinds (`task.assigned`, `task.status`, `task.changed`,
 //   `task.mentioned`, `task.due`, `sprint.state`, `pr.conflict_unfixable`; ADR-906 section 9; `branch.red`,
-//   `branch.green`, whose target is the page of the repository's branches; ADR-4979) | the sentence of the kind's entry
+//   `branch.green`, whose target is the page of the repository's branches; ADR-4979; `branch.expiring`, whose target is
+//   the page of the measuring runs; ADR-2852) | the sentence of the kind's entry
 //   in `core/notifications/work-kinds.ts`, the extension point a later package adds its kind to | |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
@@ -138,10 +139,11 @@ export interface Message {
   readonly reason?: string;
   /** The access kinds of a `model.switched` the UI names as `from` and `to`, and the release it formats as `time`. */
   readonly switched?: ModelSwitched;
-  /** Unix ms of the release a `model.access_none` names, which the UI formats as `time`. */
+  /** Unix ms of the release a `model.access_none` names, or when the first row of a `branch.expiring` is too old, which
+   *  the UI formats as `time`. */
   readonly until?: number;
-  /** Message keys of the changed fields of a `task.changed` or the causes of a red branch, which the UI translates and
-   *  joins as `fields`. */
+  /** Message keys of the changed fields of a `task.changed`, the causes of a red branch or the reasons of a
+   *  `branch.expiring`, which the UI translates and joins as `fields`. */
   readonly fields?: readonly string[];
 }
 

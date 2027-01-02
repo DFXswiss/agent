@@ -1,8 +1,8 @@
 """In-app notifications (03-api.md section 4.9, 02-data-model.md section 2.6, ADR-020): the rules that create them.
 
 A `notification` row holds no content of a task: recipient, kind, org, workgroup, task, a reference and two times. The
-reference is made of IDs and fixed words; only that of `branch.red` and `branch.green` also names a repository and a
-branch. Rules:
+reference is made of IDs, numbers and fixed words; only that of `branch.red`, `branch.green` and `branch.expiring` also
+names a repository, and of the first two a branch. Rules:
 
 - `whiteboard.entry` (`notify_whiteboard`, inside the transaction that stores and projects a new entry sent with
   `notify:true`): one row for every user who reads the entry's level - org level: the active user members of the org;
@@ -116,6 +116,9 @@ branch. Rules:
   when it is green again; `ref` = `<red phase>:<causes>:<owner>/<name>:<branch>`, no task. Each once per red phase:
   `agent_hub.pulls.redbranch.notices` writes the rows in the transaction that opens or ends the phase; a later one of
   its own notes the notice as sent, and its commit sends the frames (`tell_rows`).
+- `branch.expiring` (`branch_rule`, ADR-2852): to the admins of the organization when rows of the lists of develop are
+  soon too old and no renewal is under way for them; `ref` as in `agent_hub.pulls.notification_kinds`, no task. Once per
+  repository and episode: `agent_hub.measuring.expiry` writes the rows and sends them with the same commit.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
   browsers, 06-web.md section 11 job 4); the kind stays valid so that existing rows still list and render.
 
@@ -316,15 +319,15 @@ def _wg_reader(connection: Connection, wg_id: UUID, user_id: UUID) -> bool:
 def branch_rule(
     connection: Connection, kind: str, people: Iterable[UUID], at: datetime, *, org_id: UUID, ref: str
 ) -> None:
-    """One row of `branch.red` or `branch.green` to each of `people` (module docstring); the caller asks for each once
-    per red phase."""
+    """One row of `branch.red`, `branch.green` or `branch.expiring` to each of `people` (module docstring); the caller
+    asks for each once per red phase, or per episode."""
     for person in people:
         _write(connection, person, kind, at, org_id=org_id, ref=ref)
 
 
 def branch_rows(connection: Connection, kind: str, ref: str) -> list[Notification]:
-    """The rows of one notice of a red phase, for the later transaction that sends them with its commit (`tell_rows`)
-    and notes the notice as sent."""
+    """The rows of one notice of a branch, for the transaction that sends them with its commit (`tell_rows`): of a red
+    phase a later one, which notes the notice as sent."""
     found = connection.execute(
         f"SELECT {COLUMNS} FROM hub.notification WHERE kind = %s AND ref = %s ORDER BY recipient_id", (kind, ref)
     ).fetchall()

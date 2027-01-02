@@ -21,6 +21,7 @@ Once the VM is there it repeats the start with `sources` until it gets the downl
 is done with it. Both write only the job and its rows, which are their own record with every change in `hub.row_history`
 (`agent_hub.audit.generic_routes`), and neither waits for the audit lock (`agent_hub.audit.readwait.MEASURING_ROUTES`).
 What moved a run, or ended it, is sent as the signal `measuring.moved` after the commit (`agent_hub.measuring.signals`).
+A refused VM moved nothing, but it renews its rows no longer: that is sent as `measuring.rows`.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from agent_hub.events import views
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.measuring import orders, plan, read, renewal, settings, sources, store
-from agent_hub.measuring.rules import MAX_ROWS, MOVED, NO_ORDER
+from agent_hub.measuring.rules import MAX_ROWS, MOVED, NO_ORDER, ROWS
 from agent_hub.orgs import rights
 from agent_hub.pulls.routes import ALIAS_RE, REPO_RE
 from agent_hub.sessions.effects import Effects
@@ -303,13 +304,16 @@ async def start_job(id: str, body: JobStart, context: Context, principal: Active
             return {"order": None}
         order = orders.order(connection, placement.job_id, first=claimed == "first")
         if order is None:
-            store.refused(connection, placement, NO_ORDER, now)
+            freed.append(store.refused(connection, placement, NO_ORDER, now))
         return {"order": order}
 
     moved: list[bool] = []
+    freed: list[bool] = []
     answer = await _run(context, work)
     if any(moved):
         signals.emit(MOVED, job_id=placement.job_id)
+    if any(freed):
+        signals.emit(ROWS, job_id=placement.job_id)
     return answer
 
 
@@ -330,6 +334,6 @@ async def end_job(id: str, body: JobEnd, context: Context, principal: ActiveDevi
         return {"taken": taken}
 
     answer = await _run(context, work)
-    if answer["taken"] and body.outcome != "refused":
-        signals.emit(MOVED, job_id=placement.job_id)
+    if answer["taken"]:
+        signals.emit(ROWS if body.outcome == "refused" else MOVED, job_id=placement.job_id)
     return answer

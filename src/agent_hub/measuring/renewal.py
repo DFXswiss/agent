@@ -101,6 +101,15 @@ _DUE = (
     " JOIN hub.core_pull p ON p.repo_id = q.repo_id AND p.number = q.number AND p.state = 'open'"
     " WHERE q.repo_id = l.repo_id AND q.list = l.list AND q.entry = l.entry)) ORDER BY due_at, l.list, l.entry"
 )
+_UNIGNORED = (
+    "SELECT l.list, l.entry, l.ignored_until, EXISTS (SELECT FROM hub.entry_repair q JOIN hub.core_pull p"
+    " ON p.repo_id = q.repo_id AND p.number = q.number AND p.state = 'open' WHERE q.repo_id = l.repo_id"
+    " AND q.list = l.list AND q.entry = l.entry) FROM hub.core_list_row l WHERE l.repo_id = %(repo)s"
+    " AND l.branch = 'develop' AND l.gone_at IS NULL AND NOT l.ignored_unreadable AND l.ignored_until > %(now)s"
+    f" AND l.ignored_until <= least(%(until)s, %(now)s + %(ahead)s) AND ({_SOUND}) IS NOT TRUE"
+)
+"""The rows a valid ignore alone keeps from turning develop red, by when it ends: red for their result, over their
+maximum, never measured or not readable, which no renewal is for (`_SOUND`)."""
 _TRIED = (
     f"WITH tried AS (SELECT r.list, r.entry, {_ENDS} AS due_at, count(*) AS tries,"
     " (array_agg(m.id ORDER BY m.created_at DESC, m.id DESC))[1] AS last"
@@ -225,13 +234,23 @@ def still_urgent(connection: store.Connection, job_id: UUID, now: datetime) -> b
     return connection.execute(f"SELECT 1 FROM ({_URGENT}) u WHERE u.job_id = %(job)s", asked).fetchone() is not None
 
 
-def _due(
+def due_rows(
     connection: store.Connection, repo_id: UUID, until: datetime, now: datetime, *, repaired: bool
 ) -> dict[publish.Entry, datetime]:
     """The rows in order that are too old by `until`, and when; with `repaired` also those an open pull request is named
     to repair."""
     asked = {**_asked(now), "repo": repo_id, "until": until, "repaired": repaired}
     return {(name, entry): due_at for name, entry, due_at in connection.execute(_DUE, asked).fetchall()}
+
+
+def unignored_rows(
+    connection: store.Connection, repo_id: UUID, until: datetime, now: datetime
+) -> dict[publish.Entry, tuple[datetime, bool]]:
+    """The rows whose ignore ends by `until` and which are red then for another reason than their age (`_UNIGNORED`):
+    when it ends, and whether an open pull request is named to repair the row."""
+    asked = {**_asked(now), "repo": repo_id, "until": until}
+    rows = connection.execute(_UNIGNORED, asked).fetchall()
+    return {(name, entry): (ends, repaired) for name, entry, ends, repaired in rows}
 
 
 def tried(
@@ -243,7 +262,7 @@ def tried(
     return {one.row: one for one in found}
 
 
-def _unplaced(connection: store.Connection, run_id: UUID | None, now: datetime) -> dict[publish.Entry, str]:
+def unplaced_rows(connection: store.Connection, run_id: UUID | None, now: datetime) -> dict[publish.Entry, str]:
     """The rows the renewal under way `run_id` cannot measure or enter, because the VM is not there for `PATIENT`, and
     why (`_UNPLACED`); none without a run and of any other one."""
     if run_id is None:
@@ -257,11 +276,11 @@ def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: da
     """The rows within the lead time that need a person, as the page shows them, the first that is too old first: those
     whose new result waits for its merge, with the pull request, those the hub starts no further run for, those it
     cannot start one for, because it does not hold the lists of develop (`_unread`), and those whose run waits for a
-    device (`_unplaced`)."""
+    device (`unplaced_rows`)."""
     found: list[dict[str, Any]] = []
     fresh = now - owner.MAX_AGE
     for repo in plan.repositories(connection, org_id):
-        due = _due(connection, repo.id, now + lead, now, repaired=True)
+        due = due_rows(connection, repo.id, now + lead, now, repaired=True)
         if not due:
             continue
         held = publish.carried(connection, org_id, repo.id, due, since=fresh, merged=now - TAKEN_OVER)
@@ -275,7 +294,7 @@ def waiting(connection: store.Connection, org_id: UUID, lead: timedelta, now: da
         reason, unread = _unread(connection, org_id, repo, lead, now)
         for row in (unread & due.keys()) - held.keys() - rows.keys():
             rows[row] = (due[row], counted[row].tries if row in counted else 0, reason, None)
-        unplaced = _unplaced(connection, repo.running, now)
+        unplaced = unplaced_rows(connection, repo.running, now)
         # a run measures no row whose open result is new enough, so the wait of its VM says more than that result; and
         # it is a try, also of a row that was not within the lead time yet when the run began
         for row in unplaced.keys() & due.keys():
@@ -342,7 +361,9 @@ def keep(
     caller sends it after its commit, and never after a rollback. All of it runs in a savepoint: an error is logged,
     stores and tells nothing and leaves the caller's own work as it is, and the next pass of the job stores the rows.
     `only` is a statement that has to find a row first, else there is nothing to do. `passing` is the call of the job:
-    it logs the rows no event stored."""
+    it logs the rows no event stored. Every other call also takes the signal `rules.ROWS`, by which the admins hear at
+    once of a row that nothing renews in time any more (`agent_hub.measuring.expiry`): also without a setting, and also
+    when the rows could not be stored."""
     try:
         with connection.transaction():
             if only is not None and connection.execute(*only).fetchone() is None:
@@ -350,7 +371,9 @@ def keep(
             changed = _keep(connection, org_id, now, passing=passing)
     except Exception:  # these rows are only shown: what they rest on is written all the same
         LOG.exception("measuring.renew organization=%s: the rows that wait are not stored", org_id)
-        return
+        changed = False
+    if not passing:
+        effects.signal(rules.ROWS, org_id=org_id)
     if changed:
         effects.org_frame(org_id, frames.FRAME, {"org_id": str(org_id), "measuring": True})
 
@@ -416,7 +439,7 @@ def _rows(
     connection: store.Connection, org_id: UUID, repo_id: UUID, lead: timedelta, now: datetime
 ) -> set[publish.Entry]:
     """The rows a run is to renew now, none while no row is within the lead time (module docstring)."""
-    found = _due(connection, repo_id, now + lead + TOGETHER, now, repaired=False)
+    found = due_rows(connection, repo_id, now + lead + TOGETHER, now, repaired=False)
     due = {row: due_at for row, due_at in found.items() if not _left_to_night(due_at, now)}
     if all(due_at > now + lead for due_at in due.values()):
         return set()
@@ -443,7 +466,7 @@ def _unread(
     rows = _rows(connection, org_id, repo.id, lead, at)
     if rows and repo.running is not None:
         rows -= set(connection.execute(_MEASURED, (repo.running,)).fetchall())
-    return reason, rows & _due(connection, repo.id, at + lead, at, repaired=False).keys() if rows else rows
+    return reason, rows & due_rows(connection, repo.id, at + lead, at, repaired=False).keys() if rows else rows
 
 
 def _renew(connection: store.Connection, org_id: UUID, repo_id: UUID, now: datetime) -> bool:
