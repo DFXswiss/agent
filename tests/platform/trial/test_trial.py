@@ -2846,7 +2846,7 @@ def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.M
     effect = disturbances.DISTURBANCES["webhooks"].effects[-1]
     assert (told, crew.effects[effect], crew.arrives(work.number)) == (["check"], 0, False)  # only of its begin
     if reads:
-        crew.hub.kept["task"] = [replace(waits, wait_reason=machine.CHECKS_HELD)]
+        crew.hub.kept["task"] = [replace(waits, wait_reason=machine.READY_PENDING)]
     crew.driver.run(crew.driver.clock.elapsed() + 10 * 60, lambda: False)
     assert (told, crew.effects[effect], crew.arrives(work.number)) == (["check"], 1, reads)
     crew.sample()
@@ -2856,7 +2856,11 @@ def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.M
 
 @pytest.mark.parametrize("job", [False, True], ids=["then a reason", "then a job"])
 @pytest.mark.parametrize(
-    "shown", ["another head", "a turn", "nothing", "not read", "a conflict", machine.AUTO_FIX, machine.CONFLICT_LIST]
+    "shown",
+    [
+        *("another head", "a turn", "nothing", "not read", "a conflict", machine.AUTO_FIX, machine.CONFLICT_LIST),
+        *(machine.CARRY_PENDING, machine.REVIEW2_UNREAD, machine.CHECKS_HELD),
+    ],
 )
 def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
     shown: str, job: bool, monkeypatch: pytest.MonkeyPatch
@@ -2899,6 +2903,31 @@ def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
     crew.hub.kept["task"] = [after]
     crew.driver.run(lost + 7 * 60, lambda: False)
     assert (crew.effects[effect], crew.arrives(work.number), dict(crew.driver.failures)) == (1, True, {})
+
+
+@pytest.mark.parametrize(
+    ("reason", "run", "knows"),
+    [
+        (machine.NOT_MERGED, None, True),
+        (machine.MERGE_RING, None, True),
+        (machine.MIGRATIONS, None, True),  # of a finished head
+        (machine.MIGRATIONS, 1, False),
+        (machine.MIGRATIONS, 2, False),
+        (machine.CHECKS_REASON, None, False),
+        (machine.NO_VERDICT, 1, False),
+        (machine.ROUNDS_REASON, None, False),
+    ],
+)
+def test_a_question_shows_the_end_of_the_checks_only_at_a_finished_head(
+    reason: str, run: int | None, knows: bool
+) -> None:
+    """Red before: every job `ask` counted, also the one for migrations that comes before the machine looks at the
+    checks, and the one that says that the wait for them is over."""
+    crew, head = _disturbed("webhooks")[0], "a" * 40
+    work = Work("t1p1", "task", Plan(), 5001)
+    order = machine.Order(UUID(int=1), machine.ASK, head, crew.driver.clock(), reason=reason, run=run)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, head=head, order=order)]
+    assert disturbances._went_on(crew, work, head, 0.0) is knows
 
 
 @pytest.mark.parametrize(

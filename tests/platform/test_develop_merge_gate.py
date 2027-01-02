@@ -86,8 +86,8 @@ def release_gate_workflows(tables: tuple[str, ...] = GATE_TABLES) -> dict[str, s
 def job_names(workflow: str) -> list[str]:
     """The check-run names of the jobs of `workflow` that no other job of it needs: a job's `name`, else its key. A
     needed job is a part of the job that needs it, which fails when the part did not pass (in platform-pr-check the
-    parts `platform tests` and `web checks and release build` and the first job `earlier results` of the job `check`,
-    ADR-1998, amendment on runners of their own)."""
+    parts `platform tests`, `platform consistency tests 1 of 2` and `2 of 2` and `web checks and release build` and the
+    first job `earlier results` of the job `check`, ADR-1998, amendment on runners of their own)."""
     jobs = _workflow(workflow)["jobs"]
     needed: set[str] = set()
     for job in jobs.values():
@@ -344,15 +344,19 @@ def ran(workflow: str, event: str, ref: str, tmp_path: Path) -> set[str]:
     return found
 
 
+PART_JOBS = {"begin", "platform", "tests1", "tests2", "web"}
+"""The jobs of platform-pr-check before its job `check`."""
+
+
 @pytest.mark.parametrize(
     ("event", "ref", "runs"),
     [
-        ("push", "refs/heads/develop", {"begin", "platform", "web"}),
-        ("push", "refs/heads/staging", {"begin", "platform", "web"}),
-        ("workflow_dispatch", "refs/heads/staging", {"begin", "platform", "web"}),
-        ("workflow_dispatch", "refs/heads/main", {"begin", "platform", "web"}),
-        ("workflow_dispatch", "refs/heads/feature", {"begin", "platform", "web"}),
-        ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-1-abc", {"begin", "platform", "web"}),
+        ("push", "refs/heads/develop", PART_JOBS),
+        ("push", "refs/heads/staging", PART_JOBS),
+        ("workflow_dispatch", "refs/heads/staging", PART_JOBS),
+        ("workflow_dispatch", "refs/heads/main", PART_JOBS),
+        ("workflow_dispatch", "refs/heads/feature", PART_JOBS),
+        ("merge_group", "refs/heads/gh-readonly-queue/develop/pr-1-abc", PART_JOBS),
         ("merge_group", "refs/heads/gh-readonly-queue/main/pr-1-abc", set()),
         ("push", "refs/heads/feature", set()),
     ],
@@ -430,7 +434,8 @@ def test_a_feature_dispatch_and_a_queue_run_cover_every_check_a_push_runs(
     tmp_path: Path, branch: str, event: str, ref: str
 ) -> None:
     pushed = _checks_of("push", f"refs/heads/{branch}", tmp_path)
-    assert {"platform-lint", "platform-types", "scripts/light_consistency.py platform"} <= pushed
+    pieces = {f"scripts/light_consistency.py platform {piece}" for piece in ("guards", "1/2", "2/2")}
+    assert {"platform-lint", "platform-types", *pieces} <= pushed
     # Only light checks run automatically (ADR-1998): the web and E2E static checks, the web consistency and UI tests
     # and the release build check of the web client left the push run; the heavy test runs hold them
     # (ADR-2559, ADR-4554).

@@ -170,8 +170,9 @@ class Owner:
     """Time of its outbound calls (`outbound_call`)."""
     outbound_calls: int = 0
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
-    _turn_waits: list[TurnWait] = field(default_factory=list, repr=False)
-    """Its waits for a turn that still run (`turn_waiting`): the request's line counts them as far as they are."""
+    _turn_waits: list[TurnWait] | None = field(default=None, repr=False)
+    """Its waits for a turn that still run (`turn_waiting`): the request's line counts them as far as they are. None
+    until it waits for one, which nearly no owner does; made and changed only under `_lock`."""
 
     @property
     def name(self) -> str:
@@ -214,12 +215,25 @@ class Owner:
                 self.turn_wait_seconds += max(0.0, now - wait.since)
                 wait.since = max(wait.since, now)
 
+    def turn_wait_begun(self, wait: TurnWait) -> None:
+        """`wait` runs from now on, until `turn_wait_ended` or `turn_wait_dropped`."""
+        with self._lock:
+            if self._turn_waits is None:
+                self._turn_waits = []
+            self._turn_waits.append(wait)
+
     def turn_wait_ended(self, wait: TurnWait, now: float) -> None:
         """`wait` has its turn, or ended without one: count what of it is not counted yet. A wait ends once."""
         with self._lock:
-            if wait in self._turn_waits:
+            if self._turn_waits and wait in self._turn_waits:
                 self._turn_waits.remove(wait)
                 self.turn_wait_seconds += max(0.0, now - wait.since)
+
+    def turn_wait_dropped(self, wait: TurnWait) -> None:
+        """`wait` runs no more and what of it is not counted yet stays uncounted: its end could not be measured."""
+        with self._lock:
+            if self._turn_waits and wait in self._turn_waits:
+                self._turn_waits.remove(wait)
 
 
 class TurnWait:
@@ -232,12 +246,20 @@ class TurnWait:
         self.since = since
 
     def ended(self) -> None:
-        """The wait is over; never raises (the work goes on unmeasured)."""
+        """The wait is over: with its turn, without one, or with its task, whatever ended that (`Turns.run` calls this
+        at each of them, and only the first call counts). Never raises (the work goes on unmeasured): a wait whose end
+        cannot be measured is dropped, so the request's line never counts the work behind it as waiting."""
+        owner = self.owner
+        if owner is None:
+            return
         try:
-            if self.owner is not None:
-                self.owner.turn_wait_ended(self, time.perf_counter())
+            owner.turn_wait_ended(self, time.perf_counter())
         except Exception:
             TIMINGS.failed()
+            try:
+                owner.turn_wait_dropped(self)
+            except Exception:
+                TIMINGS.failed()
 
 
 WAITS = ("pool", "thread", "outbound")
@@ -631,8 +653,7 @@ def turn_waiting() -> TurnWait:
         owner = CURRENT.get()
         wait = TurnWait(owner, time.perf_counter())
         if owner is not None:
-            with owner._lock:
-                owner._turn_waits.append(wait)
+            owner.turn_wait_begun(wait)
         return wait
     except Exception:
         TIMINGS.failed()

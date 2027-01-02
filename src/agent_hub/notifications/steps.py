@@ -96,7 +96,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from datetime import datetime, timedelta
 from functools import partial
 from typing import Any, cast
@@ -199,6 +199,16 @@ READ_OPEN_SQL = (
 """The undelivered pings of a step a read of it proves as told (`session_ping_ref_undelivered`, and for a ping it
 finds the newest turn of its session): those written before the turn the read belongs to, judged like the turn of
 `_TURN_SQL`."""
+OPEN_READS_SQL = (
+    "SELECT p.session_id, p.id, p.kind, p.ref, COALESCE(p.step_ended_at, p.created_at)"
+    " FROM unnest(%(sessions)s::uuid[], %(kinds)s::text[], %(refs)s::text[]) AS r(session_id, kind, ref)"
+    " JOIN hub.session_ping p ON p.ref = r.ref AND p.session_id = r.session_id AND p.kind = r.kind"
+    " AND p.delivered_at IS NULL"
+    " CROSS JOIN LATERAL (SELECT w.at, w.received_at FROM hub.session_transition w WHERE w.session_id = p.session_id"
+    " AND w.state = 'working' ORDER BY w.seq DESC LIMIT 1) w"
+    " WHERE w.received_at > p.created_at AND (w.at >= p.created_at OR w.received_at - w.at <= %(late)s)"
+)
+"""`READ_OPEN_SQL` for several reads at once (`reads_open`)."""
 TOLD_SQL = (
     "UPDATE hub.session_ping SET delivered_at = %s, next_at = NULL WHERE id = ANY(%s::uuid[]) AND delivered_at IS NULL"
 )
@@ -228,6 +238,21 @@ def read_open(connection: Connection, session: UUID, kind: str, ref: str) -> lis
     nearly every read finds none."""
     values = {"session": session, "kind": kind, "ref": ref, "late": LATE}
     return connection.execute(READ_OPEN_SQL, values).fetchall()
+
+
+def reads_open(
+    connection: Connection, reads: Collection[tuple[UUID, str, str]]
+) -> dict[tuple[UUID, str, str], list[tuple[Any, ...]]]:
+    """`read_open` of each `(session, kind, ref)` of `reads`, in one statement; a read that finds none has an empty
+    list."""
+    found: dict[tuple[UUID, str, str], list[tuple[Any, ...]]] = {read: [] for read in reads}
+    if not found:
+        return found
+    sessions, kinds, refs = (list(column) for column in zip(*found, strict=True))
+    values = {"sessions": sessions, "kinds": kinds, "refs": refs, "late": LATE}
+    for session, *ping in connection.execute(OPEN_READS_SQL, values).fetchall():
+        found[session, ping[1], ping[2]].append(tuple(ping))
+    return found
 
 
 def told(connection: Connection, session: UUID, pings: Iterable[tuple[Any, ...]], now: datetime) -> None:

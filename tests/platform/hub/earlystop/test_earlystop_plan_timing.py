@@ -18,6 +18,10 @@ and its generic plan name `audit_session_action` and `urgency_hold_open`, and so
 (`store._SESSION`, `failover.HELD_SQL`). The read of a handed job runs for two tasks of `OWN_STEPS` audit rows each: one
 of the hub's own steps, and one whose whole window holds nothing but late reports (`_LATE_REPORTS`); its slowest
 execution is the row `WORK earlystop.handed_job` (`measured-work.csv`), printed with the rows of `hub.audit`.
+What the record, the close and the booking of a report ask about the early stops of a task (ADR-4681 section 7,
+`agent_hub.tasks.pending`, `completion._AFTER_STOP`) runs for a task of `EARLIER_SESSIONS` main sessions with
+`EARLIER_CASES` earlier cases each and a report that arrived late, and so does the proof of a checked turn
+(`outbox._CHECKED`).
 
 Each statement of `_statements` runs `EXECUTIONS` times on a connection with the hub's defaults and `EXECUTIONS` times
 on a connection with `plan_cache_mode = force_generic_plan` (a setting of that test connection alone); every execution
@@ -52,6 +56,7 @@ from agent_hub.earlystop import jobs, outbox, store
 from agent_hub.notices import early_stop
 from agent_hub.operations.types import HUMAN_TYPES
 from agent_hub.sessions import failover
+from agent_hub.tasks import completion, pending
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured as measured_work
 from tests.platform.hub.merging.test_merge_managers_timing import audit_rows
@@ -246,6 +251,31 @@ _LATE_REPORTS = (
 measured turn began, whose own turn the hub knew before the report (`begun`). So the whole window of `JOB_SCAN_LIMIT`
 rows passes every other condition, and none of them answers."""
 LATE_REPORTS = "store._HANDED_JOB, late reports alone"
+EARLIER_SESSIONS, EARLIER_CASES = 20, 500
+"""The main sessions of one task and the early stops of each, one per turn, which nothing settled."""
+_EARLIER_STOPS = (
+    "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+    " SELECT md5('et0')::uuid, %(org)s, %(wg)s, %(owner)s, 'idle', %(now)s, %(now)s, %(now)s",
+    "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+    " SELECT md5('es' || g)::uuid, md5('et0')::uuid, %(org)s, %(wg)s, %(owner)s, %(device)s, 0,"
+    " CASE g WHEN 0 THEN 'idle' ELSE 'stopped' END, %(now)s - make_interval(days => g + 1)"
+    " FROM generate_series(0, %(earlier_sessions)s - 1) g",
+    "INSERT INTO hub.session_transition (session_id, seq, state, reason, at, received_at)"
+    " SELECT md5('es' || g)::uuid, n, CASE n %% 2 WHEN 1 THEN 'working' ELSE 'idle' END, NULL,"
+    " %(now)s - make_interval(days => g) - make_interval(mins => 2 * %(earlier_cases)s - n),"
+    " %(now)s - make_interval(days => g) - make_interval(mins => 2 * %(earlier_cases)s - n)"
+    " FROM generate_series(0, %(earlier_sessions)s - 1) g CROSS JOIN generate_series(1, 2 * %(earlier_cases)s) n",
+    "INSERT INTO hub.early_stop_event (id, case_id, org_id, wg_id, task_id, session_id, event, rule, cause, turn_at,"
+    " turn_seq, device_id, at) SELECT k.id, k.id, %(org)s, %(wg)s, md5('et0')::uuid, t.session_id, 'found', 1,"
+    " 'question', t.at, t.seq, %(device)s, t.at FROM hub.session_transition t"
+    " CROSS JOIN LATERAL (SELECT md5('ec' || t.session_id::text || t.seq)::uuid AS id) k"
+    " WHERE t.state = 'idle' AND t.session_id IN (SELECT md5('es' || g)::uuid"
+    " FROM generate_series(0, %(earlier_sessions)s - 1) g)",
+    # requested before the newest stopped turn ended, decided now
+    "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state, created_at,"
+    " decided_at) SELECT md5('eo')::uuid, %(org)s, %(wg)s, md5('et0')::uuid, md5('es0')::uuid, %(device)s, %(owner)s,"
+    " 'task.complete', 'succeeded', %(now)s - interval '3 hours', %(now)s",
+)
 
 
 def seed_holds_and_controls(
@@ -334,6 +364,9 @@ def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
         ).fetchall()
         for statement in (_OWN_STEPS, _LATE_REPORTS):
             admin.execute(statement, {**values, "steps": OWN_STEPS})
+        for statement in _EARLIER_STOPS:
+            counts = {"earlier_sessions": EARLIER_SESSIONS, "earlier_cases": EARLIER_CASES}
+            admin.execute(statement, {**values, **counts})
         # the chain's sequence has no gap here, so its end is the count
         [(audits,)] = admin.execute("SELECT max(seq) FROM hub.audit").fetchall()
     assert events >= 600_000, events
@@ -348,7 +381,20 @@ def _seed(database: HubDatabase, now: datetime) -> dict[str, Any]:
 def _statements(ids: dict[str, Any], now: datetime) -> dict[str, tuple[str, Any]]:
     """Every parameterised read of the check with the parameters of the measured device, session, task and case."""
     session, task, case, device = ids["session"], ids["task"], ids["case"], ids["device"]
+    stopped, last, report = (str(UUID(hashlib.md5(name).hexdigest())) for name in (b"et0", b"es0", b"eo"))
+    of_task = {
+        name: (f"SELECT {condition('%(task)s::uuid')}", {"task": stopped})
+        for name, condition in (
+            ("pending.ended_early_sql", pending.ended_early_sql),
+            ("pending.broken_off_sql", pending.broken_off_sql),
+            ("pending.end_unchecked_sql", pending.end_unchecked_sql),
+        )
+    }
     return {
+        **of_task,
+        "completion._AFTER_STOP": (completion._AFTER_STOP, (report,)),
+        # the answer to a mere question, which settles none of the early stops read above
+        "outbox._CHECKED": (outbox._CHECKED + " RETURNING s.id", {"session": last, "work": False}),
         "notices._LISTED": (
             early_stop._LISTED,
             {"device": device, "since": now - early_stop.LIST_WINDOW, "limit": 100},

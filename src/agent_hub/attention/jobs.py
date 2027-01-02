@@ -150,6 +150,11 @@ _RECHECK = (
     f" AND NOT ({limited('a.task_id', store.person_input('a.task_id'))})"
     f" UNION SELECT a.task_id, true FROM hub.task_attention a WHERE a.reason = '{PULLS_UNHEARD[1]}'"
     f" AND {silent('a.task_id', 'a.ref_id')} IS NULL"
+    # one CASE, so the lookups run for a failed task alone and the last one only for a task with such an order
+    " UNION SELECT a.task_id, true FROM hub.task_attention a JOIN hub.task t ON t.id = a.task_id"
+    " WHERE a.reason <> 'closed' AND a.need IS NULL AND CASE WHEN t.state = 'failed' AND EXISTS (SELECT 1"
+    " FROM hub.core_pull_order o WHERE o.task_id = a.task_id AND o.kind = 'limit')"
+    f" THEN {limited('a.task_id', store.person_input('a.task_id'))} ELSE false END"
     " ORDER BY 1"
 )
 """The tasks, each with whether an event should have brought the change before (module docstring): the records whose
@@ -161,7 +166,9 @@ subagent that had not ended; at most 100 a pass, none once they are derived agai
 reason or of a failed task beside it (`need`), that the wakes of a pull request are used up after that pull request
 ended or somebody moved on (`agent_hub.openpulls.wakes.limited`): nothing else is written to the task when its pull
 request is closed. A record of the supervision alone (ADR-1490), whose task has no order `limit`, is none of them. And
-the records of a silent device whose silence ended (`agent_hub.openpulls.wakes.silent`)."""
+the records of a silent device whose silence ended (`agent_hub.openpulls.wakes.silent`). Last the failed tasks whose
+wakes are used up and whose record does not say so: it stopped while no agent had the next step (`NO_AGENT_STEP`), and
+an agent may have it again. The look without a lock (`store.moved`) decides."""
 TOLD = (QUOTA_WAIT[1], QUOTA_CHOICE[1], URGENCY_HOLD[1], PULLS_UNHEARD[1])
 """The records a look at every device decides nothing of: the waits every change of which writes to the task's record
 (`agent_hub.models.outbox`, `agent_hub.urgency`), and the silent device, whose end a part of its own finds."""
@@ -210,6 +217,12 @@ def _differs(reason: str, lack: str | None) -> bool:
     return (lack or IDLE) != (IDLE if reason in RESTS else reason)
 
 
+def _recheck_params() -> dict[str, list[str]]:
+    """The parameters of `_RECHECK`."""
+    old = sorted(BEFORE_4759)
+    return {"categories": [entry[0] for entry in old], "reasons": [entry[1] for entry in old], "told": list(TOLD)}
+
+
 def recheck(context: Any) -> int:
     """Re-derive the records of the tasks waiting for a device, of the continuations whose time has passed, of the tasks
     whose next step a device decides, those of a hub before ADR-4759 and those of the tasks whose pull requests moved
@@ -218,20 +231,14 @@ def recheck(context: Any) -> int:
         with connection.transaction():
             passed = {"timed": signals.TIMED_REASONS, "now": context.clock()}
             timed = [task_id for (task_id,) in connection.execute(signals.TIMES_PASSED, passed).fetchall()]
-            old = sorted(BEFORE_4759)
-            params = {
-                "categories": [entry[0] for entry in old],
-                "reasons": [entry[1] for entry in old],
-                "told": list(TOLD),
-            }
-            rows = connection.execute(_RECHECK, params).fetchall()
+            rows = connection.execute(_RECHECK, _recheck_params()).fetchall()
         lacking = _moved(connection, context.clock())
         late = {task_id for task_id, by_event in rows if by_event} | set(lacking)
         others = dict.fromkeys([*timed, *(task_id for task_id, _by_event in rows)])
         found = [*lacking, *(task_id for task_id in others if task_id not in lacking)]
         due: list[UUID] = []
         for start in range(0, len(found), BATCH):
-            due += _due(connection, found[start : start + BATCH], context, lacking)
+            due += _due(connection, found[start : start + BATCH], context, lacking, job=RECORDS.job)
         before = _reasons(connection, due)
         changed = _refreshed(context, connection, RECORDS, due, lacking, timed=set(timed) - set(lacking))
         late_or_ripened = late | _ripened(before, _reasons(connection, changed))
@@ -265,7 +272,7 @@ def _ripened(before: Mapping[UUID, str], after: Mapping[UUID, str]) -> set[UUID]
     return {task_id for task_id, reason in after.items() if before.get(task_id) in RESTS and before[task_id] != reason}
 
 
-def _due(connection: Any, tasks: list[UUID], context: Any, lacking: Mapping[UUID, str]) -> list[UUID]:
+def _due(connection: Any, tasks: list[UUID], context: Any, lacking: Mapping[UUID, str], *, job: str) -> list[UUID]:
     """The tasks of one batch whose record would change (`store.moved`). A batch that fails is looked at task by task,
     so the one that fails holds back no other."""
     try:
@@ -274,10 +281,10 @@ def _due(connection: Any, tasks: list[UUID], context: Any, lacking: Mapping[UUID
     except Exception:
         if connection.closed:
             raise
-        LOG.warning("%s a batch of %d tasks failed", RECORDS.job, len(tasks), exc_info=True)
+        LOG.warning("%s a batch of %d tasks failed", job, len(tasks), exc_info=True)
     found: list[UUID] = []
     for task_id in tasks:
-        with alone(connection, RECORDS.job, "look", task_id), connection.transaction():
+        with alone(connection, job, "look", task_id), connection.transaction():
             found += store.moved(connection, [task_id], context.clock(), pull_known=lacking)
     return found
 
@@ -321,15 +328,15 @@ def _refreshed(
 def follow(context: Any, tasks: Collection[UUID]) -> int:
     """Bring the records of `tasks`, whose pull requests changed just now, up to them (module docstring), with those a
     lock left over before; how many would change. The look takes no lock, and a record that says what it should costs
-    no more. Of a task with more links than a refresh reads, `recheck` corrects what this one cannot see."""
+    no more, and one that fails is logged and holds back no other (`_due`). Of a task with more links than a refresh
+    reads, `recheck` corrects what this one cannot see."""
     ids = sorted({*tasks, *FOLLOWED.left()})
     if not ids:
         return 0
     due: list[UUID] = []
     with context.pool.connection() as connection:
         for start in range(0, len(ids), PULLED):
-            with connection.transaction():
-                due += store.moved(connection, ids[start : start + PULLED], context.clock())
+            due += _due(connection, ids[start : start + PULLED], context, {}, job=FOLLOWED.job)
         _refreshed(context, connection, FOLLOWED, due, {})
     return len(due)
 

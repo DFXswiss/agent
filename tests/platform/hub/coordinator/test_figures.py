@@ -4,8 +4,10 @@ minutes after `START`."""
 
 from __future__ import annotations
 
+import random
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from itertools import product
 from typing import Any, ClassVar
 from uuid import UUID
 
@@ -13,6 +15,7 @@ import pytest
 
 from agent_hub.coordinator import failing, figures, machine, store
 from agent_hub.coordinator.figures import Change, Check, Outside, Pull, Review, Start, Step, Task
+from agent_hub.coordinator.light import STATUS
 from agent_hub.pulls.derive import APART
 
 START = datetime(2026, 12, 1, 8, tzinfo=UTC)
@@ -450,8 +453,13 @@ def _ran(name: str, conclusion: str | None = "success", *, workflow: str = "", n
         ((), (_ran("ci", "neutral"),), False),
         (("static",), (_ran("lint", workflow="static"), _ran("placeholder", "skipped", workflow="static")), True),
         (("static",), (_ran("static"),), True),  # a commit status has a name alone
-        (("static",), (_ran("lint", "skipped", workflow="static"), _ran("other")), False),
+        (("static",), (_ran("lint", "skipped", workflow="static"), _ran("other", workflow="other")), False),
         (("static", "pr"), (_ran("lint", workflow="static"),), False),
+        # a green run of an unknown workflow is of one alone, hides no red one and is no status known by its name
+        (("static", "pr"), (_ran("lint"),), False),
+        (("static",), (_ran("lint"), _ran("types", "failure")), False),
+        (("static",), (_ran("lint", "skipped"),), False),
+        ((STATUS,), (_ran("lint"),), False),
         (("static",), (_ran("lint", workflow="static"), _ran("types", None, workflow="static")), False),
         # a newer run of the same name replaces the cancelled one, one of another workflow does not
         ((), (_ran("ci", "cancelled", workflow="a"), _ran("ci", workflow="a", number=2)), True),
@@ -461,6 +469,14 @@ def _ran(name: str, conclusion: str | None = "success", *, workflow: str = "", n
         ((), (_ran("ci"), _ran("ci", "failure", workflow="a", number=2)), False),
         ((), (_ran("ci"), _ran("ci", workflow="a", number=2)), True),  # both are green
         ((), (_ran("ci", "failure", workflow=f"{APART}x"), _ran("ci", number=2)), False),
+        ((), (_ran("ci", "failure"), _ran("ci", workflow=f"{APART}x", number=2)), False),
+        # the newer green run replaces the one of `x` or is of the missing workflow, never both. Red before: not judged
+        (("pr",), (_ran("ci", "failure", workflow="x"), _ran("ci", number=2)), False),
+        (("pr",), (_ran("ci", None, workflow="x"), _ran("ci", number=2)), False),
+        ((), (_ran("ci", "failure", workflow="x"), _ran("ci", None, workflow="y"), _ran("ci", number=2)), False),
+        (("a", "b"), (_ran("ci", "failure", workflow="a"), _ran("ci", number=2)), False),
+        # of whichever workflow the newer green run is, the light check passed. Red before: not judged
+        (("a",), (_ran("ci", workflow="a"), _ran("ci", number=2)), True),
     ],
 )
 def test_a_merge_needs_the_light_checks_of_its_repository(
@@ -480,6 +496,14 @@ def test_a_merge_needs_the_light_checks_of_its_repository(
         ((), (_ran("ci", "failure"), _ran("ci", number=2))),
         # the light check passed, unless the skipped run replaced it
         (("a",), (_ran("ci", workflow="a"), _ran("ci", "skipped", number=2), _ran("other"))),
+        # the green run may be of the light workflow without one. Red on the old state: the merge counted as skipped
+        (("a",), (_ran("lint"),)),
+        (("a", "b"), (_ran("lint", workflow="a"), _ran("types"))),
+        (("a", "b"), (_ran("lint"), _ran("types"))),
+        # it replaces the red run of the missing workflow itself, or another run is of the missing one
+        (("pr",), (_ran("ci", "failure", workflow="pr"), _ran("ci", number=2))),
+        (("pr",), (_ran("ci", "failure", workflow="x"), _ran("ci", number=2), _ran("lint"))),
+        (("pr",), (_ran("ci", "failure", workflow="x"), _ran("ci", "skipped", number=2), _ran("ci", number=3))),
     ],
 )
 def test_a_run_whose_workflow_is_unknown_leaves_the_merge_not_judged(
@@ -489,6 +513,54 @@ def test_a_run_whose_workflow_is_unknown_leaves_the_merge_not_judged(
     for name in ("skipped", "permitted"):
         assert found["all"]["figures"][name] == _none("not_stored", 1), name
     assert [item for item in found["items"] if item["kind"] in {"skipped", "permitted"}] == []
+
+
+def _judged(light: tuple[str, ...], checks: tuple[Check, ...]) -> bool | None:
+    """Whether the checks of the merge passed (`figures._checked`), None where that is not stored."""
+    count = _compute(_led(_led_pull(light=light, checks=checks)))["all"]["figures"]["skipped"]["count"]
+    return None if count is None else count == 0
+
+
+def _passes(light: tuple[str, ...], checks: list[Check]) -> bool:
+    """The rule for checks whose workflows are all known: the newest run of each name and workflow counts."""
+    newest = {(one.name, one.workflow): one for one in sorted(checks, key=lambda one: one.id)}
+    stood = {key: one.conclusion for key, one in newest.items() if one.conclusion != "skipped"}
+    green = {name for key, conclusion in stood.items() if conclusion == "success" for name in key}
+    return bool(green) and set(stood.values()) == {"success"} and green.issuperset(light)
+
+
+def test_runs_of_unknown_workflows_are_judged_over_every_workflow_they_may_be_of() -> None:
+    """Invented merges of up to five runs beside the answer of every assignment tried one by one."""
+    drawn = random.Random(5519)
+    lights: list[tuple[str, ...]] = [(), ("a",), ("a", "b")]
+    answers: set[bool | None] = set()
+    for _ in range(3000):
+        light = drawn.choice(lights)
+        checks = tuple(
+            _ran(
+                drawn.choice(["ci", "lint"]),
+                drawn.choice(["success", "success", "failure", "skipped", None]),
+                workflow=drawn.choice(["", "", "a", "b", "x"]),
+                number=number,
+            )
+            for number in range(1, drawn.randint(2, 6))
+        )
+        choices = [[one.workflow] if one.workflow else ["a", "b", "x", f"own {one.id}"] for one in checks]
+        found = {
+            _passes(light, [replace(one, workflow=of) for one, of in zip(checks, each, strict=True)])
+            for each in product(*choices)
+        }
+        expected = found.pop() if len(found) == 1 else None
+        assert _judged(light, checks) is expected, (light, checks)
+        answers.add(expected)
+    assert answers == {True, False, None}
+
+
+@pytest.mark.parametrize(("spare", "checked"), [(0, False), (1, None)])
+def test_as_many_runs_as_one_read_takes_are_judged(spare: int, checked: bool | None) -> None:
+    red = [_ran("ci", "failure", workflow=f"w{number}", number=number) for number in range(1, 1001)]
+    green = [_ran("ci", number=number) for number in range(1001, 2001 + spare)]
+    assert _judged(("pr",), (*red, *green)) is checked
 
 
 @pytest.mark.parametrize(
@@ -826,6 +898,26 @@ def test_a_real_doubled_or_lost_step_is_found_after_a_hand_over_too(
     found = _sharing(second, first, **OPEN)
     assert tuple(_in_every_view(found, name)["count"] for name in ("doubled", "repeated", "lost")) == counts
     assert {item["task"] for item in found["items"] if item["kind"] in {"doubled", "lost"}} == {task}
+
+
+@pytest.mark.parametrize(
+    ("later", "kind"),
+    [
+        # the clean one of minute 80 counted no more. Red on the old state: the order counted as doubled
+        ((Review(at(85), 1, SECOND, "defects"),), "repeated"),
+        ((Review(at(85), 1, SECOND, "defects"), Review(at(86), 1, SECOND, "no_defect", record=False)), "repeated"),
+        ((Review(at(85), 1, SECOND, "defects"), Review(at(88), 1, SECOND, "no_defect")), "doubled"),
+        ((Review(at(95), 1, SECOND, "defects"),), "doubled"),  # it came after the order
+    ],
+    ids=["superseded", "the comment of an older one", "clean again", "superseded later"],
+)
+def test_the_newest_review_decides_whether_an_order_after_a_hand_over_is_doubled(
+    later: tuple[Review, ...], kind: str
+) -> None:
+    second = (Step(at(90), "review_1", "review_1", SECOND), Step(at(91), "review_1", delivery=True))
+    found = _sharing(second, STEPS[:4], **OPEN, reviews=(*_led_pull().reviews[:2], *later))
+    [item] = [item for item in found["items"] if item["what"] == "job_review_1"]
+    assert (item["kind"], item["task"], item["head"]) == (kind, "task-second", SECOND)
 
 
 FIXES = (
