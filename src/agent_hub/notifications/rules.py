@@ -127,7 +127,8 @@ under the global audit lock and the lock of the task's row (`_lock`), in the tra
 that arrives late tells nothing of a task that went on, and of two hub processes the later one sees the row of the
 former. They wait for these locks and for that of a refused login for a moment only, and the subscriber repeats a
 refused one. They take the time from a clock, and that of the row only once they hold the locks: a row never claims to
-be older than an answer that was stored while its rule waited. The requests to many people are one statement
+be older than an answer that was stored while its rule waited. The row of a refused login alone takes its time before
+that wait, since a login renewed meanwhile still closes its notice. The requests to many people are one statement
 (`_write_unasked`), for every other writer of the hub waits for the audit lock meanwhile.
 
 Every created row goes to the recipient's browsers as the stream frame `notification` (`publish_rows`, after the
