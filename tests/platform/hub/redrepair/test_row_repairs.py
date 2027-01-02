@@ -18,6 +18,7 @@ from agent_hub.audit.chain import wait_audit_lock
 from agent_hub.notices import row_repair
 from agent_hub.notices.routes import NOTICE_HINT
 from agent_hub.openpulls.store import prompt_lock
+from agent_hub.orgs import rights
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import BUILTIN
 from agent_hub.pulls.redbranch import told as red_told
@@ -665,63 +666,107 @@ def test_an_assignment_that_starts_nothing_does_not_date_the_wait(red: Red) -> N
     assert _record(red, task)[:3] == ("pending", "repair_place", assigned + repair_due.UNSTARTED)
 
 
-def _expires(red: Red, entry: str, minutes: int) -> None:
-    """The row is ignored until so many minutes after its assignment."""
-    red.writer.execute(
-        "UPDATE hub.core_list_row l SET ignored_until = r.assigned_at + make_interval(mins => %s)"
-        " FROM hub.entry_repair r WHERE r.repo_id = l.repo_id AND r.list = l.list AND r.entry = l.entry"
-        " AND l.entry = %s",
-        (minutes, entry),
-    )
-
-
-@pytest.mark.parametrize(("expires", "begins"), [(61, 63), (64, 60)])
-def test_a_wait_begins_anew_after_a_gap_and_only_then(red: Red, expires: int, begins: int) -> None:
-    """Red before: two passes that both found a wait kept the first beginning, also when nothing waited between them.
-    The hours of the two rows are minute 60 and 63, the passes minute 60 and 65."""
+@pytest.mark.parametrize(
+    ("later", "ends", "begins"),
+    [(45, 15, 45), (45, 45, 0), (180, 60, 180), (180, 240, 0)],
+    ids=["short gap", "equal boundaries", "gap", "overlap"],
+)
+def test_a_wait_begins_anew_after_a_gap_and_only_then(red: Red, later: int, ends: int, begins: int) -> None:
+    """Red before: a gap of less than a minute was no gap. The times are seconds after the hour of the first row: the
+    hour of the second one, the end of the first one's ignore, and the beginning shown. No pass runs between the two
+    hours, and a list stored later changes nothing."""
     _full(red)
     task = _idle(red)
-    began = _assigned(red, task) + timedelta(minutes=begins)
-    red.clock.advance(3 * MINUTE)
+    hour = _assigned(red, task) + repair_due.UNSTARTED
+    red.clock.advance(later)
     _capture(red, "other", task_id=task)
     _ignored(red, RUN, "other")
-    _expires(red, RUN, expires)
-    assert _run(red, 57 * MINUTE) == {"full": 1}
-    [(first,)] = red.rows("SELECT assigned_at FROM hub.entry_repair WHERE entry = %s", RUN)
-    assert _record(red, task)[:3] == ("pending", "repair_place", first + repair_due.UNSTARTED)
-    assert _run(red, 5 * MINUTE) == {"full": 1}
-    assert _record(red, task)[:3] == ("pending", "repair_place", began)
-    red.clock.advance(MINUTE)
+    red.writer.execute(
+        "UPDATE hub.core_list_row SET ignored_until = %s WHERE entry = %s", (hour + timedelta(seconds=ends), RUN)
+    )
+    assert _run(red, 60 * MINUTE - later) == {"full": 1}
+    assert _record(red, task)[:3] == ("pending", "repair_place", hour)
+    assert _run(red, later) == {"full": 1}
+    began = ("pending", "repair_place", hour + timedelta(seconds=begins))
+    assert _record(red, task)[:3] == began
+    red.clock.advance(10 * MINUTE)
     _list_stored(red)
     assert _run(red) == {"full": 1}
-    assert _record(red, task)[:3] == ("pending", "repair_place", began)
+    assert _record(red, task)[:3] == began
 
 
 @pytest.mark.parametrize(
-    ("versions", "begins"), [(({"result": "fail"}, {"result": "pass"}), 80), (({"cores": 2}, {"cores": 4}), 60)]
+    ("first", "second", "change"), [(RUN, "other", "gone_at = f.written_at"), ("other", RUN, "result = 'pass'")]
 )
-def test_the_versions_of_a_row_tell_whether_its_wait_was_unbroken(
-    red: Red, owner: psycopg.Connection[Any], versions: tuple[dict[str, Any], dict[str, Any]], begins: int
+def test_a_list_that_hands_the_wait_to_another_row_keeps_its_beginning(
+    red: Red, first: str, second: str, change: str
 ) -> None:
-    """The list changes the row at minute 70 and changes it back at minute 80, without a pass between 60 and 85. Only a
-    row that passed meanwhile ended the wait."""
+    """One row of the task ends and another one comes with the same list, so the wait goes on, whichever of them was
+    assigned first. The hour of `other` is three minutes after that of `RUN`."""
     _full(red)
     task = _idle(red)
-    assigned = _assigned(red, task)
-    _ignored(red)
+    red.clock.advance(3 * MINUTE)
+    _capture(red, "other", task_id=task)
+    _ignored(red, first)
     assert _run(red, 60 * MINUTE) == {"full": 1}
-    key = Jsonb({"repo_id": str(red.repo), "branch": "develop", "list": "test-results", "entry": RUN})
-    for minute, old in zip((70, 80), versions, strict=True):  # the trigger stamps the clock of the database
-        owner.execute(
-            "INSERT INTO hub.row_history (table_name, op, row_key, old_values, sel_kind, sel_id, changed_at)"
-            " VALUES ('core_list_row', 'update', %s, %s, 'org', %s, %s)",
-            (key, Jsonb(old), red.org, assigned + timedelta(minutes=minute)),
-        )
-    red.clock.advance(20 * MINUTE)
+    [(assigned,)] = red.rows("SELECT assigned_at FROM hub.entry_repair WHERE entry = %s", first)
+    waits = ("pending", "repair_place", assigned + repair_due.UNSTARTED)
+    assert _record(red, task)[:3] == waits
+    red.clock.advance(10 * MINUTE)
+    _ignored(red, second)
     _list_stored(red)
-    for _pass in range(2):
-        assert _run(red, 5 * MINUTE) == {"full": 1}
-        assert _record(red, task)[:3] == ("pending", "repair_place", assigned + timedelta(minutes=begins))
+    red.writer.execute(
+        f"UPDATE hub.core_list_row r SET {change} FROM hub.core_list f WHERE f.repo_id = r.repo_id"
+        " AND f.branch = r.branch AND f.list = r.list AND r.entry = %s",
+        (first,),
+    )
+    assert _run(red) == {"full": 1}
+    assert _record(red, task)[:3] == waits
+
+
+def test_a_look_costs_the_same_for_every_wait(red: Red, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Red before: each waiting task had statements of its own, and a wait whose list was stored again read all that
+    changed since it began."""
+    tasks = [UUID(task) for task in _five(red)[2:]]
+    _ignored(red, *(f"run{number}" for number in range(5)))
+    found: list[str] = []
+    execute = psycopg.Cursor.execute
+
+    def counted(cursor: psycopg.Cursor[Any], query: Any, *args: Any, **kwargs: Any) -> Any:
+        found.append(str(query))
+        return execute(cursor, query, *args, **kwargs)
+
+    def look(looked: list[UUID]) -> int:
+        found.clear()
+        with red.ops.hub.pool.connection() as connection, connection.transaction(), monkeypatch.context() as patched:
+            patched.setattr(psycopg.Cursor, "execute", counted)
+            attention.moved(connection, looked, red.clock())
+        assert sum(rights._WRITERS in query for query in found) == 1  # the bounds, asked once for all
+        assert not any("hub.row_history" in query for query in found)
+        return len(found)
+
+    one = look(tasks[:1])
+    assert look(tasks) == one
+    for _list in range(3):
+        red.clock.advance(20 * OVER_HOUR)
+        red.writer.execute("UPDATE hub.core_list_row SET cores = COALESCE(cores, 0) + 1")
+        _list_stored(red)
+    red.writer.execute("UPDATE hub.core_list_row SET ignored_until = %s", (red.clock() + timedelta(hours=1),))
+    assert look(tasks) == look(tasks[:1]) == one
+
+
+def test_the_writers_of_many_workgroups_are_those_each_question_names(red: Red) -> None:
+    """One statement answers as `can` does for each pair, also for an archived workgroup."""
+    scene, wg = red.ops.scene, UUID(str(red.ops.desk.wg))
+    pairs = {(wg, UUID(str(user.id))) for user in (scene.writer, scene.reader, scene.admin)}
+    for archived in (False, True):
+        if archived:
+            red.ops.desk.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", wg)
+        with red.ops.hub.pool.connection() as connection:
+            each = {pair for pair in pairs if rights.can(connection, pair[1], rights.WG_WRITE, wg_id=pair[0])}
+            assert rights.writers(connection, pairs) == each
+            assert rights.writers(connection, set()) == set()
+        assert ((wg, UUID(str(scene.writer.id))) in each) is not archived
 
 
 @pytest.mark.parametrize("case", ["right", "coordination"])
@@ -747,17 +792,28 @@ def test_what_was_lost_and_came_back_begins_a_new_wait(red: Red, case: str) -> N
 
 
 def test_the_next_pass_comes_with_the_hour_of_a_named_task(red: Red, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Red before: only the interval came, and a list stored between the hour and that look dated the wait."""
+    """Red before: the seconds were counted from the beginning of a pass and waited from its end, here half a minute
+    later, so a list stored between the hour and that late look dated the wait."""
     found: list[float] = []
+    say = repair_starts._say
+
+    def slowly(*args: Any) -> None:
+        say(*args)
+        red.clock.advance(30)
+
     monkeypatch.setattr(repair_starts, "next_pass", lambda _job, seconds: found.append(seconds))
-    _capture(red, "captured")
-    assert _run(red) == {"started": 1}
+    _full(red)
     assert found == []
-    _named(red)
+    task = _idle(red)
+    _ignored(red)
+    monkeypatch.setattr(repair_starts, "_say", slowly)
     assert _run(red, 58 * MINUTE) == {}
-    assert found == [2 * MINUTE]
-    _run(red, 2 * MINUTE)
-    assert len(found) == 1
+    assert found == [90]
+    assert _run(red, found.pop()) == {"full": 1}
+    assert found == []
+    _list_stored(red)
+    assert _run(red) == {"full": 1}
+    assert _record(red, task)[:3] == ("pending", "repair_place", _assigned(red, task) + repair_due.UNSTARTED)
 
 
 def test_the_rows_left_out_share_the_places_of_the_order() -> None:

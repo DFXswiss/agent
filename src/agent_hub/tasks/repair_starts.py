@@ -260,8 +260,8 @@ def run(context: Any) -> dict[str, int]:
     _say(context, waiting, now)
     with transaction(context.pool) as connection:
         hour = cast(tuple[datetime | None], connection.execute(_NEXT_HOUR, (now - repair_due.UNSTARTED,)).fetchone())[0]
-    if hour is not None:
-        next_pass(JOB, (hour + repair_due.UNSTARTED - now).total_seconds())
+    if hour is not None:  # counted from the end of this pass, as `next_pass` does
+        next_pass(JOB, (hour + repair_due.UNSTARTED - context.clock()).total_seconds())
     if BUSY in counted:
         wake(JOB, after=BUSY_AGAIN_S)
     if counted:

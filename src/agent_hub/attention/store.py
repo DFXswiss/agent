@@ -35,7 +35,7 @@ derivation calls `refresh` at the end of its transaction (`agent_hub.sessions.ta
    device's silence (ADR-4759), of a resting task whose prompt no turn took yet (`derive.PROMPT_WAITS`) the time that
    prompt came, or the end of the turn it came in (ADR-4783); another prompt beside it changes nothing; of a task that
    waits for a place to repair a row (`derive.REPAIR_PLACE`) the beginning of the newest unbroken stretch in
-   which one of its rows waited (ADR-5456, `agent_hub.tasks.repair_waits`). A new row starts with `seq` 1
+   which one of its rows waited (ADR-5456, `agent_hub.tasks.repair_due.began`). A new row starts with `seq` 1
    and `since` = the task's last state change. The `since` of an open step (rule 1a) is always the time the step was
    captured, so a record that is derived again and a step that was closed and opened again keep the step's age. `need`
    is what the agent on an open step waits for (rule 1a), which is never served, or of a failed task that the
@@ -101,6 +101,7 @@ from agent_hub.attention.derive import (
     QUOTA_CHOICE,
     QUOTA_WAIT,
     REFUSED_STATES,
+    REPAIR_PLACE,
     RESTING,
     RESULT_UNREAD,
     RUNNING_OPERATION_STATES,
@@ -394,8 +395,8 @@ _INPUTS = (
     f" CASE WHEN (t.state = 'idle' OR {_RETRYING}) AND m.state NOT IN ('stopped', 'failed')"
     " THEN {untaken} ELSE false END,"
     " CASE WHEN t.state = 'idle' THEN {closes} ELSE false END,"
-    # rule 6 (ADR-5456): since when the hub is to start a task without a main session, and which operations asked for it
-    " CASE WHEN t.state = 'idle' AND m.id IS NULL THEN {repair} END,"
+    # rule 6 (ADR-5456): the assignments for which the hub is to start a task without a main session, and the record
+    " CASE WHEN t.state = 'idle' AND m.id IS NULL THEN {repair} END, a.category, a.reason, a.since,"
     # the stop behind that continuation, with its time: a task that waits for nothing else does not name it itself
     f" CASE WHEN {_RETRYING} THEN (SELECT jsonb_build_array(z.reason,"
     f" z.received_at) FROM {model_stop_sql('t.id')} z) END"
@@ -666,22 +667,26 @@ def read_inputs_all(
 
 def _repairs(connection: Connection, rows: Mapping[UUID, tuple[Any, ...]], now: datetime) -> dict[UUID, datetime]:
     """The tasks of these `_INPUTS` rows that the hub is to start for the repair of an ignored row (ADR-5456), each with
-    the beginning of its wait (`agent_hub.tasks.repair_waits.began`). A task with a prompt is a person's, and one the
-    hub may not start waits for no place: the bounds are asked only for a task that is due
-    (`agent_hub.tasks.repair_due.refusals`)."""
-    from agent_hub.tasks import repair_due, repair_waits  # noqa: PLC0415 - their imports refresh this record
+    the beginning of its wait (`agent_hub.tasks.repair_due.began`) out of the assignments and the record in its row. A
+    task with a prompt is a person's, and one the hub may not start waits for no place: the bounds are asked only for
+    the tasks that are due, once for all of them (`repair_due.refusals_many`)."""
+    from agent_hub.tasks import repair_due  # noqa: PLC0415 - its imports refresh this record
 
-    due = {task_id: row[44] for task_id, row in rows.items() if row[44] is not None and row[11] is None}
+    due: dict[UUID, list[repair_due.Assigned]] = {}
+    for task_id, row in rows.items():
+        assigned = [] if row[44] is None or row[11] is not None else repair_due.assigned(row[44])
+        if any(one.asks(now) for one in assigned):
+            due[task_id] = assigned
     if not due:
         return {}
-    records = {row[0]: row[1:] for row in connection.execute(repair_waits.RECORDS, (list(due),)).fetchall()}
+    refused = repair_due.refusals_many(connection, {task: [one.operation for one in due[task]] for task in due})
     found: dict[UUID, datetime] = {}
     for task_id, assigned in due.items():
-        asked = {UUID(operation): datetime.fromisoformat(since) for since, operation in assigned}
-        refused = repair_due.refusals(connection, task_id, list(asked))
-        if len(refused) < len(asked):
-            first = min(since for operation, since in asked.items() if operation not in refused)
-            found[task_id] = repair_waits.began(connection, task_id, records.get(task_id), first, now)
+        category, reason, recorded = rows[task_id][45:48]
+        allowed = [one for one in assigned if one.operation not in refused[task_id]]
+        since = repair_due.began(allowed, recorded, now, waits=(category, reason) == REPAIR_PLACE)
+        if since is not None:
+            found[task_id] = since
     return found
 
 

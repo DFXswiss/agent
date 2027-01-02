@@ -160,6 +160,24 @@ def readable_wgs(connection: Connection, user_id: UUID | str, wg_ids: list[UUID]
     return {UUID(str(wg)): UUID(str(org)) for wg, org, own, release in rows if own or release}
 
 
+_WRITERS = (
+    "SELECT a.wg_id, a.user_id FROM unnest(%b::uuid[], %b::uuid[]) AS k (wg, person)"
+    f" JOIN hub.wg_access a ON a.wg_id = k.wg AND a.user_id = k.person AND a.access = '{WRITE}'"
+    " AND a.revoked_seq IS NULL JOIN hub.wg w ON w.id = a.wg_id AND w.archived_seq IS NULL"
+    " JOIN hub.org_member m ON m.org_id = w.org_id AND m.principal_id = a.user_id AND m.removed_seq IS NULL"
+)
+
+
+def writers(connection: Connection, pairs: set[tuple[UUID, UUID]]) -> set[tuple[UUID, UUID]]:
+    """Those of the pairs of workgroup and user of which the user holds `wg:write` on the workgroup, as
+    `can(WG_WRITE)` answers each of them, in one statement."""
+    if not pairs:
+        return set()
+    asked = sorted(pairs)
+    found = connection.execute(_WRITERS, ([wg for wg, _user in asked], [user for _wg, user in asked])).fetchall()
+    return {(wg, user) for wg, user in found}
+
+
 def _holding(holds: str) -> str:
     """The statement of `readable_holding`. Whether an access is noted is a subquery with `LIMIT`: PostgreSQL looks it
     up in the primary key per release, but answers an `EXISTS` by hashing every access the person ever had (28 ms, not

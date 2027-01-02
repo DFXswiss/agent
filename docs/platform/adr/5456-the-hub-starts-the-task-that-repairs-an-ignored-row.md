@@ -44,11 +44,17 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
    A session that could take its order for an hour and did not holds no place any more, so it cannot keep the others waiting for ever; if it takes the order later, one more than three work for that time.
    A task without a place says so (amendment of 2027-01-02, [E-106](../KONZEPT.md#e-106)): its record is `pending/repair_place` with the time its start became due, and it ends with the start or once the task is no longer due.
    The start of a named task is due from the hour or from the stored list that ignores its row, whichever came later, that of a captured one from its capture.
-   The record names the beginning of the newest unbroken stretch in which at least one row that the task may repair waited (`agent_hub.tasks.repair_waits`).
-   The stored rows and their versions in `hub.row_history` decide that, so a gap ends the wait also when no pass ran in it, and two rows whose times overlap are one wait.
-   A wait past the day of a captured task, or one whose list is stored again, stays the same wait.
-   An assignment counts as it may start the task now, because nothing stores when that changed.
-   Nothing stores either when a row was first listed: one whose last run is older than the recorded wait counts as listed before it.
+   The record names the beginning of the newest unbroken stretch in which at least one row that the task may repair waited (`agent_hub.tasks.repair_due.began`).
+   The current rows and the record decide that, never older versions of the rows, so a look costs the same however long the wait is ([E-87](../KONZEPT.md#e-87)).
+   While the record says the wait, only exact times begin a new one: every row expired or ended before the next hour or capture began, also when no pass ran in that gap.
+   Times that touch or overlap are one wait, and so are a wait past the day of a captured task, one whose list is stored again, and one that a list hands from one row to another.
+   What a stored list ends is seen by the pass its event wakes, which ends the record; the next wait begins no earlier than that record.
+   The time shown is inexact where no look saw a change, because nothing stores when a row was first listed or when a right changed:
+   - a row that one list ends and a later one brings back before one pass counts as waiting all the time, and so does one whose ignore ended and was extended before one look;
+   - the hub stores the two lists of a commit one after the other, so a pass between them may end a wait that the second one goes on with;
+   - a list stored after the hour of a row and before the first look dates the wait, which the pass at the hour prevents;
+   - an assignment counts as it may start the task now.
+
    Each pass of the job also looks at every record that says this wait, so the event that ends it, such as a list without the row, ends the record as well; `attention.recheck` is only the net.
    A change of a right or of the coordination of a repository wakes no pass: the next one or that net ends the wait.
    When the hub may start the task again, the new wait begins no earlier than the record between the two, which says when the first one was found over; a loss that no look saw leaves no trace.
@@ -69,7 +75,8 @@ It amends points 2, 4 and 12 of [ADR-2778](2778-a-session-assigns-who-repairs-an
 ## Consequences
 
 - Each such task costs the turns of a model of its owner, at once instead of when somebody finds it.
-- The pass is one statement every five minutes, after each captured task, after each stored list of `develop`, and after each rest of a task it started.
+- The pass runs every five minutes, at the hour of a named task, after each captured task, after each stored list of `develop`, and after each rest of a task it started.
+  Beside its starts it asks three statements, and a fixed number for each twenty tasks that wait.
 - The hub reaches a task through `hub.entry_repair` only.
   One that stands in the line of an ignore without an assignment of `task.capture` is in none of its tables, so it is not started; the texts ask for the assignment first.
 - A session reads the title of its captured task, not its text, so the order tells it to look at the row itself.
