@@ -109,8 +109,8 @@ Answer handling:
   to be foreign moves behind the range (`item_moved`), and with it the later ones the hub does not have and that must
   not go before it (`others`, `outbox._follow_aside`). Such a one the hub may have is only compared, as a combined item
   above (`outbox.follows`): a hub restored to right before it would store it at once. Every other keeps its number,
-  also when the hub is restored to a position in the range: then the items go again from there. With no item left, and a position of the hub that came in
-  time (`SERIES_S`), the range is closed and the outbox stops, in one commit. `outbox.step_range` alone decides
+  also when the hub is restored to a position in the range: then the items go again from there. With no item left, and
+  a position of the hub that came in time (`SERIES_S`), the range is closed and the outbox stops, in one commit. `outbox.step_range` alone decides
   all of it. Nothing behind the range is sent before, but for the steps of a start (`start_ahead`), which the hub
   stores under no number: so a hub that is not beyond it has no item under a second number, whatever commits the
   store lost. The table of all states stands in 05-runner.md section 2.3. When the item
@@ -260,6 +260,16 @@ WITHOUT_POSITION = ("after_answer", "not_contiguous")
 """The reasons of a fatal conflict for which the hub is not asked for its position (`_conflict_reason`)."""
 NEVER = 2**53 - 1
 """The highest `origin_seq` of the contract: behind an item that is only compared it makes the hub refuse the push."""
+_VALUES = ("cpu_ratio", "mem_used_bytes", "mem_limit_bytes", "disk_used_bytes", "disk_limit_bytes", "net_rx_bytes")
+_VALUES += ("net_tx_bytes", "uptime_seconds", "free_mem_bytes")
+_SAMPLE: dict[str, Any] = {"entity_kind": "vm", "entity_id": "vm-00000000", "ts": "2026-01-01T00:00:00.000Z"}
+BEYOND: dict[str, Any] = {
+    "origin_seq": NEVER,
+    "item_kind": "metrics",
+    "body": {"samples": [_SAMPLE | dict.fromkeys(_VALUES) | {"reachable": False, "state": "none"}]},
+}
+"""The item with that number. No hub stores it, so its body only has to be valid. It is a measurement: for one the hub
+neither reads anything ahead nor lets the push wait for its turn at the audit lock, so no answer comes later for it."""
 STATUSES = frozenset({"ok", "replayed", "rejected", "reseal"})
 AGAIN_NAMES = ("session_id", "placement_id", "vm_id")
 """The ID the log line of a repeated item names (`resync.as_before`): the first of these its body has."""
@@ -502,7 +512,7 @@ class Pusher:
                 body = resync.per_tick(body)[0]
             had = item.origin_seq <= self._hub_has
             compare = asked or (had and resync.combined(item.item_kind, body))
-            if self._open and not compare:
+            if item.origin_seq <= self._open and not compare:
                 compare = await outbox.follows(conn, self.storage_key, item)
             if compare and batch.wire:
                 break  # it is compared alone
@@ -692,8 +702,7 @@ class Pusher:
         """The request body of a batch: with `needs` when it holds a combined item, or in a form no hub stores when its
         item is only compared (module docstring)."""
         if batch.compare:
-            never = {"origin_seq": NEVER, "item_kind": "audit", "body": outbox.lost_item()}
-            return {"items": [*batch.wire, never]}
+            return {"items": [*batch.wire, BEYOND]}
         needs = any(resync.combined(entry["item_kind"], entry["body"]) for entry in batch.wire)
         return {"items": batch.wire} | ({"needs": [resync.NEEDS]} if needs else {})
 

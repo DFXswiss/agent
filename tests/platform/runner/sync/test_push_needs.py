@@ -24,7 +24,7 @@ from psycopg.types.json import Jsonb
 from agent_runner.sync import outbox, resync
 from agent_runner.sync.codes import ITEM_KINDS
 from agent_runner.sync.http import HubRefusal, HubTransportError
-from agent_runner.sync.push import PushOutcome, SyncFatal, awake_or_not
+from agent_runner.sync.push import NEVER, PushOutcome, SyncFatal, awake_or_not
 
 from .conftest import Env, Harness, run, uuid
 from .test_outbox import recording
@@ -1550,11 +1550,21 @@ def test_what_follows_a_moved_item_is_only_compared(harness: Harness, kind: str,
                 await outbox.set_unproven(conn, 5)
             await env.sync.pusher.push_once()
             assert "runner.sync item_moved origin_seq=3 to=6\n" in env.log()
+            push, ends = env.hub.outbox, list[dict[str, Any]]()
+
+            def watching(sent_body: Any) -> tuple[int, dict[str, Any]]:
+                ends.extend(item for item in sent_body["items"] if item["origin_seq"] == NEVER)
+                return push(sent_body)
+
+            env.hub.outbox = watching  # type: ignore[method-assign]
             if restored:
                 restore(env, 3)
             with pytest.raises(SyncFatal, match="origin_seq_conflict"):
                 await env.sync.pusher.drain()
             assert ("runner.sync range_again from=4 filled=2 others=2\n" in env.log()) is restored
+            # the hub answers a push without a wait for its audit lock only when no item may need it
+            assert len(ends) == (1 if restored else 2)
+            assert {item["item_kind"] for item in ends} == {"metrics"}
             await clear_and_drain(env)
             stored = [item["body"] for item in env.hub.items() if item["item_kind"] == kind][:3]
             assert stored == (sent if restored else [*sent[1:], sent[0]])
