@@ -2612,8 +2612,8 @@ def test_a_statement_waits_for_no_other_thread_and_every_one_is_counted() -> Non
 
 
 def test_the_waiting_statements_are_added_by_one_of_their_threads() -> None:
-    """The queue never grows past `FOLD_EVERY` while a thread can add it, and the longest statement of the next file is
-    the longest since the last copy, whether it was added before or after that copy's write."""
+    """The queue stays below `FOLD_EVERY` while a thread can add to the figures, and the longest statement of the next
+    file is the longest since the last copy, whether it was added before or after that copy's write."""
     found, shape = timing.Timings(), timing.Shape("b" * 12, "SELECT 2")
     for _ in range(3 * timing.FOLD_EVERY + 1):
         found.statement("job b", shape, 0.125)
@@ -2622,3 +2622,46 @@ def test_the_waiting_statements_are_added_by_one_of_their_threads() -> None:
     found.statement("job b", shape, 0.0625)
     found.written()
     assert found.snapshot().statements[0].largest == 0.0625
+
+
+def test_a_held_reader_never_lets_the_queue_grow_without_a_bound() -> None:
+    """A thread waits once `MAX_ENDED` statements are queued, adds one share of them and goes on; none is lost."""
+    found, shape = timing.Timings(), timing.Shape("c" * 12, "SELECT 3")
+    done = threading.Event()
+
+    def run() -> None:
+        for _ in range(timing.MAX_ENDED + 10):
+            found.statement("job c", shape, 0.25)
+        done.set()
+
+    thread = threading.Thread(target=run)
+    with found._folding:
+        thread.start()
+        assert not done.wait(0.5)
+        assert len(found._ended) == timing.MAX_ENDED
+    thread.join(30)
+    assert done.is_set()
+    assert found.snapshot().statements[0].count == timing.MAX_ENDED + 10
+
+
+@pytest.mark.parametrize("read", ["snapshot", "written", "statement"])
+def test_a_statement_that_cannot_be_added_is_a_failure_and_stops_nobody(
+    monkeypatch: pytest.MonkeyPatch, read: str
+) -> None:
+    """Who adds the waiting statements - a reader, or a thread after a statement of its own - goes on, the failure is
+    counted once, and every other statement is in the figures."""
+    found, shape = timing.Timings(), timing.Shape("d" * 12, "SELECT 4")
+    errors: list[str] = []
+    monkeypatch.setattr(timing.LOG, "error", lambda text, *_args, **_options: errors.append(text))
+    found.statement("job d", shape, cast(float, "no number"))
+    found.statement("job d", shape, 0.25)
+    if read == "statement":
+        for _ in range(timing.FOLD_EVERY - 2):
+            found.statement("job d", shape, 0.25)
+        assert len(found._ended) == 0
+    else:
+        getattr(found, read)()
+    figures = found.snapshot()
+    assert (figures.failures, len(errors)) == (1, 1)
+    assert sum(item.over for item in figures.statements) == 0
+    assert figures.statements[0].seconds == 0.25 * (timing.FOLD_EVERY - 1 if read == "statement" else 1)

@@ -1230,6 +1230,7 @@
    "max_body": "size"
   },
   "src/agent_hub/http/timing.py": {
+   "MAX_ENDED": "answer",
    "MAX_SHAPES": "answer",
    "MAX_STATEMENT_KEYS": "answer",
    "limit": "time"

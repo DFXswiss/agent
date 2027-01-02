@@ -335,6 +335,11 @@ class Snapshot:
 
 FOLD_EVERY = 256
 """How many statements wait in the queue of `Timings.statement` until one of their threads adds them to the figures."""
+FOLD_SHARE = 2 * FOLD_EVERY
+"""The most statements one thread adds after a statement of its own: more than it waits for, so the queue shrinks."""
+MAX_ENDED = 16 * FOLD_EVERY
+"""From this many waiting statements on a thread waits for its turn to add a share, so a reader or an adding thread
+that stands still never lets the queue grow on: at most one more statement of each thread."""
 
 
 class Timings:
@@ -371,29 +376,40 @@ class Timings:
 
     def statement(self, owner: str, shape: Shape, seconds: float, limit: float = maximum.DEFAULT_SECONDS) -> None:
         """Count one statement of the shape under the owner, judged by `limit`, which is the same for every statement of
-        an owner. It waits for no other thread: the one that finds `FOLD_EVERY` statements adds them, unless another one
-        is at it."""
+        an owner. It waits for no other thread: the one that finds `FOLD_EVERY` statements adds a share of them
+        (`FOLD_SHARE`), unless another one is at it; only with `MAX_ENDED` in the queue it waits for its turn."""
         self._ended.append((owner, shape, seconds, limit))
-        if len(self._ended) >= FOLD_EVERY and self._folding.acquire(blocking=False):
+        waiting = len(self._ended)
+        if waiting >= FOLD_EVERY and self._folding.acquire(blocking=waiting >= MAX_ENDED):
             try:
-                self._fold()
+                self._fold(FOLD_SHARE)
             finally:
                 self._folding.release()
 
-    def _fold(self) -> None:
-        """Add the statements that wait now to the figures of their shape and owner (`OVERFLOW` once `max_statements`
-        pairs are kept). The caller holds `_folding`."""
-        for _ in range(len(self._ended)):
-            owner, shape, seconds, limit = self._ended.popleft()
-            found = self._statements.get((owner, shape))
-            if found is None:
-                key = (owner, shape) if len(self._statements) < self._max_statements else (owner, OVERFLOW)
-                found = self._statements.setdefault(key, _Statement(limit=limit))
-            found.count += 1
-            found.over += seconds > limit
-            found.seconds += seconds
-            found.largest = max(found.largest, seconds)
-            found.recent = max(found.recent, seconds)
+    def _fold(self, most: int | None = None) -> None:
+        """Add the statements that wait now, at most `most`, to the figures. The caller holds `_folding` and not
+        `_lock`: a statement that cannot be added is counted as a failure (`failed`) and keeps none of the others, nor
+        the caller, from going on."""
+        waiting = len(self._ended)
+        for _ in range(waiting if most is None else min(waiting, most)):
+            ended = self._ended.popleft()
+            try:
+                self._add(*ended)
+            except Exception:
+                self.failed()
+
+    def _add(self, owner: str, shape: Shape, seconds: float, limit: float) -> None:
+        """Add one statement to the figures of its shape and owner (`OVERFLOW` once `max_statements` pairs are kept)."""
+        over = seconds > limit  # first: a value that is no number changes no figure
+        found = self._statements.get((owner, shape))
+        if found is None:
+            key = (owner, shape) if len(self._statements) < self._max_statements else (owner, OVERFLOW)
+            found = self._statements.setdefault(key, _Statement(limit=limit))
+        found.count += 1
+        found.over += over
+        found.seconds += seconds
+        found.largest = max(found.largest, seconds)
+        found.recent = max(found.recent, seconds)
 
     def failed(self) -> None:
         """Count a failure of the measurement; the first one of the process is logged with its trace."""
@@ -408,34 +424,36 @@ class Timings:
         longest duration since that copy (`recent`), so a request or statement that ended between the copy and the end
         of the write is in the next file, whatever its length. The job calls this only after a successful write; after a
         failed one the maximum keeps everything since the last successful write, the larger of both."""
-        with self._folding, self._lock:
+        with self._folding:
             self._fold()
-            for found in self._routes.values():
-                found.largest = found.recent
-            for kept in self._statements.values():
-                kept.largest = kept.recent
+            with self._lock:
+                for found in self._routes.values():
+                    found.largest = found.recent
+                for kept in self._statements.values():
+                    kept.largest = kept.recent
 
     def snapshot(self, *, interval: bool = False) -> Snapshot:
         """An immutable copy of the figures; with `interval` (the textfile job, before it writes) the longest duration
         since this copy starts anew (`recent`, see `written`). Only the copy of the counters and, with `interval`, the
         reset of `recent` hold the locks; the sorting and the running totals of the buckets are computed after it is
         released."""
-        with self._folding, self._lock:
+        with self._folding:
             self._fold()
-            kept_routes = [
-                (key, tuple(found.buckets), found.count, found.over, found.seconds, found.largest, found.limit)
-                for key, found in self._routes.items()
-            ]
-            kept_statements = [
-                StatementFigures(owner, shape, found.count, found.over, found.seconds, found.largest, found.limit)
-                for (owner, shape), found in self._statements.items()
-            ]
-            failures = self.failures
-            if interval:
-                for item in self._routes.values():
-                    item.recent = 0.0
-                for each in self._statements.values():
-                    each.recent = 0.0
+            with self._lock:
+                kept_routes = [
+                    (key, tuple(found.buckets), found.count, found.over, found.seconds, found.largest, found.limit)
+                    for key, found in self._routes.items()
+                ]
+                kept_statements = [
+                    StatementFigures(owner, shape, found.count, found.over, found.seconds, found.largest, found.limit)
+                    for (owner, shape), found in self._statements.items()
+                ]
+                failures = self.failures
+                if interval:
+                    for item in self._routes.values():
+                        item.recent = 0.0
+                    for each in self._statements.values():
+                        each.recent = 0.0
         routes = tuple(
             RouteFigures(*key, cumulative(buckets), count, over, seconds, largest, limit)
             for key, buckets, count, over, seconds, largest, limit in sorted(kept_routes, key=_route_order)
