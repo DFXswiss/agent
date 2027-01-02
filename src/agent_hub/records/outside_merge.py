@@ -331,7 +331,8 @@ OWN_BRANCH_HELD: LiteralString = (
 )
 """A row whose hold `no_checks` stays with a person although the newest read tells that its head is a branch of the
 repository itself (`outside_read.OWN_BRANCH`), by its primary key: the hold may have been judged on a read that took it
-for a fork's (`_judged_own`)."""PREVIOUS: LiteralString = "SELECT merge_head, merge_failure FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
+for a fork's (`_judged_own`)."""
+PREVIOUS: LiteralString = "SELECT merge_head, merge_failure FROM hub.pull_record_pull WHERE id = %s FOR NO KEY UPDATE"
 """The head and the outcome of the build `KEEP` replaces, by the row's primary key, held to the end of the transaction:
 read after GitHub answered, so a hold the job kept meanwhile is known."""
 KEEP: LiteralString = (

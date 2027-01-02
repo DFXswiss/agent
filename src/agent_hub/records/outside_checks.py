@@ -5,9 +5,9 @@ The hub keeps no checks of such a repository: its own read says whether the head
 read names none, the page may say that the hub merges nothing without a check (`outside_merge.UNCHECKED`), and a
 delivery is what ends that first (KONZEPT E-105). So the hand-off of a `check_run` or `status` delivery
 (`agent_hub.pulls.handoff`) looks for the rows at that head whose read names none or that are held for that (`NAMED`,
-without a lock, in the transaction of the feed), and hands them to the job `records.outside_follow` after its commit (`Told`). The job writes
-each row (`outside_merge.appeared`), so the relay of the deliveries waits for no row. A delivery a stopped hub did not
-write is made up for by the next read, which the schedule of `outside_read` makes anyway.
+without a lock, in the transaction of the feed), and hands them to the job `records.outside_follow` after its commit
+(`Told`). The job writes each row (`outside_merge.appeared`), so the relay of the deliveries waits for no row. A
+delivery a stopped hub did not write is made up for by the next read, which the schedule of `outside_read` makes anyway.
 
 A `check_suite` alone is no check: GitHub opens one for every App at each push, also where nothing runs.
 """
