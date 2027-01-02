@@ -1,7 +1,7 @@
 """U-HUB-sessions (timing, ADR-1191; ADR-4686): every read of the continuations after a refusal of the model provider -
-the job's page of stopped tasks, their stops, the due devices and the listing of a device's notices - stays below
-100 ms with `OTHER_ROWS` continuations of other sessions and `STOPPED` stopped tasks on the measured device, and each
-finds its rows by its index. Against a real PostgreSQL."""
+the job's page of stopped tasks, their stops, the due devices and the listing of a device's notices - stays within
+the maximum with `OTHER_ROWS` continuations of other sessions and `STOPPED` stopped tasks on the measured device, and
+each finds its rows by its index. Against a real PostgreSQL."""
 
 from __future__ import annotations
 
@@ -14,11 +14,13 @@ import psycopg
 import pytest
 
 from agent_hub.db.pool import transaction
+from agent_hub.http import maximum
 from agent_hub.notices import model_wake as notices
 from agent_hub.sessions import model_wake
 from tests.platform.hub.attention.support import Situation
 
-BOUND_SECONDS = 0.1
+BOUND_SECONDS = maximum.DEFAULT_SECONDS
+"""ADR-1191 section 1: every call within the maximum, each single one."""
 CALLS, WARM = 50, 5
 STOPPED = 30
 OTHER_ROWS = 60_000
@@ -36,7 +38,7 @@ FROM (SELECT g / 2 AS n, md5((g / 2)::text)::uuid AS wake, (ARRAY['planned', 'de
 
 
 @pytest.mark.timing
-def test_every_read_of_the_continuations_stays_below_100_ms(
+def test_every_read_of_the_continuations_stays_within_the_maximum(
     situation: Situation, owner: psycopg.Connection[Any]
 ) -> None:
     now = situation.hub.clock()

@@ -273,6 +273,22 @@ def test_only_what_develop_judges_is_judged_ahead(call: list[str], capsys: pytes
     assert "--ahead needs --hold all" in capsys.readouterr().err
 
 
+def test_a_route_that_stands_twice_is_unreadable_and_never_ends_soon(repository: Repository) -> None:
+    """Each of the two lines would pass today and be too old within 24 hours, so alone the route would be named in
+    `soon`. Twice it is no row: `of_times` asks `reason_of` of the response-time check for it as the file gives it,
+    and that answers `unreadable` instead of reading a time it does not have."""
+    soon = "2026-12-22T11:59:59.000Z"
+    measured(repository, a=soon, b=MEASURED)
+    file = repository.root / TIMES
+    file.write_text(file.read_text(encoding="utf-8") + f"{A},3.0,{soon},,500,\n", encoding="utf-8")
+    found = lists.of_times(repository.root, NOW)
+    assert isinstance(found.rows[A], lists.times.Unread)
+    assert found.problems == {"unreadable": [A]}
+    assert list(found.soon) == []
+    measured(repository, a=soon, b=MEASURED)
+    assert list(lists.of_times(repository.root, NOW).soon) == [A]
+
+
 @pytest.mark.parametrize("more", [0, 1])
 def test_the_annotation_names_twenty_rows_and_the_report_all(
     repository: Repository, capsys: pytest.CaptureFixture[str], more: int

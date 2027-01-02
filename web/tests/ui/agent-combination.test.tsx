@@ -10,7 +10,7 @@
 // German.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { Ajv2020 } from 'ajv/dist/2020.js';
 import { describe, expect, it } from 'vitest';
 import { SUBSCRIPTIONS } from '../../src/core/subscriptions/kinds';
@@ -22,7 +22,9 @@ import { setConfig } from '../../src/core/store/slices/config';
 import { putSession, putTasks, type SessionRow, type TaskRow } from '../../src/core/store/slices/tasks';
 import { chatItem } from '../../src/ui/chat-items/session.status';
 import type { PreparedTask } from '../../src/core/tasks/send';
+import { useCombinationText } from '../../src/ui/composer/AgentChoice';
 import { Composer, sameAgent } from '../../src/ui/composer/Composer';
+import { I18nProvider } from '../../src/ui/i18n';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { AgentDefaultSection } from '../../src/ui/screens/wg-settings/AgentDefaultSection';
 import { TaskModel } from '../../src/ui/task-tabs/details/TaskModel';
@@ -291,6 +293,20 @@ describe('the field "Agent" of a new task', () => {
     expect(screen.getByTestId('composer.model')).toHaveValue(picked);
     expect(screen.queryByTestId('composer.model.lost')).toBeNull();
     expect(await send(t)).toMatchObject({ ...CLAUDE, model_id: picked });
+  });
+
+  it('names a picked model the list does not hold any more by its ID', async () => {
+    const shown: { models?: unknown } = {};
+    const { t } = await composer(shown);
+    await screen.findByTestId('composer.agent');
+    const model = await screen.findByTestId('composer.model');
+    await waitFor(() => expect(model).toHaveValue('claude-fable-5-2'));
+    const other = options(model).filter((item) => item.value !== '' && item.value !== 'claude-fable-5-2');
+    const picked = other.find((item) => !item.disabled)!.value;
+    fireEvent.change(model, { target: { value: picked } });
+    shown.models = { ...FAMILY_MODELS, models: FAMILY_MODELS.models.filter((item) => item.model_id !== picked) };
+    act(() => void applyFrame(t.store, 'org_models', { org_id: t.org, computed_at: '2027-01-01T12:00:00.000Z' }, 0));
+    expect(await screen.findByTestId('composer.model.lost')).toHaveTextContent(`“${picked}”`);
   });
 
   it('sends another combination with a model of its family only, and opens its terminal tab', async () => {
@@ -708,6 +724,16 @@ describe('the field "Agent" of a new task', () => {
       'Codex – OpenAI, API-Key',
       'Antigravity CLI (Gemini 4 Neon) – Google, API-Key',
     ]);
+  });
+});
+
+describe('the words of an agent', () => {
+  it('are its short name, else the name of its program, else what the hub sent', () => {
+    const { result } = renderHook(useCombinationText, {
+      wrapper: ({ children }) => <I18nProvider value={EN}>{children}</I18nProvider>,
+    });
+    expect(result.current.agent('codex-app-server')).toBe('Codex');
+    expect(result.current.agent('future-cli')).toBe('future-cli');
   });
 });
 

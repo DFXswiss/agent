@@ -160,6 +160,7 @@ def test_names_that_break_the_schema_or_are_locked(
     del hub.hooks[("GET", path)]
     # without the workgroup key every event is locked: no title, the name unverifiable or `Agent`
     hub.wraps[:] = [wrap for wrap in hub.wraps if wrap["scope"] != "wg"]
+    tool.forget_kept()
     rows = {row["task_id"]: row for row in tool.run("task", "list", "--wg", wg)[1]["tasks"]}
     assert (rows[task]["title"], rows[task]["name_source"]) == (None, "unverifiable")
     assert rows[other]["name_source"] == "unverifiable"

@@ -25,7 +25,8 @@ decides each next row in one transaction (`decide`, the job `centralbuilds.loop`
 4. **Placement.** A build `placing` goes to the platform runner device with the smallest occupancy once it takes the
    build, then the lowest load - while the switch `placement_free_figure` is on and every eligible device has a free
    figure, the highest free figure instead (ADR-2020 D-2020-15, ML-22, `agent_hub.scheduler.core.free_key`) -, then in
-   turn (ADR-1452, `agent_hub.scheduler.occupancy`), that
+   turn (ADR-1452, `agent_hub.scheduler.occupancy`), and to one whose runner is delayed (`core.delayed`) only when no
+   other one has room. Eligible is a device that
    the scheduler offers
    the workgroup of the rule's fixed task (`agent_hub.scheduler.load.candidates`: active, online, not closed for new
    work, no central executor, the organization's credit not used up), that announced `ci.central_build`, meets the
@@ -523,7 +524,8 @@ def ranked_device(
     reads: diskroom.Reads | None = None,
 ) -> str | None:
     """The first of the platform runner devices the scheduler offers the workgroup `wg_id` that announced `feature` and
-    has room for a VM of `cores` (module docstring, point 4: the order of ADR-1452), or None while none has room; the
+    has room for a VM of `cores` (module docstring, point 4: the order of ADR-1452, a device whose runner is delayed
+    last), or None while none has room; the
     placement of a central build (`device_for`) and of the build of a VM image (ADR-2020 D-2020-8, ML-05,
     `agent_hub.images.store`). `placed` and `refused` as in `device_for`.
 
@@ -624,10 +626,11 @@ def ranked_device(
     if unmeasured is not None:
         unmeasured.update(blocked & announced)
     eligible = [candidate for candidate in fitting if candidate.device_id in announced]
-    # ADR-1452: the smallest occupancy once it takes the build (the builds this pass placed are rows
-    # already, so they count), then the lowest load score - or, while every eligible build device has a
-    # free figure (only with the switch `placement_free_figure` on), the highest figure (`core.free_key`, ML-22) -,
-    # then the turn of the round - never the smallest device ID for good
+    # a device whose runner is delayed after every other one (`core.delayed`), never left out; then ADR-1452: the
+    # smallest occupancy once it takes the build (the builds this pass placed are rows already, so they count),
+    # then the lowest load score - or, while every eligible build device has a free figure (only with the switch
+    # `placement_free_figure` on), the highest figure (`core.free_key`, ML-22) -, then the turn of the round - never
+    # the smallest device ID for good
     by_free = core.free_ordered(eligible)
     weights = occupancy.weights({candidate.device_id: candidate.cores for candidate in eligible})
     round_ = occupancy.round_of(
@@ -637,6 +640,7 @@ def ranked_device(
 
     def key(candidate: Any) -> tuple[Any, ...]:
         return (
+            core.delayed(candidate),
             occupancy.after(candidate.occupancy, weights[candidate.device_id]),
             core.free_key(
                 candidate, LOAD_UNKNOWN_SCORE if candidate.load is None else candidate.load.score, by_free=by_free

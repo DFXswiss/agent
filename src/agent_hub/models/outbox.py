@@ -333,8 +333,9 @@ def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
     try:
         at = min(moment(body.at), item.now)
     except HubError:
-        # an order the hub never made is answered first, as before the read took the time: `not_found`
-        if limits.ordered_before(item.connection, session, body.seq) is None:
+        # an order the hub never made is answered first, as before the read took the time: `not_found`. Only whether the
+        # order is there is asked, which no time changes: the hub's own ends the read early (`limits._ORDERED`)
+        if limits.ordered_before(item.connection, session, body.seq, item.now) is None:
             raise HubError("not_found") from None
         raise
     found = limits.ordered_before(item.connection, session, body.seq, at)
