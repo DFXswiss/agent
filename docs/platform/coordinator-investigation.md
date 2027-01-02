@@ -66,6 +66,8 @@ One entry per step: what starts it, what ends it, its longest time, and what fol
     For held checks the 15 minutes count from the moment the head began to wait for them (`State.stuck_since`).
     For missing light checks they count from the later of that moment and the hub's newest start or recovery of them (`Facts.light_tried`), within the 6 hours of the head (`machine._checks_end`).
     So a recovery at minute 10 moves the end to minute 25; when the recovery brought no run either, the job comes at once.
+    The 15 minutes hold for missing light checks only where the hub owes a start of them (`machine._stuck`, `Facts.light_absent`); else the head waits its 6 hours from the begin of the wait.
+    Where GitHub's own workflows are the light checks, a draft a person holds since its Review 1 is such a head, because the hub starts none for it (`store.light_absent`).
     A fork's head whose light checks have no run waits 15 minutes; once they have one, its 6 hours begin.
   - On failure: the job `ask` with the reason `checks`; for the fork's head without a run the wait for a person (`person_merge`).
 - **rerun**
@@ -125,11 +127,11 @@ A comment whose outcome is unclear is never given back, since it may be on GitHu
 |---|---|---|
 | `checks_pending` | 6 h | `ask` |
 | `checks_held` | 15 min where nothing makes them green by itself, else 6 h | `ask` |
-| `light_missing` | 15 min, counted anew from the hub's newest start of them, 6 h at most | `ask` |
+| `light_missing` | 15 min where the hub owes a start, counted anew from its newest one, 6 h at most; else 6 h | `ask` |
 | `read_failed`, `read_throttled`, `not_read_yet` | 6 h while the checks are unread | `ask` |
 | `rerun_pending` | 15 min | `fix_checks` |
 | `auto_fix` | 2 h, 6 h with work | `ask` |
-| `turn_open` | without a Review 1 10 min after the last write, 1 h at most; else 2 h without a sign of work | Review 1, else the next step |
+| `turn_open` | without a Review 1 10 min after the last write, 1 h at most; else 2 h of silence, device connected for 15 min | Review 1, else the next step |
 | `merge_unknown` | 15 min, 2 h with an automatic repair | `conflict` after a conflicting last answer or with an automatic repair outstanding, else the review |
 | `change_unread`, `carry_pending` | 10 min | Review 1 |
 | `review_running` | 4 h | second try |
@@ -153,6 +155,7 @@ These are estimates from the constants; the time of a review and of a check is n
 - Two of these are shorter since: the main session's own turn holds a head for 10 minutes after its last write (G11), and light checks without a run give a job after 15 minutes (G1).
   Those 15 minutes count anew from the hub's newest start of the light checks, so a recovery moves them (step `checks`).
 - A turn that hangs has an end since: after 2 hours without a sign of work it holds nothing any more (G4, `store.hung`).
+  Its device must also have been connected for 15 minutes without a break (`store._NO_SIGN`), so a recent reconnect delays that end although no work was done.
 
 ## The known causes of the standstill of 2026-12-27
 
@@ -188,6 +191,7 @@ Except for `test_leads_machine.py`, most of `test_finish.py` and several tests o
 - **Reviews in parallel**: every review is a subagent of its own; the main session requests them all in one turn and is the only serial point.
 - **A crashed or lost session**: it counts as gone after 10 minutes, and its delivered jobs are offered again at most twice.
 - **A session that hangs in its turn**: it is replaced after two hours without a sign of work (G4, repaired by ADR-4700).
+  This too needs the 15 minutes of unbroken connection of its device.
 - **An expired token**: it is renewed 5 minutes before its end; a revoked one costs one attempt of a start or a Ready (G1).
 - **A restart of the hub in the middle of a step**: the transaction rolls back and the next pass repeats it.
 - **A restart between a claim and its call to GitHub**: a merge is read back and tried again within minutes, a start of the light checks is lost (G1).
@@ -245,6 +249,7 @@ The audit of one workgroup shows what changed; it is a correlation and proves no
 ### Closed since this investigation
 
 The table names the gaps whose repair is merged into `develop`, as of 2027-01-02; a gap it does not name is not closed there.
+The column of the follow-ups is a selection; later pull requests may have changed the same code.
 The other sections describe the state at the commit named at the top unless a sentence names a later repair.
 
 | Gap | Repaired by | Follow-ups |
@@ -252,7 +257,7 @@ The other sections describe the state at the commit named at the top unless a se
 | G1 | #4696 | #4770, #4823, #4824, #4835, #4863 |
 | G2 | #4697 | #4748, #4825, #4903 |
 | G3 | #4711 | #4844 |
-| G4, G5, G15, G17, G18, G20, G22, G23, G24 | #4700 | #4816, #4926, #5154, #5249 |
+| G4, G5, G15, G17, G18, G20, G22, G23, G24 | #4700 | #4816, #4926, #5154, #5249, #5324, #5358 |
 | G6 | #4714 | none merged |
 | G7, G8, G26 | #4701 | #4886, #5597 |
 | G9 | #4693 | #4770, #4822 |

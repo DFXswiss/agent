@@ -744,8 +744,10 @@ The platform never writes an allowed-signers list: the line of a retired approva
     It is computed again at the earliest time it names, an `until` or the day a model is retired, for which the job's loop waits.
     ADR-5092 (decision 13) holds the table of every input with its event.
     Every 60 s the rows older than that are computed as a safety net, which logs a change no event named.
-    A row older than five minutes is not answered: the answer then holds the caller's stored `default`, no model, no withheld model and `computed_at` null, as for a caller the job has not computed yet.
-    A row that is the caller's first, says something else than the one before or follows one too old to be answered goes out as the frame `org_models` to the caller's open pages (§5, [KONZEPT E-105](../KONZEPT.md#e-105)), which read the list again.
+    A row older than five minutes is answered only while the jobs lived all the time since it was computed (`hub.org_model_list_alive`, ADR-5092 decision 14): the mark of the job `models.lists` is younger than five minutes and the row is not from before the time since which it never was older.
+    A row is answered only while it is valid for the pair and the caller's current membership (ADR-5092 decision 16): it was computed for the membership the caller has now, and once a computation of the pair failed after it, it is answered only while it is younger than five minutes.
+    A row that is not answered leaves the answer with the caller's stored `default`, no model, no withheld model and `computed_at` null, as for a caller the job has not computed yet.
+    A row that is the caller's first, says something else than the one before or follows one that was not answered when it was stored goes out as the frame `org_models` to the caller's open pages (§5, [KONZEPT E-105](../KONZEPT.md#e-105)), which read the list again.
     `PUT /v1/tasks/{task}/model` and `POST /v1/tasks` decide from the data itself, never from the stored list.
 - Endpoint: `GET /v1/platform/log`
   - Right: user
@@ -6217,7 +6219,8 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Answer: `{as_of, summary, items:[{key, kind, ref, name, state, colour, value, measured_at, stale_at, changed_at}], truncated}`: the items of the operations page as their writers stored them ([08-monitoring.md](08-monitoring.md) §8, read resource `platform.operations`).
     `order` `state` (default) lists the worst first (red, yellow, grey, green), `kind` by kind and within it the worst first; default limit 500, `truncated` when more items exist.
     `summary` is `{total, green, yellow, red, grey, measured_at, stale_at}` as the writers keep it, null while there is no item or the kept numbers are older than their `stale_at`.
-    An item whose `stale_at` has passed is served and ordered as grey, and a client turns an item it shows grey at that moment on the hub's clock (`as_of`).
+    An item whose `stale_at` has passed is served and ordered as grey with `changed_at` its end, and a client turns an item it shows grey at that moment on the hub's clock (`as_of`).
+    An item or a summary dated more than a second in the future, as after the clock was set back, counts as ended now: the item is grey with `as_of` as its `stale_at`, the summary null.
     `kind` and `state` are open codes: a client shows one it does not know with a neutral word.
     The frame `platform_operations` (§5) says when to read again; no client asks at an interval.
     An unknown `order` and a `limit` outside its bounds are `400 request_invalid`.
