@@ -434,6 +434,37 @@ def test_a_mark_the_pass_itself_takes_off_the_row_sends_no_frame(
     assert linkstates.MARKED.take() == {}
 
 
+def test_a_mark_a_request_takes_off_right_before_the_frames_sends_none(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass stored the mark and is about to send its frame when a request stores the row without it: the frames
+    read the marks themselves, so no open page learns of a fork that is none any more."""
+    task, _session = checkpoints.outbox.session()
+    link = linked(checkpoints, task, 1)
+    listed, _held = tied(checkpoints, link)
+    link_pass(checkpoints)
+    read_as(checkpoints, listed, fork=True)
+    published.clear()
+    wg, now = UUID(checkpoints.scene.wg), checkpoints.outbox.hub.clock()
+    send = linkstates.LinkStates._frames
+    marked = []
+
+    def frames(self: Any, context: Any, links: Any, at: Any, *, fork: bool = False) -> None:
+        marked.append(fork)
+        checkpoints.outbox.desk.execute("UPDATE hub.core_pull_facts SET facts = %s", Jsonb({"fork": False}))
+        with checkpoints.outbox.hub.pool.connection() as own, own.transaction():
+            linkstates.hold(own, wg)
+            linkstates.renew(own, wg, [(1, link)], now=now, online=90)
+        send(self, context, links, at, fork=fork)
+
+    monkeypatch.setattr(linkstates.LinkStates, "_frames", frames)
+    link_pass(checkpoints)
+    assert marked == [True]
+    assert [row.get("fork") for row in page(checkpoints, state="open")["items"]] == [None]
+    assert [entry.data for entry in published.items() if entry.frame == watch.FRAME and "fork" in entry.data] == []
+    assert linkstates.MARKED.take() == {}
+
+
 def test_a_pass_that_fails_before_its_frames_leaves_its_own_marks_to_the_next_one(
     checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1785,6 +1816,7 @@ def test_the_walk_goes_over_the_ended_links_in_pieces(
     assert {state_of(checkpoints, link) for link in links} == {("ended", "closed")}
     desk.execute("UPDATE hub.pr_link_pull SET state = 'merged'")
     monkeypatch.setattr(linkstates, "WALK", 1)
+    monkeypatch.setattr(linkstates, "WALK_SECONDS", 0.0)
     job, context = LinkStates(), job_context(checkpoints)
     for walked in range(1, 4):
         assert job(context) == 1
@@ -1792,14 +1824,31 @@ def test_the_walk_goes_over_the_ended_links_in_pieces(
         assert found == ["merged"] * walked + ["closed"] * (3 - walked)
     assert job(context) == 0  # behind the last link
     assert job._after is None
-    monkeypatch.setattr(linkstates, "BATCH", 2)
     desk.execute("UPDATE hub.pr_link SET same_epoch = 1, same_tag = %s WHERE tag = ANY(%s)", links[0], links[1:])
     wg = UUID(checkpoints.scene.wg)
     with checkpoints.outbox.hub.pool.connection() as connection:
         single = linked(checkpoints, task, 9)
-        batches = list(linkstates._batches(connection, wg, [(1, links[0]), (1, single)]))
+        batches = list(linkstates._batches(connection, wg, [(1, links[0]), (1, single)], 2))
     pulls = [[sorted(pull) for pull in batch] for batch in batches]
     assert sorted(pulls) == sorted([[[(1, link) for link in links]], [[(1, single)]]])
+
+
+def test_a_wake_soon_after_the_walk_leaves_the_ended_links_out(checkpoints: Checkpoints) -> None:
+    """The walk goes on at most every `WALK_SECONDS`; a pass before that looks at no ended link nothing asked for."""
+    task, _session = checkpoints.outbox.session()
+    link = linked(checkpoints, task, 1)
+    stored_states(checkpoints)
+    desk = checkpoints.outbox.desk
+    desk.execute("UPDATE hub.pr_link_pull SET state = 'closed'")
+    job, context = LinkStates(), job_context(checkpoints)
+    now = context.clock()
+    context.clock = lambda: now
+    assert job(context) == 1
+    desk.execute("UPDATE hub.pr_link_pull SET state = 'merged'")
+    now += timedelta(seconds=linkstates.WALK_SECONDS - 1)
+    assert (job(context), state_of(checkpoints, link)) == (0, ("ended", "closed"))
+    now += timedelta(seconds=1)
+    assert (job(context), state_of(checkpoints, link)) == (1, ("ended", "merged"))
 
 
 def test_a_members_change_wakes_the_job(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> None:

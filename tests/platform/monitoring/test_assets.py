@@ -203,6 +203,7 @@ SPEC_RULES = {
     "agent-runner-reads-slow": "0m",  # HOT-46
     "agent-runner-github-identity-foreign": "0m",  # ADR-628
     "agent-runner-outbox-rejected": "0m",  # HOT-44
+    "agent-runner-outbox-backlog": "15m",  # ADR-062: a conflict the hub answers too slowly holds the outbox
     "agent-runner-subscription-unmeasurable": "0m",
     "agent-runner-workvm-unresponsive": "0m",  # HOT-45: the runner counts the two minutes
     "agent-runner-vm-memory": "5m",  # 08 section 1.1
@@ -220,6 +221,7 @@ SPEC_RULES = {
     "agent-hub-device-start-failing": "0m",  # E-78 point 6: the hub counts the window itself
     "agent-hub-device-prompts-late": "2m",  # 2026-12-26: a delayed runner on a free machine
     "agent-hub-start-undecided": "0m",  # #4724: the hub names the worst of the last 4 minutes itself
+    "agent-hub-start-unmeasured": "0m",  # #5159: the hub names the age of its newest measurement itself
     "agent-hub-access-queue-still": "0m",  # #4724: the hub counts the seconds itself
     "agent-hub-device-operations-waiting": "5m",  # 2026-12-31: operations over 2 minutes without a reported start
     "agent-hub-restarts-unclean": "0m",  # task 01a29f27: the hub counts the 24 hours of its starts itself
@@ -459,6 +461,8 @@ def test_rule_expressions_follow_the_sketches_of_section_5() -> None:
     assert "increase(agent_runner_session_oom_kills_total[15m])" in expr("agent-runner-session-oom")
     assert "increase(agent_runner_device_outbox_rejected_total[15m])" in expr("agent-runner-outbox-rejected")
     assert evaluator("agent-runner-outbox-rejected") == {"type": "gt", "params": [0]}
+    assert expr("agent-runner-outbox-backlog") == "max by (server) (agent_runner_device_outbox_backlog)"
+    assert evaluator("agent-runner-outbox-backlog") == {"type": "gt", "params": [50]}
     assert expr("agent-runner-workvm-steps-failing") == (
         "sum by (server) (increase(agent_runner_workvm_step_failures_total[10m]))"
     )
@@ -650,6 +654,7 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-hub-device-start-failing",
         "agent-hub-device-prompts-late",
         "agent-hub-start-undecided",
+        "agent-hub-start-unmeasured",
         "agent-hub-access-queue-still",
         "agent-hub-restarts-unclean",
         "agent-hub-github-budget-low",

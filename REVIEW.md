@@ -114,6 +114,10 @@ A to-do the record opens again (`reopens`) keeps its first words, so the summary
 The hub counts the findings per class itself, and a record counts only for its head: a later head, also one that only changed Markdown, gets its own Review 1 and Review 2 records.
 The hub carries both records over to a head that only takes the base branch in and leaves the pull request's own change as it was reviewed, also when the merge conflicted in nothing but Markdown and CSV files ([docs/a38.md](docs/a38.md#review-records), "A head that only takes the base branch in"); such a head gets no new review.
 A CSV file is no change, so the hub carries both records as well over to a head whose own commits change nothing but CSV files.
+A pull request whose whole change is nothing but result rows of test runs, that is `docs/platform/test-results.csv` and files under `docs/platform/test-results/`, gets no review at all, neither Review 1 nor Review 2, and is merged into `develop` directly
+([CONTRIBUTING.md](CONTRIBUTING.md), "A merge never waives Review 2 or any fix"; [docs/a38.md](docs/a38.md#which-reviews-ready-and-a-merge-need) names it as an exception).
+The check of the rows in the CI, `heavy test rows`, still protects it: only the reviews are waived, and Ready and the merge wait for that check and the light checks as for any pull request.
+As soon as it touches code, a test or any other document, it gets both runs as every pull request.
 Where the hub carried none over and the head only merged the base branch since the last clean record of a run, that run, Review 1 and Review 2 alike, reads the conflict resolution only ([docs/a38.md](docs/a38.md#review-records), "The reduced review of a conflict resolution").
 Where that cannot be proved, the run judges the whole diff, never an interdiff.
 The one other head that keeps the records of the reviewed head changes nothing but screenshot baselines, through its visual review record ([docs/a38.md](docs/a38.md#visual-review-of-screenshot-baselines)).
@@ -274,6 +278,11 @@ Exception by the owner's order of 2026-12-14 ([KONZEPT E-61](docs/platform/KONZE
 The chart "Token use per hour" stands there too, directly below, and both charts do so whatever that switch (ADR-1189 section 11); that is no defect.
 Exception by the owner's order of 2026-12-15 ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-1291](docs/platform/adr/1291-device-capacity-on-the-start-page.md) section 6): while the feature switch `start_device_capacity` is on, the device charts of the monitoring page also stand on that start page.
 These are the chart "Net free over time" of the devices and the hourly charts of the used device capacity, from the same components; that is no defect.
+Exception ([KONZEPT E-61](docs/platform/KONZEPT.md#e-61), [ADR-4753](docs/platform/adr/4753-an-operations-page-of-stored-items.md) decision 8): the operations page shows one line of state per item, runner devices included, whose states also stand on the platform overview.
+The line of a device links to its page there and shows the state and the age of its value, for an offline device its last contact, and no other value of the device; that is no defect.
+The line of a registered operations source links to `/platform/operations/sources` in the same way and shows its worst state and its age and, where the source has several results and is not green, which result that is (decision 9); that is no defect either.
+The line of a firing alert links to `/platform/alerts` in the same way and shows its rule, what it is about, since when it fires and the age of the evaluation, and notes where more alerts of the rule fire than are listed (decision 10); that is no defect either.
+One further line says that no alert fires, that this is not known, or how many of the rules the hub measures were not judged (`not_judged`), and notes how many further rules the hub does not measure itself; it is absent while alerts fire and every measured rule was judged (decision 10); that is no defect either.
 
 A change that only reorganizes placement changes no function, behavior, data, design, colors or typography.
 
@@ -428,16 +437,21 @@ Not a defect:
 - a chart that a change does not touch, until the implementation pull request of ADR-3757 has brought the web client into line;
 - a missing feature switch.
 
-## The hub does not delete (E-66)
+## The software does not delete of its own accord (E-66)
 
-This is a general rule of the owner ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)), in the owner's words: „der hub darf
-nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben
-ein vollständiges löschverbot!“
-The hub must not delete.
-All data
-the hub receives that is informative or useful in any way is under a complete deletion ban.
-A change that makes the hub
-delete such data is a defect.
+This is a general rule of the owner ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)).
+It binds the software we build and operate: the hub, the runner, jobs, scripts and agents.
+People may delete: users their own data, and administrators within their rights.
+
+A change is a defect when it makes the software delete, of its own accord, data the hub received that is informative or useful in any way.
+A deletion that a schedule, a limit, an age or a state sets off is one of the software's own accord.
+
+Not a defect:
+
+- a deletion that a person expressly triggers and the software carries out, when it reaches only that person's own data or data within their rights as an administrator or a moderator;
+- an exception that E-66 or [KONZEPT part D](docs/platform/KONZEPT.md#d-offen) already records at the base of the pull request.
+
+Only the owner decides a new exception: a change that adds such a deletion together with its own record in part D stays a defect.
 
 ## The hub stores no copies of code (E-67)
 
@@ -463,7 +477,7 @@ exactly two lists per core repository, its test runs and its response times, nev
 the conversation a checkpoint carries - the transcript with
 its tool results and tool inputs, and the session metadata: by the owner's decision a checkpoint holds what the hub
 needs to continue a session, and this is the only place where file contents the session read or wrote remain; reading
-a checkpoint that was stored before the rule (rule E-66 forbids deleting it); plaintext the runner holds only in its
+a checkpoint that was stored before the rule (rule E-66 forbids the software to delete it of its own accord); plaintext the runner holds only in its
 scratch directory while it checks and strips an archive.
 
 ## Text only (E-46)

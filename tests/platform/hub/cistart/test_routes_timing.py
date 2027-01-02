@@ -384,7 +384,7 @@ def plans(owner: psycopg.Connection[Any], org: str, wg: str, now: Any) -> dict[s
     ident, at = start
     device = "00000000-0000-7000-8000-000000000000"
     statements: dict[str, tuple[str, tuple[Any, ...]]] = {
-        "OPEN_HEAD": (store.OPEN_HEAD, (org, REPO, NUMBER, HEAD, since, False, False)),
+        "OPEN_HEAD": (store.OPEN_HEAD, (org, REPO, NUMBER, HEAD, since, False, False, wg)),
         "OPEN_RERUN": (store.OPEN_RERUN, (org, REPO, NUMBER, HEAD, since, ["e2e"], wg, False)),
         "ANCHOR": (store.ANCHOR, (ident, wg, REPO, NUMBER)),
         "OF_PULL": (store.OF_PULL, (wg, REPO, NUMBER, store.SHOWN + 1)),

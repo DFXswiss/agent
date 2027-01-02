@@ -10,7 +10,6 @@ import psycopg
 import pytest
 
 from agent_runner.errors import RunnerError
-from agent_runner.store.migrate import migrate
 from agent_runner.store.pool import open_pool
 from agent_runner.workvm import records
 from agent_runner.workvm.records import WorkVm
@@ -53,9 +52,8 @@ def run(dsn: str, body: Any) -> Any:
 
 
 @pytest.fixture
-def dsn(runner_dsn: str) -> str:
-    assert migrate(runner_dsn).status == "applied"
-    return runner_dsn
+def dsn(migrated_dsn: str) -> str:
+    return migrated_dsn
 
 
 def test_one_live_vm_per_task_scope_and_slot(dsn: str) -> None:
@@ -229,6 +227,54 @@ def test_active_sessions_of_a_task(dsn: str) -> None:
         ]
 
     assert run(dsn, body) == [2, 1, 0]
+
+
+def test_the_session_that_stays_is_locked_and_the_wait_for_one_holds_no_other(dsn: str) -> None:
+    first, second = "0193000a-0000-7000-8000-0000000000c1", "0193000a-0000-7000-8000-0000000000c2"
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        for sid in (first, second):
+            conn.execute(
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, state, depth, created_at)"
+                " VALUES (%s, %s, %s, %s, 'idle', 0, %s)",
+                (sid, TASK, ORG, WG, START),
+            )
+
+    def free(session_id: str) -> bool:
+        """Another transaction could change the session's state now."""
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            return (
+                conn.execute(
+                    "SELECT 1 FROM runner.session WHERE id = %s FOR NO KEY UPDATE SKIP LOCKED", (session_id,)
+                ).fetchone()
+                is not None
+            )
+
+    async def body(db: Any) -> None:
+        entered, leave = asyncio.Event(), asyncio.Event()
+
+        async def ask() -> bool:
+            async with records.staying(db, TASK) as (_conn, found):
+                entered.set()
+                await leave.wait()
+            return bool(found)
+
+        with psycopg.connect(dsn) as conn:
+            conn.execute("UPDATE runner.session SET state = 'stopping' WHERE id = %s", (first,))
+            asking = asyncio.ensure_future(ask())
+            await asyncio.sleep(0.3)
+            assert not entered.is_set()  # it waits for the first one
+            assert free(second)
+        await asyncio.wait_for(entered.wait(), 5)
+        assert (free(first), free(second)) == (True, False)  # the one that left is given back, the one that stays held
+        leave.set()
+        assert await asking is True
+        assert free(second)
+        assert await records.stays(db, TASK, without=[second]) is False
+        assert await records.stays(db, TASK, without=[second], ending=True) is True
+        assert await records.stays(db, TASK, session_id=first) is False
+        assert await records.stays(db, TASK_B) is False
+
+    run(dsn, body)
 
 
 def test_pool_entries_hold_slots_and_ram_and_turn_into_rows(dsn: str) -> None:

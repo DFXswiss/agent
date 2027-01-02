@@ -18,8 +18,9 @@ from agent_hub.contexts import involvement, store, watch, who
 from agent_hub.crypto import context
 from agent_hub.crypto.encoding import format_time
 from agent_hub.orgs import rights
+from agent_hub.sessions.work import served
 from agent_hub.tasks import obligations
-from tests.platform.hub.contexts.support import WK, Checkpoints
+from tests.platform.hub.contexts.support import WK, Checkpoints, link_pass
 from tests.platform.hub.contexts.test_pr_involvement import done, involve, subagent
 from tests.platform.hub.contexts.test_pr_who import (  # the fixtures by name, as pytest finds them in this module
     BODY,
@@ -41,7 +42,7 @@ ONLINE_S = 90
 def _before_sessions(connection: Any, task_id: UUID) -> tuple[list[dict[str, Any]], bool]:
     rows = connection.execute(
         "SELECT id, parent_session_id, depth, state, model_id, created_at, ended_at,"
-        " (SELECT n.label FROM hub.model_name n WHERE n.model_id = hub.session.model_id) FROM hub.session"
+        " (SELECT n.label FROM hub.model_name n WHERE n.model_id = hub.session.model_id), meaning FROM hub.session"
         " WHERE task_id = %s ORDER BY created_at, id LIMIT %s",
         (task_id, involvement.SESSIONS_MAX + 1),
     ).fetchall()
@@ -51,6 +52,7 @@ def _before_sessions(connection: Any, task_id: UUID) -> tuple[list[dict[str, Any
             "parent_session_id": None if row[1] is None else str(row[1]),
             "depth": row[2],
             "state": row[3],
+            "meaning": served(row[3], row[8]),
             "model_id": row[4],
             "model_label": row[7],
             "created_at": format_time(row[5]),
@@ -243,6 +245,7 @@ def test_the_one_read_answers_what_one_read_per_place_answered(
         new_id(),
         BODY,
     )
+    link_pass(checkpoints)  # the answer reads the stored auto-merge, which is what the code before worked out
     unknown = UUID(new_id())
     wgs = [UUID(scene.wg), UUID(hidden), UUID(revoked), unknown]
     tags = [tag_of(544), tag_of(999), *(tag_of(n) for n in numbers)]
@@ -281,6 +284,7 @@ def test_one_place_reads_as_the_workgroup_route_read_it(checkpoints: Checkpoints
     """`involvement.read` is the one-place case of `read_places`: the same answer as the code before, link facts and
     sessions included."""
     created(checkpoints, ops)
+    link_pass(checkpoints)
     hub = ops.hub
     now = hub.clock()
     wg = UUID(ops.scene.wg)
@@ -294,8 +298,8 @@ def test_one_place_reads_as_the_workgroup_route_read_it(checkpoints: Checkpoints
 
 
 def test_the_rights_of_all_named_workgroups_are_one_statement(ops: Ops) -> None:  # noqa: F811
-    """`rights.readable_wgs` reads the user's own access to every named workgroup in one statement; `can` runs only for
-    a known workgroup the user's own access does not open (the support release), never once per workgroup."""
+    """`rights.readable_wgs` reads the user's access to every named workgroup in one statement, whether the user's own
+    access opens it or not, and never asks `can` per workgroup."""
     scene = ops.scene
     hidden = [UUID(hidden_workgroup(ops)) for _ in range(3)]
     wgs = [UUID(scene.wg), *hidden, UUID(new_id())]
@@ -310,14 +314,13 @@ def test_the_rights_of_all_named_workgroups_are_one_statement(ops: Ops) -> None:
         rights.can = counted
         try:
             writer = rights.readable_wgs(connection, UUID(scene.writer.id), wgs)
-            assert asked == []  # the writer's own access opens all four known workgroups
             reader = rights.readable_wgs(connection, UUID(scene.reader.id), wgs)
         finally:
             rights.can = original
         org = UUID(scene.org)
     assert writer == dict.fromkeys(wgs[:4], org)
     assert reader == {UUID(scene.wg): org}
-    assert sorted(map(str, asked)) == sorted(map(str, hidden))  # the unknown workgroup is never asked
+    assert asked == []
 
 
 def test_no_workgroup_and_no_place_answer_nothing_from_their_statement(ops: Ops) -> None:  # noqa: F811

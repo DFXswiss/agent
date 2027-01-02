@@ -85,7 +85,7 @@ def _shown(ops: Ops, repo: str) -> dict[str, Any]:
     [(ident,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s AND number = %s", repo, NUMBER)
     now = _now(ops)
     with ops.hub.pool.connection() as connection:
-        found = nextstep.read(connection, shown.facts(connection, [ident], records=True, now=now), now)
+        found = nextstep.read(connection, shown.facts(connection, [ident], records=True), now)
     return found[ident].work
 
 
@@ -275,6 +275,58 @@ def test_the_waits_grow_up_to_two_hours_and_end_with_a_finished_head() -> None:
     finished = led(review1=clean(1), review2=clean(2), ci="success")
     done = step(finished, replace(held(12), step="done", closed_head=True))
     assert (done.step, done.repeats) == ("done", None)
+
+
+def test_the_pause_counts_once_from_the_time_the_head_came() -> None:
+    """Red before: a withdrawn job set the step's start anew, so the same head waited the whole time once more."""
+    many = State(step="observe", repo=REPO, number=7, head=OTHER, rounds=1, total=machine.ROUNDS, since=NOW)
+    came = step(led(unfit=True), many)
+    assert (came.head, came.arrived, came.wait_reason) == (ALONE, NOW, "rounds_pause")
+    assert came.wait_until == NOW + 15 * MINUTE
+    assert State.of(came.json(NOW)) == came
+    given = step(led(unfit=True), came, 16 * MINUTE)
+    assert (order_of(given).reason, given.arrived) == (machine.MIGRATIONS, NOW)
+    # the migrations fit again before a session got the job
+    back = step(led(unfit=False), given, 17 * MINUTE)
+    assert (order_of(back).kind, back.since, back.arrived) == ("review_1", NOW + 17 * MINUTE, NOW)
+
+
+def test_a_state_stored_before_the_arrival_counts_the_pause_from_its_step() -> None:
+    old = State(step="observe", repo=REPO, number=7, head=ALONE, rounds=1, total=machine.ROUNDS, since=NOW)
+    stored = old.json(NOW)
+    assert "arrived" not in stored
+    assert State.of(stored) == old
+    paused = step(led(), State.of(stored), MINUTE)
+    assert (paused.arrived, paused.wait_reason, paused.wait_until) == (None, "rounds_pause", NOW + 15 * MINUTE)
+
+
+def test_heads_pushed_for_migrations_that_never_fit_are_counted_shown_and_slowed() -> None:
+    """Red before: the job came at once for each new head, and neither the total nor `repeats` said so."""
+    state = step(led(unfit=True), State())
+    for number in range(1, machine.ROUNDS + 1):
+        assert order_of(state).reason == machine.MIGRATIONS
+        state = step(led(head=_head(number), unfit=True), delivered(state))
+        assert (state.rounds, state.total) == (0, number)
+    assert (state.order, state.wait_reason, state.repeats) == (None, "rounds_pause", "many_rounds")
+    assert state.wait_until == NOW + 15 * MINUTE
+    assert order_of(step(led(head=state.head, unfit=True), state, 16 * MINUTE)).reason == machine.MIGRATIONS
+    # the pause never holds a conflict
+    conflict = step(led(head=state.head, unfit=True, mergeable="conflict"), state, MINUTE)
+    assert order_of(conflict).kind == "conflict"
+
+
+def test_only_a_job_for_migrations_a_session_got_counts_and_only_before_review_1_it_waits() -> None:
+    given = step(led(unfit=True), State())
+    order = order_of(given)
+    assert step(led(head=OTHER, unfit=True), given, MINUTE).total == 0
+    again = replace(given, order=replace(order, rested=1))  # a session had it before
+    finished = delivered(replace(given, order=replace(order, run=None)))  # the job of a finished head
+    for state in (delivered(given), again, finished):
+        assert step(led(head=OTHER), state, MINUTE).total == 1
+        assert step(facts(head=OTHER), state, MINUTE).total == 0  # not led: as before
+    many = replace(State(), step="observe", repo=REPO, number=7, head=ALONE, total=12, since=NOW, arrived=NOW)
+    second = step(led(unfit=True, review1=clean(1)), many, MINUTE)
+    assert (order_of(second).reason, order_of(second).run) == (machine.MIGRATIONS, 2)
 
 
 def test_a_state_stored_before_the_total_has_its_rounds() -> None:

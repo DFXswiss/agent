@@ -5,7 +5,8 @@ contract names begin the pass of the job `contexts.link_states` at once, without
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta
+from threading import Event
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -28,7 +29,9 @@ from tests.platform.hub.contexts import test_pr_involvement as involved
 from tests.platform.hub.contexts import test_pr_link_same as rotated
 from tests.platform.hub.contexts import test_pr_watch
 from tests.platform.hub.contexts import test_pr_watch_bound as watch_bound
+from tests.platform.hub.contexts import test_pr_watch_pull as watch_pull
 from tests.platform.hub.contexts.support import (
+    INVOLVED,
     Checkpoints,
     auto_state,
     error,
@@ -57,6 +60,7 @@ __all__ = ["core_org"]
 def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     """No link another test of this process left to the next pass."""
     monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "UNNAMED", Event())
 
 
 @pytest.fixture
@@ -316,6 +320,61 @@ def test_a_device_that_registers_its_link_again_tells_what_that_changed(
     assert page(checkpoints, state="open")["counts"]["open"] == 1
 
 
+@pytest.mark.parametrize("state", ["checking", "clean"])
+def test_a_report_that_names_the_pull_request_begins_the_pass_that_stores_its_off(
+    checkpoints: Checkpoints,
+    core_org: CoreOrg,
+    woken: list[str],
+    state: str,
+) -> None:
+    """Review 2 of #5118: the watch row alone ties the link to the pull request, whose other link is `off`. The read of
+    who took part shows the stored setting and works none out, so the report that changes the tie begins the pass that
+    stores it; the same report once more begins nothing."""
+    core_org(str(checkpoints.scene.org))
+    repo = watch_pull.core_repo(checkpoints)
+    task, session = test_pr_watch.scene(checkpoints)
+    watch_pull.tied(checkpoints, repo, task)
+    desk, wg, row = checkpoints.outbox.desk, str(checkpoints.scene.wg), uuid7()
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " VALUES (%s, 2, %s, %s, %s, now())",
+        *(wg, OTHER, task, session),
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " VALUES (%s, %s, 2, %s, %s, %s, 'pushed', %s, now(), now())",
+        *(row, wg, OTHER, task, session, INVOLVED),
+    )
+    desk.execute(
+        "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, session_id, operation_id, role, source,"
+        " at) VALUES (%s, %s, %s, %s, %s, %s, %s, 'pushed', 'operation', now())",
+        *(row, checkpoints.scene.org, repo, watch_pull.NUMBER, task, session, row),
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_link_auto_merge (wg_id, epoch, tag, setting, conditions, set_by, set_at)"
+        " VALUES (%s, 2, %s, 'off', '{}', %s, now())",
+        *(wg, OTHER, checkpoints.scene.writer.id),
+    )
+    told_ = test_pr_watch.item(state, key=None)
+    assert test_pr_watch.report(checkpoints, told_)[0] == 200
+    link_pass(checkpoints)
+
+    def shown() -> str:
+        status, body = error(checkpoints.scene.reader.browser.get(f"/v1/workgroups/{wg}/pr-involvement/1/{TAG}"))
+        assert status == 200, body
+        return str(body["link"]["auto_merge"]["setting"])
+
+    assert shown() == "inherit"
+    woken.clear()
+    for begun in (1, 0):
+        assert test_pr_watch.report(checkpoints, {**told_, "pull": watch_pull.named()})[0] == 200
+        assert woken == [linkstates.JOB] * begun
+        woken.clear()
+    assert shown() == "inherit"  # what is stored, until the pass
+    link_pass(checkpoints)
+    assert shown() == "off"
+
+
 def test_another_person_of_a_task_begins_the_pass(
     checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str]
 ) -> None:
@@ -442,6 +501,301 @@ def test_an_obligation_a_report_opens_or_settles_begins_the_pass(checkpoints: Ch
     assert woken == [linkstates.JOB] * 2
 
 
+def test_a_pass_leaves_an_ended_link_out_until_its_obligation_has_a_new_step(
+    checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job works an ended link with an open obligation out once, again after a pass that failed, and again when the
+    obligation got a step or was met."""
+    _task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session, tag=TAG)[0] == 200
+    assert report(checkpoints, owed.merged(session, review2="missing"))[0] == 200
+    link_pass(checkpoints)
+    monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates.LinkStates, "_walks", lambda _job, _now: False)
+    looked: list[list[linkstates.Key]] = []
+    refresh, fails = linkstates.refresh, [True]
+
+    def counted(connection: Any, wg: UUID, keys: Any, *args: Any, **more: Any) -> Any:
+        looked.append(list(keys))
+        if fails.pop() if fails else False:
+            raise RuntimeError("the pass fails")
+        return refresh(connection, wg, keys, *args, **more)
+
+    monkeypatch.setattr(linkstates, "refresh", counted)
+    job, context = linkstates.LinkStates(), job_context(checkpoints)
+
+    def passes() -> list[linkstates.Key]:
+        linkstates.ASKED.take()  # what a report asked for itself is not what is looked at here
+        looked.clear()
+        job(context)
+        return [key for keys in looked for key in keys]
+
+    assert [passes() for _ in range(3)] == [[(1, TAG)], [(1, TAG)], []]
+    assert report(checkpoints, owed.merged(session, review2="defects"))[0] == 200
+    assert [passes() for _ in range(2)] == [[(1, TAG)], []]
+    shown = page(checkpoints, state="obligation")["items"]
+    assert [item["obligation"]["state"] for item in shown] == ["fix"]
+    with checkpoints.outbox.hub.pool.connection() as connection:
+        connection.execute(
+            "INSERT INTO hub.merge_obligation_step (obligation_id, seq, at, kind)"
+            " SELECT obligation_id, max(seq) + 1, now(), 'met' FROM hub.merge_obligation_step GROUP BY obligation_id"
+        )
+    assert [passes() for _ in range(2)] == [[(1, TAG)], []]
+    assert page(checkpoints, state="obligation")["items"] == []
+
+
+@pytest.fixture
+def owing(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> tuple[str, Callable[[float], list[Any]]]:
+    """A session whose ended link owes an obligation, and a job that worked it out: `looked(seconds)` runs it that much
+    later and gives the links it worked out."""
+    _task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session, tag=TAG)[0] == 200
+    assert report(checkpoints, owed.merged(session, review2="missing"))[0] == 200
+    return session, looking(checkpoints, monkeypatch)
+
+
+def looking(checkpoints: Checkpoints, monkeypatch: pytest.MonkeyPatch) -> Callable[[float], list[Any]]:
+    """`owing`'s `looked`, of a job that worked out every link already."""
+    monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    job, context, refresh = linkstates.LinkStates(), job_context(checkpoints), linkstates.refresh
+    now, keys = [context.clock()], []
+    context.clock = lambda: now[0]
+
+    def counted(connection: Any, wg: UUID, found: Any, *args: Any, **more: Any) -> Any:
+        keys.extend(found)
+        return refresh(connection, wg, found, *args, **more)
+
+    monkeypatch.setattr(linkstates, "refresh", counted)
+
+    def looked(seconds: float) -> list[Any]:
+        now[0] += timedelta(seconds=seconds)
+        keys.clear()
+        job(context)
+        return list(keys)
+
+    looked(0)
+    assert looked(0) == []
+    return looked
+
+
+@pytest.mark.parametrize("by", ["person", "device"])
+def test_a_task_that_takes_part_reaches_an_ended_link_with_an_obligation(
+    checkpoints: Checkpoints, fleet: Fleet, owing: tuple[str, Callable[[float], list[Any]]], by: str
+) -> None:
+    """The task may be the watching one of the link from then on, so the pass the row begins works the link out."""
+    _session, looked = owing
+    other, main = checkpoints.outbox.session()
+    ops = Ops(checkpoints.outbox, fleet)
+    if by == "person":
+        assert involved.ask(ops, other, tag=TAG)[0] == 201
+    else:
+        read = involved.done(ops, main, "github.get_pull_request")
+        linkstates.ASKED.take()
+        assert involved.involve(ops, main, read, "read", tag=TAG) == (200, {"replayed": False})
+    assert looked(0) == [(1, TAG)]
+    assert looked(0) == []
+
+
+def test_a_replay_that_marks_two_ended_links_same_reaches_the_one_with_the_obligation(
+    checkpoints: Checkpoints, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The task of the replay never worked on the other link, which another task made under an older key."""
+    ops = Ops(checkpoints.outbox, fleet)
+    first = ops.session()[1]
+    assert rotated.link(ops, first, 1)[0] == 200
+    rotated.rotate(ops, 2)
+    second = ops.session()[1]
+    assert rotated.link(ops, second, 2)[0] == 200
+    assert report(checkpoints, owed.merged(first, review2="missing", tag=rotated.tag(1)))[0] == 200
+    assert report(checkpoints, owed.merged(second, tag=rotated.tag(2), epoch=2))[0] == 200
+    looked = looking(checkpoints, monkeypatch)
+    assert rotated.link(ops, second, 2, aliases=rotated.aliases(1)) == (200, {"replayed": True})
+    assert (1, rotated.tag(1)) in looked(0)
+    assert looked(0) == []
+
+
+def test_a_replayed_row_that_marks_two_ended_links_same_reaches_the_one_with_the_obligation(
+    checkpoints: Checkpoints, fleet: Fleet, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The stored row names the newer key alone; its replay names the older one too and joins the two links."""
+    ops = Ops(checkpoints.outbox, fleet)
+    first = ops.session()[1]
+    assert rotated.link(ops, first, 1)[0] == 200
+    rotated.rotate(ops, 2)
+    second = ops.session()[1]
+    assert rotated.link(ops, second, 2)[0] == 200
+    read, tag = involved.done(ops, second, "github.get_pull_request"), rotated.tag(2)
+    assert involved.involve(ops, second, read, "read", tag=tag, epoch=2) == (200, {"replayed": False})
+    assert report(checkpoints, owed.merged(first, review2="missing", tag=rotated.tag(1)))[0] == 200
+    assert report(checkpoints, owed.merged(second, tag=rotated.tag(2), epoch=2))[0] == 200
+    looked = looking(checkpoints, monkeypatch)
+    older = rotated.aliases(1)
+    assert involved.involve(ops, second, read, "read", tag=tag, epoch=2, aliases=older) == (200, {"replayed": True})
+    assert (1, rotated.tag(1)) in looked(0)
+    assert involved.involve(ops, second, read, "read", tag=tag, epoch=2, aliases=older) == (200, {"replayed": True})
+    assert looked(0) == []
+
+
+@pytest.mark.parametrize(
+    ("operation", "role", "all_of_them"),
+    [("github.get_pull_request", "read", False), ("github.merge_base", "resolved_conflicts", True)],
+)
+def test_a_row_of_another_pull_request_reaches_an_ended_link_only_when_it_may_change_a_link(
+    checkpoints: Checkpoints,
+    fleet: Fleet,
+    owing: tuple[str, Callable[[float], list[Any]]],
+    *,
+    operation: str,
+    role: str,
+    all_of_them: bool,
+) -> None:
+    """Rows come many times a minute, so one that only says who read a pull request leaves the other ended links out;
+    one that links the pull request names none of those it may concern."""
+    _session, looked = owing
+    _other, main = checkpoints.outbox.session()
+    ops = Ops(checkpoints.outbox, fleet)
+    done = involved.done(ops, main, operation)
+    assert involved.involve(ops, main, done, role, tag=OTHER) == (200, {"replayed": False})
+    assert ((1, TAG) in looked(0)) is all_of_them
+
+
+def test_a_merge_order_shows_on_an_ended_link_with_an_obligation_at_once(
+    checkpoints: Checkpoints,
+    published: publish.MemoryPublisher,
+    owing: tuple[str, Callable[[float], list[Any]]],
+) -> None:
+    """The order names no link, so the pass it begins works out every ended one that owes an obligation: the row shows
+    the order from then on and no more once it ended, and the readers are told of both."""
+    _session, looked = owing
+    tied(checkpoints, TAG, repo=merge_orders.REPO.lower(), state="merged")
+    looked(linkstates.WALK_SECONDS)
+
+    def shown() -> Any:
+        [row] = page(checkpoints, state="obligation")["items"]
+        return row["auto_merge"].get("merge_order")
+
+    person = page(checkpoints, state="obligation")["items"][0]["person_id"]
+    assert (shown(), looked(0)) == (None, [])
+    told(published)
+    status, order = merge_orders.order(checkpoints, person_id=person, repo=merge_orders.REPO)
+    assert (status, looked(0)) == (200, [(1, TAG)])
+    assert (shown(), told(published)) == (order["id"], one(checkpoints))
+    assert merge_orders.end(checkpoints, order["id"])[0] == 200
+    assert looked(0) == [(1, TAG)]
+    assert (shown(), told(published)) == (None, one(checkpoints))
+    assert looked(0) == []
+
+
+def test_a_wake_that_names_its_links_leaves_the_other_ended_ones_out(
+    checkpoints: Checkpoints, owing: tuple[str, Callable[[float], list[Any]]]
+) -> None:
+    """Only a caller that names what its change shows on saves the pass the rest: a bare wake works out all of them,
+    also after a run that got no lock."""
+    _session, looked = owing
+    linkstates.wake_named()
+    assert looked(0) == []
+    org, wg = UUID(str(checkpoints.scene.org)), UUID(str(checkpoints.scene.wg))
+    linkstates.wake_to_tell([(org, wg)], [])
+    assert looked(0) == []
+    linkstates.wake_to_tell([(org, wg)], [(wg, (1, TAG))])
+    assert looked(0) == [(1, TAG)]
+    for wake in (linkstates.wake, linkstates.wake_moved, lambda: linkstates.wake_to_tell([(org, wg)])):
+        wake()
+        assert (looked(0), looked(0)) == ([(1, TAG)], [])
+
+
+def test_a_change_nothing_names_reaches_an_ended_link_with_an_obligation_within_a_minute(
+    owing: tuple[str, Callable[[float], list[Any]]],
+) -> None:
+    """Whoever changes what such a link shows and names neither it nor its task: the pass that goes on with the walk
+    works out every link that owes an obligation."""
+    _session, looked = owing
+    assert looked(linkstates.WALK_SECONDS - 1) == []
+    assert (1, TAG) in looked(1)
+    assert looked(1) == []
+
+
+def test_another_person_of_a_task_reaches_an_ended_link_with_an_obligation(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pass the change begins stores the new person and sends the frame, without the walk and without a new step of
+    the obligation, also for the person of before, and when a pass stored another person meanwhile: the pass of a second
+    process, or this one's, whose reads began before the change. Without a change no frame is sent."""
+    task, session = checkpoints.outbox.session()
+    assert device_link(checkpoints, session, tag=TAG)[0] == 200
+    assert report(checkpoints, owed.merged(session, review2="missing"))[0] == 200
+    monkeypatch.setattr(linkstates.LinkStates, "_walks", lambda _job, _now: False)
+    job, context, scene = linkstates.LinkStates(), job_context(checkpoints), checkpoints.scene
+    for _ in range(2):
+        job(context)
+
+    def shown() -> str:
+        [row] = page(checkpoints, state="obligation")["items"]
+        return str(row["person_id"])
+
+    def given(person: str) -> None:
+        woken.clear()
+        response = scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"assignee_id": person})
+        assert (response.status_code, woken) == (200, [linkstates.JOB]), response.text
+
+    def passes() -> None:
+        told(published)
+        job(context)
+
+    first, other = shown(), str(scene.reader.id)
+    assert first != other
+    for person in (other, first):
+        given(person)
+        passes()
+        assert (shown(), told(published)) == (person, one(checkpoints))
+        assert page(checkpoints, state="obligation", person=person, total="true")["total"] == 1
+        passes()
+        assert told(published) == []
+
+    # a second process, which remembers nothing of this one, stores the person in between
+    given(other)
+    linkstates.LinkStates()(context)
+    assert shown() == other
+    given(first)
+    passes()
+    assert (shown(), told(published)) == (first, one(checkpoints))
+
+    # this process's own pass: the person changes after it read the obligations and before it works the link out
+    refresh, changes = linkstates.refresh, [first]
+
+    def changed(*args: Any, **more: Any) -> Any:
+        if changes:
+            given(changes.pop())
+        return refresh(*args, **more)
+
+    monkeypatch.setattr(linkstates, "refresh", changed)
+    given(other)
+    job(context)
+    assert (changes, shown()) == ([], first)
+    given(other)
+    passes()
+    assert shown() == other
+
+
+def test_a_run_without_the_lock_asks_soon_for_the_pass_of_a_change_that_names_no_link(
+    monkeypatch: pytest.MonkeyPatch, woken: list[str]
+) -> None:
+    """The process that holds the lock knows nothing of the change."""
+    asked: list[str] = []
+    monkeypatch.setattr(linkstates, "next_pass", lambda name, _seconds: asked.append(name))
+    for other in ("ASKED", "SETTINGS", "MARKED"):
+        monkeypatch.setattr(linkstates, other, linkstates.Asked())
+    monkeypatch.setattr(linkstates, "TELL", linkstates.Tell())
+    monkeypatch.setattr(linkstates, "MOVED", Event())
+    job = linkstates.LinkStates()
+    linkstates.wake_named()
+    job._again()
+    assert (asked, woken) == ([], [linkstates.JOB])
+    linkstates.wake()
+    job._again()
+    assert asked == [linkstates.JOB]
+
+
 def test_an_obligation_the_hub_opens_begins_the_pass(checkpoints: Checkpoints, woken: list[str]) -> None:
     task, _session = checkpoints.outbox.session()
     repo = owed.core_repo(checkpoints, task)
@@ -533,27 +887,33 @@ def test_a_merge_order_begins_the_pass_when_it_is_given_and_when_it_ends(
 def test_an_end_the_hub_reads_begins_the_pass(
     checkpoints: Checkpoints, published: publish.MemoryPublisher, woken: list[str]
 ) -> None:
-    """The delivery of GitHub that closed the pull request begins the pass after its commit, and so does nothing that
-    opens or ends none."""
+    """The delivery of GitHub that closed the pull request begins the pass after its commit, and so does one that gave
+    it a title with a task's prefix, which may tie a link of that task to it (to-do of #5191). Nothing that opens or
+    ends none and names no task anew does."""
+    titled = {"changes": {"title": {"from": "An invented change"}}}
     task, _session = checkpoints.outbox.session()
     link = made(checkpoints, task, 1)
     tied(checkpoints, link)
     link_pass(checkpoints)
     told(published)
-    for event, action, begun in (
-        ("pull_request", "closed", True),
-        ("pull_request", "reopened", True),
-        ("pull_request", "opened", True),
-        ("pull_request", "edited", False),
-        ("pull_request_review", "submitted", False),
+    for event, action, more, begun in (
+        ("pull_request", "closed", {}, True),
+        ("pull_request", "reopened", {}, True),
+        ("pull_request", "opened", {}, True),
+        ("pull_request", "edited", {}, False),
+        ("pull_request", "edited", {**titled, "pull_request": {"title": "01a273cf - An invented change"}}, True),
+        ("pull_request", "edited", {**titled, "pull_request": {"title": "Another invented change"}}, False),
+        # the text was edited, and the title that names a task is the one it had
+        ("pull_request", "edited", {"changes": {"body": {}}, "pull_request": {"title": "01a273cf - A change"}}, False),
+        ("pull_request_review", "submitted", {}, False),
     ):
         with checkpoints.outbox.hub.pool.connection() as connection:
             now = checkpoints.outbox.hub.clock()
-            payload = {"action": action, "repository": {"full_name": "example-org/of-no-list"}}
+            payload = {"action": action, "repository": {"full_name": "example-org/of-no-list"}, **more}
             reads = handoff.hand_off_safely(connection, event, payload, 1, now)
         assert woken == []  # never before the commit
         handoff.enqueue(reads)
-        assert woken == ([linkstates.JOB] if begun else []), (event, action)
+        assert woken == ([linkstates.JOB] if begun else []), (event, action, more)
         woken.clear()
     checkpoints.outbox.desk.execute("UPDATE hub.core_pull SET state = 'merged'")
     link_pass(checkpoints)

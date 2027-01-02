@@ -52,7 +52,8 @@ module names the sessions of each occasion:
   `REVIEW_SECONDS`, with the trigger `timer`. Most of these sessions keep their order, so the pass
   first looks at each without any lock (`access.changes`: no task row, no lock of the audit chain, no
   `ACCESS_LOCK`) and decides again - under the locks, in a short transaction of its own - only for a session whose
-  order would change; the platform log is verified once per pass (`access.platform_once`). A session that fails is
+  order would change; the platform log is verified once per pass (`access.platform_once`), and the looks of a pass
+  read each organization's subscriptions once (`Looks`). A session that fails is
   logged and does not stop the others. Each pass then asks, once per organization with a waiting session and in a
   short transaction of its own, whether its subscriptions as a whole are out and tells the admins once per outage
   (`outage`): a waiting order that stays decides nothing again, so no decision would write that notice; an
@@ -147,8 +148,7 @@ _RENEWED = (
     " ON a.session_id = s.id WHERE s.id = ANY(%s) AND s.owner_id = %s AND s.state NOT IN ('stopped', 'failed')"
     " AND a.applied AND a.kind = 'subscription' AND a.source = 'own' ORDER BY s.id"
 )
-"""The owner's live sessions among some that still run on the own subscription by an order a runner carried out:
-all of them are sessions of `_OF_OWNER`, whose task rows `end_blocks` locks before it writes for any of them."""
+"""The owner's live sessions among some that still run on the own subscription by an order a runner carried out."""
 
 
 def _sessions(connection: Connection, query: str, *values: object) -> list[UUID]:
@@ -201,9 +201,8 @@ def _renewed(
     program's record: the blocks of its key the hub kept by then end (`limits.renewed`; a block made after the store
     holds, also when the decision is made again later), and each live session that kept its order through the
     block gets the row `renewed` (module docstring; `access._holds` keeps such a session of either program). The
-    caller holds the task rows of all the owner's live sessions already (`end_blocks`): the first row written
-    here takes the lock of the audit chain, and no task row may be locked after it - `lock_task` only reads a row
-    this transaction holds."""
+    caller holds the lock of the audit chain and the task rows of these sessions already (`end_blocks`): `lock_task`
+    reads a row this transaction holds, but for a block that was committed in between, whose task row it locks."""
     blocked = limits.renewed(connection, owner, now, family, stored=stored)
     for session, task_id, device, model in connection.execute(_RENEWED, (blocked, owner)).fetchall():
         row = lock_task(connection, task_id)
@@ -242,50 +241,23 @@ def credential_sessions(
 
 def end_blocks(connection: Connection, owner: UUID, kind: str, now: datetime, stored: datetime) -> None:
     """The owner's own record of `kind` was stored at `stored`: for a subscription, the blocks of its key end and the
-    sessions that ran on through them get their row (`_renewed`). Whether a block is there to end is looked up without a
+    sessions that ran on through them get their row (`_renewed`). Which blocks are there to end is looked up without a
     lock first: most logins end none, and such a one takes neither the lock of the audit chain nor a task row, however
-    many live sessions its owner has (#4724)."""
+    many live sessions its owner has (#4724). Only the tasks of the sessions that made the blocks are locked, so the row
+    of another task holds nobody up at the lock of the audit chain. Only the worker of `hub.access_pending` calls this:
+    for a request the blocks are over from the commit of the login on (`limits._RENEWING`)."""
     family = SUBSCRIPTION if kind == SUBSCRIPTION else PROGRAM_SUBSCRIPTIONS.get(kind)
     if family is None:
         return
     # the second program's own record ends the blocks of its family's key alone (`limits.own_key`), and a pinned
     # session that kept its order through such a block (`access._holds`) gets the row `renewed`, as the first program's
     further = None if family == SUBSCRIPTION else family
-    if not limits.renews(connection, owner, further, stored=stored):
+    blocking = limits.renews(connection, owner, further, stored=stored)
+    if not blocking:
         return
-    # the lock of the audit chain and then every task row, in one order, before the first row `renewed` is written
-    access.lock_tasks(connection, _sessions(connection, _OF_OWNER, owner))
+    # the lock of the audit chain and then the task rows, in one order, before the first row `renewed` is written
+    access.lock_tasks(connection, blocking)
     _renewed(connection, owner, now, further, stored)
-
-
-_STORED = (
-    "SELECT kind, requested_at FROM hub.access_pending WHERE user_id = %s AND decided_at IS NULL"
-    " AND occasion = 'credential' AND NOT removed AND record_id IS NULL ORDER BY pos"
-)
-"""The open rows of a person's own stored logins, by `access_pending_user_open` (`end_stored`)."""
-STORED_TRIES = 2
-"""How often `end_stored` looks at one stored login before the child is decided without it."""
-
-
-def end_stored(connection: Connection, owner: UUID, now: datetime) -> None:
-    """End the blocks that the own logins `owner` stored end while their rows of `hub.access_pending` are still open,
-    for the first decision of a child in the caller's transaction, which holds the lock of the audit chain: a child
-    never starts without an access only because the queue has not come to the login stored before it (#4724). Nearly
-    always one read of an index that finds nothing. The rows stay open for the live sessions, and the end of a block is
-    written once, whoever comes first. None of them ends at a time before its store: a login stored after `now` but
-    committed before this read ends its blocks at its own time. A login that cannot be looked at is tried once more, so
-    a passing failure does not decide the child by a block that is over; a lasting one is logged and holds no start. A
-    lock that is not free is the caller's (`turns.REFUSED`)."""
-    for kind, stored in connection.execute(_STORED, (owner,)).fetchall():
-        for _ in range(STORED_TRIES):
-            try:
-                with connection.transaction():  # a savepoint: a failure leaves the caller's transaction as it was
-                    end_blocks(connection, owner, str(kind), max(now, stored), stored)
-                break
-            except turns.REFUSED:
-                raise
-            except Exception as error:
-                LOG.warning("access.stored_login_failed kind=%s error=%s", kind, type(error).__name__)
 
 
 def _waiting_for(connection: Connection, record: UUID, config: HubConfig) -> list[UUID]:
@@ -377,10 +349,11 @@ def review(context: Any) -> int:
             due = sorted({*_sessions(connection, _DUE, now), *limits.undecided(connection, now)})
         # the looks read the open holds of all of them in one statement, only when the rule asks (ADR-1148 section 4)
         verified.holds.expect(due)
+        looks = Looks(verified, now)
         with REVIEWED.round() as pass_:
             for session in pass_.turns(due):
                 with pass_.step(session) as wait_ms:
-                    _review_session(context, connection, session, verified, wait_ms)
+                    _review_session(context, connection, session, looks, wait_ms)
         with connection.transaction():
             orgs = waiting_orgs(connection)
         with TOLD.round() as pass_:
@@ -390,14 +363,35 @@ def review(context: Any) -> int:
     return len(due)
 
 
-def _review_session(context: Any, connection: Connection, session: UUID, verified: access.Pass, wait_ms: int) -> None:
-    """Decide one session of the review again when its order would change; a failure is logged and stops no other
-    session, a lock held longer than `wait_ms` is raised (`REVIEWED`)."""
+class Looks:
+    """What the looks of one pass share (`access.changes`): the prepared subscriptions of an organization are read once
+    per pass, not once per session (ADR-1191). `now` is the time the pass found its sessions at, which those reads are
+    kept under. A decision never uses them: it reads everything again under its locks. What commits during the pass is
+    decided by its own occasion, and the next pass looks again."""
+
+    def __init__(self, verified: access.Pass, now: datetime) -> None:
+        self.verified = verified
+        self.now = now
+        self._reads: dict[Any, Any] = {}
+        """As `access.Pass.shared` holds them for a decision."""
+
+    def change(self, connection: Connection, session: UUID) -> bool:
+        """`access.changes` of one session."""
+        self.verified.shared = self._reads
+        try:
+            return access.changes(connection, session, self.now, self.verified)
+        finally:
+            self.verified.shared = None
+
+
+def _review_session(context: Any, connection: Connection, session: UUID, looks: Looks, wait_ms: int) -> None:
+    """Decide one session of the review again when its order would change (`looks`); a failure is logged and stops no
+    other session, a lock held longer than `wait_ms` is raised (`REVIEWED`)."""
     effects, notices = Effects(), list[Notification]()
     try:
         with connection.transaction():
             # a look without locks first: a session whose order stays holds up no placement
-            if not access.changes(connection, session, context.clock(), verified):
+            if not looks.change(connection, session):
                 return
         with connection.transaction():
             turns.bound(connection, wait_ms)
@@ -408,7 +402,7 @@ def _review_session(context: Any, connection: Connection, session: UUID, verifie
                 trigger=access.TIMER,
                 effects=effects,
                 notices=notices,
-                verified=verified,
+                verified=looks.verified,
                 # no request waits for the review: the hold by urgency begins and ends here (ADR-1148)
                 after_answer=True,
             )

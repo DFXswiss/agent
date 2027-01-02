@@ -4,6 +4,7 @@ section 2.4.1."""
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -17,10 +18,13 @@ from agent_hub.sessions.derive import (
     STARTUP,
     STATES,
     MainSession,
+    TaskState,
     resync_step,
+    stands_still,
     step,
     task_state,
 )
+from agent_hub.sessions.work import Parts, Wait
 from agent_runner.sessions import journal as runner_journal
 from tests.platform.contracts.harness import CONTRACTS
 
@@ -92,50 +96,98 @@ def main(state: str, reason: str | None = None, placed: bool = True) -> MainSess
     return MainSession(state=state, state_reason=reason, placed=placed)
 
 
+AWAY = datetime(2026, 12, 31, 10, 0, tzinfo=UTC)
+BEGUN = datetime(2026, 12, 31, 11, 0, tzinfo=UTC)
+NOTHING = Parts()
+WORKS = Parts(works=True)
+WAITS = Parts(waits=(Wait("test_vm", BEGUN), Wait("checks", BEGUN)))
+SILENT = Parts(waits=(Wait("device_silent", AWAY), Wait("test_vm", BEGUN)))
+MIXED = Parts(works=True, waits=(Wait("device_silent", AWAY), Wait("test_vm", BEGUN)))
+PENDING = TaskState("pending", "test_vm", BEGUN)
+UNKNOWN = TaskState("unknown", "device_silent", AWAY)
+
+
 @pytest.mark.parametrize(
-    ("closed", "working", "session", "reason", "expected"),
+    ("closed", "parts", "session", "reason", "expected"),
     [
-        (True, True, main("working"), None, ("closed", None)),
-        (False, True, main("idle"), None, ("working", None)),
-        (False, True, main("failed", "oom"), None, ("working", None)),
-        (False, False, None, "device_offline", ("scheduling", "device_offline")),
-        (False, False, main("requested", placed=False), "capacity_exhausted", ("scheduling", "capacity_exhausted")),
-        (False, False, main("requested"), "device_offline", ("starting", None)),
-        (False, False, main("prompt_delivering"), None, ("starting", None)),
-        (False, False, main("resuming"), None, ("starting", None)),
-        (False, False, main("idle"), None, ("idle", None)),
-        (False, False, main("suspended"), None, ("idle", None)),
-        (False, False, main("stopping"), None, ("idle", None)),
-        (False, False, main("stopped"), None, ("idle", None)),
-        (False, False, main("failed", "vm_start_failed"), None, ("failed", "vm_start_failed")),
+        (True, WORKS, main("working"), None, TaskState("closed")),
+        (True, WAITS, main("idle"), None, TaskState("closed")),
+        (False, WORKS, main("idle"), None, TaskState("working")),
+        (False, WORKS, main("failed", "oom"), None, TaskState("working")),
+        # a part that works comes first, whatever else waits or is unknown
+        (False, MIXED, main("idle"), None, TaskState("working")),
+        (False, MIXED, main("requested", placed=False), "no_device", TaskState("working")),
+        (False, NOTHING, None, "device_offline", TaskState("scheduling", "device_offline")),
+        (
+            False,
+            WAITS,
+            main("requested", placed=False),
+            "capacity_exhausted",
+            TaskState("scheduling", "capacity_exhausted"),
+        ),
+        (
+            False,
+            SILENT,
+            MainSession("working", None, True, interrupted=True),
+            None,
+            TaskState("scheduling", "device_failed"),
+        ),
+        (False, WAITS, main("requested"), "device_offline", TaskState("starting")),
+        (False, WAITS, main("prompt_delivering"), None, TaskState("starting")),
+        (False, SILENT, main("resuming"), None, TaskState("starting")),
+        # nothing works: a silent device before a wait, both before the end and the rest of the main session
+        *(
+            (False, parts, main(state), None, expected)
+            for parts, expected in ((SILENT, UNKNOWN), (WAITS, PENDING))
+            for state in ("working", "idle", "suspended", "stopping", "stopped", "failed")
+        ),
+        (False, NOTHING, main("idle"), None, TaskState("idle")),
+        (False, NOTHING, main("suspended"), None, TaskState("idle")),
+        (False, NOTHING, main("stopping"), None, TaskState("idle")),
+        (False, NOTHING, main("stopped"), None, TaskState("idle")),
+        (False, NOTHING, main("failed", "vm_start_failed"), None, TaskState("failed", "vm_start_failed")),
     ],
 )
 def test_task_derivation(
-    closed: bool, working: bool, session: MainSession | None, reason: str | None, expected: tuple[str, str | None]
+    closed: bool, parts: Parts, session: MainSession | None, reason: str | None, expected: TaskState
 ) -> None:
-    assert task_state(closed=closed, any_working=working, main=session, scheduling_reason=reason) == expected
+    assert task_state(closed=closed, parts=parts, main=session, scheduling_reason=reason) == expected
 
 
 @pytest.mark.parametrize("stop", sorted(MODEL_STOP_REASONS))
 def test_a_stop_by_the_model_provider_is_the_reason_of_an_idle_task_only(stop: str) -> None:
-    """ADR-4581: the stop that holds a live session is the reason of a task that is `idle`, never of one that works,
-    starts, failed or is closed; anything else than a reason of the closed list is no reason."""
+    """ADR-4581: the stop that holds a live session is the reason of a task that is `idle`, with its time, never of one
+    that works, waits, starts, failed or is closed; anything else than a reason of the closed list is no reason."""
 
-    def derived(working: bool, session: MainSession | None, found: str | None = stop) -> tuple[str, str | None]:
-        return task_state(closed=False, any_working=working, main=session, scheduling_reason=None, model_stop=found)
+    def derived(parts: Parts, session: MainSession | None, found: str | None = stop) -> TaskState:
+        held = None if found is None else (found, BEGUN)
+        return task_state(closed=False, parts=parts, main=session, scheduling_reason=None, model_stop=held)
 
-    assert derived(False, main("idle", stop)) == ("idle", stop)
-    assert derived(False, main("suspended")) == ("idle", stop)
-    assert derived(False, main("stopped")) == ("idle", stop)  # the stop holds a subagent that still lives
-    assert derived(True, main("idle", stop)) == ("working", None)
-    assert derived(False, main("resuming")) == ("starting", None)
-    assert derived(False, main("failed", "oom")) == ("failed", "oom")
-    assert derived(False, main("idle"), "idle_timeout") == ("idle", None)
-    assert derived(False, main("idle"), None) == ("idle", None)
-    assert task_state(closed=True, any_working=False, main=main("idle"), scheduling_reason=None, model_stop=stop) == (
-        "closed",
-        None,
-    )
+    stopped = TaskState("idle", stop, BEGUN)
+    assert derived(NOTHING, main("idle", stop)) == stopped
+    assert derived(NOTHING, main("suspended")) == stopped
+    assert derived(NOTHING, main("stopped")) == stopped  # the stop holds a subagent that still lives
+    assert derived(WORKS, main("idle", stop)) == TaskState("working")
+    assert derived(WAITS, main("idle", stop)) == PENDING
+    # the continuation of the refused turn is a wait like any other, named when nothing else waits; the hub's own
+    # continuation finds the task in that state as well (`stands_still`)
+    continued = Parts(waits=(Wait("model_retry", BEGUN, BEGUN + timedelta(minutes=10)),))
+    retrying = TaskState("pending", "model_retry", BEGUN)
+    assert derived(continued, main("idle", stop)) == retrying
+    assert derived(continued, main("idle"), None) == retrying
+    assert derived(continued, main("failed", "oom")) == retrying  # a subagent's turn goes on
+    assert stands_still("pending", "model_retry")
+    assert stands_still("idle", stop)
+    assert not stands_still("pending", "quota_wait")
+    assert not stands_still("working", None)
+    beside = Parts(waits=(*continued.waits, *WAITS.waits))
+    assert derived(beside, main("idle", stop)) == PENDING
+    assert derived(NOTHING, main("resuming")) == TaskState("starting")
+    assert derived(NOTHING, main("failed", "oom")) == TaskState("failed", "oom")
+    assert derived(NOTHING, main("idle"), "idle_timeout") == TaskState("idle")
+    assert derived(NOTHING, main("idle"), None) == TaskState("idle")
+    closed = task_state(closed=True, parts=NOTHING, main=main("idle"), scheduling_reason=None, model_stop=(stop, BEGUN))
+    assert closed == TaskState("closed")
 
 
 def test_the_stops_of_hub_and_runner_and_the_contract_are_the_same() -> None:

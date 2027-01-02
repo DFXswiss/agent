@@ -13,6 +13,8 @@
       "type": "string",
       "enum": [
         "working",
+        "pending",
+        "unknown",
         "waiting",
         "no_agent"
       ],
@@ -30,6 +32,8 @@
         "pull",
         "result",
         "todo",
+        "unknown",
+        "pending",
         "working",
         "closed"
       ],
@@ -45,7 +49,7 @@
     },
     "since": {
       "$ref": "../common.json#/$defs/time",
-      "description": "only records that entered their category at or after this time"
+      "description": "only records whose since, the beginning of the reason they name, is at or after this time"
     },
     "before": {
       "$ref": "../common.json#/$defs/q_before"

@@ -110,6 +110,8 @@ WAITS: tuple[Wait, ...] = (
     ),
     # a pull request with many rounds waits before the first Review 1 of its head (ADR-4718)
     Wait(State(total=machine.ROUNDS), {}),
+    # a limit refused the subagent of a delivered review job, which comes again (ADR-4700)
+    Wait(delivered(_given("review_1")), {"helpers_read": True, "review_refused": NOW}),
     *(
         Wait(delivered(_given(kind)), holds)
         for kind in WANTS
@@ -207,7 +209,7 @@ def test_the_machine_gives_no_order_the_table_forbids_and_the_table_names_every_
                 assert held is not True, (at, reason, own, kind)
     named = {"no_change_yet", "change_unread", "turn_open", "work_running", "review_running", "auto_fix"}
     named |= {"merge_unknown", "carry_pending", "review2_unread", "fix_running", "session_asked", "checks_pending"}
-    named |= {"light_missing", "rerun_pending", "rounds_pause", *UNSEEN}
+    named |= {"light_missing", "rerun_pending", "rounds_pause", "review_refused", *UNSEEN}
     assert seen >= named
 
 
@@ -380,10 +382,66 @@ def test_a_job_no_session_got_holds_every_order_while_the_hub_does_not_lead(kind
     assert state.order is not None
     one = Standing(NOW, state.step, None, state.order.kind, HEAD, state.order.kind)
     for other, wants in WANTS.items():
-        assert _ident(step(facts(**wants), state, MINUTE)) == _ident(state), other
+        # a job `rerun` ends once its retry has shown, also before a session got it (`machine._rerun_over`)
+        ended = kind == RETRY and other in parity_waits.RERUN_ENDS
+        assert (_ident(step(facts(**wants), state, MINUTE)) == _ident(state)) is not ended, other
         own = (kind, other) == (RETRY, RETRY)
-        assert one.held(other, HEAD, leads=False) is not own
+        unsaid = ended or (kind == RETRY and other in parity_waits.RERUN_UNSAID)
+        assert one.held(other, HEAD, leads=False) is (None if unsaid else not own), other
     assert one.held("review_1", OTHER, leads=False) is None
+
+
+@pytest.mark.parametrize("leads", [True, False])
+def test_a_rerun_no_session_got_ends_once_its_retry_has_shown(leads: bool) -> None:
+    """The machine ends a job `rerun` nobody got yet once the checks are known and none of its runs is red at its
+    attempt any more (`machine._rerun_over`), led or not: green checks bring the Review 2, a head red at another
+    attempt the fix. The table says the same: such a job holds the Review 2 only while the light checks were not
+    green, and of the fix no kept row says it. Every other job no session got still holds both.
+
+    Red on the old state: the table held every order but a conflict beside that job, so a Review 2 the coordinator
+    owed after green checks counted as excused."""
+    make = led if leads else facts
+    state = step(make(**WANTS[RETRY]), State())
+    assert state.order is not None
+    assert state.order.delivered_at is None
+    one = Standing(NOW, state.step, None, state.order.kind, HEAD, state.order.kind)
+    for other in sorted(parity_waits.RERUN_ENDS):
+        after = step(make(**WANTS[other]), state, MINUTE).order
+        assert after is not None
+        assert (after.kind, after.id == state.order.id) == (other, False)
+        assert one.held(other, HEAD, leads=leads) is None
+    green = one.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads)
+    assert green is (False if leads else None)  # unled nothing is free: the turn of the session may still hold it
+    assert one.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: False}.get, leads=leads) is True
+    assert one.held("fix_checks", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is None
+    assert one.held("review_1", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is None
+    fix = Standing(NOW, "fixing", None, "fix_checks", HEAD, "fix_checks")
+    assert fix.held("review_2", HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is True
+
+
+def test_a_rerun_given_before_a_clean_review_1_holds_neither_that_review_nor_its_fix() -> None:
+    """While the hub leads a red light check ends the wait for the reviews before a clean Review 1
+    (`machine._ends_wait`), so the job `rerun` can stand without one. Once its runs are green the machine ends it and
+    the Review 1 follows, or the fix of a review that found defects. No kept row says whether the retry had shown, so
+    the table judges neither beside that job.
+
+    Red on the old state: the table held both, so a missing Review 1 counted as excused."""
+    red = {"ci": "failure", "rerun": ((5, 1),)}
+    state = step(led(**red), State())
+    assert state.order is not None
+    assert (state.order.kind, state.order.delivered_at) == (machine.RERUN, None)
+    one = Standing(NOW, state.step, None, state.order.kind, HEAD, state.order.kind)
+    follows = {"review_1": {}, "fix_review": {"review1": Review(machine.DEFECTS, 201, NOW)}}
+    assert set(follows) == parity_waits.RERUN_UNSAID
+    for other, wants in follows.items():
+        after = step(led(ci="success", **wants), state, MINUTE).order
+        assert after is not None
+        assert (after.kind, after.id == state.order.id) == (other, False)
+        for leads in (True, False):
+            assert one.held(other, HEAD, leads=leads) is None
+            assert one.held(other, HEAD, {parity_waits.LIGHT_GREEN: True}.get, leads=leads) is None
+    asked = Standing(NOW, "asked", None, "ask", HEAD)
+    assert [asked.held(other, HEAD) for other in sorted(follows)] == [True, True]  # every other job still holds both
 
 
 @pytest.mark.parametrize("at", ["checks", "observe", "fixing", "conflict"])
@@ -430,7 +488,19 @@ def test_the_machine_gives_nothing_but_a_conflict_beside_a_job_no_session_got(ki
         after = step(led(**wants), state, MINUTE).order
         assert after is not None
         ours = (kind, other) == (RETRY, RETRY)  # the coordinator's own job is no excuse of the missing attempt
-        assert one.held(other, HEAD) is (after.id == state.order.id and not ours), other
+        stays = after.id == state.order.id
+        if kind == RETRY and other in parity_waits.RERUN_ENDS:
+            # its retry has shown, so the job is over and the head's steps go on (`machine._rerun_over`); whether it
+            # had shown no kept row says here
+            assert not stays, other
+            assert one.held(other, HEAD) is None, other
+            continue
+        if kind == RETRY and other in parity_waits.RERUN_UNSAID:
+            # with these facts the job stays, but no kept row says whether its retry had shown (the test below)
+            assert stays, other
+            assert one.held(other, HEAD) is None, other
+            continue
+        assert one.held(other, HEAD) is (stays and not ours), other
     assert [one.held(other, OTHER) for other in WANTS] == [False] * len(WANTS)
     question = _asked("rounds")
     assert _ident(step(led(**WANTS[kind]), question, MINUTE)) == _ident(question)
@@ -719,6 +789,18 @@ def test_a_job_no_session_got_yet_is_told_once() -> None:
     drive = _of((5, "review_1", JOB), (9, "review_1", {**JOB, "reason": "undelivered"}), (12, "review_1", JOB))
     assert drive.jobs == tuple(("review_1", HEAD, NOW + at * MINUTE) for at in (5, 12))
     assert drive.unclear == ()
+
+
+def test_the_row_of_the_mode_s_end_is_no_job_and_leaves_the_end_the_last_word() -> None:
+    """The hub's row of the end of the mode (`coordinator.store.end_rows`): it has the time of the end, and it names no
+    number of the task's newest pull request, whose later rows without one would be nobody's then."""
+    end: tuple[float, str, dict[str, Any]] = (10, OFF, {})
+    on = (20, "review_1", {"reason": "review_running"})
+    drive = _of((5, "review_1", JOB), (10, "observe", {"head": HEAD}), end, on)
+    assert _told(drive) == [(5, "review_1", "review_1"), (10, OFF, None), (20, "review_1", "review_running")]
+    assert drive.jobs == (("review_1", HEAD, NOW + 5 * MINUTE),)
+    numbered = _of((5, "review_1", JOB), (10, "observe", {"head": HEAD, "number": 7}), end, on)
+    assert _told(numbered) == [(5, "review_1", "review_1"), (10, OFF, None)]
 
 
 BACK: tuple[float, str, dict[str, Any]] = (10, "handed_back", {})

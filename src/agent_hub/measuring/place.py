@@ -37,6 +37,13 @@ one of the organization's own devices, and under these rules:
   goes to such a device all the same when no other one takes it, but only while no measuring VM of any organization is
   there and none ended there within `FREED`. So those that are there leave it together, and what waits has that time to
   take it before the next one comes. Every other rule holds for it too.
+- **An urgent renewal goes before test runs** (`_preferred`): the VMs that renew a row which is soon too old
+  (`renewal.urgent`) come first in a pass (`store.waiting`). While no free device takes one, it goes to a device that
+  test runs alone wait for, without the pause and beyond the guaranteed share, on one device per run, and so per
+  repository, at a time. A CI check keeps its turn but for the guaranteed share, which an urgent VM has like every
+  other, every other rule holds for it too, and nothing ends for it: it waits until the device has room. Whether it is
+  still urgent is asked again under the placement lock (`renewal.still_urgent`): one whose row somebody renewed since
+  the pass read what waits is left to the next pass. The run of the night has no such VM.
 - **Undistorted times:** a VM that measures endpoints goes to a device with a low load and without another measuring VM,
   and no other measuring VM joins it there. People's work may still arrive beside it, so the VM checks itself for a
   disturbance and reports a disturbed row as not finished.
@@ -88,16 +95,23 @@ _ENDED = (
 so that its plan stays the index `audit_org_target_action_newest`."""
 
 
+class Gone(Exception):
+    """The job does not wait any more as the pass read it: it is not urgent now, or a device would take it but a pass
+    beside this one placed it, a stop holds it or its run is past its last limit (`store.place`). The next pass has its
+    new place among those that wait."""
+
+
 @dataclass(frozen=True)
 class Hosted:
-    """The measuring VMs of a device: their kinds and cores, the cores of those its capacity does not show yet, and the
-    organization of each with the bounds it has now."""
+    """The measuring VMs of a device: their kinds and cores, the cores of those its capacity does not show yet, the
+    organization of each with the bounds it has now, and its run, None for a VM the hub gave up."""
 
     kinds: tuple[str, ...] = ()
     cores: tuple[int, ...] = ()
     fresh: tuple[int, ...] = ()
     orgs: tuple[UUID, ...] = ()
     bounds: tuple[settings.Bounds, ...] = ()
+    runs: tuple[UUID | None, ...] = ()
 
     @property
     def large(self) -> bool:
@@ -109,12 +123,12 @@ def _hosted(connection: store.Connection, now: datetime) -> dict[str, Hosted]:
     """The measuring VMs of every device that has one; an organization without a setting counts with the defaults."""
     rows = connection.execute(
         "SELECT p.device_id::text, array_agg(p.kind), array_agg(p.cores),"
-        " coalesce(array_agg(p.cores) FILTER (WHERE p.fresh), '{}'), array_agg(p.org_id)"
-        " FROM (SELECT j.device_id, j.org_id, j.kind, j.cores,"
+        " coalesce(array_agg(p.cores) FILTER (WHERE p.fresh), '{}'), array_agg(p.org_id),"
+        " array_agg(p.run_id) FROM (SELECT j.device_id, j.org_id, j.run_id, j.kind, j.cores,"
         f" j.started_at IS NULL OR j.started_at > {SAMPLED_SQL} AS fresh"
         " FROM hub.measuring_job j JOIN hub.device d ON d.id = j.device_id WHERE j.state = 'placed'"
         # every VM the hub gave up (`store._LEFT`); the first start in a job's list is its newest: the index holds it
-        f" UNION ALL SELECT g.device_id, j.org_id, j.kind, j.cores, g.started_at > {SAMPLED_SQL}"
+        f" UNION ALL SELECT g.device_id, j.org_id, NULL::uuid, j.kind, j.cores, g.started_at > {SAMPLED_SQL}"
         " FROM hub.measuring_job j CROSS JOIN LATERAL unnest(j.left_devices, j.left_placements, j.left_starts)"
         " AS g (device_id, placement, started_at) JOIN hub.device d ON d.id = g.device_id"
         f" WHERE j.left_starts[1] > %(alive)s AND g.started_at > %(alive)s AND {_ENDED} IS NULL) p"
@@ -129,8 +143,9 @@ def _hosted(connection: store.Connection, now: datetime) -> dict[str, Hosted]:
             tuple(fresh),
             tuple(orgs),
             tuple(kept.get(org, settings.Bounds()) for org in orgs),
+            tuple(runs),
         )
-        for device, kinds, cores, fresh, orgs in rows
+        for device, kinds, cores, fresh, orgs, runs in rows
     }
 
 
@@ -163,15 +178,27 @@ def _vacated(connection: store.Connection, now: datetime) -> set[str]:
     return {row[0] for row in rows}
 
 
-def _turns(admits: Any, awaited: frozenset[str], shared: frozenset[str]) -> Any:
+def _preferred(job: store.Job, hosted: Mapping[str, Hosted], awaited: precedence.Held) -> frozenset[str]:
+    """The devices an urgent renewal takes before the test runs that wait for them, never before a CI check: any one
+    while its run has no placed VM, the one all of them are on, and none beside two; no other VM has one."""
+    if job.due_at is None:
+        return frozenset()
+    hosts = {device for device, there in hosted.items() if job.run_id in there.runs}
+    if not hosts:
+        return awaited.runs
+    return awaited.runs & hosts if len(hosts) == 1 else frozenset()
+
+
+def _turns(admits: Any, awaited: frozenset[str], *open_to: frozenset[str]) -> Any:
     """`admits` after the CI checks and test runs that wait for the devices `awaited`: the VM takes one of these only
-    when no other device admits it, and only one of `shared`, those open to it as a VM of the guaranteed share. Any
-    other VM has none."""
+    when no other device admits it, and only one of `open_to`, the first of these groups that has one: those an urgent
+    renewal takes before the test runs, then those open to it as a VM of the guaranteed share. Any other VM has none."""
 
     def admitted(found: Any, classes: Any) -> Any:
         fitting = admits(found, classes)
         free = [candidate for candidate in fitting if candidate.device_id not in awaited]
-        return free or [candidate for candidate in fitting if candidate.device_id in shared]
+        groups = ([candidate for candidate in fitting if candidate.device_id in devices] for devices in open_to)
+        return free or next(filter(None, groups), [])
 
     return admitted
 
@@ -283,9 +310,12 @@ def _held_out(job: store.Job, now: datetime) -> frozenset[str]:
 
 
 def _place(connection: store.Connection, job: store.Job, now: datetime, online_seconds: int) -> store.Placement | None:
-    """Place one waiting job; None while no device takes it. `AuditHeld` while the audit lock or the placement
-    lock is held. The setting is read under these locks: a wait for them would leave an older one behind."""
+    """Place one waiting job; None while no device takes it, `Gone` when it does not wait any more as the pass read it.
+    `AuditHeld` while the audit lock or the placement lock is held. The setting and whether the job is still urgent are
+    read under these locks: a wait for them would leave an older answer behind."""
     occupancy.tried(connection)
+    if job.due_at is not None and not renewal.still_urgent(connection, job.id, now):
+        raise Gone
     setting = settings.read(connection, job.org_id)
     owner = None if setting is None else owners(connection, [str(setting.task_id)]).get(str(setting.task_id))
     if setting is None or owner is None:
@@ -295,8 +325,8 @@ def _place(connection: store.Connection, job: store.Job, now: datetime, online_s
         return None
     awaited = precedence.held(connection, FEATURE, now)
     shared: frozenset[str] = frozenset()
-    if awaited and len(_own(job.org_id, hosted)) < setting.bounds.guaranteed:
-        shared = awaited.difference(hosted, _vacated(connection, now))
+    if awaited.devices and len(_own(job.org_id, hosted)) < setting.bounds.guaranteed:
+        shared = awaited.devices.difference(hosted, _vacated(connection, now))
     classes, left_out = _classes(connection, job.cores)
     found: list[Any] | None = None
     stay: frozenset[str] = frozenset()
@@ -314,10 +344,17 @@ def _place(connection: store.Connection, job: store.Job, now: datetime, online_s
         # `fresh` are the VMs the capacity does not show yet (`_hosted`): placed `now` for the ranking, so each counts
         placed={ident: [(cores, now) for cores in there.fresh] for ident, there in hosted.items()},
         refused=_held_out(job, now) | left_out,
-        admits=_turns(_admits(job, setting, hosted, classes, stay), awaited, shared),
+        admits=_turns(
+            _admits(job, setting, hosted, classes, stay), awaited.devices, _preferred(job, hosted, awaited), shared
+        ),
         found=found,
     )
-    return None if device is None else store.place(connection, job.id, UUID(device), now, UUID(owner["session_id"]))
+    if device is None:
+        return None
+    placement = store.place(connection, job.id, UUID(device), now, UUID(owner["session_id"]))
+    if placement is None:
+        raise Gone
+    return placement
 
 
 def _watch(pool: Any, now: datetime, online_seconds: int) -> set[UUID]:
@@ -373,10 +410,10 @@ def place_waiting(context: Any) -> int:
     with transaction(context.pool) as connection:
         now = context.clock()
         settled = store.settle(connection, now)
-        store.give_up(connection, now)  # also a job `settle` made for a run past its last limit
-        for org_id in store.ended(connection, now) if settled else ():
+        given_up = store.give_up(connection, now)  # also a job `settle` made for a run past its last limit
+        for org_id in store.ended(connection, now) if settled or given_up else ():
             renewal.keep(connection, org_id, now, effects=effects)
-        jobs = store.waiting(connection, PER_PASS, now - timedelta(seconds=refusal_hold()))
+        jobs = store.waiting(connection, PER_PASS, now - timedelta(seconds=refusal_hold()), renewal.urgent(now))
     effects.flush()
     for run in settled:
         signals.emit(rules.MOVED, run_id=run)
@@ -385,8 +422,9 @@ def place_waiting(context: Any) -> int:
     until = time.monotonic() + RETRY_SECONDS
     for job in jobs:
         # what found no device once finds none in this pass for the next job of the same kind and size that the same
-        # devices refused
-        shape = (job.org_id, job.kind, job.cores, _held_out(job, now))
+        # devices refused; an urgent one may find one where others, also of another run, do not (`_preferred`)
+        urgent = job.due_at is not None
+        shape = (job.org_id, job.kind, job.cores, _held_out(job, now), job.run_id if urgent else None)
         if count == PER_PASS:
             break
         if shape in full:
@@ -395,6 +433,8 @@ def place_waiting(context: Any) -> int:
             placement = _step(context, job, until)
         except AuditHeld:
             break
+        except Gone:  # it says nothing of the room for the next one
+            continue
         if placement is None:
             full.add(shape)
             continue

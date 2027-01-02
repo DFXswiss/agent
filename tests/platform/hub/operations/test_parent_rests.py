@@ -159,6 +159,94 @@ def test_a_child_somebody_may_still_instruct_is_not_named(ops: Ops, keep: Callab
     assert _named(ops) == set()
 
 
+def test_a_child_with_a_job_running_in_its_work_vm_is_not_named(ops: Ops) -> None:
+    """Review 2 of #4761: the end of the child tears its work VM down, and a job running there with it. The device
+    reports the job with the child's state (`jobs`, ADR-631 section 5); the child is named again once it reports the
+    end, and a run that ended earlier keeps nothing."""
+    _task, _parent, child = _resting(ops)
+    other = ops.scene.other_device
+
+    def report(jobs: bool) -> None:
+        seq = ops.outbox.position(other) + 1
+        assert ops.outbox.statuses(ops.outbox.transition(seq, child, "suspended", jobs=jobs), device=other) == [
+            (seq, "ok", None)
+        ]
+
+    assert _named(ops) == {child}
+    report(True)
+    assert _named(ops) == set()
+    report(True)  # the same report again: still one open run
+    assert ops.desk.rows("SELECT count(*) FROM hub.child_jobs WHERE session_id = %s AND ended_at IS NULL", child) == [
+        (1,)
+    ]
+    assert _named(ops) == set()
+    report(False)
+    assert ops.desk.rows("SELECT count(*) FROM hub.child_jobs WHERE session_id = %s", child) == [(1,)]
+    assert _named(ops) == {child}  # the ended run stays stored (E-66) and keeps nothing
+
+
+def _beneath(ops: Ops, above: str, device: Actor) -> str:
+    """A `suspended` child of `above` on `device`."""
+    found = new_id()
+    ops.desk.execute(
+        "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, parent_session_id, depth, state,"
+        " created_at) SELECT %s, task_id, org_id, wg_id, owner_id, %s, id, depth + 1, 'suspended', created_at"
+        " FROM hub.session WHERE id = %s",
+        found,
+        device.id,
+        above,
+    )
+    return found
+
+
+def _busy(ops: Ops, device: Actor) -> set[str]:
+    """The children the device state names with a job below them, as the runner reads it."""
+    return runner_remote.jobs_below(_state(ops, device))
+
+
+def _jobs(ops: Ops, device: Actor, session: str, running: bool, state: str = "suspended") -> None:
+    seq = ops.outbox.position(device) + 1
+    assert ops.outbox.statuses(ops.outbox.transition(seq, session, state, jobs=running), device=device) == [
+        (seq, "ok", None)
+    ]
+
+
+def test_a_job_below_a_child_on_any_device_is_named_with_every_session_above_it(ops: Ops) -> None:
+    """ADR-093 addendum PR-5503: the end of the child ends the sessions below it on every device. The child runs on the
+    other device with its own child, whose child runs on the first device with a job."""
+    _task, _parent, child = _resting(ops)
+    other = ops.scene.other_device
+    middle = _beneath(ops, child, other)
+    bottom = _beneath(ops, middle, ops.device)
+    assert _busy(ops, other) == _busy(ops, ops.device) == set()
+    assert _named(ops) == {child, middle}
+
+    _jobs(ops, ops.device, bottom, True)
+    assert _busy(ops, other) == {child, middle}
+    assert _named(ops) == set()  # so a runner that does not know the field keeps both as well
+    # a job of the session itself is none below it, and the main session is no child
+    assert _busy(ops, ops.device) == set()
+
+    _jobs(ops, ops.device, bottom, False)
+    assert _busy(ops, other) == set()
+    assert _named(ops) == {child, middle}
+
+
+@pytest.mark.parametrize("state", ["stopping", "stopped", "failed"])
+@pytest.mark.parametrize("ends", ["middle", "bottom"])
+def test_a_job_below_a_session_that_ends_keeps_nothing_above_it(ops: Ops, ends: str, state: str) -> None:
+    """It ends with the session below the child, whatever becomes of the child."""
+    _task, _parent, child = _resting(ops)
+    other = ops.scene.other_device
+    middle = _beneath(ops, child, other)
+    bottom = _beneath(ops, middle, ops.device)
+    _jobs(ops, ops.device, bottom, True)
+    assert _busy(ops, other) == {child, middle}
+    _set(ops, middle if ends == "middle" else bottom, state)
+    assert child not in _busy(ops, other)
+    assert child in _named(ops)
+
+
 def test_an_interruption_and_an_instruction_that_ended_keep_nothing(ops: Ops) -> None:
     _task, parent, child = _resting(ops)
     now = ops.hub.clock()

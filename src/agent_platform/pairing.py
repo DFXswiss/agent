@@ -76,6 +76,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 
+from agent_platform import refusals
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient, anon_request, lookup_body, refused
 from agent_platform.state import Home
@@ -384,6 +385,7 @@ class Pairing:
             first = client.call("POST", "/v1/agent/claim", {"claim": b64u_encode(claim)})
         except PlatformError as error:
             if error.fields.get("hub_error") == "claim_invalid":
+                refusals.settled(error)  # not the browser's secret: the wait for the right one goes on
                 raise _WrongSecret from None
             raise
         try:
@@ -391,7 +393,7 @@ class Pairing:
                 anchor = agent_crypto.open_user(
                     self.agent.kem, handover.secret, self.pairing_id, user_id, str(first.get("user_ct"))
                 )
-                agent_crypto.verify_cert(
+                agent_crypto.cert_access(  # any form, also the one that names the kind of access (ADR-4880)
                     b64u_decode(anchor["sig"], 32),
                     anchor["cert"],
                     agent_id=self.pairing_id,

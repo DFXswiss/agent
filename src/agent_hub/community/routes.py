@@ -5,10 +5,13 @@ user's rights); the moderator list is root-signed (operator CLI). An own-identit
 principal of its own: it joins, asks for the community key with its own key, wraps and posts under its agent ID
 (`community_id`, accepted only while it is its user's active agent); moderation stays its user's right (`_user`), and
 a mute and the rate limits of its user bind it as well, and a mute named through it binds its user (`store.is_muted`,
-`store.set_mute`, limiters keyed on `acting_user`).
+`store.set_mute`, limiters keyed on `acting_user`). Membership, the read position and the reader's figures are the
+person's, the same for the user and each of its agents with full access (`agent_hub.agents.store.person_ids`); the key
+and the authorship stay each one's own.
 Request bodies are closed (`extra="forbid"`, strict types). Database work runs in a worker thread inside one
 transaction; live frames are published after the commit: `community {change, seq}` to every browser (`all`) for new
-and deleted messages and for a new key request, to the one user for a new wrap (`key`) and a changed mute (`mute`).
+and deleted messages and for a new key request, to the one user for a new wrap (`key`), a changed mute (`mute`) and a
+read position the person or an agent of the person with full access moved (`read`).
 """
 
 from __future__ import annotations
@@ -345,7 +348,10 @@ async def delete_message(id: str, context: Context, principal: CurrentPrincipal)
 @router.put("/v1/community/read", auth="browser", right="user")
 async def put_read(body: ReadPut, context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user = community_id(principal)
-    return await in_transaction(context, lambda c: store.mark_read(c, user, body.seq))
+    figures, told = await in_transaction(context, lambda c: store.mark_read(c, user, body.seq))
+    if told is not None:  # the person's open pages, whoever of the person and its agents read (KONZEPT E-105)
+        announce(Audience(kind="user", id=told), "read", figures["head_seq"])
+    return figures
 
 
 @router.get("/v1/community/mutes", auth="browser", right="community:moderator", read_resource="community.mutes")

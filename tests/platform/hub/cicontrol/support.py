@@ -3,6 +3,7 @@ the controller asks and tells GitHub, and a device that carries a check."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -10,6 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -21,6 +23,8 @@ from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.measuring import sources
 from agent_hub.measuring.writer import NotWritten
 from agent_hub.prflow import checkrun, live
+from agent_hub.pulls import mergebase
+from agent_hub.pulls.github_app import GitHubAppError, RestAnswer
 from tests.platform import feature_switches
 from tests.platform.hub.capacity.test_moves import ROOM
 from tests.platform.hub.cistart.support import RECORD_ROW, REVIEW_ROW, device_open
@@ -33,6 +37,8 @@ NUMBER = 7
 BASE = "e" * 40
 APPROVAL = frozenset({"agent/approval"})
 LINK = "https://codeload.github.com/dfxswiss/backend/legacy.tar.gz/x"
+MERGE_BASE = "d" * 40
+BASE_LINK = LINK.removesuffix("x") + "y"
 ORIGIN = "https://hub.invented.example"
 """The hub's address in the links of the controller. A check run links only to a page under `https`
 (`display.form_holds`), and the address of the test hub is `http`."""
@@ -91,7 +97,9 @@ class GitHub:
         self.links = 0
         self.fault: Exception | None = None
         self.answer, self.arrives = checkrun.DONE, True
-        self.linked = True
+        self.linked = self.based = True
+        self.merge_base = MERGE_BASE
+        self.compared: list[str] = []
 
     def available(self) -> bool:
         return True
@@ -101,11 +109,19 @@ class GitHub:
             raise self.fault
         return None if self.raw is None else definition.parse(self.raw)
 
-    def link(self, _commit: sources.Commit) -> str:
+    def link(self, commit: sources.Commit) -> str:
         self.links += 1
         if not self.linked:
             raise NotWritten("source_http_404")
-        return LINK
+        return BASE_LINK if commit.head == self.merge_base else LINK
+
+    async def rest(self, path: str, _params: Any, *, keep: bool) -> RestAnswer:
+        """The comparison the synchronizer reads (`agent_hub.pulls.mergebase`)."""
+        assert not keep
+        self.compared.append(path.removeprefix(f"/repos/{BACKEND}/compare/"))
+        if not self.based:
+            raise GitHubAppError("not_found", 404)
+        return RestAnswer({"merge_base_commit": {"sha": self.merge_base}})
 
     def post(self, _head: Any, entry: statuses.Entry, url: str) -> None:
         if self.fault is not None:
@@ -199,6 +215,7 @@ class Scene:
 
     def __init__(self, checkpoints: Checkpoints, github: GitHub) -> None:
         self.checkpoints, self.github = checkpoints, github
+        self.pace = mergebase.Pace()
         self.desk, self.hub = checkpoints.outbox.desk, checkpoints.outbox.hub
         config = replace(self.hub.config, public=replace(self.hub.config.public, origin=ORIGIN))
         self.context = SimpleNamespace(pool=self.hub.pool, clock=self.hub.clock, config=config)
@@ -292,10 +309,16 @@ class Scene:
         row = self.desk.rows("SELECT state, reason, by_hub, device_id FROM hub.ci_start WHERE id = %s", start)[0]
         return tuple(row)
 
+    def bases(self) -> int:
+        """The synchronizer's step that reads the merge bases; how many it kept."""
+        app: Any = self.github
+        return asyncio.run(mergebase.read_due(self.context, app, [UUID(str(self.repo))], self.pace))
+
     def turn(self, seconds: int = 5) -> None:
         """One round of every job, and time goes on."""
         jobs.plan(self.context)
         places.run(self.context)
+        self.bases()
         jobs.links(self.context)
         jobs.plan(self.context)
         jobs.write_statuses(self.context)
@@ -397,9 +420,10 @@ class Scene:
                 owner,
             )
 
-    def left(self, name: str, *, ident: int, status: str = "in_progress", sha: str = HEAD, ago: int = 0) -> CheckRun:
+    def left(self, name: str, *, ident: int, conclusion: str | None = None, sha: str = HEAD, ago: int = 0) -> CheckRun:
         """A check run a device's controller made, as GitHub and the mirror show it."""
-        run = CheckRun(ident, sha, name, status, None, f"{name}: running", "running", "0123456789ab")
+        status = "in_progress" if conclusion is None else "completed"
+        run = CheckRun(ident, sha, name, status, conclusion, f"{name}: running", "running", "0123456789ab")
         self.github.runs[ident] = run
         self.mirror(run, ago=ago)
         return run

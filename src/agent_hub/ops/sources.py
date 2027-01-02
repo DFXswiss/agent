@@ -27,22 +27,22 @@ KINDS = frozenset(registered.KINDS)
 WORST_FIRST = (RED, YELLOW, GREY, GREEN)
 
 
-def _times(result: Mapping[str, Any]) -> tuple[datetime | None, datetime | None]:
+def _times(result: Mapping[str, Any], interval: int | None) -> tuple[datetime | None, datetime | None]:
     """When a result was measured and until when it counts. The clock of a reporter may be ahead of the hub's, and the
     result counts from its arrival then (`registered.put`): so does its measurement here, never after its own end."""
     if result["measured_at"] is None:
         return None, None
     end = parse_time(result["stale_at"])
-    return min(parse_time(result["measured_at"]), end - registered.STALE_AFTER[result["kind"]]), end
+    return min(parse_time(result["measured_at"]), end - registered.stale_after(result["kind"], interval)), end
 
 
 def source_item(source: Mapping[str, Any]) -> Item:
     """The item of one source as `registered.listed` answers it (module docstring)."""
-    results = source["items"]
+    results, interval = source["items"], source["interval_seconds"]
     deciding = min(results, key=lambda result: WORST_FIRST.index(result["colour"]))
-    measured_at, stale_at = _times(deciding)
+    measured_at, stale_at = _times(deciding, interval)
     if deciding["colour"] == GREEN:
-        times = [_times(result) for result in results]
+        times = [_times(result, interval) for result in results]
         measured_at = min(measured for measured, _end in times if measured is not None)
         stale_at = min(end for _measured, end in times if end is not None)
     named = deciding["colour"] != GREEN and len(results) > 1
@@ -59,7 +59,7 @@ def source_item(source: Mapping[str, Any]) -> Item:
     )
 
 
-def items(connection: Connection, now: datetime) -> list[Item]:
-    """One item per live source; at most `registered.MAX_LIVE` are live, and the list has them first."""
-    found = registered.listed(connection, now)["sources"]
-    return [source_item(source) for source in found if source["retired_at"] is None]
+def live(connection: Connection, now: datetime) -> list[dict[str, Any]]:
+    """The live sources with their results, for `source_item`; at most `registered.MAX_LIVE` are live, and the list has
+    them first."""
+    return [source for source in registered.listed(connection, now)["sources"] if source["retired_at"] is None]

@@ -33,8 +33,9 @@ ended when the last save of the phase is answered.
 The save waits for neither advisory lock, but it can wait for a row another transaction changed: another save of the
 same organization, which holds the setting's row or inserts its first one until it commits (Review 2 of #1889), and on
 the first setting a pass of `coordinator.next_steps` that writes the organization's row of `hub.core_pull_counted`
-(Review 2 of #4622). `test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms` runs the first kind
-with `WRITERS` concurrent requests of one admin's session."""
+(Review 2 of #4622).
+`test_concurrent_saves_of_one_organization_wait_for_each_other_within_the_maximum` runs the first kind with `WRITERS`
+concurrent requests of one admin's session."""
 
 from __future__ import annotations
 
@@ -51,6 +52,7 @@ from uuid import UUID
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub import github_access
 from agent_hub.audit import readwait
@@ -492,7 +494,7 @@ class Writers:
 
 
 @pytest.mark.timing
-def test_concurrent_saves_of_one_organization_wait_for_each_other_within_100_ms(
+def test_concurrent_saves_of_one_organization_wait_for_each_other_within_the_maximum(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Review 2 of #1889: the save waits for neither advisory lock, but two saves of one organization meet at the
@@ -808,9 +810,67 @@ def test_without_a_counted_row_the_reads_answer_the_stored_size_of_the_setting_a
     assert _stored_size(migrated_db, org) == len(NINE)  # the trigger stores the size with every write of the names
 
 
+MARKED = 3
+"""How many of the stored entries of the setting's row the test leaves marked as without a current count: a read that
+marks the names at the request would name all of `EIGHT`, one that reads the stored entries names these. The trigger
+`core_pull_overview_unsettled` stores the entries with the names (migration
+`20270101235000_pull_overview_unsettled`)."""
+
+
+def _stored_unsettled(database: HubDatabase, org: UUID) -> list[dict[str, Any]] | None:
+    with psycopg.connect(database.writer_url, autocommit=True) as connection:
+        row = connection.execute("SELECT unsettled FROM hub.core_pull_overview WHERE org_id = %s", (org,)).fetchone()
+    return None if row is None else list(row[0])
+
+
+def test_after_a_pass_that_rolled_back_the_reads_name_the_uncounted_repositories_the_setting_stores(
+    desk: Desk, migrated_db: HubDatabase
+) -> None:
+    """Review 2 of #5076 (KONZEPT E-101): the first save left the organization's row of `hub.core_pull_counted` out
+    beside a pass that held it, and the pass rolled back, so no row exists. `show=uncounted` then names the entries the
+    setting's row stores with their mark (`hub.core_pull_overview.unsettled`), written by the save's own statement
+    before any request - the same entries `shown.first` stores -, and marks none at the request. The test then stores
+    entries of which only `MARKED` carry the mark, with the trigger switched off: the answer names exactly these, and
+    every repository without `show`. Any later write of the setting stores the entries of its names again."""
+    org = _no_setting_yet(desk, "insert")
+    browser = desk.scene.admin.browser
+    with PassHolder(desk, org, GIVE_UP_SECONDS, roll_back=True).holding() as held:
+        save = browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": EIGHT})
+        assert held.thread.is_alive()  # the pass held the row through the save
+    assert save.status_code == 200, save.text
+    assert held.rolled_back
+    assert _counted(desk, org) is None  # the pass's row is gone with its rollback, and the save left its own out
+    entries = [shown._uncounted(name) for name in EIGHT]
+    assert _stored_unsettled(migrated_db, org) == entries  # stored with the names, as `shown.first` stores them
+
+    def only() -> dict[str, Any]:
+        answer = browser.get(f"/v1/orgs/{org}/pulls/open-counts?show=uncounted")
+        assert answer.status_code == 200, answer.text
+        return dict(answer.json())
+
+    first = only()
+    assert first["repos"] == [{"repo": name, "open": None} for name in EIGHT]
+    assert (first["uncounted"], first["uncounted_named"]) == (len(EIGHT), True)
+    kept = [{**entry, shown.UNCOUNTED: place < MARKED} for place, entry in enumerate(entries)]
+    with migrated_db.admin() as admin:
+        admin.execute("ALTER TABLE hub.core_pull_overview DISABLE TRIGGER core_pull_overview_unsettled")
+        try:
+            admin.execute("UPDATE hub.core_pull_overview SET unsettled = %s WHERE org_id = %s", (Jsonb(kept), org))
+        finally:
+            admin.execute("ALTER TABLE hub.core_pull_overview ENABLE ALWAYS TRIGGER core_pull_overview_unsettled")
+    assert _stored_unsettled(migrated_db, org) == kept
+    assert only()["repos"] == [{"repo": name, "open": None} for name in EIGHT[:MARKED]]
+    whole = browser.get(f"/v1/orgs/{org}/pulls/open-counts")
+    assert whole.status_code == 200, whole.text
+    assert whole.json()["repos"] == [{"repo": name, "open": None} for name in EIGHT]
+    assert "uncounted_named" not in whole.json()
+    assert browser.put(f"/v1/orgs/{org}/pull-overview", json={"repos": NINE}).status_code == 200
+    assert _stored_unsettled(migrated_db, org) == [shown._uncounted(name) for name in NINE]
+
+
 @pytest.mark.timing
 @pytest.mark.parametrize("kind", ["insert", "update"])
-def test_the_first_save_beside_a_pass_that_holds_the_counted_row_is_answered_within_100_ms(
+def test_the_first_save_beside_a_pass_that_holds_the_counted_row_is_answered_within_the_maximum(
     desk: Desk, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, kind: str
 ) -> None:
     """The figure of the first save's wait for a pass (Review 2 of #4622, ADR-1191 V51): the pass holds the

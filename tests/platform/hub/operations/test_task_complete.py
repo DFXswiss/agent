@@ -8,14 +8,20 @@ from __future__ import annotations
 from typing import Any
 from uuid import UUID
 
+import psycopg
+
 from agent_hub.attention import jobs
 from agent_hub.crypto.encoding import format_time
+from agent_hub.notifications import steps
 from agent_hub.operations import jobs as operation_jobs
 from agent_hub.sessions.effects import Effects
 from agent_hub.tasks import completion
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.operations.support import Ops, open_step
+from tests.platform.hub.operations.test_step_wake import delivered
 from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.outbox.support import item
+from tests.platform.hub.resting_sessions import unreported
 
 COMPLETE = "task.complete"
 
@@ -88,9 +94,13 @@ WAKES = (("blocked", "wake_pending"), ("blocked", "wake_unknown"))
 whether the session's device is online."""
 
 
-def _reports_again(ops: Ops, session: str) -> str:
-    """The woken turn: the session works again, reports its task done and ends the turn; the report's operation."""
+def _reports_again(ops: Ops, session: str, ended: str) -> str:
+    """The woken turn: the device reports that it delivered the wake for the `ended` operation, which alone ends the
+    wait for it (`agent_hub.attention.store`, ADR-4685), and the session works again, reports its task done and ends
+    the turn; the report's operation."""
     ops.hub.clock.advance(1)
+    delivered(ops, session, steps.ping_id(steps.OPERATION, UUID(ended)))
+    assert _closes(ops, ops.scene.sessions[session][0]) == []  # the report of the turn before books nothing now
     seq = ops.outbox.position() + 1
     assert ops.outbox.statuses(ops.outbox.transition(seq, session, "working"))[0][1] == "ok"
     again, _answer = ops.decide(session, COMPLETE)
@@ -115,7 +125,7 @@ def test_an_operation_that_still_runs_holds_the_booking_and_its_end_wakes_the_ag
     assert _task(ops, task)[0] == "idle"
     assert _attention(ops, task)[:2] in WAKES
     assert _closes(ops, task) == []
-    again = _reports_again(ops, session)
+    again = _reports_again(ops, session, other)
     assert _task(ops, task) == ("closed", "completed", "agent")
     assert [(row[0], row[1], row[3]["operation"]) for row in _closes(ops, task)] == [("main_agent", session, again)]
 
@@ -129,17 +139,17 @@ def test_the_expiry_of_the_last_running_operation_wakes_the_agent_as_its_end_doe
     done, _answer = ops.decide(session, COMPLETE)
     ops.finish(done)
     _end_turn(ops, session)
-    assert _task(ops, task)[0] == "working"
+    assert _task(ops, task)[0] == "pending"  # nothing carries it out yet: a wait, no work (KONZEPT E-106)
     ops.hub.clock.advance(30 * 60 - 1)
     assert operation_jobs.expire(ops.hub.app.state.hub) == 0
-    assert _task(ops, task)[0] == "working"
+    assert _task(ops, task)[0] == "pending"
     ops.hub.clock.advance(1)
     assert operation_jobs.expire(ops.hub.app.state.hub) == 1
     assert ops.state(waiting) == "expired"
     assert _task(ops, task)[0] == "idle"
     assert _attention(ops, task)[:2] in WAKES
     assert _closes(ops, task) == []
-    _reports_again(ops, session)
+    _reports_again(ops, session, waiting)
     assert _task(ops, task) == ("closed", "completed", "agent")
     assert [row[3]["reason"] for row in _closes(ops, task)] == ["agent_done"]
 
@@ -382,9 +392,16 @@ def test_the_recheck_books_a_report_once_its_wait_ended(ops: Ops) -> None:
     assert _task(ops, task) == ("closed", "completed", "agent")
 
 
-def test_a_late_booking_needs_the_proof_that_the_close_loses_nothing(ops: Ops) -> None:
+def _suspend(ops: Ops, session: str) -> None:
+    """The device suspends the resting session: no turn ends with it."""
+    statuses = ops.outbox.statuses(ops.outbox.transition(ops.outbox.position() + 1, session, "suspended"))
+    assert all(status == "ok" for _seq, status, _error in statuses), statuses
+
+
+def test_a_late_booking_needs_the_proof_that_the_close_loses_nothing(ops: Ops, owner: psycopg.Connection[Any]) -> None:
     """ADR-4681 section 8: at the end of the turn the agent's own report is enough, later the device must have shown
-    that git holds the session's files. Red before: the minute job booked it and the device removed them."""
+    that git holds the session's files. Red before: the minute job booked it and the device removed them, and later the
+    suspension of the resting session did, since every refresh of the task counted as the end of the turn."""
     task, session = ops.session()
     _end_turn(ops, session)
     ops.hub.clock.advance(1)
@@ -398,7 +415,86 @@ def test_a_late_booking_needs_the_proof_that_the_close_loses_nothing(ops: Ops) -
     jobs.recheck(ops.hub.app.state.hub)
     assert _task(ops, task)[0] == "idle"
     assert _closes(ops, task) == []
+    unreported(owner)  # the suspension brings no new report: the last one still holds
+    ops.hub.clock.advance(1)
+    _suspend(ops, session)
+    assert _task(ops, task)[0] == "idle"
+    assert _closes(ops, task) == []
     ops.desk.execute("UPDATE hub.session SET rest_workspace = 'git' WHERE id = %s", session)
+    jobs.recheck(ops.hub.app.state.hub)
+    assert _task(ops, task) == ("closed", "completed", "agent")
+
+
+def test_the_end_of_the_reporting_turn_itself_asks_for_no_proof(ops: Ops, owner: psycopg.Connection[Any]) -> None:
+    """ADR-4681 section 8: no checkpoint of that rest can exist yet, so the end transition of the reporting turn books
+    the task without a report of its device."""
+    unreported(owner)
+    task, session = ops.session()
+    _end_turn(ops, session)
+    ops.hub.clock.advance(1)
+    assert ops.outbox.statuses(ops.outbox.transition(ops.outbox.position() + 1, session, "working"))[0][1] == "ok"
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    assert _task(ops, task) == ("closed", "completed", "agent")
+
+
+def test_an_operation_that_ends_after_the_turn_books_only_with_the_proof(
+    ops: Ops, owner: psycopg.Connection[Any]
+) -> None:
+    """ADR-4681 section 8: the end of an operation refreshes the task after the reporting turn ended. Red before: that
+    refresh booked the task although git did not hold the session's files."""
+    task, session = ops.session()
+    _end_turn(ops, session)
+    ops.hub.clock.advance(1)
+    assert ops.outbox.statuses(ops.outbox.transition(ops.outbox.position() + 1, session, "working"))[0][1] == "ok"
+    other, _answer = ops.decide(session)
+    ops.desk.execute("UPDATE hub.operation SET type = 'workvm.release' WHERE id = %s", other)  # its end wakes nobody
+    ops.step(other, "executing")
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    _end_turn(ops, session)
+    unreported(owner)
+    ops.desk.execute("UPDATE hub.session SET rest_workspace = 'git_unsaved' WHERE id = %s", session)
+    ops.finish(other)
+    assert _task(ops, task)[0] == "idle"
+    assert _closes(ops, task) == []
+    ops.desk.execute("UPDATE hub.session SET rest_workspace = 'git' WHERE id = %s", session)
+    jobs.recheck(ops.hub.app.state.hub)
+    assert _task(ops, task) == ("closed", "completed", "agent")
+
+
+def test_an_operation_that_ends_behind_the_turn_in_one_push_books_only_with_the_proof(
+    ops: Ops, owner: psycopg.Connection[Any]
+) -> None:
+    """ADR-4681 section 8: a push derives the task once, after the end of the turn and the end of an operation behind it
+    (`agent_hub.outbox.process`, rule 3b). That is not the end of the turn alone, which found the operation running."""
+    task, session = ops.session()
+    _end_turn(ops, session)
+    ops.hub.clock.advance(1)
+    assert ops.outbox.statuses(ops.outbox.transition(ops.outbox.position() + 1, session, "working"))[0][1] == "ok"
+    other, _answer = ops.decide(session)
+    ops.desk.execute("UPDATE hub.operation SET type = 'workvm.release' WHERE id = %s", other)  # its end wakes nobody
+    ops.step(other, "executing")
+    done, _answer = ops.decide(session, COMPLETE)
+    ops.finish(done)
+    unreported(owner)
+    seq = ops.outbox.position() + 1
+    result = ops.scene.wg_event(ops.device, "operation.result", ref=other)
+    ended = {"operation_id": other, "state": "succeeded", "at": ops.outbox.now(-0.01)}
+    statuses = ops.outbox.statuses(
+        ops.outbox.event(seq, result),
+        ops.outbox.transition(seq + 1, session, "idle"),
+        item(seq + 2, "operation_transition", {**ended, "result_event_id": result["header"]["id"]}),
+    )
+    assert [status for _seq, status, _error in statuses] == ["ok"] * 3
+    assert _task(ops, task)[0] == "idle"
+    assert _closes(ops, task) == []
+    ops.desk.execute(  # the device's report of this rest
+        "UPDATE hub.session s SET rest_workspace = 'git', rest_terminal = false, rest_attaches = 0, rest_seq ="
+        " (SELECT max(t.seq) FROM hub.session_transition t WHERE t.session_id = s.id) WHERE s.id = %s",
+        session,
+    )
     jobs.recheck(ops.hub.app.state.hub)
     assert _task(ops, task) == ("closed", "completed", "agent")
 

@@ -49,9 +49,9 @@ registration runs in one transaction:
      and only a task's handling the other);
    - H3 the type is known (`agent_hub.operations.types`) - else `rejected` (`unknown_type`);
    - H3a the label `ci` (ADR-983, `agent_hub.operations.labels`): a type that sets labels is `rejected` with
-     `runner_outdated` when its registration names no `label_ci` (fail closed: the hub never sees the parameters; a
-     device that does not know the code reads `params_invalid`, `agent_hub.compat`), and with `label_forbidden` when
-     its facts say the labels would add `ci` while the
+     `runner_outdated` when its registration names no `label_ci` or no `person` in it (fail closed: the hub never sees
+     the parameters; a device that does not know the code reads `params_invalid`, `agent_hub.compat`), and with
+     `label_forbidden` when its facts say the labels name a person to wait for, or would add `ci` while the
      target does not carry it and no defect-free Review 1 names the pull request's current head - before anything is
      forwarded to a device;
    - H3b one review comment of a kind per head (ADR-1145, `agent_hub.operations.reviews`): a type that can write a
@@ -308,7 +308,7 @@ from agent_hub.macbooking import registration as mac_registration
 from agent_hub.macbooking import store as mac_store
 from agent_hub.merging import requests as merge_requests
 from agent_hub.milestones import operations as milestone_ops
-from agent_hub.models import access, occasions
+from agent_hub.models import access
 from agent_hub.notifications.rules import Notification
 from agent_hub.operations import (
     child_refusal,
@@ -629,6 +629,9 @@ class Outcome:
     effects: Effects = field(default_factory=Effects)
     notices: list[Notification] = field(default_factory=list)
     """Notification rows the registration wrote (a milestone's transition, ADR-1049), published after the commit."""
+    ended_merges: list[UUID] = field(default_factory=list)
+    """The hub's merge requests that gave way to a `github.merge` (`merge_requests.for_task`), noted for the
+    coordinator after the commit (`merge_requests.note_ended`)."""
 
 
 CAPTURE = "capture"
@@ -2298,7 +2301,7 @@ def _answer_work(
     if decided.accepted:
         # ADR-1259 section 3: the tag of the task's pull request the hub matched, which the device carries out
         outcome.body.update(dispatch.answer(decided.dispatched))
-        outcome.body.update(_merge_answer(connection, request, task, now=now))
+        outcome.body.update(_merge_answer(connection, request, task, now=now, ended=outcome.ended_merges))
         # H3e (WP-29b): the hub's own writer marks the draft ready (`agent_hub.prflow.ready`); the device writes nothing
         if readying.record(connection, decided.readied, decided.operation, now):
             outcome.body.update(readying.answer(request.type, request.ready_target))
@@ -2366,19 +2369,20 @@ def _merge_target(request: RegistrationRequest) -> merge_requests.Target | None:
 
 
 def _merge_answer(
-    connection: Connection, request: RegistrationRequest, task: TaskRow, *, now: datetime
+    connection: Connection, request: RegistrationRequest, task: TaskRow, *, now: datetime, ended: list[UUID]
 ) -> dict[str, Any]:
     """H3d (module docstring, ADR-1905): an accepted `github.merge` asks the hub's merge request of the task owner - the
     person the session acts for (`_asker`, KONZEPT E-72) - for exactly its `merge_target` of the session's own task,
     with the operation's ID as the request's idempotency key, pins the answer with the operation
     (`merge_requests.for_task`) and answers it as `merge_request`: the request, or its refusal `{error, reason?}`.
     Empty for every other type. The device executes nothing of it: its executor returns this answer
-    (`agent_runner.github.merge_answer`)."""
+    (`agent_runner.github.merge_answer`). `ended`: `Outcome.ended_merges`."""
     target = _merge_target(request)
     if target is None:
         return {}
+    operation = UUID(request.operation_id)
     answer = merge_requests.for_task(
-        connection, _asker(task), task.wg_id, task.id, target, operation=UUID(request.operation_id), now=now
+        connection, _asker(task), task.wg_id, task.id, target, operation=operation, now=now, ended=ended
     )
     return {MERGE_ANSWER: answer}
 
@@ -2703,7 +2707,9 @@ def _register(
     )
     _check_session(request, session)
     if request.type == SUBAGENT_REQUEST and request.github_identity is not None:
-        identities.require_feature(connection, session.org_id, root_key)
+        # without a lock: the events above hold the organization's row against an append to its log, and a write of its
+        # credentials holds that row while it waits for the audit lock this registration has
+        identities.require_feature(connection, session.org_id, root_key, share=False)
     operation = UUID(request.operation_id)
     inserted = connection.execute(
         "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
@@ -2734,10 +2740,6 @@ def _register(
     add_transition(connection, operation, "received", None, at=requested_at, by_id=device)
     task, responsible = _held_tasks(connection, request, session, switches=switches)
     session_state = _held_state(connection, request, task, device)
-    if request.type == SUBAGENT_REQUEST:
-        # an own login stored before counts for the child - its program, its device and its access -, also while the row
-        # of the queue it left is still open (#4724)
-        occasions.end_stored(connection, task.owner_id, now)
     parent = Parent(id=UUID(request.session_id), device_id=device, vm_id=session.vm_id, depth=session.depth)
     # H4c (ADR-1259, ADR-1191): one lookup per registration, reused for the refusal and the answer
     dispatched = dispatch.decide(

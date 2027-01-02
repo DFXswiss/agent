@@ -281,8 +281,11 @@ def org_row(connection: Connection, org_id: UUID, *, lock: bool = False, share: 
 
 
 def org_row_shared(connection: Connection, org_id: UUID) -> Callable[[], OrgRow | None]:
-    """`org_row` with `share`, its answer read by the returned call, for a statement that goes out in a pipeline."""
-    asked = connection.execute(f"SELECT {_ORG_COLUMNS} FROM hub.org WHERE id = %s FOR SHARE", (org_id,))
+    """The org row `FOR KEY SHARE`, its answer read by the returned call, for a statement that goes out in a pipeline:
+    the lock of every stored event. An append to the organization's log (`lock`) waits for it and it for the append, as
+    with `share`; a write of the organization's credentials (`agent_hub.credentials.records.lock_owner`), which decides
+    nothing about an event, does not."""
+    asked = connection.execute(f"SELECT {_ORG_COLUMNS} FROM hub.org WHERE id = %s FOR KEY SHARE", (org_id,))
 
     def read() -> OrgRow | None:
         record = asked.fetchone()
@@ -291,13 +294,15 @@ def org_row_shared(connection: Connection, org_id: UUID) -> Callable[[], OrgRow 
     return read
 
 
-def org_rows(connection: Connection, org_ids: Iterable[UUID | str]) -> list[OrgRow]:
-    """The rows of those of `org_ids` that are organizations, by ID, in one statement and without a lock."""
+def org_rows(connection: Connection, org_ids: Iterable[UUID | str], *, lock_free: bool = False) -> list[OrgRow]:
+    """The rows of those of `org_ids` that are organizations, by ID, in one statement and without a lock; with
+    `lock_free` those another transaction holds no lock on, locked as `org_row` does with `lock`, without a wait."""
     wanted = sorted({str(org) for org in org_ids})
     if not wanted:
         return []
+    suffix = " FOR UPDATE SKIP LOCKED" if lock_free else ""
     rows = connection.execute(
-        f"SELECT {_ORG_COLUMNS} FROM hub.org WHERE id = ANY(%s::uuid[]) ORDER BY id", (uuid_array(wanted),)
+        f"SELECT {_ORG_COLUMNS} FROM hub.org WHERE id = ANY(%s::uuid[]) ORDER BY id{suffix}", (uuid_array(wanted),)
     ).fetchall()
     return [_org(record) for record in rows]
 

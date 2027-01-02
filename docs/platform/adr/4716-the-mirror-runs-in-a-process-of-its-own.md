@@ -63,6 +63,7 @@ So this decision removes both.
    - the reconciliation reads GitHub's list once more, its earlier first page writes nothing over a later one, and each pull request is read by one of the two (section 4).
 6. **No work is lost** by a crash, a stop or a takeover, because a job finds its work in the database: the stored deliveries after the position, the reports not folded, the repositories whose reconciliation is due.
    A pass cut in the middle rolls its transaction back.
+   So is a check result a reader still waits for, because an older answer of GitHub took it back: the transaction that stores that answer writes it to `hub.core_pull_awaited`, and the next holder goes on waiting (`agent_hub.pulls.awaiting`).
 7. A pass beyond its bound (120 seconds for the projector and the fold, 600 for the jobs that wait for GitHub) cannot be ended from outside its thread, so the mirror process ends itself and is started again.
    The hub does not end itself for it, since it answers the requests: while it runs the lanes, such a pass keeps the duty of its one job until the hub restarts ([runbook](../runbooks/hub-operation.md#31-the-mirror-process-adr-4716)).
 8. The next holder of the reconciliation begins where the last one stood: each repository is due 60 seconds after `hub.core_repo.reconciled_at`, so a takeover lets none grow older than that and the time of the takeover.
@@ -90,6 +91,7 @@ Each part that lived in the memory of one process, and its form between two:
   The other reader does not wait for it: it goes on, and the pull request comes back in its next pass; after 60 seconds it reads it all the same, for an owner that stands still.
   With the read in hand a reader looks again whether it is answered: by a read that began when the reason arose or later, and for what the reconciliation found also by a row that no longer differs from what GitHub listed.
   Only the reader that read it last asks again for a merge state GitHub still computes, and an answer older than the stored one is not written.
+  A result the hub's reader waits for (reason `outdated`) is the exception: no read of the other one settles it, since each judges the answers of its own reads, so that pull request is read once more.
 - **A change without an event.**
   What the reconciliation writes and no delivery had brought is a defect of the event path, logged as `metric pulls_reconcile_lost` with the repository and the pull request or branch.
   A moved branch is judged 5 seconds after it was found, since GitHub does not say when it moved: it is lost when no push of it was delivered until then (`hub.core_branch.pushed_sha`).
@@ -124,9 +126,10 @@ Each part that lived in the memory of one process, and its form between two:
   The times are those of the hub's clock; both processes run on one host.
 - **The repositories an installation reaches** come from `hub.installation_reach`, which the hub keeps, so the second process does not list them again.
 - **The changed pull requests** (`pulls.told`, and with it the wake of `pulls.ready`) and the request to decide again (`heads.decide_again`) go over PostgreSQL's `NOTIFY` on the channel `hub_mirror` (`agent_hub.mirror.link`), so an event the reconciliation finds still begins a build at once.
+  A change that names no pull request and only outdates stored views (`pulls.told.outdated`) says so in its message, and the hub wakes `evaluation.decide` alone (#5145).
   The hub's interval stays the safety net for a lost notification, and after each connect the hub looks at everything once.
 - **The repositories of which a listed branch changed** (`agent_hub.pulls.redbranch.told`, [ADR-4679](4679-the-hub-names-a-red-branch-with-its-cause.md)) go over the same channel, so the end of a workflow run or a reconciled branch begins the hub's job `pulls.red_branches` at once.
-  A lost message leaves the branch to that job's sweep of every minute.
+  After a lost connection the hub sweeps every branch at once; a message lost without one leaves the branch to that job's sweep of every minute.
 - **The pull requests whose stored merge level an event may have changed** (`agent_hub.automerge.asked`, [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md)) go over the same channel, so the job `automerge.merge_after` of the hub stores them at once.
 - **The one more read of a repository** whose lost delivery GitHub cannot give any more, or nobody may judge ([ADR-2032](2032-webhook-deliveries-replace-github-reads.md)), is asked for by the ledger's comparison and done by the hub's reader, whose queue lives in the hub's memory.
   The mirror process sends it over the same channel (`pulls.queue.read_repository`); the hub that runs the lanes itself queues it directly, so it is read once in either case.
@@ -159,13 +162,13 @@ The exchanged guards bound the sum: both processes pause at the same reading.
 
 **The connections.**
 
-- The hub: 10 for devices, 10 general, 1 of the live bus, 1 of the duty and at most 8 of the lanes, 30.
+- The hub: 18 for devices (ADR-048, amendment of 2027-01-02), 10 general, 1 of the live bus, 1 of the duty and at most 8 of the lanes, 38.
   The reader's ownership of a read takes one of the general ones while it reads, and the locks of its reconciliations one more while one that an event asked for is under way.
   The general pool does not grow for it: at its limit the reader waits 1 second for that connection and then reads without the lock.
 - The mirror process: at most 8 of the lanes (a job each, the ownership of a read, the locks of the reconciliations under way and the messages) and 1 of the duty, 9, and 18 while two of them run during a release.
 - The relay process of #4674: none.
 
-That is at most 48 of the 97 the database gives (`max_connections` 100, 3 reserved).
+That is at most 56 of the 97 the database gives (`max_connections` 100, 3 reserved).
 While a mirror process runs the lanes, the hub's lane pool rests at one connection.
 
 ## 5. The fold catches up
@@ -196,9 +199,11 @@ The hub's stand-in is silent by design, so without that alarm nobody would see i
 **Which lock.**
 `pulls.merge_obligations`, `attention.recheck`, `models.access_pending`, `models.access_review` and `monitor.sweep` all waited for the one global audit lock (`audit.chain.AUDIT_LOCK`).
 `pulls.merge_obligations` also has a lock of its own, which only another pass of the same job holds.
-`openpulls.sweep`, whose orders are written to the audit chain, waits by the same rules: six jobs follow this section.
-A seventh, `models.access_children`, made the first decisions of subagents; since #4724 the registration of a subagent makes them in its own transaction.
-The net behind it, `sessions.first_start`, waits for the audit lock only as the first lock too, longer after each pass that did not get it, and a pass ends at the first refusal.
+`openpulls.sweep` and `openpulls.step` ([ADR-1517](1517-no-open-pull-request-without-a-working-session.md) section 12), whose orders are written to the audit chain, wait by the same rules: these seven jobs follow this section.
+An earlier one, `models.access_children`, made the first decisions of subagents; since #4724 the registration of a subagent makes them in its own transaction.
+The net behind it, `sessions.first_start`, waits for the audit lock only as the first lock too, and a pass ends at the first refusal.
+Its wait is 80 ms, 320 ms after a pass that did not get the lock, and 2,000 ms after two or more of them in a row.
+The worker of `hub.access_pending`, which drains the queue right after an answer, tries a row with the same three waits, the one of 2,000 ms for the audit lock alone.
 The audit rows of the device streams use the same waits without being a job (`stream.backlog.Rows`): one background task of the hub writes them together, in their order, with one thread and one connection at a time, and tries again 0.1 seconds after a refusal.
 
 **Who holds it.**
@@ -219,8 +224,8 @@ This is read from the code and from the sum of the waits; who held the lock in a
    Its first step, which ends the runs of monitors that may no longer run, needs no look: it changes only rows that are due and never takes the audit lock, unless it was refused a row several times (point 2).
    `models.access_pending` looks at each session of a row, those of a reading when it finds them.
    The row of a stored own login looks first whether there is a block to end, and locks only then.
-   Two parts take the lock without a look: the notice of `models.access_review` to the admins of an organization with a waiting session, and `openpulls.sweep` for each open pull request with a responsible task.
-   The last one only tried the lock for a while, so behind a queue it ended each decision as `busy` and did not come back sooner than its interval; it waits by point 2 again.
+   Two parts take the lock without a look: the notice of `models.access_review` to the admins of an organization with a waiting session, and `openpulls.sweep` and `openpulls.step` for each open pull request with a responsible task they decide.
+   `openpulls.sweep` only tried the lock for a while, so behind a queue it ended each decision as `busy` and did not come back sooner than its interval; it waits by point 2 again.
 2. **Wait briefly.**
    Each step is a transaction whose waits for a lock are bounded (`agent_hub.jobs.turns`, PostgreSQL's `lock_timeout`): to 80 ms in the first two tries, then to 160, 320, 640, 1,280 and at most 2,560 as it is refused again.
    A refused step is rolled back whole.
@@ -228,7 +233,7 @@ This is read from the code and from the sum of the waits; who held the lock in a
 3. **End early, come back soon.**
    A pass ends after three refused steps, or once a second went into steps that were refused or that got their lock with a longer wait than the first 80 ms.
    A row of `models.access_pending` decides each of its sessions in a transaction of its own, so it stops between two of them by the same rule and goes on with the rest in the next pass.
-   A stored own login that ends a block first locks its tasks; the pass may stop after that too, and the next one does not repeat it.
+   A stored own login that ends a block first locks the tasks of the sessions whose refusals made it; the pass may stop after that too, and the next one does not repeat it.
    So the long waits hold a thread and a connection for less than 3.6 seconds in each part of a job; `monitor.sweep` has three parts, `attention.recheck` and `models.access_review` have two.
    The parts do not share one bound, since a busy first part would then keep the next one from its turn.
    A step that gets its lock within its first 80 ms does not count: it finishes work, and a pass without long waits is not cut.
@@ -237,7 +242,7 @@ This is read from the code and from the sum of the waits; who held the lock in a
    The refused steps come first in the next pass with a longer wait, and PostgreSQL grants a lock in the order of the waits.
    A refused wait loses its place in that order, so a step gets its turn once its wait outlasts the writers that queue before it.
    Up to 11 sessions waited at once in production; the longest wait is enough while they hold the lock for less than 230 ms each.
-   With a first bound of 320 ms, a queue of eight writers of 80 ms kept every step out; the tests of the six jobs and of `sessions.first_start` now run each of them beside such a queue until all of its work is done, each part once.
+   With a first bound of 320 ms, a queue of eight writers of 80 ms kept every step out; the tests of the seven jobs and of `sessions.first_start` now run each of them beside such a queue until all of its work is done, each part once.
    The stream's rows have no such test: theirs shows the longer wait after each refusal and that every row is written in its order.
    A queue that holds the lock for more than 2.5 seconds together still keeps the steps out: they stay due and are tried again every 8 seconds, and the metrics of the lock waits show it.
    The order is kept in memory alone; what is due every pass reads from the database, so a restart loses no work.

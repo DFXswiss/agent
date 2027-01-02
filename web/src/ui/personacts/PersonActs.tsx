@@ -12,9 +12,10 @@
 //   workgroup to the open page at once. Only the timer below leaves such an organization out, unless its newest read
 //   failed or did not answer yet.
 // - The right is GitHub's own for the person's account, which the hub reads in the background. The page names the account
-//   to the hub from the person's sealed record once each time it is opened (`nameAccountId`), so another account the
-//   person connected since takes the place of the old one, whose right is then offered no more. For a pull request
-//   outside the kept repositories the hub reads nothing before GitHub confirmed that account (`useProof`).
+//   to the hub from the person's sealed record once each time it is opened (`reportAccount`, which names a failure to
+//   the person), so another account the person connected since takes the place of the old one, whose right is then
+//   offered no more. For a pull request outside the kept repositories the hub reads nothing before GitHub confirmed
+//   that account (`useProof`).
 // - Only an account the person connected themselves counts (`useOwnAccount`). Without one the section says so and offers
 //   the connection: it shows no right and offers no act, also when the hub knows the right of an account an operator
 //   installed for the person. A release needs none of this (ADR-1821 section 7). For organizations that know nothing
@@ -39,11 +40,11 @@ import {
   loadAct,
   loadActs,
   loadRuns,
-  nameAccountId,
   type Offer,
   type Order,
   type PersonAct,
   type PersonActs as Answer,
+  reportAccount,
   type Run,
   RUN_UNREAD,
   WORKFLOW,
@@ -109,7 +110,7 @@ function useActs(org: string, pull: PullRef) {
   const changes = usePullChanges(org);
   const absent = useRef(false);
   const asked = useRef<number | null>(null);
-  // the reads started, and the one shown (as in `ReleaseReviews.tsx`): an older answer that arrives late never replaces a
+  // the reads started, and the one shown (as in `release/useRelease.ts`): an older answer that arrives late never replaces a
   // newer one, and a new frame never takes away the answer that is on its way
   const newest = useRef(0);
   const shown = useRef(0);
@@ -171,10 +172,7 @@ function useActs(org: string, pull: PullRef) {
   useEffect(() => {
     if (known === undefined || id === null || named.current) return;
     named.current = true;
-    nameAccountId(app.tasks, id).then(
-      () => id !== known && reload(),
-      () => undefined,
-    );
+    void reportAccount(app.tasks, id).then((reported) => reported && id !== known && reload());
   }, [app, known, id, reload]);
   // the hub may still know the right of another account: it is not this person's until the new one was named and read
   const own = id !== null && id === known;

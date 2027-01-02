@@ -16,30 +16,36 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import datetime, timedelta
+from itertools import product
 from typing import Any
 from uuid import UUID
 
 import pytest
 
-from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.encoding import format_time, parse_time
 from agent_hub.models import access, limits, occasions
 from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import (
+    FABLE,
     LATER,
     T0,
     _candidates,
+    _child,
     _current,
     _decide,
     _further,
     _limit,
+    _log,
     _read,
+    _session,
     _settings,
 )
 from tests.platform.hub.models.test_deferral import _placed
-from tests.platform.hub.models.test_limits import _effects, _held, _now, _observe, _wait
+from tests.platform.hub.models.test_limits import _effects, _held, _now, _observe, _record_reading, _wait
 from tests.platform.hub.usage.support import window
+from tests.platform.kind_cases import KINDS, each_kind
 
 HOURS = 4 * 3600
 """The wait a provider names for a used-up five-hour window."""
@@ -281,13 +287,15 @@ def test_a_429_of_a_used_up_subscription_is_no_act_of_its_session(keys: Keys) ->
     assert _on(keys, one, two) == [third, third]
 
 
+@each_kind()
 def test_the_refusals_of_a_session_that_resumes_on_its_only_subscription_make_a_streak(
-    keys: Keys, monkeypatch: pytest.MonkeyPatch
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
 ) -> None:
     """A session without another subscription waits for its own one after each `429` and resumes there, each time by a
     new order. None of these orders puts it on another access, so none starts a new grace: its refusals right after
     each resumption count, and the third within the window marks the subscription used up for everybody. Red before:
     every refusal after the first was within the grace of the order that ended the wait, so no mark was ever made."""
+    keys.kind = subscription_kind
     monkeypatch.setattr(access, "SPREAD", timedelta(0))  # the session resumes at the end of its wait, not later
     only = _further(keys, keys.bill.scene.writer.id, 20)
     session = _placed(keys)[0]
@@ -305,6 +313,374 @@ def test_the_refusals_of_a_session_that_resumes_on_its_only_subscription_make_a_
     assert _effects(keys, session) == ["deferred", "counted", "counted"]
     assert [row[0] for row in _held(keys, only)] == ["deferred", "exhausted"]
     assert _held(keys, only)[1][1] == _now(keys) + limits.PROBE
+
+
+def _running_child(keys: Keys) -> str:
+    """A subagent that runs on a subscription (its runner reported the access), with its first order decided now."""
+    child = _child(keys, _session(keys), model_access="subscription")
+    _decide(keys, child, _now(keys), applied=True)
+    return child
+
+
+def _stored(keys: Keys, session: str) -> list[tuple[Any, ...]]:
+    """`(kind, key, applied)` of every order of the session, in order."""
+    return [(row[2], row[4], row[7]) for row in _log(keys, session)]
+
+
+def _put(keys: Keys, session: str, seq: int) -> tuple[Any, ...]:
+    """`(key, number of the order the grace begins with, before)` of the order `seq` (`limits.ordered_before`)."""
+    with keys.hub.pool.connection() as connection:
+        found = limits.ordered_before(connection, UUID(session), seq)
+    assert found is not None
+    begun = "SELECT seq FROM hub.access_decision WHERE session_id = %s AND decided_at = %s"
+    return found[0], [row[0] for row in keys.rows(begun, session, found[1])], found[2]
+
+
+@each_kind()
+def test_the_refusals_of_a_subagent_that_resumes_on_its_only_subscription_make_a_streak(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, subscription_kind: str
+) -> None:
+    """A subagent waits with an order that names no access and is stored as not applied. It provisions nothing, so the
+    order back onto the same subscription starts no new grace and no other access came before. Red before: that order
+    was taken for another access, so every refusal after the first was graced and no mark was ever made."""
+    keys.kind = subscription_kind
+    monkeypatch.setattr(access, "SPREAD", timedelta(0))  # the session resumes at the end of its wait, not later
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    child = _running_child(keys)
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    for resumed in range(3):
+        if resumed:
+            _wait(keys, limits.SHORTEST_WAIT.total_seconds())
+            occasions.review(keys.hub)
+        seq = _current(keys, child)[0]
+        assert seq == 1 + 2 * resumed
+        assert _on(keys, child) == [only]
+        assert _observe(keys, child, "429", seq=seq, retry_after=30) == ("ok", None)
+        assert _current(keys, child)[1:4] == (None, None, None)
+        assert _current(keys, child)[4] is not None
+    assert _stored(keys, child) == [("subscription", only, True), (None, None, False)] * 3
+    assert _effects(keys, child) == ["deferred", "counted", "counted"]
+    assert [_put(keys, child, seq) for seq in (1, 3, 5)] == [(only, [1], False)] * 3
+    # a waiting order itself names no access
+    assert _put(keys, child, 2)[0] is None
+    assert [row[0] for row in _held(keys, only)] == ["deferred", "exhausted"]
+    assert _held(keys, only)[1][1] == _now(keys) + limits.PROBE
+
+
+@each_kind()
+@pytest.mark.parametrize("status", ["401", "403", "429"])
+def test_a_move_after_a_wait_without_an_access_has_the_grace_of_its_own_order(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, status: str, subscription_kind: str
+) -> None:
+    """A subagent ran on a first subscription, waited 600 s with an order without an access and was put on a second
+    one: a refusal some seconds after that move may still answer a request on the first. The grace is that of the order
+    on the second, not of the wait before it."""
+    keys.kind = subscription_kind
+    monkeypatch.setattr(access, "SPREAD", timedelta(0))
+    writer = keys.bill.scene.writer.id
+    first = _further(keys, writer, 20)
+    child = _running_child(keys)
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    assert _observe(keys, child, "429", retry_after=600) == ("ok", None)
+    assert _on(keys, child) == [None]
+    _wait(keys, 300)  # the second one is stored long before its refusal: no race with a renewal
+    second = _further(keys, writer, 5)
+    _wait(keys, 300)
+    occasions.review(keys.hub)
+    assert _stored(keys, child) == [("subscription", first, True), (None, None, False), ("subscription", second, True)]
+    _wait(keys, 5)
+    assert _observe(keys, child, status, seq=3) == ("ok", None)
+    assert _effects(keys, child) == ["deferred", "grace"]
+    assert _put(keys, child, 3) == (second, [3], True)
+    assert _held(keys, second) == []
+
+
+@each_kind()
+@pytest.mark.parametrize("status", ["401", "403"])
+def test_a_first_placement_after_an_order_without_an_access_blocks_a_dead_token(
+    keys: Keys, status: str, subscription_kind: str
+) -> None:
+    """A session whose first order named no access, because its only subscription was blocked, ran on nothing before its
+    first real placement: a refusal some seconds after that one is a fact about this subscription and blocks it. Red
+    before: the order without an access counted as another one, so the refusal was graced."""
+    keys.kind = subscription_kind
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    _limit(keys, only, "blocked", _session(keys), at=_now(keys), until=_now(keys) + timedelta(seconds=300))
+    session, order = _placed(keys)
+    assert order.kind is None
+    _wait(keys, 600)
+    occasions.review(keys.hub)
+    assert _stored(keys, session) == [(None, None, False), ("subscription", only, True)]
+    _wait(keys, 5)
+    assert _observe(keys, session, status, seq=2) == ("ok", None)
+    assert _effects(keys, session) == ["blocked"]
+    assert _put(keys, session, 2) == (only, [2], False)
+    assert ("blocked", None, None) in _held(keys, only)
+
+
+def _model(keys: Keys, session: str) -> str:
+    """The model the hub decides the session's access for."""
+    with keys.hub.pool.connection() as connection:
+        facts = access.facts_of(connection, session, _now(keys), keys.hub.config.platform_root_key)
+    assert facts is not None
+    assert facts.model is not None
+    return facts.model
+
+
+@each_kind()
+@pytest.mark.parametrize("dated", [59, 0, -700, 60], ids=["second-59", "first-order", "long-before", "past-the-grace"])
+@pytest.mark.parametrize("status", ["401", "403", "model_not_in_plan", "429"])
+def test_a_refusal_dated_long_before_the_order_it_names_means_what_it_meant(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch, status: str, dated: int, subscription_kind: str
+) -> None:
+    """A subagent on its only subscription is told at once to wait for 240 s, waits without an access and resumes there.
+    Its next refusal is dated `dated` s after its first order, so 181 s or more before the order it names. It ran on
+    no other access, so a dead credential is blocked and a refused model kept, and the hub decides again for it at
+    once. Red before: the read stopped at the first order because that was 240 s older than the third, and took it for
+    a session that may have moved, so these refusals were graced and nobody was decided again. A `429` of a first
+    placement is graced before and after."""
+    keys.kind = subscription_kind
+    monkeypatch.setattr(access, "SPREAD", timedelta(0))  # the session resumes at the end of its wait, not later
+    if subscription_kind == KINDS[0]:
+        _settings(keys, "subscription", FABLE)
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    _wait(keys, 1000)  # the record was written long before every refusal: no renewal race
+    child = _running_child(keys)
+    began = _now(keys)
+    assert _observe(keys, child, "429", retry_after=240) == ("ok", None)
+    assert _on(keys, child) == [None]
+    _wait(keys, 240)
+    occasions.review(keys.hub)
+    assert _stored(keys, child) == [("subscription", only, True), (None, None, False), ("subscription", only, True)]
+    assert _now(keys) - began > timedelta(seconds=240)
+    body = {"session_id": child, "seq": 3, "status": status, "at": format_time(began + timedelta(seconds=dated))}
+    if status == "model_not_in_plan":
+        body["model"] = _model(keys, child)
+    assert keys.status("access_observation", body, keys.device) == ("ok", None)
+    if status == "429":
+        past = dated >= limits.GRACE.total_seconds()
+        assert sorted(_effects(keys, child)) == (["deferred", "grace"] if past else ["grace", "grace"])
+        assert [row[0] for row in _held(keys, only)] == (["deferred"] if past else [])
+        return
+    effect = limits.REFUSED_MODEL if status == "model_not_in_plan" else limits.BLOCKED
+    assert sorted(_effects(keys, child)) == sorted(["grace", effect])
+    assert [row[0] for row in _held(keys, only)] == [effect]
+    # the decision the push left was made: the child waits again and has no access
+    assert _current(keys, child)[0] == 4
+    assert _on(keys, child) == [None]
+
+
+EARLIEST = "0001-01-01T00:00:00.000Z"
+"""The earliest time a body can name; no span can be taken from it (`limits._before`)."""
+
+
+def _earliest(keys: Keys, session: str, status: str, seq: int = 1, **fields: Any) -> Any:
+    """Push an observation of the session dated `EARLIEST`; `(status, error)` of its receipt."""
+    body = {"session_id": session, "seq": seq, "status": status, "at": EARLIEST, **fields}
+    return keys.status("access_observation", body, keys.device)
+
+
+@each_kind()
+def test_a_429_dated_at_the_earliest_time_is_kept_and_the_next_item_is_judged(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """The time of an observation is the device's word, and the earliest one a body can name is a valid one. No grace
+    can be taken from it, so the read has no cutoff and takes the whole log: the `429` is kept as one made before the
+    order and marks nothing, and the next observation of the device is judged as every other. Red before: taking the
+    grace from that time failed, so the item was never kept and its part failed again at every retry."""
+    keys.kind = subscription_kind
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    session, other = _placed(keys)[0], _placed(keys)[0]
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    assert _earliest(keys, session, "429") == ("ok", None)
+    assert _effects(keys, session) == ["grace"]
+    assert _held(keys, only) == []
+    with keys.hub.pool.connection() as connection:
+        found = limits.ordered_before(connection, UUID(session), 1, datetime.min.replace(tzinfo=_now(keys).tzinfo))
+        assert found == limits.ordered_before(connection, UUID(session), 1)
+    # the outbox goes on: the next item of the same device is kept with the effect it has
+    assert _observe(keys, other, "429", retry_after=30) == ("ok", None)
+    assert _effects(keys, other) == ["deferred"]
+    assert [row[0] for row in _held(keys, only)] == ["deferred"]
+
+
+@each_kind()
+def test_an_impossible_date_is_refused_only_for_an_order_the_hub_made(keys: Keys, subscription_kind: str) -> None:
+    """A body may name a date no calendar has. For an order the hub never made the answer stays `not_found`, as it was
+    before the read of the order took the time of the observation; for an order it made the date is what is wrong.
+    Neither is kept, and the next observation of the device is judged as every other. Red before: the date was read
+    first, so the missing order was answered `request_invalid` too."""
+    keys.kind = subscription_kind
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    session = _placed(keys)[0]
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    body = {"session_id": session, "status": "429", "at": "2026-02-31T00:00:00.000Z"}
+    assert keys.status("access_observation", {**body, "seq": 99}, keys.device) == ("rejected", "not_found")
+    assert keys.status("access_observation", {**body, "seq": 1}, keys.device) == ("rejected", "request_invalid")
+    assert _effects(keys, session) == []
+    assert _held(keys, only) == []
+    assert _observe(keys, session, "429", retry_after=30) == ("ok", None)
+    assert _effects(keys, session) == ["deferred"]
+
+
+@each_kind()
+@pytest.mark.parametrize("named", [False, True], ids=["no-version", "its-version"])
+@pytest.mark.parametrize("status", ["401", "403"])
+@pytest.mark.parametrize("source", [SHARED, "own"])
+def test_a_refused_login_dated_at_the_earliest_time_blocks_nothing_and_the_next_item_is_judged(
+    keys: Keys, source: str, status: str, named: bool, subscription_kind: str
+) -> None:
+    """A first placement's `401`/`403` dated at the earliest time was made before the write of its record, as every very
+    early one: it is no fact about the record of now, for a record of the organization (`limits._pool`) and for the
+    owner's own one (`limits._subscription`), with and without the version it names. Red before: taking the guard of a
+    renewal from that time failed, so the item was never kept and the outbox of its device stood still."""
+    keys.kind = subscription_kind
+    writer = keys.bill.scene.writer
+    if source == SHARED:
+        key = _further(keys, writer.id, 20)
+        [(version,)] = keys.rows("SELECT version FROM hub.credential WHERE id = %s", key)
+    else:
+        keys.bill.meter.subscribe(writer)
+        key = keys.own_key(writer.id)
+        [(version,)] = keys.rows("SELECT version FROM hub.credential WHERE owner_id = %s AND is_primary", writer.id)
+    (session, order), (other, _order) = _placed(keys), _placed(keys)
+    assert order.source == source
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    fields = {"record_version": version} if named else {}
+    assert _earliest(keys, session, status, **fields) == ("ok", None)
+    assert _effects(keys, session) == ["none"]
+    assert _held(keys, key) == []
+    assert _observe(keys, other, "429", retry_after=30) == ("ok", None)
+    assert _effects(keys, other) == ["deferred" if source == SHARED else "counted"]
+
+
+@each_kind()
+@pytest.mark.parametrize("status", ["401", "403"])
+def test_a_refusal_of_a_removed_record_dated_at_the_earliest_time_is_its_sessions_one_act(
+    keys: Keys, status: str, subscription_kind: str
+) -> None:
+    """A removed record has no write, so a first placement's `401`/`403` of it blocks it whatever its date, and the next
+    one of the session, dated as early, finds that act (`limits._ACTED`). Red before: taking `limits.ONE_ACT` from that
+    time failed, so the item was never kept and the outbox of its device stood still."""
+    keys.kind = subscription_kind
+    only = _further(keys, keys.bill.scene.writer.id, 20)
+    session, other = _placed(keys)[0], _placed(keys)[0]
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    keys.execute("DELETE FROM hub.credential WHERE id = %s", only)
+    assert _earliest(keys, session, status) == ("ok", None)
+    assert _effects(keys, session) == ["blocked"]
+    assert _held(keys, only) == [("blocked", None, None)]
+    assert _earliest(keys, session, status) == ("ok", None)
+    assert sorted(_effects(keys, session)) == ["blocked", "limited"]
+    assert _observe(keys, other, "429", retry_after=30) == ("ok", None)
+    assert _effects(keys, other) == ["deferred"]
+    assert [row[0] for row in _held(keys, only)] == ["blocked", "deferred"]
+
+
+@each_kind()
+def test_a_long_wait_dated_at_the_earliest_time_marks_nothing_and_the_next_item_is_judged(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """A `429` of a session that moved, with hours of wait and dated at the earliest time: no mark of its former access
+    ends at the end of that wait, so it is graced and not `late` (`limits._late`). Red before: taking
+    `limits.LONGEST_WAIT` from that time failed, so the item was never kept and the outbox of its device stood still."""
+    keys.kind = subscription_kind
+    (session, other), _former, now_on, _spare = _moved(keys, 2)
+    _wait(keys, limits.GRACE.total_seconds() + 1)
+    assert _earliest(keys, session, "429", seq=2, retry_after=HOURS) == ("ok", None)
+    assert _effects(keys, session) == ["grace"]
+    assert _held(keys, now_on) == []
+    assert _observe(keys, other, "429", seq=2, retry_after=30) == ("ok", None)
+    assert _effects(keys, other) == ["deferred"]
+    assert [row[0] for row in _held(keys, now_on)] == ["deferred"]
+
+
+@each_kind()
+def test_a_reading_dated_at_the_earliest_time_ends_no_wait_and_the_next_reading_is_judged(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """A late reading of a subscription that has a newer one, free and dated at the earliest time, was taken before the
+    refusal whose wait holds, so the mark stays; the device's next reading, settled after the refusal, ends it
+    (`limits.read`). Red before: taking `limits.SETTLED` from that time failed, so the item was never kept and the
+    outbox of its device stood still."""
+    keys.kind = subscription_kind
+    record = _further(keys, keys.bill.scene.writer.id)
+    _record_reading(keys, record, _now(keys))
+    until = _now(keys) + timedelta(seconds=HOURS)
+    _limit(keys, record, "exhausted", _session(keys), at=_now(keys), until=until)
+    keys.execute("UPDATE hub.access_limit SET reason = %s WHERE access_key = %s", limits.RETRY_AFTER, record)
+    _record_reading(keys, record, parse_time(EARLIEST))
+    assert _held(keys, record) == [("exhausted", until, None)]
+    settled = _wait(keys, limits.SETTLED.total_seconds())
+    _record_reading(keys, record, settled)
+    assert _held(keys, record) == [("exhausted", until, settled)]
+
+
+STEP = timedelta(seconds=50)
+"""The time between two orders of `_histories`: two of them are within `limits.GRACE`, three are not."""
+OFF = (60, 59, 0, -130, -700)
+"""When an observation is made, in seconds after the order it names: also far beyond any clock's error."""
+
+
+def _histories(keys: Keys, session: str, only: str, other: str) -> list[tuple[str | None, bool, datetime]]:
+    """`(key, applied, decided_at)` of the orders of a session, in which every three kinds of order follow each other:
+    on a subscription, without an access, on another one, and on the first one but not carried out."""
+    named = {"stays": (only, True), "waits": (None, False), "other": (other, True), "not carried out": (only, False)}
+    made = []
+    for seq, name in enumerate([*["stays"] * 6, *(one for three in product(named, repeat=3) for one in three)], 1):
+        key, applied = named[name]
+        made.append((key, applied, _now(keys) + seq * STEP))
+        keys.execute(
+            "INSERT INTO hub.access_decision (id, session_id, seq, org_id, device_id, trigger, kind, source, chosen,"
+            " candidates, applied, decided_at) VALUES (gen_random_uuid(), %s, %s, %s, %s, 'start', %s, %s, %s, '[]',"
+            " %s, %s)",
+            session,
+            seq,
+            keys.org,
+            keys.device.id,
+            None if key is None else "subscription",
+            None if key is None else SHARED,
+            *made[-1],
+        )
+    return made
+
+
+def _whole(orders: list[tuple[str | None, bool, datetime]]) -> tuple[str | None, datetime, bool]:
+    """What `limits.ordered_before` gives for the last of `orders` when it reads every one of them."""
+    key, applied, decided = orders[-1]
+    others = [n for n, (one, done, _at) in enumerate(orders[:-1]) if one is not None and (not done or one != key)]
+    after = orders[others[-1] + 1 :] if others else orders
+    provisioned = min([decided, *(at for one, _done, at in after if one is not None)])
+    return key if applied else None, provisioned, bool(others)
+
+
+@each_kind()
+def test_the_bounded_read_gives_every_observation_the_grace_of_the_whole_log(
+    keys: Keys, subscription_kind: str
+) -> None:
+    """For every order of `_histories` and every time of `OFF`: within the grace the read gives exactly the time and
+    the `before` of the whole log, and past the grace a time that is past it as well, where `before` is not asked
+    (`limits._judge`). Without a time it gives what the whole log gives."""
+    keys.kind = subscription_kind
+    writer = keys.bill.scene.writer.id
+    session = _session(keys)
+    orders = _histories(keys, session, _further(keys, writer, 20), _further(keys, writer, 65))
+    differ = 0
+    with keys.hub.pool.connection() as connection:
+        for seq in range(1, len(orders) + 1):
+            whole = _whole(orders[:seq])
+            assert limits.ordered_before(connection, UUID(session), seq) == whole, seq
+            for off in OFF:
+                at = orders[seq - 1][2] + timedelta(seconds=off)
+                found = limits.ordered_before(connection, UUID(session), seq, at)
+                assert found is not None
+                assert found[0] == whole[0]
+                if at - whole[1] < limits.GRACE:
+                    assert found == whole, (seq, off)
+                else:
+                    assert at - found[1] >= limits.GRACE, (seq, off)
+                    differ += found != whole
+    assert differ  # the read did end early for some
 
 
 # --- the reading that ends a provider's wait ---

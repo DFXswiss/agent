@@ -16,14 +16,23 @@
     ["pulls_unnamed", "integer"],
     ["checks", "ARRAY"],
     ["before_lists", "boolean"],
-    ["late_checks", "ARRAY"]
+    ["late_checks", "ARRAY"],
+    ["pulls_total", "integer"]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE"],
+  "triggers": [
+    ["core_branch_red_cause_pulls_total", "O", ["row", "before", "insert", "update"], "core_branch_red_cause_pulls_total"]
+  ],
   "notes": {
+    "triggers": [
+      "the number of the pull requests in question, counted when they are written, for every writer (migration",
+      "20270101073000_core_branch_stored_figures; 1 = row, 2 = before, 4 = insert, 16 = update of pulls or its number)"
+    ],
     "columns": [
       "one cause of a red phase with its own begin and end, the commit that brought it, the last one without it and the",
       "numbers of the pull requests between them; `entries` names rows of the lists by list and entry (ADR-4679, migration",
-      "20261231070500_core_branch_red)"
+      "20261231070500_core_branch_red); how many pull requests these are (KONZEPT E-101, migration",
+      "20270101073000_core_branch_stored_figures)"
     ]
   }
 }

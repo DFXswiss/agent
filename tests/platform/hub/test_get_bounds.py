@@ -110,6 +110,8 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/github/{owner}/entries": "capped:100",
     # the two reviews of one release pull request and at most `release.review_page.START_IN_MAX` workgroups
     "/v1/orgs/{org}/release-reviews": "capped:10",
+    "/v1/me/attention/organizations": "paged",  # LISTS-ELSEWHERE: `before` and `limit` (1 to 10)
+    "/v1/me/release-reviews": "paged",  # LISTS-RELEASE-REVIEWS: `part`, `before` and `limit` (1 to 10)
     # ADR-3726: the five acts on one pull request and the newest `personacts.store.SHOWN` (10) acts
     "/v1/orgs/{org}/person-acts": "capped:10",
     "/v1/orgs/{org}/person-acts/{act}": ONE,
@@ -136,8 +138,9 @@ BOUNDS: dict[str, str] = {
     # ADR-1516 section 10: a page of every open pull request of the setting's repositories, `after` and `limit` (at most
     # `every.OPEN_ALL_MAX`, 50)
     "/v1/orgs/{org}/pulls/open-all": "paged",
-    # ADR-1516 section 8: one point per slot of 30 minutes of a window of at most 30 days (`pulls.history`)
-    "/v1/orgs/{org}/pulls/open-history": "capped:1440",
+    # ADR-1516 sections 8 and 17: one point per slot of 30 minutes of a window of at most 30 days (`pulls.history`,
+    # `pulls.course`), and the page's total as the last one
+    "/v1/orgs/{org}/pulls/open-history": "capped:1441",
     # ADR-1035 amendment 1: the caller's own ignored pull requests, `pulls.ignores.IGNORE_MAX` per person and org
     "/v1/orgs/{org}/pulls/ignores": "capped:500",
     # ADR-1088 section 13: one `auto_fix` per named pull request, 1 to 50 named (`agent_hub.autofix.routes.PULLS_MAX`)
@@ -458,7 +461,7 @@ BOUNDS: dict[str, str] = {
     "/v1/platform/log": "paged",
     "/v1/support/releases": "paged",
     "/v1/platform/ui-health": "capped:10000",
-    "/v1/platform/alerts": "capped:1428",  # ADR-4754: 68 rules, each with at most 20 series beside its own row
+    "/v1/platform/alerts": "capped:1470",  # ADR-4754: 70 rules, each with at most 20 series beside its own row
     "/v1/platform/fleet": "capped:30000",  # 10 000 devices and VMs, the orgs they name
     # ADR-3035: one point per step of the range, at most 360 (the contracts' maxItems)
     "/v1/platform/fleet/series": "capped:360",

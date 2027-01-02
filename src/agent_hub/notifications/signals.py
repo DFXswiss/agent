@@ -6,6 +6,7 @@
   transaction wrote (with `notify` 0) and the `ping` hint to the device of the session that captured the task with
   `person.request` (ADR-351);
 - `task.state` (sessions): `task.idle` / `task.failed` to the owner; `closed`: `task.reply` (ADR-351);
+- `attention.rested` (attention, ADR-4783): `task.idle` to the owner of a task whose wait ended without a turn;
 - `task.attention` (attention, KOR-39): `task.attention` to the owner; `operator.request` to the operators and
   `device.needed` to the admins (ADR-079);
 - `invite.accepted` (invites): `invite.accepted` to the inviting admin;
@@ -28,20 +29,26 @@ Rows are written in their own transaction, frames and hints are published after 
 
 The model access decisions made again (`agent_hub.models.pending`) have a thread of their own (`LANES`, `DECISIONS`), so
 many of them hold up no notification. The first decision of a subagent is on neither thread (#4724). The work of one
-lane runs in the order it was queued; two lanes do not wait for each other.
+lane runs in the order it was queued; two lanes do not wait for each other. What has to come after the work that waits
+now, with what that work still queues to go on, is queued with `queue_last`: once for all that ask meanwhile, and never
+put off by work that arrives later.
 """
 
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from threading import local as thread_state
 from typing import Any
 from uuid import UUID
 
 from agent_hub import signals
 from agent_hub.db.pool import transaction
 from agent_hub.http import timing
+from agent_hub.jobs.turns import HOLDING_MS, REFUSED, WAITS_MS
 from agent_hub.notifications import pings, rules
 from agent_hub.sessions import prompts
 from agent_hub.stream import presence
@@ -54,8 +61,34 @@ _notifier = ThreadPoolExecutor(max_workers=1, thread_name_prefix=NOTIFICATIONS)
 _decisions = ThreadPoolExecutor(max_workers=1, thread_name_prefix=DECISIONS)
 LANES: Mapping[str, ThreadPoolExecutor] = {NOTIFICATIONS: _notifier, DECISIONS: _decisions}
 """One thread per lane (module docstring), for the life of the process."""
-_pending: list[Future[None]] = []
 Work = Callable[[Any], None]
+LAPS_MAX = 5
+"""How often a piece of `queue_last` goes once more behind what waits, because work of its lane that had begun queued a
+further piece to go on. Then it runs, and once more after that piece: a drain that always goes on never holds it off."""
+
+
+@dataclass
+class _Last:
+    """A piece of `queue_last` that has not begun."""
+
+    behind: int
+    """The newest piece of `queue` of the lane when it was asked for last: a run before that one began is not enough."""
+    laps: int = 0
+
+
+_lock = threading.Lock()
+"""Guards what is queued: `_pending`, `_queued`, `_begun`, `_further` and `_last`."""
+_pending: list[Future[None]] = []
+_queued: dict[str, int] = dict.fromkeys(LANES, 0)
+"""Per lane how many pieces of `queue` there were: the number of the newest one."""
+_begun: dict[str, int] = dict.fromkeys(LANES, 0)
+"""Per lane how many of them began, always in their order: the number of the newest one that did."""
+_further: dict[str, int] = dict.fromkeys(LANES, 0)
+"""Per lane the number of the newest piece that a piece of the same lane queued while it ran, to go on."""
+_last: dict[tuple[str, Work], _Last] = {}
+"""The pieces of `queue_last` that have not begun, each of them queued exactly once."""
+_running = thread_state()
+"""`lane`: the lane whose piece of `queue` this thread runs."""
 
 
 def bind(context: Any) -> None:
@@ -74,12 +107,48 @@ def run(work: Work) -> None:
         LOG.error("notification work failed", exc_info=True)
 
 
+def _submit(lane: str, step: Callable[[str, Work], None], work: Work) -> None:
+    """Hand one piece of work to the lane's thread, under `_lock`. That thread carries no context: its statements count
+    under `signal <lane>` (http.timing)."""
+    _pending[:] = [future for future in _pending if not future.done()]
+    _pending.append(LANES[lane].submit(timing.owned("signal", lane, step), lane, work))
+
+
+def _run_next(lane: str, work: Work) -> None:
+    with _lock:
+        _begun[lane] += 1
+    _running.lane = lane
+    try:
+        run(work)
+    finally:
+        _running.lane = None
+
+
+def _run_last(lane: str, work: Work) -> None:
+    """A piece of `queue_last` at its turn: everything that waited when it was queued has ended, for the lane has one
+    thread. Once more behind what waits now while that work goes on (`LAPS_MAX`), else now. When a piece it has to
+    follow still waits then, it is queued again and runs a second time after that one."""
+    with _lock:
+        last, begun = _last.pop((lane, work)), _begun[lane]
+        goes_on = _further[lane] > begun
+        if goes_on and last.laps < LAPS_MAX:
+            _last[lane, work] = _Last(last.behind, last.laps + 1)
+            _submit(lane, _run_last, work)
+            return
+        if goes_on or last.behind > begun:
+            _last[lane, work] = _Last(last.behind)
+            _submit(lane, _run_last, work)
+    run(work)
+
+
 def _queue(work: Work, lane: str = NOTIFICATIONS) -> bool:
     if _context.get("hub") is None:
         return False
-    _pending[:] = [future for future in _pending if not future.done()]
-    # the lane's thread carries no context: its statements count under `signal <lane>` (http.timing)
-    _pending.append(LANES[lane].submit(timing.owned("signal", lane, run), work))
+    with _lock:
+        _submit(lane, _run_next, work)
+        _queued[lane] += 1
+        if getattr(_running, "lane", None) == lane:
+            _further[lane] = _queued[lane]
     return True
 
 
@@ -91,10 +160,32 @@ def queue(work: Work, lane: str = NOTIFICATIONS) -> bool:
     return _queue(work, lane)
 
 
+def queue_last(work: Work, lane: str = NOTIFICATIONS) -> bool:
+    """Queue `work` behind everything that waits on the lane now. What arrives later never puts it off; only a drain
+    that goes on in several pieces ends first, for at most `LAPS_MAX` rounds of the lane. It waits once at a time: of
+    the calls while the same function waits for its turn, one more run follows for all that came behind further work,
+    and a call after it began queues it again. So a run always begins after the work that waited at a call. False as
+    `queue`."""
+    if _context.get("hub") is None:
+        return False
+    with _lock:
+        waiting = _last.get((lane, work))
+        if waiting is None:
+            _submit(lane, _run_last, work)
+            _last[lane, work] = _Last(_queued[lane])
+        else:
+            waiting.behind = _queued[lane]
+    return True
+
+
 def wait() -> None:
     """Wait until every queued piece of work has run."""
-    while _pending:
-        _pending.pop(0).result()
+    while True:
+        with _lock:
+            if not _pending:
+                return
+            future = _pending.pop(0)
+        future.result()
 
 
 def _whiteboard(entry_id: UUID, event_id: UUID) -> Work:
@@ -118,6 +209,24 @@ def _rows(produce: Callable[[Any, Any], list[rules.Notification]]) -> Work:
     def work(context: Any) -> None:
         with transaction(context.pool) as connection:
             rows = produce(connection, context.clock())
+        rules.publish_rows(rows, context.pool)
+
+    return work
+
+
+def _decided(rule: Callable[[Any, Any, int], list[rules.Notification]], refused: int = 0) -> Work:
+    """`_rows` of a rule that waits for locks, each for at most the milliseconds of its last argument. After a refused
+    wait the rule runs again, behind the work that waits now and with a longer wait, until it gets its turn. No wait is
+    longer than `HOLDING_MS`, so a held lock keeps the lane from its other work for a moment only."""
+
+    def work(context: Any) -> None:
+        wait_ms = min(WAITS_MS[min(refused, len(WAITS_MS) - 1)], HOLDING_MS)
+        try:
+            with transaction(context.pool) as connection:
+                rows = rule(connection, context.clock(), wait_ms)
+        except REFUSED:
+            _queue(_decided(rule, refused + 1))
+            return
         rules.publish_rows(rows, context.pool)
 
     return work
@@ -160,7 +269,13 @@ def on_task_state(_name: str, ids: Mapping[str, Any]) -> None:
     if state == "closed":
         _queue(_reply(str(task), lambda connection: rules.closed_rule(connection, task)))
         return
-    _queue(_rows(lambda connection, _now: rules.task_rule(connection, task, state)))
+    _queue(_decided(lambda connection, _now, wait_ms: rules.task_rule(connection, task, state, wait_ms)))
+
+
+def on_rested(_name: str, ids: Mapping[str, Any]) -> None:
+    """`attention.rested` (`task_id`): what the end of its last turn did not tell while the task waited."""
+    task = ids["task_id"]
+    _queue(_decided(lambda connection, _now, wait_ms: rules.task_rule(connection, task, "idle", wait_ms)))
 
 
 def on_task_attention(_name: str, ids: Mapping[str, Any]) -> None:
@@ -172,8 +287,8 @@ def on_task_attention(_name: str, ids: Mapping[str, Any]) -> None:
         seq=int(ids["seq"]),
         task_state=str(ids["task_state"]),
     )
-    _queue(_rows(lambda connection, now: rules.attention_rule(connection, occasion, now)))
-    _queue(_rows(lambda connection, now: rules.request_rule(connection, occasion, now)))
+    _queue(_decided(lambda connection, now, wait_ms: rules.attention_rule(connection, occasion, now, wait_ms)))
+    _queue(_decided(lambda connection, now, wait_ms: rules.request_rule(connection, occasion, now, wait_ms)))
 
 
 def on_invite_accepted(_name: str, ids: Mapping[str, Any]) -> None:
@@ -212,6 +327,7 @@ SUBSCRIBERS: Mapping[str, Sequence[signals.Subscriber]] = {
     rules.WRITTEN: [on_written],
     "event.appended": [on_event],
     "task.state": [on_task_state],
+    "attention.rested": [on_rested],
     "task.attention": [on_task_attention],
     "invite.accepted": [on_invite_accepted],
     "device.presence": [on_presence],

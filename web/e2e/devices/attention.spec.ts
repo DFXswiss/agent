@@ -15,7 +15,7 @@ import { layoutProblems } from '../helpers/layout-checks.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { onboard } from '../helpers/onboard.ts';
 import { operation } from '../helpers/operations.ts';
-import { childSession } from '../helpers/sessions.ts';
+import { childSession, workingChild } from '../helpers/sessions.ts';
 import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
@@ -33,7 +33,7 @@ async function home(page: Page): Promise<void> {
 /** Shows the list of one tile of the overview (every tile stands in "More situations", open on the sub-page). */
 const show = (
   page: Page,
-  tile: 'answer' | 'person' | 'merge' | 'decision' | 'stuck' | 'result' | 'working' | 'done',
+  tile: 'answer' | 'person' | 'merge' | 'decision' | 'stuck' | 'result' | 'pending' | 'working' | 'done',
 ): Promise<void> => showTile(page, tile);
 
 const tile = (page: Page, name: string) => page.getByTestId(`overview.count.${name}`);
@@ -165,8 +165,9 @@ test('a missing connection, a refused action and a failed session show under the
   await openDetail(crashed);
   await crashed.getByTestId('attention.retry').click();
   await expect(entryIn(page, 'stuck', 'Build the site')).toHaveCount(0);
-  await show(page, 'working');
-  await expect(entryIn(page, 'working', 'Build the site')).toBeVisible();
+  // the new session has not started yet: a start is a wait that ends by itself, never "Running" (ADR-4759)
+  await show(page, 'pending');
+  await expect(entryIn(page, 'pending', 'Build the site')).toBeVisible();
   await show(page, 'decision');
   await openDetail(connect);
   await connect.getByTestId('attention.connect').click();
@@ -182,9 +183,9 @@ test('a running task shows its phase and opens its agent tree with the subagents
   await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Review the repository');
   const main = await working(task);
-  const reviewer = await childSession(main);
+  const reviewer = await workingChild(main);
   await childSession(main, { state: 'idle' });
-  await childSession(reviewer);
+  await workingChild(reviewer);
   await home(page);
   await show(page, 'working');
   const entry = entryIn(page, 'working', 'Review the repository');
@@ -203,7 +204,7 @@ test('a running task shows its phase and opens its agent tree with the subagents
     '2',
     '1',
   ]);
-  await expect(nodes.getByTestId('attention.tree.state')).toHaveText(['Running', 'Running', 'Running', 'Waiting']);
+  await expect(nodes.getByTestId('attention.tree.state')).toHaveText(['Running', 'Running', 'Running', 'Resting']);
   // the handle: task #1, the first child's first child (ADR-095)
   await expect(nodes.nth(2)).toContainText('Subagent #1.1.1');
   await expect(entry.getByTestId('attention.item.toggle')).toHaveAttribute('aria-expanded', 'true');

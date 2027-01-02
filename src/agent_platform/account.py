@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from typing import Any, cast
 from urllib.parse import urlencode
 
+from agent_platform import refusals
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient, segment
 from agent_platform.state import Home
@@ -162,7 +163,7 @@ def open_anchor(agent: Identity, state: dict[str, Any]) -> dict[str, str]:
     agent_id, user_id = str(state["agent_id"]), str(state["user_id"])
     secret = b64u_decode(state["secret"], 32)
     anchor = agent_crypto.open_user(agent.kem, secret, agent_id, user_id, str(state["user_ct"]))
-    agent_crypto.verify_cert(
+    agent_crypto.cert_access(  # any form, also the one that names the kind of access (ADR-4880)
         b64u_decode(anchor["sig"], 32),
         anchor["cert"],
         agent_id=agent_id,
@@ -275,7 +276,24 @@ class Account:
             return {}
         gen = int(self.state["gen"])
         member = {"id": self.agent_id, "pub": self.agent.public(), "gen": gen, "cert": self.cert, "alongside": True}
-        return {"agent": member}
+        return {"agent": {**member, **self.stated_access()}}
+
+    def stated_access(self) -> dict[str, str]:
+        """`access` as an entry states it beside this agent's certificate (mode "own"): the kind the certificate names
+        (ADR-4880), nothing for a certificate that names none or is not the user's. A log refuses an entry that says
+        anything else than its certificate."""
+        try:
+            access = agent_crypto.cert_access(
+                self.user_sig_public(),
+                self.cert,
+                agent_id=self.agent_id,
+                pub=self.agent.public(),
+                user_id=self.user_id,
+                gen=int(self.state["gen"]),
+            )
+        except CryptoError:
+            return {}
+        return {} if access is None else {"access": access}
 
     def key_of(self, principal: str) -> bytes:
         """The signing key of the user (`principal` is the user) or else of the actor (callers name one of the two;
@@ -404,6 +422,18 @@ class Account:
         finally:
             self.client.wait_rate = before
 
+    @contextlib.contextmanager
+    def until(self, in_time: Callable[[float], None]) -> Iterator[None]:
+        """Within: `in_time` is asked before every request of this account, also one deep in another module (a further
+        page of a log, the write at the end of a preparation), and raises when it would start too late; its argument is
+        the seconds waited before the request."""
+        before = self.client.before_request
+        self.client.before_request = in_time
+        try:
+            yield
+        finally:
+            self.client.before_request = before
+
     def upgrade(self, path: str) -> tuple[str, dict[str, str]]:
         """The WebSocket URL and signed upgrade headers of `path` (`AgentClient.upgrade`)."""
         return self.client.upgrade(path)
@@ -449,7 +479,8 @@ class Account:
             try:
                 with self.rate_refusals():
                     self.me()
-            except PlatformError:
+            except PlatformError as error:
+                refusals.not_read("org_unique_names", error)
                 self._unique_names = {}
         return (self._unique_names or {}).get(org)
 
@@ -756,7 +787,11 @@ class Account:
                 continue
             try:
                 found = self.names(str(org["org_id"])).own.get(self.user_id)
-            except (PlatformError, KeyError, TypeError):
+            except PlatformError as error:
+                refusals.not_read("names", error, org_id=str(org["org_id"]))
+                continue
+            except (KeyError, TypeError):
+                refusals.not_read("names", unverified("response_invalid"), org_id=str(org["org_id"]))
                 continue
             if found:
                 return found

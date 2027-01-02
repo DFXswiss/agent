@@ -16,7 +16,11 @@
     ["wait_until", "timestamp with time zone"],
     ["asked_since", "timestamp with time zone"],
     ["count_xid", "bigint"],
-    ["need", "text"]
+    ["need", "text"],
+    ["hub_next", "text"],
+    ["stands_since", "timestamp with time zone"],
+    ["cause_since", "timestamp with time zone"],
+    ["standstill_since", "timestamp with time zone"]
   ],
   "indexes": [
     "(org_id, category, since DESC, task_id DESC)",
@@ -25,16 +29,21 @@
     "(count_xid) WHERE (count_xid IS NOT NULL)",
     "(wg_id, ((count_xid + 0))) WHERE (count_xid IS NOT NULL)",
     "(ref_id, since, task_id) WHERE (reason = 'assigned'::text)",
-    "(org_id, category, reason, task_id) INCLUDE (wg_id)"
+    "(org_id, category, reason, task_id) INCLUDE (wg_id)",
+    "(cause_since, task_id) WHERE (cause_since IS NOT NULL)",
+    "(task_id) WHERE (reason <> 'closed'::text)"
   ],
   "closed": [
-    ["category", ["needs_decision", "blocked", "working", "done"]],
+    ["category", ["needs_decision", "blocked", "working", "pending", "unknown", "done"]],
     ["ref_kind", ["operation", "session", "user"]]
   ],
   "writer": ["SELECT", "INSERT", "UPDATE", "DELETE"],
   "triggers": [
     ["task_attention_count_mark", "O", ["row", "before", "insert", "update"], "task_attention_count_mark"],
-    ["task_attention_count_unmark", "O", ["row", "delete"], "task_attention_count_unmark"]
+    ["task_attention_count_unmark", "O", ["row", "delete"], "task_attention_count_unmark"],
+    ["task_attention_org", "A", ["row", "update"], "attention_org_mark"],
+    ["task_attention_org_gone", "A", ["row", "delete"], "attention_org_mark"],
+    ["task_attention_org_new", "A", ["row", "insert"], "attention_org_mark"]
   ],
   "notes": {
     "columns": [
@@ -42,17 +51,20 @@
       "KOR-50, migration 0025 (ADR-081)",
       "ADR-076 addendum 2026-12-14, migration 20261214195512_open_questions",
       "count_xid: the transaction that last changed category, reason or since (ADR-108 section 1b, migration 20261223094944_task_counts_kept)",
-      "need: what the agent on an open step waits for (ADR-2911, migration 20261227063500_open_steps_need_and_age)"
+      "need: what the agent on an open step waits for (ADR-2911, migration 20261227063500_open_steps_need_and_age)",
+      "hub_next, stands_since, cause_since, standstill_since: what the hub does next, one word, since when nothing of the task works and since when its reason names a cause or none, and the cause counted last (ADR-4783, migration 20261231121500_task_standstill)"
     ],
     "indexes": [
       "the open steps of a person (ADR-2911, migration 20261226140000_open_steps)",
-      "ADR-1191, #3288, migration 20261227150300_task_attention_org_reason: what the filters of an organization's task list read of its records"
+      "ADR-1191, #3288, migration 20261227150300_task_attention_org_reason: what the filters of an organization's task list read of its records",
+      "the standing records and the open ones for the jobs of ADR-4783 (migrations 20261231121500_task_standstill and 20261231121501_task_standstill_indexes)"
     ],
     "closed": [
       "ADR-351"
     ],
     "triggers": [
-      "the mark of a change of category, reason or since; a deleted record marks its task (migration 20261223094944_task_counts_kept)"
+      "the mark of a change of category, reason or since; a deleted record marks its task (migration 20261223094944_task_counts_kept)",
+      "the numbers of the organizations a change moves wait for the job attention.organizations (migration 20270102011540_attention_org_total)"
     ]
   }
 }

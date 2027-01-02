@@ -45,6 +45,9 @@ ROOT = Path(__file__).resolve().parents[4]
 G1 = "G1"
 """ADR-1750 gap G1: a step of the account's security or a person's approval that a local agent takes with its signed
 request and the hosted orchestrator is refused. Closed only by one requirement for both sides (ADR-1750 section 3)."""
+G9 = "G9"
+"""ADR-1750 gap G9: operating a sandbox browser, which needs a live connection to the hub that the relay of a session
+does not carry (ADR-5285)."""
 
 STEP_ON = Switches(features.LOCAL, frozenset({features.STEP_CONFIRMATION}))
 """A hub with the feature `step_confirmation` on (ADR-1750 gap G1 closed behind the switch): a local agent and the
@@ -88,6 +91,7 @@ TOOL_GAPS: dict[tuple[str, ...], str] = {
     ("credentials", "reveal-kas"): G1,
     ("credentials", "move-kas"): G1,
     ("credentials", "delete-kas"): G1,
+    **{("browser", name): G9 for name in relay.OPERATE_COMMANDS},
 }
 """The commands of `relay.SESSION_REFUSED` that are platform actions of the open gap G1. The other commands of G1
 (passkey remove, agents confirm and revoke, credentials rotate, vault confirm, decide, send and vm, mailbox write) run
@@ -99,7 +103,9 @@ show-kas` and `delete-kas` read or remove it, `reveal-kas` shows its password to
 the person's own KAS record with the person's own key; the hub refuses its routes to an agent paired to a session
 (`agent_hub.credentials.orgkas.admit`). Two commands are refused there only in part, in the command itself like
 `agents revoke` of this agent (`relay.ORG_KAS_IN_SESSION`): `credentials set-kas` while both switches `org_kas` and
-`org_subscriptions` are on, and `subscriptions org-rotate` of an organization that holds its KAS login."""
+`org_subscriptions` are on, and `subscriptions org-rotate` of an organization that holds its KAS login.
+The commands that operate a browser are the gap G9: they need a live connection, which a session's relay does not carry
+(ADR-5285); the hub itself refuses the hosted orchestrator nothing there."""
 
 OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("pair",): "pairing an agent of this computer (ADR-1750 section 2)",
@@ -144,7 +150,7 @@ person's computer, and the tool refuses `--click` and `--from-kas` to every agen
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 
 ORIGIN_PREDICATE = re.compile(
-    r"\b(session_paired|orchestrator_agent|session_agent|session_of_agent|require_personal)\("
+    r"\b(session_paired|orchestrator_agent|session_agent|session_of_agent|full_access|require_personal)\("
     r"|attributes\.get\(\"(in_session|orchestrator)\"\)"
     r"|hub\.agent\b[^\"\n]*\bsession_id\b|\bsession_id\b[^\"\n]*hub\.agent\b"
 )
@@ -163,7 +169,17 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "out of scope: pairing, handing over and taking over a session's agent (ADR-1750 section 2; the takeover by the"
         " next main session of the task and the deletion of a withdrawn one on its device, ADR-940 section 7)",
     ),
-    "agents/store.py": (1, "out of scope: the claim of a pairing (ADR-1750 section 2)"),
+    "agents/store.py": (
+        2,
+        "out of scope: the claim of a pairing (ADR-1750 section 2); and the definition of `full_access`, which like"
+        " `person_of` and `person_ids` (ADR-4749) reads the session of an agent over several lines, which this net does"
+        " not count: a session rule (E-72), a local agent and the hosted orchestrator are their user alike",
+    ),
+    "agents/routes.py": (
+        1,
+        "a session rule (E-72): the agent of a session does not read whether a session can be made an orchestrator; the"
+        " hosted orchestrator is its user, like a local agent (ADR-4749)",
+    ),
     "capacity/marks.py": (1, "a session's capacity mark, no admission of an action of the user"),
     "monitorops/notices.py": (1, "the delivery of a monitor notice to the hosted orchestrator's chat, no admission"),
     "sessions/starts.py": (2, "names the session a task's creating agent runs in; attribution, no admission"),
@@ -205,10 +221,21 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "a session rule (E-72): a session has its own narrower operations (ADR-1259) and never changes the release "
         "branches that hold its own re-runs; the hosted orchestrator is its user, like a local agent",
     ),
+    "redrepair/routes.py": (
+        1,
+        "a session rule (E-72): a session never decides on whose accounts the repairs of a red branch run "
+        "(`PUT /v1/orgs/{org}/repair-owner`, ADR-4983); the hosted orchestrator is its user, like a local agent",
+    ),
     "cistart/routes.py": (
         1,
         "a session rule (E-72): a session never starts heavy checks, only a person's own action does; the hosted "
         "orchestrator is its user, like a local agent",
+    ),
+    "mergepolicy/constraints.py": (
+        1,
+        "a session rule (E-72): who wrote a settings event (`OWN_AGENT`, ADR-1316 D-7) - a local agent and the hosted "
+        "orchestrator count as their user, so the user and each of them publish the merge constraints of what any of "
+        "them saved; the agent of a session does not, as a session never publishes them",
     ),
     "mergepolicy/routes.py": (
         1,
@@ -253,9 +280,10 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         "paired to a session sends no `vnc.open` and holds no client end (`human_only`); G1 (`TOOL_GAPS`, `vnc`)",
     ),
     "tasks/service.py": (
-        1,
+        2,
         "a session rule (E-72): an agent that acts as a session never creates the canary of a production rollout "
-        "(`mode_needs_instruction`, #2545); the hosted orchestrator is its user, like a local agent",
+        "(`mode_needs_instruction`, #2545) and starts no review of the release page (ADR-4749); the hosted "
+        "orchestrator is its user, like a local agent",
     ),
 }
 """Every file of `src/agent_hub` that branches on the connection origin, with its number of such calls and the reason

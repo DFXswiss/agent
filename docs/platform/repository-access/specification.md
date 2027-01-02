@@ -27,10 +27,12 @@ Rules for every package:
 3. A repository a caller does not reach is answered exactly like a name that does not exist: same status, same code, same text, same steps.
 4. An organization admin is never refused for good: every refusal an admin meets can be lifted by that admin in one step.
 5. Every session has the reach of the workgroup of its task, also when the task owner is an organization admin.
-   A request of a principal that `session_paired` (`src/agent_hub/agents/scope.py`) recognizes is judged for the workgroup, never for the person.
+   A request of a principal that `session_agent` (`src/agent_hub/modes/choice.py`) recognizes is judged for the workgroup, never for the person.
+   An agent with full access, connected by the person or the hosted orchestrator, is judged like its person in every rule of this specification ([E-107](../KONZEPT.md#e-107), [ADR-4749](../adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+   So "in person" means the person or their agent with full access, and "never a session" means an agent that acts as a session without it.
 6. There is no feature switch.
    Each package is active wherever it is deployed.
-7. Nothing is deleted: a removed assignment, a decided request and a changed rule stay readable (E-66, ADR-111).
+7. Nothing is deleted: a removed assignment, a decided request and a changed rule stay readable (ADR-111; a choice of this design where a person removes something, not a demand of E-66).
 8. A removed assignment, a removed membership and a removed admin role end the access from the commit of the removal; no prepared row can prolong it (section 3.5).
 9. No figure, total, count, chart or state a page shows is computed while a request is answered (E-101); section 2.17 says where each one is stored.
 
@@ -1071,7 +1073,7 @@ Module `src/agent_hub/repoaccess/decision.py` (new area `repoaccess`):
 | `not_released` | everything else: unknown, gone, unreachable, not assigned, wrong organization, archived workgroup for a write |
 
 - `read_public` is a read that may be satisfied by public content (section 4.3); the decision for it is `allowed` or `public`, never a statement about a record.
-- `admin` (assign, set rules, decide) is allowed to an organization admin acting in person only.
+- `admin` (assign, set rules, decide) is allowed to an organization admin acting in person only (section 1, rule 5: their agent with full access counts as that admin, an agent that acts as a session does not).
 - The visibility of a record is never part of a `not_released` answer.
 - The decision is an additional condition: the right of the route (`wg:write`, `task:read`, …) is checked as today.
 
@@ -1544,6 +1546,7 @@ The groups in short; the numbers in brackets are the notes below the table:
    An admin sees every record, and `missing.repos` goes to admins only.
 3. An owner without a repository is no `404` here, so an admin can map a new owner; section 5.7 says what the answer holds.
 4. Below `/v1/orgs/{org}`: `/pull-overview`, `/pulls/ignores`, `/measuring-runs`, `/merge-rules`, `/pr-intents`, `/workflow-runs`, `/repairs/…`, `/records/{record}/findings` and `/release-reviews`.
+   `/v1/me/release-reviews` takes the same filter in each organization.
    `/deploy-attention` follows with RA-09, by the releases of its targets, because a deploy target has no repository before.
    The routes `/merge-freeze` and `/merge-managers` need no filter: they hold for the whole organization and name no repository (`contracts/api/org-merge-freeze.response.json`, `org-merge-managers.response.json`).
 5. `/v1/device/github-mirror/…`, which always names an operation, and `/v1/device/core-pulls/…` with `operation`.
@@ -1707,7 +1710,7 @@ An organization admin reading the task sees the button "Release to this workgrou
 ### 8.1 New routes
 
 All answers are JSON; lists take `limit` (1 to 100, default 50) and `after`, and answer `next`.
-"Admin in person" means `org:admin` and no session (`403 human_only`).
+"Admin in person" means `org:admin`, asked by the admin or by their agent with full access; an agent that acts as a session gets `403 mode_needs_instruction` (section 1, rule 5).
 Every write is audited in its transaction.
 
 | No. | Method and path | Right | Request | Answer | Errors | Package |

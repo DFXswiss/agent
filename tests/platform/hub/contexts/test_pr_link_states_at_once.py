@@ -61,6 +61,7 @@ from tests.platform.hub.operations.support import Ops
 def nothing_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     """No link and no page another test of this process left to the next pass."""
     monkeypatch.setattr(linkstates, "ASKED", linkstates.Asked())
+    monkeypatch.setattr(linkstates, "SETTINGS", linkstates.Asked())
     monkeypatch.setattr(linkstates, "TELL", linkstates.Tell())
     monkeypatch.setattr(linkstates, "UNANNOUNCED", linkstates.Unannounced())
 
@@ -391,7 +392,7 @@ def test_two_links_marked_same_while_a_pass_has_them_in_two_batches_count_once(
     batch reads the mark knows only one of the two links: it leaves the pull request out, so the pass never makes both
     of them the counted one, and the next pass works it out."""
     task, _session = checkpoints.outbox.session()
-    count = linkstates.BATCH + 1
+    count = linkstates.PASS_BATCH + 1
     links = sorted(linked(checkpoints, task, number) for number in range(1, count + 1))
     stored_states(checkpoints)
     assert len(agreed(checkpoints)) == count

@@ -106,7 +106,7 @@ Not allowed:
 - Raising the bound, also for one route, one client or one environment.
 - A list of exemptions that anyone other than the owner fills.
 - Measuring something narrower than section 2: only the handler, only the statements, only the time to the first byte, or a percentile.
-- Dropping data to be faster: deleting or no longer storing what the hub receives is forbidden by rule [E-66](../KONZEPT.md#e-66) ("The hub does not delete").
+- Dropping data to be faster: deleting or no longer storing what the hub receives is forbidden by rule [E-66](../KONZEPT.md#e-66), because the software would do it of its own accord.
 - Cutting what an answer contains below what the caller needs, so that a second call or a client computation has to make up for it.
 
 A list answered without a page or with a large page, and a request that writes many rows, are ordinary calls of this rule.
@@ -249,7 +249,7 @@ Settings of the hub without a text of the specification:
   Further `AUDIT_LOCK` places: failover/sweep.py:306 and :347, failover/watchdog.py:184, handling/settings.py:106, milestones/service.py:673 and :738, models/access.py:744, operations/jobs.py:73, operations/register.py:937, sessions/overflow.py:124, whiteboards/projection.py:134.
   The other locks, each a global key or a key per organization, workgroup, task, user or subject: `ACCESS_LOCK` models/access.py:745; `PAIRING_LOCK` agents/store.py:213 and :373; `ATTACHMENT_LOCK` attachments/store.py:98; `EVENT_BATCH_LOCK` audit/eventbatch.py:77; `CHECKPOINT_LOCK` audit/jobs.py:33; `MIGRATE_LOCK` backup/restore.py:869 and db/migrate.py:300.
   Also `hub.fx_rate` billing/fx.py:111, `hub.price_list` billing/prices.py:375, `hub.market_price` consumption/prices.py:140, `EPOCH_LOCK` community/distribution.py:76, `MESSAGE_LOCK` community/store.py:339, `CONTEXT_LOCK` and `COMMIT_LOCK` contexts/store.py:336 and :447, `PROMPT_LOCK` contexts/watch.py:873, tasks/queue.py:230 and tasks/service.py:780.
-  Also, since #3712, `CHOICE_LOCK` agents/choice.py (`_in_turn`), which a task creation takes before every other one.
+  Also, since #5737, `ACCESS_LOCK` for the program choice of a task creation (agents/choice.py, `_in_turn`), after the audit lock; it replaces the lock of its own (`CHOICE_LOCK`) of #3712.
   Also `TASK_CREATE_LOCK` events/store.py:298, the CI check key events/store.py:410, `hub.host.<id>` hostbridge/service.py:213, `hub.loki.query` loki/service.py:60, `PLATFORM_LOG_LOCK` platform/log.py:221, the sync key pulls/sync.py:136, `hub.repo_watch` repos/store.py:194, `OWNER_LOCK` sessions/model_retry.py:56 and the day key telemetry/store.py:77.
   Also `vault_send:<subject>` vault/hold.py:94, `vault:<scope>` vault/store.py:461, `hub.github_delivery` and `hub.github_hook` webhooks/store.py:46 and :74, `CONFIG_LOCK` workflows/store.py:150 and workitems/store.py:153, `TREE_LOCK` workitems/store.py:502 and `KEY_LOCK` workitems/store.py:507.
   A lock taken only by a job still makes a request that takes the same lock wait (section 3).

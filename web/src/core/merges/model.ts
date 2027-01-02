@@ -57,6 +57,8 @@ export const REASONS = [
   'owner_changed',
   'review_rule_changed',
   'pull_unknown',
+  // the release of a pull request whose ID the hub has not read yet (ADR-1153, `PUT …/merge-release`)
+  'pull_unread',
   'lease_expired',
   'facts_pending',
   // the GitHub approval of a release (ADR-1821 section 7)
@@ -334,6 +336,7 @@ export const RULES = [
   'protected_path',
   'rules_mixed',
   'rules_release',
+  'files_unread',
   'merge_method',
   'approvals',
   'named_checks',

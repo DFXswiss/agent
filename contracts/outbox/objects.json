@@ -107,7 +107,7 @@
             },
             "jobs": {
               "type": "boolean",
-              "description": "ADR-631 section 5, only for a child the hub placed on this device for a parent on another device (parent_elsewhere) and only to a hub that lists it so: whether a job runs in one of the child's work VMs; the device sends it with every change, also as the current state again. The hub counts such a child as keeping its task on its device until it ends, also while it is idle. Absent: unchanged"
+              "description": "ADR-631 section 5, only for a child the hub placed on this device for a parent on another device (parent_elsewhere) and only to a hub that lists it so: whether a job runs in one of the child's work VMs or in one of a session below it on this device; the device sends it with every change, also as the current state again. The hub counts such a child as keeping its task on its device until it ends, also while it is idle. Absent: unchanged"
             }
           },
           "required": [
@@ -335,6 +335,14 @@
             "state": {
               "type": "string",
               "const": "executing"
+            },
+            "test_vm": {
+              "description": "test.run only, of a runner that carries the test out on its own device, and only to a hub with limits.api 25 or more (ADR-4759): the test waits for its VM (waiting) or its command runs there now (running). The item is sent again with the state executing when this changes; absent: the runner does not say",
+              "type": "string",
+              "enum": [
+                "waiting",
+                "running"
+              ]
             },
             "at": {
               "$ref": "../common.json#/$defs/time"
@@ -5273,7 +5281,7 @@
               "pattern": "^[A-Za-z0-9_.:-]{1,128}$"
             },
             "detail": {
-              "description": "detail of audit rows with action session.rest (pull request #4681, contracts/changes/ADR-4681-session-rest.md): what a device proves about a main session whose turn ended; workspace = whether git holds every file of it (git), does not (git_unsaved), or the device cannot say (unknown); terminal = whether a terminal of a person is attached to it. Sent once per rest and again when an answer changes; the hub binds it to the session's newest transition. Metadata only (02-data-model.md section 2.9): never a path or a name.",
+              "description": "detail of audit rows with action session.rest (pull request #4681, contracts/changes/ADR-4681-session-rest.md): what a device proves about a main session whose turn ended; workspace = whether git holds every file of it (git), does not (git_unsaved), or the device cannot say (unknown); terminal = whether a terminal of a person is attached to it; attaches = how many terminals were granted on it until this report, absent from an older runner (the hub then closes no task on it). Sent once per rest and again when an answer changes; the hub binds it to the session's newest transition. Metadata only (02-data-model.md section 2.9): never a path or a name.",
               "type": "object",
               "properties": {
                 "workspace": {
@@ -5286,6 +5294,11 @@
                 },
                 "terminal": {
                   "type": "boolean"
+                },
+                "attaches": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 2147483647
                 }
               },
               "required": [

@@ -86,7 +86,7 @@ whoever can open it; *entitled* = the verified log makes a principal a reader of
 - Principal: **Support person** ([idea 29](KONZEPT.md#k-idee-29), [ADR-096](adr/096-support-release.md))
   - Identified by: user ID with the root-signed platform role `support`, bound to the root certification of its identity keys (`user_certify`)
   - Own long-term keys: its user identity (passkey, PRF)
-  - Acts through: its own identity, in person only (its agent is no support principal)
+  - Acts through: its own identity, in person only (its agent is no support principal: a defect to be opened, [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) D9)
   - Built: yes
 - Principal: **Community member** ([E-20](KONZEPT.md#e-20))
   - Identified by: the user
@@ -626,6 +626,7 @@ test of a rule that only one component enforces, as `path::test name`.
 - Rule: KM-29
   - Statement: Any number of active orchestrators per user ([ADR-432](adr/432-any-number-of-orchestrators.md)); every new pairing needs a passkey gesture and replaces none; revocation refuses that agent's key at once and deletes its sealed identity, the user's other agents stay.
     (With AUTH-07 the gesture becomes the fresh proof of any sign-in method of the account, KM-50.)
+    That an agent with full access cannot approve a pairing with its own signature is the built state and a defect to be opened ([ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) A1).
   - Enforced by: hub
   - Evidence: test:`tests/platform/hub/agents/test_pairing.py::test_a_new_confirmation_leaves_the_other_orchestrators`; test:`tests/platform/hub/agents/test_pairing.py::test_concurrent_confirmations_of_one_user_leave_both_orchestrators`; test:`tests/platform/hub/agents/test_revoke.py::test_the_session_revokes_one_agent_at_once`
 - Rule: KM-30
@@ -698,6 +699,7 @@ test of a rule that only one component enforces, as `path::test name`.
   - Statement: The agent is a sub-principal of its user in every membership log: added only with a delegation certificate signed by the user's identity (by the user or by the certified agent itself), any number of active agents per user:
     an agent added `alongside` ([ADR-432](adr/432-any-number-of-orchestrators.md)) takes a generation no other agent of the user has and above every agent added without it, an agent added without it has a strictly higher generation than any earlier one and replaces the user's active agents, never re-added after a removal other than together with its user;
     an agent cannot add another agent and a hub cannot insert one.
+    The first half is a defect to be opened for an agent with full access ([ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) A1); the second stays.
   - Enforced by: all
   - Evidence: `log.json#agent_add_cert_by_other_key`; `log.json#agent_add_cert_for_other_pub`; `log.json#agent_adds_another_agent`; `log.json#agent_add_second_agent_same_gen`; `log.json#agent_add_lower_gen`; `log.json#agent_add_removed_agent_again`; `log.json#alongside_generation_taken`; `log.json#alongside_older_than_replacing_agent`; `log.json#alongside_revoked_agent_again`;
     `log.json#alongside_false`
@@ -1255,7 +1257,7 @@ bearing on keys).
   - Status: none
   - Section: –
 - Concept: [E-66](KONZEPT.md#e-66)
-  - Bearing on the key model: The hub does not delete data it received that is informative or useful; it keeps what it stores as it is (ciphertext stays ciphertext).
+  - Bearing on the key model: The hub does not delete, of its own accord, data it received that is informative or useful, while people may delete; it keeps what it stores as it is (ciphertext stays ciphertext).
     No new key, no new key holder.
   - Status: none
   - Section: –
@@ -1395,7 +1397,8 @@ bearing on keys).
   - Section: –
 - Concept: [E-91](KONZEPT.md#e-91)
   - Bearing on the key model: For the same user, a locally connected agent and the hosted orchestrator have the same platform actions ([ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): a rule on which agent of a user may act, not on keys.
-    Personal confirmations and hardware-backed proofs, among them the per-device age keys and the YubiKeys, stay required of both sides alike, and a file of the hosted orchestrator's agent tool never exposes the agent's keys (gap G2).
+    Since [E-107](KONZEPT.md#e-107) the agent's own signature takes the place of a personal confirmation, for both alike; the built confirmation is a defect until it is opened.
+    Hardware-backed proofs, among them the per-device age keys and the YubiKeys, stay required of both sides alike, and a file of the hosted orchestrator's agent tool never exposes the agent's keys (gap G2).
     The hosted orchestrator's agent tool takes files through its MCP call into a private stage and never opens a path its model names, so the agent's keys stay with the guest's account that holds them.
     The step confirmation of gap G1 (feature `step_confirmation`) uses the existing passkey assertion of a `recovery_rotate` ceremony, checked as before a further passkey is added.
     The hub keeps only the SHA-256 of the confirmed request's body, its decisive fields and the reference of the confirming passkey.
@@ -1503,8 +1506,24 @@ bearing on keys).
     No new key, no new key holder.
   - Status: none
   - Section: –
+- Concept: [E-107](KONZEPT.md#e-107)
+  - Bearing on the key model: An agent with full access does everything its person may do ([ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)).
+    Where a step is a passkey gesture, the agent's own signature with the key it already holds takes that place.
+    A passkey or a hardware key is never copied or exported, and an agent's act is never recorded as its person's gesture.
+    Every sentence of this document that keeps a confirmation for the person describes the built state, a defect of ADR-4749 section 4, and no permission.
+    The pull requests that open those steps decide what an approval by the agent's signature needs, such as the kind of access in its certificate, and carry it here.
+    No new key and no new key holder today.
+  - Status: none
+  - Section: –
 - Concept: [E-108](KONZEPT.md#e-108)
   - Bearing on the key model: A pull request that changes a rules document needs an admin's release of exactly its head: a rule on a condition of a merge, not on keys.
+    No new key, no new key holder.
+  - Status: none
+  - Section: –
+- Concept: [E-109](KONZEPT.md#e-109)
+  - Bearing on the key model: An agent ends with its job and a follow-up starts a successor from the archive at the hub ([ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md)): a rule on when an agent ends and what a device keeps, not on keys.
+    The rule is not built yet; for the target design the final archive follows the rules of a checkpoint and is sealed for the workgroup of the task.
+    How the final archive of the hosted orchestrator's session is sealed is an open point of ADR-5806.
     No new key, no new key holder.
   - Status: none
   - Section: –

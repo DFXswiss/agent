@@ -28,8 +28,16 @@ The orders for open pull requests start from pull requests alone, and the note a
    Where a verdict only waits for a known time, the job is woken at that time.
    A sweep every minute stands behind it, because a row expires and a run gets stuck without any event.
    The sweep is a net and no way to the page: what it finds although an event brought it is logged as a defect of the event's path, with IDs only.
-   What time alone brings, the first sweep after a start and an announcement still on its way are none.
-   Time alone brings only a run that stayed open too long and a row that expired since the last sweep, where nothing else is new.
+   What time alone brings, the first sweep after a start or after a lost connection to the mirror process, and an announcement still on its way are none.
+   Time alone brings only the end of a wait and a row that expired, each since the last sweep and where nothing else is new.
+   A run first seen after its time and a pull request named late beside a timeout are the work of an event.
+   A merge names its pull request in an open cause at once, also while the newest commit has no verdict yet.
+   That holds for a cause `rows` as well, whose first and last good commit stay as they are then.
+   A branch another transaction holds is not waited for: the job takes its repository again after 1, 2, 4, 8 and 16 seconds, and then with the sweep.
+   Such a branch stands for itself alone: what the sweep finds meanwhile on another branch of the repository is logged as ever.
+   A change of the listed branches also goes to the organization's pages with its commit, whatever the verdict on them was.
+   That change and the one of `blocked` send their message in the transaction itself, so a hub that stops right after the commit loses neither.
+   Where the answer of the commit that changes `blocked` is lost, a verdict of the same pass is sent once more, because nobody knows whether the first message went out.
 2. **Which branches:** the listed branches of a listed core repository in effect.
    The other covered repositories of [ADR-4518](4518-the-pull-requests-page-covers-every-repository-of-every-webhook-owner.md) are none of them: the hub stores neither a branch nor a branch's checks of theirs.
 3. **No verdict without a result:** while a check or a workflow run of the head has not ended, the state before stays.
@@ -119,11 +127,20 @@ The orders for open pull requests start from pull requests alone, and the note a
 10. **Where it shows:** `GET /v1/orgs/{org}/pulls/summary` answers it per branch, so the page of the repositories, the page of one repository and `agent-platform repo overview` show it without a new route of the API.
     A page shows one state per branch, the verdict, and the CI of the newest commit only while there is no verdict; `blocked` follows the same state.
     Of the checks, rows and pull requests a page shows ten each with their number; `evidence=all` answers all of them for the list page `/o/:org/repos/:owner/:name/branches`.
-    No request computes anything.
+    That list page also names each red branch with since when and its causes, so a branch red without any check, row or pull request shows why as well.
+    `blocked` and the numbers of the checks and pull requests are stored with the verdict (hub migration `20270101073000_core_branch_stored_figures`), so no request works out a verdict or one of them.
+    A pass waits for no repository another transaction holds while it stores `blocked`: it takes it again as it does a held branch (point 1), and its verdicts reach the page and the responsible people before.
+    After its commit the pass compares what it stored with the verdicts once more, because two hubs run beside each other during a rollout and neither sees what the other has not committed.
+    That migration runs in one transaction with the others of its release, which keeps the locks of all of them.
+    The migrations `20270101030200_quota_shown_lock_order`, `20270101030300_core_branch_notice_lock_order`, `20270101030400_core_branch_repair_lock_order` and `20270101030500_core_branch_lock_order` come before them, and the first takes every table they lock against a running hub together, so a migration and a request never wait for each other.
+    It added the two tables of the readings that [ADR-4686](4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md) changes, and the second those of the notices.
+    The third added the tables of [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md); like it, the first two queue for a vacuum of their tables before, which gives way only to somebody who queues.
+    A migration that joins the same release and locks a further table needs a lock step of its own before these, because a migration that ran anywhere is never changed.
 11. **What it does not do:** it orders nothing and holds no merge.
     Whom the hub tells is the matter of [ADR-4979](4979-the-responsible-people-hear-once-of-a-red-branch.md).
     It reads no setting of a workgroup and no working mode.
     `store.episodes` is the read a later change starts from.
+    Amended on 2027-01-01: [ADR-4983](4983-the-hub-orders-the-repair-of-a-red-branch.md) orders the repair of each cause, which this job only announces.
 
 ## Consequences
 
@@ -131,6 +148,8 @@ The orders for open pull requests start from pull requests alone, and the note a
 - While the check of a list is red, a failure hidden inside a check that turns red with it shows only once the row is renewed.
 - The list statuses do not prove the consistency tests of `platform tests`, because the lists are judged after a failed one as well.
   So a defect that showed beside posted list statuses stays open behind a red list, repaired or not, until the lists pass.
+  Changed by [ADR-1998](1998-only-light-checks-run-automatically-on-a-push.md), amendment of 2027-01-02: these tests have two checks of their own, `platform consistency tests 1 of 2` and `platform consistency tests 2 of 2`.
+  No list turns them red, so a cause they name is over when they pass; for `platform tests` the sentence holds for the guards it still runs.
 - On `develop` the check `web checks and release build` works only in a run started by hand; in the run of a push it has nothing to do and passes.
   So a cause it named there ends at the next push without a proof that the defect is repaired, and an earlier pushed commit reads as free of it.
 - When the script of a list crashes or GitHub does not take its status, a head whose static checks passed looks like one where they failed.

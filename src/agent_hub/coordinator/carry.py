@@ -95,7 +95,9 @@ PER_PASS = 5
 LOOKED = 200
 """The tasks whose driver states a pass reads at most (`due`, `agent_hub.coordinator.scope.due`): finding what a state
 lacks reads its whole JSON, so the cost of a pass does not grow with the tasks in the mode (ADR-1191). A thousand tasks
-are looked at within 150 seconds, well inside `machine.CARRY_WAIT`."""
+take five passes, at the earliest 150 seconds with one every `PASS_SECONDS`, where `machine.CARRY_WAIT` is ten minutes.
+That is the time to look at them alone: a pass judges `PER_PASS` tasks at most, so many that lack a judgement at once
+take longer, and the machine goes on without one after that wait."""
 PASS_SECONDS = 30.0
 TRANSIENT = frozenset({"unavailable", "timeout", "unreachable"})
 """Failures that record nothing: the next pass reads again (module docstring, "Judged")."""
@@ -188,6 +190,11 @@ _CARRIED_NAMED = (
 merged pull requests names it, with its position (from 1); a name of no listed core repository has none. `OFFSET 0`
 keeps the lookup of one pull request a query of its own, so the planner neither joins nine relations at once nor reads
 the driver states of other tasks (ADR-1191)."""
+_CARRIED_OF = (
+    "SELECT k.n, c.carry FROM unnest(%s::uuid[], %s::int[]) WITH ORDINALITY AS k(repo_id, number, n)"
+    f" CROSS JOIN LATERAL ({_carried('k.repo_id', 'k.number')} OFFSET 0) c"
+)
+"""`_CARRIED` of several core pull requests by their repository and number, each with its position (from 1)."""
 
 
 @dataclass(frozen=True)
@@ -492,6 +499,21 @@ def carried_runs(connection: Connection, repo_id: UUID, number: int) -> frozense
     `others` (module docstring, "Counted")."""
     rows = connection.execute(_CARRIED, (store.MODE, repo_id, number)).fetchall()
     return frozenset(run for (carry,) in rows for run in _runs(carry))
+
+
+def carried_runs_of(
+    connection: Connection, pulls: Sequence[tuple[UUID, int]]
+) -> dict[tuple[UUID, int], frozenset[int]]:
+    """`carried_runs` of the core pull requests `pulls`, those without a carried run left out: one statement for all of
+    them (`_CARRIED_OF`), none without a pull request."""
+    if not pulls:
+        return {}
+    found: dict[tuple[UUID, int], set[int]] = {}
+    columns = ([pull[0] for pull in pulls], [pull[1] for pull in pulls])
+    for position, carry in connection.execute(_CARRIED_OF, (*columns, store.MODE)).fetchall():
+        for run in _runs(carry):
+            found.setdefault(pulls[int(position) - 1], set()).add(run)
+    return {pull: frozenset(runs) for pull, runs in found.items()}
 
 
 def carried_at(connection: Connection, repo_id: UUID, number: int) -> tuple[tuple[int, datetime], ...]:

@@ -6,7 +6,7 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
@@ -20,9 +20,12 @@ from agent_hub.http import timing
 from agent_hub.jobs import turns
 from agent_hub.models import access, limits, pending
 from agent_hub.models.occasions import SUBSCRIPTION
+from agent_hub.models.pending_claim import claimed
+from agent_hub.notifications import signals as worker
 from agent_hub.notifications.signals import DECISIONS
+from agent_hub.sessions import model_wake
 from agent_hub.sessions.effects import Effects
-from tests.platform.hub.conftest import HubDatabase
+from tests.platform.hub.conftest import HubDatabase, real_decisions
 from tests.platform.hub.models.pending_support import open_count
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import _further, _settings
@@ -37,6 +40,8 @@ MANY = 350
 """The sessions two reports name at once: production saw batches of 300 to 400 rows on 2026-12-31."""
 BUSY_SECONDS = 1.8
 """Longer than the brief waits of a drain of `SESSIONS` rows together (about 1.2 s), shorter than with the last one."""
+_HOLD_TASK = "SELECT 1 FROM hub.task WHERE id = (SELECT task_id FROM hub.session WHERE id = %s) FOR UPDATE"
+"""The task row of a session, held by the transaction that runs this."""
 
 
 @pytest.fixture
@@ -149,10 +154,7 @@ def test_a_held_lock_stops_no_row_after_it(
 
     monkeypatch.setattr(access, "decide_again", decide_again)
     with keys.hub.pool.connection() as holder, holder.transaction():
-        holder.execute(
-            "SELECT 1 FROM hub.task WHERE id = (SELECT task_id FROM hub.session WHERE id = %s) FOR UPDATE",
-            (sessions[0],),
-        )
+        holder.execute(_HOLD_TASK, (sessions[0],))
         with caplog.at_level(logging.INFO, logger=pending.LOG.name):
             pending.drain(keys.hub)
     assert decided == sessions[1:]
@@ -273,8 +275,9 @@ def test_a_subscription_stored_again_without_effect_takes_no_lock_of_the_audit_c
 def test_an_own_login_that_ends_a_block_takes_the_locks_in_their_order(
     keys: Keys, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The block ends under the lock of the audit chain and every task row of the owner's live sessions, which is taken
-    first; while another transaction holds that lock the row waits and nothing ended."""
+    """The block ends under the lock of the audit chain and the task row of the session that made it, which are taken
+    first; while another transaction holds the lock of the chain the row waits and nothing ended. The task row of the
+    owner's other live session stops nothing (#5159)."""
     writer = keys.bill.scene.writer.id
     _record(keys, writer, SUBSCRIPTION)
     found = sorted(_placed(keys)[0] for _ in range(2))
@@ -303,9 +306,11 @@ def test_an_own_login_that_ends_a_block_takes_the_locks_in_their_order(
         assert (open_count(keys), keys.rows(blocks)) == (1, [(1,)])
     monkeypatch.setattr(access, "lock_tasks", lock_tasks)
     monkeypatch.setattr(limits, "renewed", renewed)
-    pending.drain(keys.hub)
-    assert steps[: len(found) + 2] == ["locked", *found, "ended under 1 audit lock"]
-    assert (open_count(keys), keys.rows(blocks)) == (0, [(0,)])
+    with keys.hub.pool.connection() as holder, holder.transaction():
+        holder.execute(_HOLD_TASK, (found[1],))
+        pending.drain(keys.hub)
+        assert steps[:3] == ["locked", found[0], "ended under 1 audit lock"]
+        assert (open_count(keys), keys.rows(blocks)) == (0, [(0,)])
 
 
 @pytest.mark.parametrize("own", [False, True], ids=["a further subscription", "the own login"])
@@ -372,6 +377,119 @@ def test_a_row_of_many_sessions_holds_up_no_other_row_longer_than_a_piece(
     assert looked == [sessions[0], behind, late, *sessions[1:]]
     assert finds == [pending.CREDENTIAL, pending.SESSION, pending.SESSION]
     assert (len(queued), pending._PART) == (SESSIONS - 1, {})
+
+
+def test_the_look_at_renewed_logins_follows_the_rest_of_a_row_the_job_began(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The job hands the rest of a row to the worker from its own thread. A look that waits there already would read the
+    orders from before the rest, so another one comes after the last piece of the row."""
+    _stored_again(keys, UUID(uuid7()))
+    keys.hub.clock.advance(pending.GRACE_SECONDS)
+    ran: list[Any] = []
+    gate = threading.Event()
+
+    def look(_context: Any) -> tuple[dict[str, int], bool]:
+        ran.append("look")
+        return {}, False
+
+    def hold(_context: Any) -> None:
+        gate.wait(10)
+
+    _looked(monkeypatch, ran.append)
+    monkeypatch.setattr(model_wake, "_look", look)
+    monkeypatch.setattr(pending, "PIECE_SECONDS", 0.0)
+    with real_decisions(keys.hub):
+        worker.queue(hold, DECISIONS)
+        model_wake.on_access(pending.SIGNAL, {})
+        assert pending.left_over(keys.hub) == 1
+        assert ran == sessions[:1]
+        gate.set()
+        worker.wait()
+    assert ran == [sessions[0], "look", *sessions[1:], "look"]
+    assert open_count(keys) == 0
+
+
+def test_what_is_kept_of_a_row_goes_once_the_row_is_closed_by_another_drain(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#5159: a drain of this process did a part of a row, and another process closes the row before its next turn. The
+    part stays while that one holds the row's claim or the next try is not due, and goes with the first turn that finds
+    the row closed."""
+    _reported(keys, sessions[:1])
+    _looked(monkeypatch)
+    with keys.hub.pool.connection() as connection:
+        with connection.transaction():
+            [row] = pending.open_rows(connection, None, keys.hub.clock())
+        part = pending.Part(row.pos)
+        monkeypatch.setattr(pending, "_PART", {row.key: part})
+        work = pending.Round(pending.reading(keys.hub, [row.pos]))
+
+        def turn() -> dict[Any, Any]:
+            assert pending._turn(keys.hub, connection, row, work, pending.ROUNDS_MS[0]) == pending.DONE
+            return dict(pending._PART)
+
+        with keys.hub.pool.connection() as other, claimed(other, row.key, keys.hub.clock()) as claim:
+            assert claim.row is not None
+            assert turn() == {row.key: part}
+        keys.execute("UPDATE hub.access_pending SET retry_at = %s", keys.hub.clock() + timedelta(seconds=60))
+        assert turn() == {row.key: part}
+        keys.execute("UPDATE hub.access_pending SET decided_at = %s", keys.hub.clock())
+        assert turn() == {}
+
+
+def test_a_drain_drops_what_is_kept_of_the_rows_another_process_closed(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another process closes rows this one did a part of, and nothing opens them again, so they are in no list any
+    more. The next drain drops their parts; what another drain of this process begins after the list was read stays."""
+    _reported(keys, sessions)
+    _looked(monkeypatch)
+    with keys.hub.pool.connection() as connection, connection.transaction():
+        rows = pending.open_rows(connection, None, keys.hub.clock())
+    closed, begun, *_open = rows
+    monkeypatch.setattr(pending, "_PART", {row.key: pending.Part(row.pos) for row in rows})
+    keys.execute(
+        "UPDATE hub.access_pending SET decided_at = %s WHERE pos = ANY(%s)", keys.hub.clock(), [closed.pos, begun.pos]
+    )
+    again, real = pending.Part(rows[-1].pos + 1), pending.open_rows
+
+    def open_rows(connection: Any, upto: datetime | None, now: datetime, *, after: int = 0) -> list[pending.Pending]:
+        found = real(connection, upto, now, after=after)
+        pending._PART[begun.key] = again
+        return found
+
+    monkeypatch.setattr(pending, "open_rows", open_rows)
+    assert pending.drain(keys.hub) == SESSIONS - 2
+    assert {begun.key: again} == pending._PART
+    assert open_count(keys) == 0
+
+
+def test_rows_opened_again_while_the_list_is_read_do_not_keep_it_from_its_end(
+    keys: Keys, sessions: list[UUID], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#5159: with pages of two rows, a device reports on every session again after each page, so each of their rows
+    moves behind the page read last. The list ends with the rows that were open at its start, each of them once."""
+    _reported(keys, sessions)
+    monkeypatch.setattr(pending, "BATCH", 2)
+    real, pages = pending.open_rows, list[int]()
+
+    def open_rows(connection: Any, upto: datetime | None, now: datetime, *, after: int = 0) -> list[pending.Pending]:
+        found = real(connection, upto, now, after=after)
+        pages.append(len(found))
+        assert len(pages) <= SESSIONS, "the list does not end"
+        _reported(keys, sessions)
+        return found
+
+    monkeypatch.setattr(pending, "open_rows", open_rows)
+    with keys.hub.pool.connection() as connection:
+        listed = pending._list(connection, None, keys.hub.clock())
+    assert [row.subject for row in listed] == [str(session) for session in sessions]
+    assert pages == [2, 2, 1]
+    looked = _looked(monkeypatch)
+    pages.clear()
+    assert pending.drain(keys.hub) == SESSIONS
+    assert looked == sessions
 
 
 def test_a_lock_that_stays_held_costs_a_round_a_few_waits(

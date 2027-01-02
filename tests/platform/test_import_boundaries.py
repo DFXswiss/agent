@@ -22,6 +22,7 @@ import subprocess
 import sys
 import tomllib
 from collections.abc import Iterable, Iterator
+from functools import cache
 from pathlib import Path
 
 import pytest
@@ -93,6 +94,7 @@ def module_name(path: Path, src: Path = SRC) -> str:
     return ".".join(parts)
 
 
+@cache
 def imports_of(path: Path, src: Path = SRC) -> set[str]:
     """Absolute names of every module imported by the file (relative imports resolved, `from a import b` as `a.b`)."""
     package = module_name(path, src)
@@ -268,6 +270,30 @@ def test_the_agent_tool_imports_inbox_first_without_a_cycle(module: str) -> None
     done = subprocess.run(
         [sys.executable, "-c", f"import {module}"], capture_output=True, text=True, check=False, cwd=REPO_ROOT
     )
+    assert done.returncode == 0, done.stderr
+
+
+HUB_START = (
+    "import agent_hub.cli\n"  # `python -m agent_hub`, the command of the hub image
+    "from agent_hub.app import collect_routes, discovered_routers\n"  # what `create_app` loads first
+    "assert collect_routes(discovered_routers())\n"
+)
+
+
+@pytest.mark.parametrize(
+    "first",
+    [
+        pytest.param(HUB_START, id="the start of the hub"),
+        pytest.param("import agent_hub.agents.store", id="agents.store"),
+        pytest.param("import agent_hub.agents.proof", id="agents.proof"),
+    ],
+)
+def test_the_hub_starts_without_an_import_cycle(first: str) -> None:
+    """A fresh interpreter loads the hub as its start does: the entry point, then every route module. `agents.store`
+    once took `void` from `agents.proof` and closed the cycle `agents.store` -> `agents.proof` -> `agents.notify` ->
+    `notifications.rules` -> `agents.store`, so no hub could start (ADR-4880). A test process hides such a cycle when
+    another test imported one of these modules first, so each case has a process of its own."""
+    done = subprocess.run([sys.executable, "-c", first], capture_output=True, text=True, check=False, cwd=REPO_ROOT)
     assert done.returncode == 0, done.stderr
 
 

@@ -7,6 +7,8 @@ import { b64uDecode } from '../../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../../src/core/encoding/bytes';
 import { openEvent } from '../../../src/core/crypto/event';
 import { epochKey, WG } from '../../../src/core/log/state';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { pullLabel } from '../../../src/core/pulls/address';
 import { fixConflicts } from '../../../src/core/pulls/fix';
 import { conflictsFixed, selectFixed } from '../../../src/core/pulls/fixed';
 import { fixConflictsInstruction } from '../../../src/core/pulls/instruction';
@@ -542,6 +544,29 @@ describe('fixConflicts', () => {
       const opened = JSON.parse(fromUtf8(await openEvent(key, (call.body as { event: never }).event, sig)));
       expect(opened.text).toBe(fixConflictsInstruction(REF));
     }
+    expect(t.store.getState().followups.failed).toEqual([]);
+  });
+
+  it('names a refused record of the request, and the next attempt sends the same row', async () => {
+    // red on the old state: the refusal was `false`, which nobody read
+    const t = await taskWorld();
+    const route = `POST /v1/workgroups/${t.wg}/pr-involvement`;
+    putTasks(t.store, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client
+      .on(`POST /v1/tasks/${TASK}/prompts`, () => ({ session_id: 's1', scope_seq: 3 }))
+      .on(route, () => {
+        throw new HubError('forbidden', 403);
+      });
+    expect(await fixConflicts(t.context, TASK, REF, { org: t.org, wg: t.wg })).toBe('s1');
+    const failed = () => t.store.getState().followups.failed;
+    expect(failed()).toMatchObject([{ kind: 'ask', about: pullLabel(REF), code: 'forbidden' }]);
+    t.client.on(route, () => ({ created: true, involvement: {} }));
+    await failed()[0]!.again();
+    expect(failed()).toEqual([]);
+    const [first, second] = t.client.of(route).map((call) => (call.body as { id: string }).id);
+    expect(second).toBe(first);
+    // the instruction itself went out once
+    expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(1);
   });
 });
 
@@ -754,6 +779,66 @@ describe('slice pulls', () => {
       },
     );
 
+    // closed, opened again, and the frame of the close once more, late: review 2 of DFXswiss/agent#4630 found the late
+    // one taken as the newest word, so the pull request showed as closed until the page was loaded again
+    describe('a frame of an older kept state that arrives late', () => {
+      const clean: PullWatch = { state: 'clean', checkedAt: LOADED, current: true };
+      const reopened: PullWatch = { state: 'clean', checkedAt: LAST, current: true };
+      const kept = (store: ReturnType<typeof createStore>) => store.getState().pulls.links[id]!.watch;
+
+      it.each(['a frame', 'a row of the list'] as const)('never closes a pull request %s opened again', (by) => {
+        const store = createStore();
+        load(store, STORED.open, clean);
+        send(store, 'closed');
+        expect(shown(store)).toBe('closed');
+        if (by === 'a frame') send(store, 'clean', LAST);
+        else load(store, STORED.open, reopened);
+        expect(shown(store)).toBe('open');
+        const before = store.getState().pulls;
+        send(store, 'closed');
+        expect(store.getState().pulls).toBe(before);
+        expect(kept(store)).toEqual(reopened);
+        expect(shown(store)).toBe('open');
+      });
+
+      it.each(['merged', 'closed', 'conflict', 'checking', 'clean'] as const)(
+        'drops a late %s with its untold and its fork, and takes a newer one',
+        (state) => {
+          const store = createStore();
+          load(store, STORED.open, reopened);
+          const untold = { since: LATER, basis: 'conflict', reason: 'keeper' };
+          const frame = (at: string) => ({
+            wg_id: WGID,
+            epoch: 1,
+            tag: 'a',
+            watch: { state, checked_at: at, current: true },
+            untold,
+            fork: true,
+          });
+          const before = store.getState().pulls;
+          applyFrame(store, 'pr_watch', frame(LATER), 0);
+          expect(store.getState().pulls).toBe(before);
+          // the same state of the same time and a newer one still arrive
+          for (const at of [LAST, '2026-12-12T12:00:00.000Z']) {
+            applyFrame(store, 'pr_watch', frame(at), 0);
+            expect(kept(store)).toMatchObject({ state, checkedAt: at });
+            expect(store.getState().pulls.links[id]!.untold).toEqual(untold);
+          }
+        },
+      );
+
+      it('takes a frame without a kept state, which names no time, and one whose time does not read', () => {
+        const store = createStore();
+        load(store, STORED.open, reopened);
+        send(store, 'conflict', 'yesterday');
+        expect(kept(store)).toMatchObject({ state: 'conflict', checkedAt: 'yesterday' });
+        send(store, 'clean', LOADED);
+        expect(kept(store)).toMatchObject({ state: 'clean', checkedAt: LOADED });
+        applyFrame(store, 'pr_watch', { wg_id: WGID, epoch: 1, tag: 'a', watch: null, untold: null }, 0);
+        expect(kept(store)).toBeUndefined();
+      });
+    });
+
     // the frame arrives before the read of the list, while it runs, or while the first one runs; the row it brings
     // names an older check, the same one, a later one or none: the stored row stands in every case
     it.each(['before', 'during', 'the first'] as const)(
@@ -852,6 +937,26 @@ describe('slice pulls', () => {
     applyFrame(store, 'pr_watch', { ...frame, watch: { ...watch, current: true } }, 0);
     expect(shown().watch?.state).toBe('merged');
     expect('fork' in shown()).toBe(false);
+  });
+
+  it('takes the fork of a row as the hub answered it over a frame that said it while the list was read', () => {
+    // review 1 of DFXswiss/agent#4630 asked for the case of a frame with `fork: true` during a read of the list; the
+    // rule the merge settled on is the one of every part of a row: the row of the read stands, and the hub's frame
+    // `pr_links`, which follows the commit that stored the mark, begins the read that brings it
+    const store = createStore();
+    const key = listKey(WGID, null);
+    const shown = () => store.getState().pulls.links[`${WGID} 1 a`]!;
+    listPage(store, key, [link('a')], null, true);
+    listLoading(store, key);
+    applyFrame(store, 'pr_watch', { wg_id: WGID, epoch: 1, tag: 'a', watch: null, untold: null, fork: true }, 0);
+    // shown at once, while the read runs
+    expect(shown().fork).toBe(true);
+    // the read began before the hub stored the mark, so its row has none
+    listPage(store, key, [link('a')], null, true);
+    expect('fork' in shown()).toBe(false);
+    // the read the frame `pr_links` began answers the stored mark
+    listPage(store, key, [{ ...link('a'), fork: true }], null, true);
+    expect(shown().fork).toBe(true);
   });
 
   it('sets and clears the untold of a link from the pr_watch frame (ADR-608, the bound)', () => {

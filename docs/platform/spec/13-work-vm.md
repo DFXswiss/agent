@@ -437,7 +437,7 @@ transcript (input and result) and in the terminal (Claude Code's own rendering).
   the VM: release, idle teardown, session end, and the replacement of a VM too small for a job's declaration (§2.1).
 - `workvm_kill`: `signal` `TERM` (default), `INT`, `HUP` or `KILL` to every process of the job.
 - `workvm_status`: `workvm` null or `{workvm_id, state, scope, size, cpus, memory_mib, disk_gib, created_at,
-  last_used_at, started_at?, queue_position?}` and the last 50 jobs `{job_id, command, state, exit_code, started_at,
+  last_used_at, started_at?, queue_position?}` and 50 jobs at most, every running one and the newest others, `{job_id, command, state, exit_code, started_at,
   duration_ms}`.
   While an implicit start of the session's scope is in flight (§7) the VM is reported `starting` - also
   before its row exists, then with the shape of the VM about to start (`created_at` = the moment the start began) -
@@ -1109,7 +1109,7 @@ machine-id at first boot (cloud-init new instance-id).
   `idle` (a stopped VM after `decisions.idle.workvm_keep_stopped_s`, default 86400, or the oldest stopped
   VM when the measured disk room is short for a waiting request, one that held nothing unsaved first), `session_ended`
   (scope `session`: its session reached a final state or `stopped`; scope `task`: no session of the task is in an
-  active state any more), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
+  active state any more, and after an end for a move of the workgroup VM no job runs in it, 05-runner.md §3.6 step 0), `task_closed` (the device state names the session's task closed, `task_closed: true`: the
   reconcile step `workvm` deletes every VM of the task at once, KOR-43; when the stop hint ends the task's session
   first, its VMs go with the session, `task_closed` when the runner already knew the task closed, else `session_ended`), `failed` (start failure, unhealthy helper),
   `restart` (the runner started and found a run, browser or login VM, the start of a new VM or a deletion the restart cut off, or a VM
@@ -1444,11 +1444,13 @@ machine-id at first boot (cloud-init new instance-id).
   A session's or task's VM stays then only after an explicit request (`workvm.request`), for the next call or the idle end.
   An implicit start (the first call of a tool, such as `workvm_exec`) that is given up ends its VM, and a VM whose task volume does not open for the request that obtains it is deleted in every scope.
   Once a minute a device that announced `work.placed` also reports every placement it holds, one call per device, and the hub ends a running one that two reports in a row do not name (`source_forgot`, 03-api.md §6.1): a runner that crashed before it recorded the VM, or lost its store, leaves no VM behind on another device.
+  The report opens the daemon task's round, and its answer says how the named placements stand (`standing`); the round polls by itself only a placement the answer leaves out, or whose VM was stopped or resumed meanwhile.
   That task also asks the hub every 60 s how each placement stands, takes up the placed VMs again after a restart of the runner, and ends a VM whose placement ended with the reason `failed`, its running jobs `lost`; a stopped one whose keep time passed ends with `idle`.
   A running VM whose placement the hub names `stopped`, because its target reported so after a restart (section 12.2d), is stopped here too, and the next call resumes it.
   A command before that does not run: it fails `unavailable`, mostly because the volume of the VM cannot be opened, and its message says to try again.
   When a placed VM is stopped or deleted while its device gives no word on a job, the job is `lost` and the session hears that it is not known whether it finished, never that it did not finish.
   A placed VM, running or stopped, ends with `session_ended` once the session that requested it has ended, because the hub ends its placement then.
+  This also holds while a job runs in it and another session of the task ends for a move (ADR-093 addendum PR-5764).
   A call whose stream broke asks the hub every 2 s how the placement stands, and ends as soon as the hub says that it ended, else in time for the answer of its tool call; one whose stream holds is left to its own time.
   A `workvm_sync` is not tied to that answer: its export may outlast the answer and the stream's idle time, so it opens a stream again, at most three times for one call.
   While a stream holds it has its own 600 s, which do not count while its files travel on (at most an hour in all, section 12.2d), and it ends as soon as the hub says that the placement ended.
@@ -1471,6 +1473,7 @@ machine-id at first boot (cloud-init new instance-id).
   Both kept failures outlast a restart of the runner in `runner.workvm_unheard` (migration `20261231221100_workvm_unheard`), with the time of the failure, so the 120 s go on over the restart.
   A failure leaves the table before it is told, so a restart does not tell it again, and what drops it in memory drops it there as well: a VM whose volume opened or that started again since is not refused (`manager.UnheardStore`).
   The first read after a restart removes those of a VM that is `deleted`, because its row stays and the cascade does not reach them.
+  It takes none of a VM deleted while it runs either, and the store drops those right after it (`UnheardStore.remove`).
   When the store does not answer within 0.5 s, the call goes on without it, the log says `unheard_store_failed`, and the next change or call tries again.
   `workvm.request` waits for a stopped VM to its end, on every device, and opens the task volume before it answers; one that does not open ends the request with the message of section 12.2d, and the VM stays with its files.
   `workvm_output` and `workvm_kill` of a job whose VM ended there answer `not_found` and say that its end is not known.
@@ -2214,7 +2217,7 @@ Node with the image's Playwright; the runner runs it over Lima's SSH as `sudo /u
 
 `/usr/local/bin/workvm-vnc` (Python, ADR-106 §2; packages `xvfb`, `x11vnc`): `start` reads a one-time password
 (8 letters or digits) on stdin and serves the display `:99` with `x11vnc` on the VM's loopback port 5900 for exactly
-that password (`{"ok":true}`; transient unit `workvm-vnc`, a running server is replaced); `connect` joins stdin and
+that password (`{"ok":true}`; transient unit `workvm-vnc`, a running server is replaced; the clipboard goes only from the viewer to the screen, ADR-106 §4c); `connect` joins stdin and
 stdout with that port (one long-lived process per viewer, the runner carries the bytes through the hub's tunnel);
 `stop` ends the server and removes the password file below `/run/workvm-vnc` (0700); `selftest` checks the packages.
 
@@ -2268,6 +2271,41 @@ A failed action is `ok:false` with `error` (not a tool error).
 `decisions.browser.search_url` (a URL template with `{q}`; empty = off, the default; ADR-820): while it is off the
 answer is `ok:false` with "Automated
 search is not switched on: open a search page with url, like a person."
+
+### 13.4a A person's tool operates the browser (`browser.operate`, ADR-5285)
+- Root `{session}`, `workvm/requests.py`; the rules of a step are `workvm/browser_rules.py`, which the tool checks with too.
+  The session must run on the device and its task belong to the user, else `failed no_session`; a session placed there a moment ago is awaited up to 60 s.
+- The device answers `{step: "operate", key}`, joins `GET /v1/device/vnc/{request}` and reads messages (`vnc/messages.py`): four bytes of length, one JSON object of at most 4 MiB, then the bytes it announces.
+- A step is `{tool, arguments, files?: [{name, bytes}]}`.
+  `tool` is a tool of §13.4 or one of:
+  - `open` `{url?, idle_seconds?: 60–3600}`: like `browser.open`, recorded `implicit: true`; the answer also has the answer of the page that is open then (of the navigation to `url`, else of a snapshot) and `session_vm`, the device's state of the VM the session itself runs in;
+  - `close` `{}`: like `browser.close`;
+  - `key` `{}`: the public key of the browser's helper; `unavailable` when the browser was started again for it, since its page is gone.
+- The answer is `{ok: true, result, file?: {name, bytes}}` or `{ok: false, error: {code, message}}`.
+  `result` is the answer of §13.4 with `idle_seconds`, `closes_at` and `human_check` (`widget`, `page` or null).
+- `browser_type` takes `secret` instead of `text`: `{url, value}` sealed to the helper's key with HPKE (04-crypto.md §4.13a).
+  The helper reads the origin of `url` itself, types the value only into a field of that origin (a label stands for its field); the record's text is `"••••"`.
+  The field itself is covered from then on: in every snapshot it is a field with the value `"••••"`, whatever it holds or its type is, in every picture dots, and no name is read from it.
+  A field that takes only a part of the value is emptied, also of what stood in it before, and the action fails.
+  It is a part when a character of the value is missing, whatever the field adds and however long it gets.
+  Another writing of the whole value stays and is masked as well; a text shorter than the value only when nothing but spaces or line breaks is missing.
+  These are all there are:
+  - another order or case, Latin and Greek letters without their accents or strokes, other kinds of quotes and dashes, the plain form of a character such as a ligature or a full-width digit;
+  - dots in place of characters, one for each as it was typed, also for a space or a separator unless the field shows as many between its characters;
+  - dropped spaces or line breaks;
+  - a separator (`.,:;/()+_'-`) between other characters replaced by another one or a space, when the field has one between its characters for each that stands for no other, or a dot;
+  - a phone number in its international form (`+` or `00`, also in brackets) that ends with all its digits in order, its first zeros aside, one with a zero more behind its country code, or one without its brackets and a `(0)` directly after the country code; another first digit that the field drops, such as the 8 of a Russian number, is missing;
+  - an e-mail address with its domain in ASCII.
+  Everywhere else the helper masks the value, and it refuses a screenshot that would show it.
+  One browser takes either `browser_evaluate` or vault values, whichever comes first, and refuses the other one until it is closed and opened again.
+  A helper that starts again in the same VM after a vault value was typed begins with an empty profile.
+- The files of `browser_upload` follow the step, at most 100 MiB together; a download or a screenshot follows its answer.
+  Nothing of them reaches the session's workspace.
+  A download is `file` in the VM and on the command lines; its own name is only in the answer.
+  The idle time does not end the browser while the files of a step arrive, nor before the step that follows them has run.
+- An action without an open browser is `not_found`; it opens none.
+- The conversation ends `closed` (the tool left), `idle` (120 s without a step or a byte of its files), `timeout`, `unpaired`, `broken` or `unreachable`.
+  Nothing of a step is logged; the log lines `runner.operate offered|closed|failed` name the session, the request and the reason.
 
 ### 13.5 Events
 - `browser.action` (scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task`

@@ -830,6 +830,23 @@ def test_the_device_state_reads_the_fallbacks_and_the_live_read_in_one_statement
     assert plain.asked == [(review2_fallback.OF_TASKS, ([str(task)],))]
 
 
+def test_a_model_that_comes_into_effect_during_the_read_changes_nothing_of_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`of_tasks_and_models` decides once which preferred models are in effect: the statement holds the flags of exactly
+    those, also when a further one comes into effect right after."""
+    _opening(monkeypatch)
+    task, one = UUID(int=5), (ASTRA, CODEX, FABLE)
+    answers = iter([[one], [one, ("a-later-model", CODEX, FABLE)]])
+    monkeypatch.setattr(review2_fallback, "_in_effect", lambda: next(answers))
+
+    class _Flags(_Rows):
+        def fetchall(self) -> list[Any]:
+            flags = str(self.asked[-1][0]).count(", CASE WHEN ")
+            return [(str(task), None, None, None, None, ORG, *[[False, False]] * flags)]
+
+    found = review2_fallback.of_tasks_and_models(_Flags(None), [task])  # type: ignore[arg-type]
+    assert found == ({}, {str(task): {ASTRA: FABLE}})
+
+
 def test_a_recorded_fallback_names_its_model_before_the_live_read(monkeypatch: pytest.MonkeyPatch) -> None:
     """`models_of_tasks`: the merge obligations of a link without a core pull request count the base's model for a task
     that fell back (its newest recorded model) or cannot start the preferred model."""

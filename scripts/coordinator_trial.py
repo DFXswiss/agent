@@ -58,13 +58,15 @@ def author(tree: dict[str, str]) -> str:
     return str(json.loads(tree[".github/pr-guard.json"])["one_review_authors"][0])
 
 
-def watch(driver: Driver, seconds: float, cut: Callable[[], bool], ended: Callable[[], bool]) -> tuple[float, bool]:
+def watch(
+    driver: Driver, seconds: float, cut: Callable[[], bool], ended: Callable[[], bool]
+) -> tuple[float, int, bool]:
     """Run the trial, at most `seconds`, until its last pull request `ended`, and for `OBSERVED` more: the virtual
-    seconds nobody observed, and whether the real time `cut` it. A trial that was observed to its end was not cut,
-    however late it is by the time its figures are made."""
+    seconds nobody observed, the events due in them that did not run, and whether the real time `cut` it. A trial that
+    was observed to its end was not cut, however late it is by the time its figures are made."""
     driver.run(seconds, lambda: cut() or ended())
-    unobserved = driver.observe(OBSERVED, cut) if ended() else OBSERVED
-    return unobserved, unobserved > 0 and cut()
+    unobserved, pending = driver.observe(OBSERVED, cut) if ended() else (OBSERVED, 0)
+    return unobserved, pending, (unobserved > 0 or pending > 0) and cut()
 
 
 def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
@@ -94,11 +96,11 @@ def trial(options: argparse.Namespace) -> tuple[dict[str, Any], list[Work]]:
         def ended() -> bool:
             return bool(crew.planned) and all(work.ended is not None for work in crew.planned)
 
-        unobserved, stopped = watch(driver, options.hours * 3600, cut, ended)
+        unobserved, pending, stopped = watch(driver, options.hours * 3600, cut, ended)
         real = time.perf_counter() - ready
         disturbances.end(crew)
         found = figures.result(driver, process, crew)
-        found["unobserved_seconds"] = unobserved
+        found["unobserved_seconds"], found["unobserved_events"] = unobserved, pending
         found["cut_by_real_time"] = stopped
         broken = invariants.broken(found, crew.planned, crew.repo, beside=options.beside)
         criteria = invariants.criteria(found, crew.planned, crew.repo, beside=options.beside)
@@ -216,6 +218,8 @@ def table(found: dict[str, Any]) -> str:
         f"  routes not timed, no actor calls them: {', '.join(load['routes_not_timed'])}",
         f"  slowest jobs (ms): {dict(list(load['job_pass_ms'].items())[:6])}; at once: {load['passes_at_once']}",
         f"  longest statements (ms): {load['longest_statements_ms'][:4]}",
+        *(f"  {line}" for line in figures.whereabouts(load)),
+        *(f"  slow statement (ms): {line}" for line in load["slow_statements_each"][:10]),
         f"  audit lock held (ms): {load['audit_lock_held_ms']}, longest by {load['audit_lock_longest_ms']}",
         f"broken limits: {len(found['broken'])}",
         *(f"  {line[:300]}" for line in found["broken"][:40]),
@@ -249,6 +253,7 @@ def report(found: dict[str, Any]) -> str:
         lines += [f"  {line[:100]}" for line in broken[:2]]
     lines.append(f"disturbances: {'; '.join(effects) or 'none'}")
     lines.append(f"criteria: {'; '.join(one[:120] for one in found['criteria'])}")
+    lines += [line[:200] for line in figures.whereabouts(found["load"])]
     named = [name for line in (cause, *broken) for name in found["histories"] if f" {name} " in f" {line} "]
     size = REPORT_BYTES if len(effects) <= FEW else REPORT_BYTES_ALL
     if broken and named:

@@ -15,7 +15,7 @@ import pytest
 from psycopg.types.json import Jsonb
 
 from agent_hub.automerge import hubfacts
-from agent_hub.coordinator import basered, heavyqueue, machine, store, texts
+from agent_hub.coordinator import basered, failing, heavyqueue, machine, store, texts
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
@@ -23,8 +23,10 @@ from agent_hub.supervision.rules import DELIVERY_BOUND
 from tests.platform.hub.coordinator.test_coordinator import (
     HEAD,
     NUMBER,
+    REPO,
     _another,
     _checks,
+    _driver,
     _jobs,
     _now,
     _on,
@@ -182,18 +184,87 @@ def test_a_pull_request_whose_decision_fails_keeps_its_turn_for_a_while(
     assert _queue(ops, task) == ([FIRST, THIRD], [SECOND])
 
 
+@pytest.mark.parametrize("got", [False, True], ids=["waits", "delivered"])
+def test_a_pull_request_opened_again_during_the_pass_keeps_its_turn(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch, got: bool
+) -> None:
+    """It is closed when the pass reads the open pull requests and open again when it reads the states of the others
+    (`store._closed`), so it keeps its job and no decision of it reaches the queue. Red on the old state: the next one
+    got a job for its heavy runs beside it."""
+    task, session, repo, now = _green(ops, near=FIRST)
+    assert _queue(ops, task)[0] == [FIRST]
+    if got:
+        [job] = _jobs(ops)
+        assert _post(ops, job["id"], session).status_code == 200
+        _turn(ops, session)
+        _session(ops, session, "idle")
+    kept = _states(ops, task)[FIRST]["order"]
+    _head(ops, FIRST, state="closed")
+    plain = store._states_of
+
+    def reopened(*args: Any) -> dict[str, str]:
+        _head(ops, FIRST, state="open")
+        return plain(*args)
+
+    with monkeypatch.context() as patched:
+        patched.setattr(store, "_states_of", reopened)
+        _pass(ops, repo, now + MINUTE)
+    states = _states(ops, task)
+    assert states[FIRST]["order"] == kept
+    assert _queue(ops, task)[0] == [FIRST]
+    assert all(states[number]["order"] is None for number in (SECOND, THIRD))
+    # closed for good it has no job any more, and the turn goes on
+    _head(ops, FIRST, state="closed")
+    _pass(ops, repo, now + 2 * MINUTE)
+    assert len(_queue(ops, task)[0]) == 1
+    assert FIRST not in _queue(ops, task)[0]
+
+
 def test_a_state_given_up_keeps_its_rounds_and_its_place_in_time() -> None:
     waits = machine.queued(machine.State(), step(led(**ROWS), machine.State()), 1, NOW)
-    kept = replace(waits, rounds=2, total=12, heavy_rested=1, base_used=60).json(NOW)
+    kept = replace(waits, rounds=2, total=12, heavy_rested=1, base_used=60, arrived=NOW).json(NOW)
     broken = {key: value for key, value in kept.items() if key != "since"}
     found = machine.rebuilt(broken, led(**ROWS), NOW + MINUTE)
     assert (found.rounds, found.total) == (2, 12)
     assert (found.queued_since, found.heavy_rested, found.base_used) == (NOW, 1, 60)
+    assert found.arrived == NOW  # so the pause after many rounds does not begin again
     # the rounds are those of the pull request, the rest is the head's alone
     other = machine.rebuilt(broken, led(**ROWS, head=OTHER), NOW + MINUTE)
     assert (other.total, other.queued_since, other.heavy_rested, other.base_used) == (12, None, 0, 0)
+    assert other.arrived is None
     before = {key: value for key, value in broken.items() if key != "total"}  # a state from before ADR-4718
     assert machine.rebuilt(before, led(**ROWS), NOW + MINUTE).total == 2
+
+
+def _break(ops: Ops, task: str, number: int) -> None:
+    """The kept state of the pull request loses a field the machine needs, so it cannot be read (`failing`)."""
+    driver = _driver(ops, task)
+    kept = driver if driver["number"] == number else driver[store.OTHERS][store.key_of(REPO, number)]
+    del kept["since"]
+    ops.desk.execute("UPDATE hub.task_mode SET driver_state = %s WHERE task_id = %s", Jsonb(driver), task)
+
+
+GIVEN_UP = 2 * MINUTE + failing.UNREAD_WAIT
+"""When a state that failed first after one minute is given up."""
+
+
+@pytest.mark.parametrize("free", [False, True], ids=["waits on", "gets the turn"])
+def test_a_state_given_up_keeps_its_place_in_the_queue(ops: Ops, free: bool) -> None:
+    """Red before: the queue read the empty state, so the pull request began to wait anew, behind the other one."""
+    task, _session_id, repo, now = _green(ops)
+    assert _queue(ops, task) == ([THIRD], [FIRST, SECOND])
+    since = _states(ops, task)[FIRST]["queued_since"]
+    _break(ops, task, FIRST)
+    _pass(ops, repo, now + MINUTE)
+    assert "since" not in _states(ops, task)[FIRST]  # kept as it is stored
+    if free:
+        ops.desk.execute("UPDATE hub.core_pull SET state = 'closed' WHERE number = %s", THIRD)
+    _pass(ops, repo, now + GIVEN_UP)
+    if free:
+        assert _queue(ops, task) == ([FIRST], [SECOND])
+        return
+    assert _queue(ops, task) == ([THIRD], [FIRST, SECOND])
+    assert _states(ops, task)[FIRST]["queued_since"] == since
 
 
 def test_the_queue_orders_its_pull_requests_by_the_rule() -> None:
@@ -442,6 +513,32 @@ def test_a_red_check_of_the_head_alone_is_its_own(ops: Ops) -> None:
 def test_a_head_waits_for_its_red_base_once_and_not_for_ever(ops: Ops) -> None:
     """The pull request that repairs the base may have the same red check for a cause of its own."""
     task, _session_id, repo, now = _red_base(ops)
+    _look(ops, repo, now + machine.CHECKS_WAIT - MINUTE)
+    assert _based(ops, task)
+    _look(ops, repo, now + machine.CHECKS_WAIT + MINUTE)
+    assert not _based(ops, task)
+
+
+@pytest.mark.parametrize("base", ["red", "no result", "stale facts"])
+def test_a_state_given_up_goes_on_with_its_wait_for_the_red_base(ops: Ops, base: str) -> None:
+    """Red before: the wait began anew, so the head waited longer than the bound; with a new tip that has no result yet
+    it even got the job `fix_checks` at once."""
+    task, _session_id, repo, now = _red_base(ops)
+    since = _state(ops, task).base_since
+    assert since == store.in_ms(now)
+    _break(ops, task, NUMBER)
+    _look(ops, repo, now + MINUTE)
+    if base != "red":
+        _tip(ops, repo, NEW_TIP)
+    if base == "stale facts":
+        ops.desk.execute(
+            "UPDATE hub.core_pull_facts SET built_at = built_at - interval '1 hour' WHERE repo_id = %s", repo
+        )
+        _sweep(ops, now + GIVEN_UP)
+    else:
+        _look(ops, repo, now + GIVEN_UP)
+    assert _based(ops, task)
+    assert _state(ops, task).base_since == since
     _look(ops, repo, now + machine.CHECKS_WAIT - MINUTE)
     assert _based(ops, task)
     _look(ops, repo, now + machine.CHECKS_WAIT + MINUTE)

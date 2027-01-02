@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/org-models.response.json",
   "title": "GET /v1/orgs/{org}/models response",
-  "description": "The models a person can choose for a task of the organization (ADR-641 section 4), in the order of the model catalog: per model each access with whether it offers the model now and why not; the models the provider does not offer at all (withheld) with the reason; the caller's default (settings). One source for the web client and the agent tool: neither holds a list of models of its own.",
+  "description": "The models a person can choose for a task of the organization (ADR-641 section 4), in the order of the model catalog: per model each access with whether it offers the model now and why not; the models the provider does not offer at all (withheld) with the reason; the caller's default (settings). One source for the web client and the agent tool: neither holds a list of models of its own. The hub stores the list before it is asked for (computed_at).",
   "type": "object",
   "properties": {
     "default": {
@@ -287,6 +287,17 @@
         "additionalProperties": false
       },
       "maxItems": 256
+    },
+    "computed_at": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/time"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "when the hub computed this list (KONZEPT E-101, ADR-5092): a job computes the list of an organization for each of its members in the background and stores it, and the request reads the stored row; null while no list of the last five minutes is stored for the caller - the answer then holds the caller's stored default, no model and no withheld model; absent from a hub of an older release, which computed the list with the request"
     }
   },
   "required": [

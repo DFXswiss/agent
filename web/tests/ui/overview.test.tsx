@@ -293,16 +293,19 @@ describe('task overview', () => {
     await waitFor(() => expect(screen.getByTestId('tasks.list')).toBeInTheDocument());
     const status = screen.getByTestId('tickets.filter.overview');
     expect(screen.getAllByTestId('tickets.filter.overview')).toHaveLength(1);
-    // "Any" and the ten states: eleven options, so the field is the searched one, which shows ten of them at a time
+    // "Any" and the twelve states: thirteen options, so the field is the searched one, which shows ten of them at a time
     fireEvent.click(status);
     expect(choices(status)).toHaveLength(PICKER_LIMIT);
-    expect(screen.getByTestId('tickets.filter.overview.more')).toHaveTextContent('Showing 10 of 11');
+    expect(screen.getByTestId('tickets.filter.overview.more')).toHaveTextContent('Showing 10 of 13');
     await waitFor(() => expect(choices(status)[1]).toHaveTextContent(/^Waiting for an answer \(1\)$/));
-    // every one of the eleven is found by its own name, as the first match
+    // every one of the thirteen is found by its own name, as the first match
     const found = new Set(choices(status).map((option) => option.dataset.value));
-    fireEvent.change(status, { target: { value: 'Running' } });
+    for (const name of ['Not known', 'Goes on by itself', 'Running']) {
+      fireEvent.change(status, { target: { value: name } });
+      expect(choices(status)[0]).toHaveTextContent(name);
+      found.add(choices(status)[0]!.dataset.value);
+    }
     expect(choices(status)[0]).toHaveTextContent(/^Running \(1\)$/);
-    found.add(choices(status)[0]!.dataset.value);
     expect(found).toEqual(new Set(['', ...OVERVIEWS]));
   });
 
@@ -613,6 +616,8 @@ describe('task overview', () => {
       'Waiting for merge',
       'Waiting',
       'Running',
+      'Goes on by itself',
+      'Not known',
       'No agent',
       'Finished',
     ]);

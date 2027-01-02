@@ -31,11 +31,11 @@ from agent_hub.coordinator import store as coordinator_store
 from agent_hub.ghmirror import compare
 from agent_hub.http import maximum
 from agent_hub.openpulls import store as openpulls_store
-from agent_hub.pulls import read, tasks
+from agent_hub.pulls import awaiting, read, tasks
 from agent_hub.pulls import store as pulls_store
 from agent_hub.supervision import facts
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
-from tests.platform.hub.pulls.decisions import JUDGE, judge
+from tests.platform.hub.pulls.decisions import JUDGE, judge, settle
 from tests.platform.hub.pulls.timing_links import LINKS, NO_TASK_EVERY, job_summary
 from tests.platform.hub.quiet import quiet
 
@@ -104,6 +104,11 @@ INSERT INTO hub.core_head_light (repo_id, head_sha, org_id, number, workflows, s
 SELECT r.id, repeat('b', 40), %(org)s, 1, '{{ci.yml}}', 'success', 'passed', 'https://github.com/x', %(now)s,
   'check_run', 99
 FROM hub.core_repo r WHERE r.org_id = %(org)s;
+INSERT INTO hub.core_pull_awaited (repo_id, number, org_id, head_sha, runs, unordered, at)
+SELECT p.repo_id, p.number, p.org_id, p.head_sha,
+  CASE WHEN p.number %% 10 = 0 THEN '[["ci", "check-1", 1, "failure", null, false]]'::jsonb ELSE '[]'::jsonb END,
+  false, %(now)s
+FROM hub.core_pull p WHERE p.org_id = %(org)s;
 INSERT INTO hub.core_pull_change (id, org_id, repo_id, number, at, kind, to_value, cause)
 SELECT {V7}, %(org)s, r.id, n,
   %(now)s + ((CASE WHEN n <= {IGNORED} THEN {LATE_MS} ELSE 0 END) + k * {PULLS} + n) * interval '1 millisecond',
@@ -140,7 +145,7 @@ SOURCES = {True: COMMENTS, False: RECORDS}
 ANALYZE = """
 ANALYZE hub.core_repo, hub.core_branch, hub.core_pull, hub.core_check, hub.core_pull_change, hub.core_pull_task,
   hub.core_pull_ignore, hub.core_review, hub.pull_record, hub.core_run_check, hub.core_head_light, hub.core_pull_facts,
-  hub.core_pull_decision;
+  hub.core_pull_decision, hub.core_pull_awaited;
 """
 SEEDED = (
     "hub.core_repo",
@@ -156,6 +161,7 @@ SEEDED = (
     "hub.core_head_light",
     "hub.core_pull_facts",
     "hub.core_pull_decision",
+    "hub.core_pull_awaited",
     "hub.task",
 )
 """The tables `SEED`, `SOURCES` and `JUDGE` fill (with the tasks of `LINKS`), quieted before the first timed read
@@ -174,37 +180,37 @@ def durations(connection: psycopg.Connection[Any], read_once: Read) -> list[floa
     return found
 
 
-def seed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool) -> None:
+def seed(owner: psycopg.Connection[Any], migrated_db: HubDatabase, records: bool, state: bool) -> None:
     """The volume of the module docstring with the review rows of the source `records_decide` does not count while it
-    is `records` (`SOURCES`), then the hub's decision of each pull request, which a page's word follows (a review moves
-    the row it was made on, so the decisions come last)."""
+    is `records` (`SOURCES`), then the hub's decision of each pull request (a review moves the row it was made on, so
+    the decisions come last) and what holds each on a hub whose switch is `state`, which a page's word follows."""
     for statement in (SEED + SOURCES[records]).split(";"):
         if statement.strip():
             owner.execute(statement, {"org": ORG, "user": USER, "now": FIXED_NOW} if "%(" in statement else None)
     owner.execute(JUDGE, judge(FIXED_NOW))
+    settle(owner, FIXED_NOW, records=state)
     owner.execute(ANALYZE)
     quiet(migrated_db, *SEEDED)  # the seed's checkpoints and autovacuum before the first timed call
     owner.execute("SET search_path = pg_catalog, hub, pg_temp")
 
 
-def check_volume(owner: psycopg.Connection[Any], records: bool) -> None:
+def check_volume(owner: psycopg.Connection[Any], hidden: bool) -> None:
     """The seed is there before the measurement, and the reads answer what they answer at this volume."""
-    summary = read.summary(owner, ORG, USER, now=FIXED_NOW, records=records)
+    summary = read.summary(owner, ORG, USER)
     assert len(summary["repos"]) == REPOS
     # the rows of the source that does not count authorize nothing; in the other state they do
-    assert summary["totals"]["merge_ready"] == 0
-    assert read.summary(owner, ORG, USER, now=FIXED_NOW, records=not records)["totals"]["merge_ready"] > 0
+    assert (summary["totals"]["merge_ready"] == 0) == hidden
     counted = sum(1 for n in range(1, PULLS + 1) if n % 7 != 6) - sum(1 for n in range(1, IGNORED + 1) if n % 7 != 6)
     assert summary["totals"]["open"] == REPOS * counted
     assert summary["ignored"] == REPOS * IGNORED
-    assert len(read.pulls(owner, ORG, USER, read.Filter(), now=FIXED_NOW)["pulls"]) == read.PULLS_MAX
-    assert len(read.pulls(owner, ORG, USER, read.Filter(ignored=True), now=FIXED_NOW)["pulls"]) == REPOS * IGNORED
+    assert len(read.pulls(owner, ORG, USER, read.Filter())["pulls"]) == read.PULLS_MAX
+    assert len(read.pulls(owner, ORG, USER, read.Filter(ignored=True))["pulls"]) == REPOS * IGNORED
     # `task=none` answers exactly the open non-release pull requests the rule names no task for (all on one page)
     every = owner.execute("SELECT repo_id, number FROM hub.core_pull WHERE org_id = %s", (ORG,)).fetchall()
     responsible = tasks.responsible(owner, ORG, [(row[0], row[1]) for row in every])
     numbers = {pull[1] for pull, found in responsible.items() if found is None}
     assert numbers == set(range(NO_TASK_EVERY, PULLS + 1, NO_TASK_EVERY))
-    none = read.pulls(owner, ORG, USER, read.Filter(no_task=True), now=FIXED_NOW)
+    none = read.pulls(owner, ORG, USER, read.Filter(no_task=True))
     assert not none["more"]
     assert {(item["repo"], item["number"]) for item in none["pulls"]} == {
         (f"dfxswiss/repo-{r}", n) for r in range(1, REPOS + 1) for n in numbers if n % 7 != 6
@@ -214,7 +220,7 @@ def check_volume(owner: psycopg.Connection[Any], records: bool) -> None:
     assert {item["number"] for item in first["changes"]} <= set(range(1, IGNORED + 1))
     assert read.changes(owner, ORG, USER, since=FIXED_NOW + timedelta(milliseconds=LATE_MS))["changes"] == []
     assert len(read.changes(owner, ORG, USER)["changes"]) == read.CHANGES_MAX
-    one = read.pull(owner, ORG, USER, "dfxswiss/repo-25", 500, now=FIXED_NOW)
+    one = read.pull(owner, ORG, USER, "dfxswiss/repo-25", 500)
     assert (len(one["checks"]), one["migrations"]) == (20, "passed")
 
 
@@ -223,22 +229,21 @@ def page_reads(records: bool) -> dict[str, Read]:
     rows of the counted source the other (module docstring)."""
     late = FIXED_NOW + timedelta(milliseconds=LATE_MS)
     state = "on" if records else "off"
-    now = FIXED_NOW
     reads: dict[str, Read] = {
-        "summary": lambda c: read.summary(c, ORG, USER, now=now, records=records),
-        "pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(), now=now, records=records),
+        "summary": lambda c: read.summary(c, ORG, USER),
+        "pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(), records=records),
         "pulls of one repository and class": lambda c: read.pulls(
-            c, ORG, USER, read.Filter(repo="dfxswiss/repo-25", pull_class="conflict"), now=now, records=records
+            c, ORG, USER, read.Filter(repo="dfxswiss/repo-25", pull_class="conflict"), records=records
         ),
         "pulls ready to merge": lambda c: read.pulls(
-            c, ORG, USER, read.Filter(pull_class="merge_ready"), now=now, records=records
+            c, ORG, USER, read.Filter(pull_class="merge_ready"), records=records
         ),
-        "ignored pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(ignored=True), now=now, records=records),
-        "pull": lambda c: read.pull(c, ORG, USER, "dfxswiss/repo-25", 500, now=now, records=records),
+        "ignored pulls": lambda c: read.pulls(c, ORG, USER, read.Filter(ignored=True), records=records),
+        "pull": lambda c: read.pull(c, ORG, USER, "dfxswiss/repo-25", 500, records=records),
         "pull with its decision": lambda c: read.pull(
-            c, ORG, USER, "dfxswiss/repo-25", 500, now=now, decision=True, records=records
+            c, ORG, USER, "dfxswiss/repo-25", 500, decision=True, records=records
         ),
-        "pulls without a task": lambda c: read.pulls(c, ORG, USER, read.Filter(no_task=True), now=now, records=records),
+        "pulls without a task": lambda c: read.pulls(c, ORG, USER, read.Filter(no_task=True), records=records),
     }
     found = {f"{name} (records_decide {state})": read_once for name, read_once in reads.items()}
     if records:  # the feed reads no review: measured once
@@ -274,6 +279,7 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
     judged = pulls_store.stored_pulls(owner, left, records=True).values()
     red = {(stored.miscounted, stored.superseded_by) for stored in judged if stored.ci == "failure"}
     assert red == {(False, frozenset({21}))}
+    assert len(awaiting.of_repo(owner, repo.id)) == PULLS // 10
     return {
         "coordinator.store._REVIEWS": lambda c: c.execute(coordinator_store._REVIEWS[True], pull).fetchall(),
         "coordinator.carry.OWN": lambda c: c.execute(carry.OWN[True], pull).fetchall(),
@@ -286,6 +292,10 @@ def sweeps(owner: psycopg.Connection[Any], comments: bool) -> dict[str, Read]:
         "pulls.store.stored_pulls (heads with the status of a heavy check)": lambda c: pulls_store.stored_pulls(
             c, left, records=True
         ),
+        "pulls.store.head_runs": lambda c: pulls_store.head_runs(c, repo, 500),
+        "pulls.awaiting.of_pull": lambda c: awaiting.of_pull(c, repo.id, 500),
+        "pulls.awaiting.of_repo": lambda c: awaiting.of_repo(c, repo.id),
+        "pulls.store.stored_pulls (one pull request)": lambda c: pulls_store.stored_pulls(c, repo, number=500),
         "ghmirror.compare.REVIEWS": lambda c: c.execute(
             compare.REVIEWS, (True, compare.FIRST, compare.PAGE)
         ).fetchall(),
@@ -303,10 +313,10 @@ def test_every_read_and_sweep_statement_stays_below_the_maximum_in_each_call(
     4,600 reads after one seed, which a runner 3.5 times slower than a test VM did not end within the 180 s of a test
     (run 52098656169: stopped in the middle of the reads, no statement waited)."""
     started = time.perf_counter()
-    seed(owner, migrated_db, records)
+    seed(owner, migrated_db, records, records if hidden else not records)
     seeded = time.perf_counter()
     with owner.transaction():  # as the routes run them: `read.NO_JIT` holds in a transaction alone
-        check_volume(owner, records)
+        check_volume(owner, hidden)
     checked = time.perf_counter()
     # the reader ignores ten pull requests of every repository (ADR-1035 amendment 1): each read filters by them; the
     # feed without them read from where only their changes follow walks those 5,000 and finds none

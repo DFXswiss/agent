@@ -9,6 +9,7 @@ import {
   linkSearch,
   linkSort,
   queryKey,
+  READS_AT_ONCE,
   rereadQueries,
   rereadShown,
   watchQuery,
@@ -134,25 +135,26 @@ describe('the lists on the screen', () => {
     const changed = (wg = 'wg') => frame({ org_id: 'org', wg_id: wg });
     const connect = () => store.update('connection', (now) => ({ ...now, round: now.round + 1 }));
     const forget = [watchQuery(store, 'wg', read('list')), watchQuery(store, 'wg', read('beside'), true)];
-    // the first read begins with the frame itself, with no timer before it
+    // the reads begin with the frame itself, with no timer before them
     changed();
-    expect(order).toEqual(['list']);
+    expect(order.splice(0)).toEqual(['list', 'beside']);
     changed();
     connect();
     changed();
+    // one more read of them all, once the one that runs has ended
     await next();
-    expect(order).toEqual(['list', 'beside']);
+    expect(order).toEqual([]);
     await next();
-    expect(order.splice(0)).toEqual(['list', 'beside', 'list']);
+    expect(order.splice(0)).toEqual(['list', 'beside']);
     await next();
     await next();
-    expect(order.splice(0)).toEqual(['beside']);
+    expect(order).toEqual([]);
     // a new connection alone
     connect();
-    expect(order.splice(0)).toEqual(['list']);
+    expect(order.splice(0)).toEqual(['list', 'beside']);
     await next();
     await next();
-    expect(order.splice(0)).toEqual(['beside']);
+    expect(order).toEqual([]);
     // another workgroup, a frame of another form and a sign-out ask for nothing
     changed('other');
     for (const bad of [null, {}, { wg_id: 5 }]) frame(bad);
@@ -169,36 +171,140 @@ describe('the lists on the screen', () => {
     expect(order).toEqual(['later']);
   });
 
-  it('reads no list that left the screen, and none after a sign-out, while the one before it was read', async () => {
+  /** As many lists as are read at the same time, whose reads wait for `end`, then one that leaves the screen and one
+   *  that stays: the two begin only once a read before them has ended. */
+  function behind() {
     const store = createStore();
     const waiting: (() => void)[] = [];
     const first = vi.fn(() => new Promise<void>((resolve) => waiting.push(resolve)));
     const [gone, kept] = [vi.fn(() => Promise.resolve()), vi.fn(() => Promise.resolve())];
-    const counts = () => [first, gone, kept].map((read) => read.mock.calls.length);
-    watchQuery(store, 'wg', first);
+    for (let list = 0; list < READS_AT_ONCE; list += 1) watchQuery(store, 'wg', first);
     const leave = watchQuery(store, 'wg', gone);
     watchQuery(store, 'wg', kept);
+    return {
+      store,
+      waiting,
+      leave,
+      /** How often the first lists, the one that left and the one that stays were read. */
+      counts: () => [first, gone, kept].map((read) => read.mock.calls.length),
+      /** Lets every read that waits end. */
+      end: () => waiting.splice(0).forEach((resolve) => resolve()),
+    };
+  }
+
+  it('reads no list that left the screen, and none after a sign-out, while the ones before it were read', async () => {
+    const { store, waiting, leave, counts, end } = behind();
     const reads = rereadShown(store, 'wg');
+    expect(counts()).toEqual([READS_AT_ONCE, 0, 0]);
     leave();
-    waiting.shift()!();
+    end();
     await reads;
-    expect(counts()).toEqual([1, 0, 1]);
+    expect(counts()).toEqual([READS_AT_ONCE, 0, 1]);
     const last = rereadShown(store, 'wg');
     // what asks for one more read before the sign-out asks for none after it
     void rereadShown(store, 'wg');
     store.reset();
-    waiting.shift()!();
+    end();
     await last;
-    expect(counts()).toEqual([2, 0, 1]);
+    expect(counts()).toEqual([2 * READS_AT_ONCE, 0, 1]);
     // what asks after it, while a read of before still runs, gets its read
     const before = rereadShown(store, 'wg');
     store.reset();
     void rereadShown(store, 'wg');
-    waiting.shift()!();
-    await vi.waitFor(() => expect(waiting).toHaveLength(1));
-    waiting.shift()!();
+    end();
+    await vi.waitFor(() => expect(waiting).toHaveLength(READS_AT_ONCE));
+    end();
     await before;
-    expect(counts()).toEqual([4, 0, 2]);
+    expect(counts()).toEqual([4 * READS_AT_ONCE, 0, 2]);
+  });
+
+  it('reads none of them either after a change the page made itself', async () => {
+    const { store, leave, counts, end } = behind();
+    const reads = rereadQueries(store, 'wg');
+    expect(counts()).toEqual([READS_AT_ONCE, 0, 0]);
+    leave();
+    end();
+    await reads;
+    expect(counts()).toEqual([READS_AT_ONCE, 0, 1]);
+    const last = rereadQueries(store, 'wg');
+    store.reset();
+    end();
+    await last;
+    expect(counts()).toEqual([2 * READS_AT_ONCE, 0, 1]);
+  });
+
+  it('reads a bounded number of lists at the same time, so the last one follows after the longest reads', async () => {
+    // review 1 of DFXswiss/agent#4630: Home holds one list per task line, and each was read after the one before it
+    vi.useFakeTimers();
+    try {
+      const store = createStore();
+      const [lists, took] = [3 * READS_AT_ONCE, 100];
+      const began: number[] = [];
+      let [running, most, ended] = [0, 0, 0];
+      for (let list = 0; list < lists; list += 1) {
+        watchQuery(store, 'wg', async () => {
+          began.push(list);
+          running += 1;
+          most = Math.max(most, running);
+          await new Promise((resolve) => setTimeout(resolve, took));
+          running -= 1;
+          ended = Date.now();
+        });
+      }
+      const start = Date.now();
+      const reads = rereadShown(store, 'wg');
+      await vi.advanceTimersByTimeAsync(lists * took);
+      await reads;
+      expect(most).toBe(READS_AT_ONCE);
+      expect(began).toEqual([...Array(lists).keys()]);
+      // the time to the last list: three rounds of reads (300 ms), not the sum of all twelve (1,200 ms)
+      expect(ended - start).toBe((lists / READS_AT_ONCE) * took);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shares the bound among the reads of a workgroup that overlap, whatever began them', async () => {
+    // review 2 of DFXswiss/agent#5260: a frame of the hub and a change on the page each began readers of their own, so
+    // twice as many lists and more were read at the same time
+    const store = createStore();
+    const lists = 2 * READS_AT_ONCE;
+    const waiting: (() => void)[] = [];
+    let [running, most, began] = [0, 0, 0];
+    const read = async () => {
+      began += 1;
+      running += 1;
+      most = Math.max(most, running);
+      await new Promise<void>((resolve) => waiting.push(resolve));
+      running -= 1;
+    };
+    for (let list = 0; list < lists; list += 1) watchQuery(store, 'wg', read);
+    const beside = vi.fn(() => Promise.resolve());
+    watchQuery(store, 'other', beside);
+    // a frame, and two changes on the page while its reads run
+    const all = [rereadShown(store, 'wg'), rereadQueries(store, 'wg'), rereadQueries(store, 'wg')];
+    expect(running).toBe(READS_AT_ONCE);
+    // the bound is the workgroup's own: the lists of another one are read beside them
+    await rereadShown(store, 'other');
+    expect(beside).toHaveBeenCalledTimes(1);
+    // each read that ends lets the one that waits longest begin, until every one that was asked for is done
+    for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+      next();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(running).toBeLessThanOrEqual(READS_AT_ONCE);
+    }
+    await Promise.all(all);
+    expect(most).toBe(READS_AT_ONCE);
+    expect(began).toBe(all.length * lists);
+    // nothing of it is left: the next read begins at once again
+    const later = rereadQueries(store, 'wg');
+    expect(running).toBe(READS_AT_ONCE);
+    for (let next = waiting.shift(); next !== undefined; next = waiting.shift()) {
+      next();
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
+    await later;
+    expect(began).toBe((all.length + 1) * lists);
   });
 
   /** A list on the screen with the link `a`, whose reason the hub stored as `unread`, and the hub's side of it. */
@@ -269,6 +375,51 @@ describe('the lists on the screen', () => {
     await answers('pending');
     expect(reason()).toBe('pending');
     leave();
+  });
+
+  it('keeps the row of the read that began later when a read of another list answers after it', async () => {
+    // review 2 of DFXswiss/agent#4630: the newest read was known per list alone, so the slow first read of one list
+    // put its older answer over the row that the read of another list, begun at the frame `pr_links`, had brought
+    const t = await taskWorld();
+    const since = '2026-12-05T08:00:00.000Z';
+    const watch = { state: 'clean', checked_at: since, conflict_since: null, told_at: null, current: true };
+    const row = await sealedRow(t, { task: TASK, ref: { repo: 'acme/app', number: 1 } });
+    const id = linkId(t.wg, row.epoch as number, row.tag as string);
+    const answer = (reason: string) => ({
+      items: [{ ...row, watch, untold: { since, basis: 'read', reason } }],
+      next_cursor: null,
+    });
+    // the hub's answers wait, each under the person its list asks for ('' for the list of everyone)
+    const waiting = new Map<string, (value: unknown) => void>();
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      const person = new URLSearchParams(target.split('?')[1]).get('person') ?? '';
+      return new Promise((resolve) => waiting.set(person, resolve));
+    });
+    const [everyone, mine] = [linkSearch({ limit: 10 }), linkSearch({ person: 'p', limit: 10 })];
+    const reason = () => t.store.getState().pulls.links[id]?.untold?.reason ?? null;
+    const list = (search: string) => t.store.getState().pulls.lists[queryKey(t.wg, search)]!;
+    const answers = async (person: string, says: string) => {
+      await vi.waitFor(() => expect(waiting.has(person)).toBe(true));
+      waiting.get(person)!(answer(says));
+      waiting.delete(person);
+    };
+    // the list of everyone is read first and answers last, with the row as it was before the other read began
+    const slow = loadQuery(t.context, t.org, t.wg, everyone);
+    const later = loadQuery(t.context, t.org, t.wg, mine);
+    await answers('p', 'pending');
+    await later;
+    expect(reason()).toBe('pending');
+    await answers('', 'unread');
+    await slow;
+    expect(reason()).toBe('pending');
+    // the slow list is the one its own read answered, with the shared row in it
+    expect(list(everyone)).toMatchObject({ status: 'ready', ids: [id] });
+    expect(list(mine)).toMatchObject({ status: 'ready', ids: [id] });
+    // a read that begins after both is the newest word again, of whichever list
+    const again = loadQuery(t.context, t.org, t.wg, everyone, 'again');
+    await answers('', 'reader');
+    await again;
+    expect(reason()).toBe('reader');
   });
 
   it('keeps the total of the hub as it answers it, also against the rows, and none where the hub stores none', async () => {

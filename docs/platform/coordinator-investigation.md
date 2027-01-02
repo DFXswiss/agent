@@ -192,8 +192,9 @@ Except for `test_leads_machine.py`, most of `test_finish.py` and several tests o
   - Every push to the base makes the facts of all its pull requests stale (G9).
 - **A conflict between two pull requests of one task**: each is compared with the base alone, so the second one conflicts once more after the first is merged.
 - **Repeated findings**: from 10 rounds on the pull request is shown and each next Review 1 waits longer (G5, repaired by ADR-4718).
-- **A red check the pull request did not cause**: in `DFXswiss/agent` a second start only for a run that its time limit ended, else no exit (G1); elsewhere one new run first.
-  - For `DFXswiss/backend` the hub plans no second start: its CI controller repeats a check that an infrastructure error ended ([ADR-1467](adr/1467-coordinator-triage-of-red-checks.md) section 2).
+- **A red check the pull request did not cause**: in `DFXswiss/agent` the hub starts the light run once more only when a time limit or a proven failure of a runner or of GitHub ended every red check of the head (G1); elsewhere one new run first.
+  - One check that is red because of the code prevents that start; the hub's own verdicts, the rows of the heavy runs and helper jobs do not count.
+  - For `DFXswiss/backend` the hub plans no second start and refuses one: its CI controller repeats a check that an infrastructure error ended ([ADR-1467](adr/1467-coordinator-triage-of-red-checks.md) section 2).
 - **A repository outside the core list**: never led; a task already in the mode gets the job `hand_back`.
 - **A person who intervenes**: a push starts a new head, a close or merge ends the state, a hold stops only Ready and merge, and their prompt goes before every job.
 - **A second hub process**: the schedule has no lock between processes, but every claim has one, so no doubled write was found.
@@ -288,8 +289,10 @@ The other sections describe the state at the commit named at the top unless a se
   - Repaired after this investigation by a savepoint around each part of the decision and a count of the failures that is shown and audited ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "One failing pull request stops no other").
 - **G7**: Switching off is no clean way back.
   - The setting of the workgroup leaves every enrolled task in the mode, where abandoned jobs are no longer repeated and the guard of open pull requests stays away.
+  - Repaired after this investigation by the job `coordinator.withdraw` ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "The way back").
 - **G8**: An open pull request of a closed task in the mode is worked on by nobody.
   - The sweep skips closed tasks, and the guard counts the mode as somebody who works on it.
+  - Repaired after this investigation: the guard counts the mode only while the task is open (the same addendum).
 - **G9**: The step costs too much beside the work of the whole platform.
   - One push to the base decides every pull request of a task once per pull request, inside the workers that build the facts.
   - Closed pull requests are read again in every pass, and the time of a pass is recorded nowhere.
@@ -327,6 +330,7 @@ The other sections describe the state at the commit named at the top unless a se
 - **G25**: The head of a fork waited for its checks without a limit or a signal.
   - Closed on 2026-12-31: after 15 minutes it names the person who has to go on ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), addendum "A branch in a fork gets no light checks from the hub").
 - **G26**: A change of the responsible task starts the state of a pull request anew.
+  - Repaired after this investigation: the new task goes on from the state kept for the same head (the same addendum).
 - **G27**: No alert was found that uses the late and silent steps.
   - Closed on 2026-12-31: the alert rule `agent-hub-coordinator-standstill` fires once the count of a cause stays above 0 for 5 minutes (`agent_hub.coordinator.standstill`); it also counts the decisions that keep failing (G6).
 - **G28**: One webhook delivery that always fails would hold every later one; no such delivery was found.

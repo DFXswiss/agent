@@ -11,8 +11,10 @@ and the pins of a person (a pinned task is listed first).
   comes with its row (`task_row`, with the task's `attention` record as in the rows of a task list - `with_attention`,
   one read for the answer, null without a record; only listed tasks, so only of workgroups the caller reads), the
   caller's pin (`pinned_at`, null without one), its `creator` and its `group` on the page (`GROUP_OF_STATE` of the
-  record's `work_state`, null without one); `creators` counts per creator (`creator_key`, the key of the clients'
-  card) its listed tasks - distinct task IDs, never main sessions - and per group its tasks (`groups` null while a
+  record's `work_state`, null without one), with `state_group` for a client that knows the states of ADR-4759
+  (`STATE_GROUPS`); `creators` counts per creator (`creator_key`, the key of the clients'
+  card) its listed tasks - distinct task IDs, never main sessions - and per group its tasks (`groups` and
+  `state_groups`, null while a
   task of the creator has no group), null in a cut read (`more` or `sessions_cut`); `sessions` lists the sessions of
   the listed tasks oldest first (`created_at, id`) with what the tree needs and nothing else: ID, task, parent, model
   (with its name, `agent_hub.models.names`) and start time (`start_session`), at most `SESSIONS_MAX`,
@@ -59,7 +61,15 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.attention.derive import WORK_DONE, WORK_MERGE, WORK_NO_AGENT, WORK_WAITING, WORK_WORKING
+from agent_hub.attention.derive import (
+    WORK_DONE,
+    WORK_MERGE,
+    WORK_NO_AGENT,
+    WORK_PENDING,
+    WORK_UNKNOWN,
+    WORK_WAITING,
+    WORK_WORKING,
+)
 from agent_hub.attention.read import DONE_WINDOW, readable_workgroups
 from agent_hub.attention.store import with_attention
 from agent_hub.audit.recorder import unchanged
@@ -90,12 +100,20 @@ GROUP_OF_STATE = {
     WORK_MERGE: "waiting",
     WORK_WAITING: "waiting",
     WORK_WORKING: "running",
+    WORK_PENDING: "noagent",
+    WORK_UNKNOWN: "noagent",
     WORK_NO_AGENT: "noagent",
     WORK_DONE: "finished",
 }
 """The group of each task state of the design DFX Work (`agent_hub.attention.derive.WORK_STATES`), every one named:
 "Waiting" what needs somebody, "Running", "No agent" (also a paused, a stuck task and one with a result, the words of
-the row's ring) and "Finished"."""
+the row's ring) and "Finished". A client of before ADR-4759 refuses a group it does not know, so a task that waits for
+something other than a person or that the hub cannot know about stays under "No agent" here; `STATE_GROUPS` tells it
+from rest."""
+STATE_GROUPS = ("waiting", "running", "pending", "unknown", "noagent", "finished")
+"""The groups a client of ADR-4759 shows (`state_group`, `state_groups`), in their order: those of `GROUPS`, with a task
+that goes on by itself (`pending`) and one the hub cannot know about (`unknown`) each in a group of its own."""
+OWN_GROUPS = frozenset({WORK_PENDING, WORK_UNKNOWN})
 _SESSION_COLUMNS = f"s.id, s.task_id, s.parent_session_id, s.model_id, s.created_at, {label_sql('s.model_id')}"
 _REQUEST = "LEFT JOIN hub.operation o ON o.id = t.request_operation_id"
 """The `person.request` or `task.capture` that captured a task, with the asking session (module docstring)."""
@@ -347,6 +365,7 @@ def starts(
             "pinned_at": None if row[0] is None else format_time(row[0]),
             "creator": None if row[1] is None else creators[(row[1], row[2], row[3])],
             "group": group_of(task_row["attention"]),
+            "state_group": state_group_of(task_row["attention"]),
         }
         for row, task_row in zip(found, task_rows, strict=True)
     ]
@@ -372,6 +391,12 @@ def group_of(attention: dict[str, Any] | None) -> str | None:
     return GROUP_OF_STATE.get(state) if isinstance(state, str) else None
 
 
+def state_group_of(attention: dict[str, Any] | None) -> str | None:
+    """The group of a task among `STATE_GROUPS`; None as in `group_of`."""
+    state = None if attention is None else attention.get("work_state")
+    return state if state in OWN_GROUPS else group_of(attention)
+
+
 def creator_key(creator: dict[str, Any] | None) -> str:
     """The key of a creator's card: its session where the caller reads it, else its kind and ID, else `unknown` (the
     key of the clients' top node, `originKey` of the web client)."""
@@ -383,21 +408,28 @@ def creator_key(creator: dict[str, Any] | None) -> str:
 
 def creator_counts(tasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Per creator (in the order of its first listed task) the number of its listed tasks - distinct tasks, never main
-    sessions, as a continuation adds a main session to the same task - and per group (`GROUPS`) its tasks; `groups`
-    null while a task of the creator has no group (module docstring)."""
+    sessions, as a continuation adds a main session to the same task - and per group (`GROUPS`, and as `state_groups`
+    `STATE_GROUPS`) its tasks; both null while a task of the creator has no group (module docstring)."""
     found: dict[str, dict[str, Any]] = {}
     for item in tasks:
-        entry = found.setdefault(creator_key(item["creator"]), {"creator": item["creator"], "tasks": set(), "of": []})
+        creator = item["creator"]
+        entry = found.setdefault(creator_key(creator), {"creator": creator, "tasks": set(), "of": [], "states": []})
         entry["tasks"].add(item["task"]["task_id"])
         entry["of"].append(item["group"])
+        entry["states"].append(item["state_group"])
     return [
         {
             "creator": entry["creator"],
             "tasks": len(entry["tasks"]),
-            "groups": None if None in entry["of"] else {group: entry["of"].count(group) for group in GROUPS},
+            "groups": _per_group(entry["of"], GROUPS),
+            "state_groups": _per_group(entry["states"], STATE_GROUPS),
         }
         for entry in found.values()
     ]
+
+
+def _per_group(of: list[str | None], names: tuple[str, ...]) -> dict[str, int] | None:
+    return None if None in of else {name: of.count(name) for name in names}
 
 
 def pin(context: HubContext, user: UUID, task_id: UUID) -> dict[str, Any]:

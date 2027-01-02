@@ -2,8 +2,9 @@
 
 **Notes.** An event names the pull request or the task it changed, after its commit: a delivery or a review record
 (`agent_hub.pulls.told.announce`, also the close and the merge), facts that were kept
-(`agent_hub.automerge.hubfacts`), a stored next step that changed (`agent_hub.coordinator.nextstore`), the end of a turn
-or of an operation (`agent_hub.openpulls.signals`). The notes are those of the coordinator's step
+(`agent_hub.automerge.hubfacts`), a stored next step that changed (`agent_hub.coordinator.nextstore`), what
+holds the merge when it changed (`agent_hub.evaluation.hold`), the end of a turn or of an operation
+(`agent_hub.openpulls.signals`). The notes are those of the coordinator's step
 (`agent_hub.coordinator.noted.Noted`), in an instance of their own: one entry in memory, no statement and no wait for
 whoever notes. The first note after a pass wakes the job `SETTLE_S` later, every further one joins that pass.
 
@@ -12,9 +13,12 @@ after a turn, a wait of the session, an hour after a wake. `DUE` keeps that time
 the earliest one (`Deadlines.arm`), so the next decision follows the time itself and no pass. It also keeps why a pull
 request is due where that matters (`PARKED`, `RETRY`), and which ones waited for their facts as long as they may.
 
-Both live in the hub process only. A restart loses them: the first pass of `openpulls.sweep`, within seconds of the
-start, decides every open pull request and sets the deadlines again. What is dropped at the bound waits for that pass as
-well.
+Both live in the hub process only. A restart loses them: the first round of `openpulls.sweep` decides every open pull
+request and sets the deadlines again, and one whose facts are still to come waits for them as before
+(`agent_hub.openpulls.jobs._park`). The round begins within seconds of the start and takes one page a pass, at most
+`agent_hub.openpulls.jobs.SWEEP_LIMIT` (500) with those a lock left over, a pass every minute: with up to 500 open pull
+requests the first pass decides them all, and each further 500 take one pass more, so of 1,200 the last ones are decided
+about two minutes after the first. What is dropped at the bound waits for the sweep as well.
 """
 
 from __future__ import annotations

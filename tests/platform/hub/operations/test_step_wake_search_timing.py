@@ -1,9 +1,14 @@
-"""U-HUB-operations (timing, ADR-1191 sections 2 and 6): the two reads the wakes of a task add (ADR-4685) are measured
-in every single run at a volume beyond production's, and neither reads a table that grows with the hub's history.
+"""U-HUB-operations (timing, ADR-1191 sections 2 and 6): the reads the wakes of a task add (ADR-4685) are measured in
+every single run at a volume beyond production's, and none scans a table that grows with the hub's history.
 
 - `steps._missed_sql`, the search of the job `notifications.wake_steps` for the ends of subagents nobody told, once per
-  pass: row `WORK step_wake.missed`. Measured with the cursor of an ordinary pass, with that of the first pass of a
-  process and with one that is `OUTAGE` old, as after a long stop of the hub.
+  pass: row `WORK step_wake.missed`. Measured with the stored cursor of an ordinary pass, with the look-back of the
+  first pass ever, which has no stored cursor yet (a later process goes on from the stored one), and with a cursor that
+  is `OUTAGE` old, as after a long stop of the hub.
+- `steps._turn_read`, which the same job asks once before it gives up a wake: figures of the same row, for a session
+  with one in `AUDIT_EVERY` of `AUDITS` audit rows and no read of the step among them, so it looks through all the rows
+  it may.
+- `steps.read_open`, which every read of a step asks that a device reports through its outbox: figures of the same row.
 - `attention.store.read_inputs_all`, which every refresh of a task's record runs, for a main session with `WAKES`
   undelivered pings and for a batch of tasks: row `WORK step_wake.attention`.
 
@@ -31,9 +36,9 @@ import psycopg
 import pytest
 from psycopg_pool import ConnectionPool
 
-from agent_hub.attention import store
+from agent_hub.attention import pulls, store
 from agent_hub.notifications import steps
-from agent_hub.sessions.prompts import TYPED_TURN
+from agent_hub.sessions.prompts import PLATFORM_TURN, TYPED_TURN
 from tests.platform.hub import statement_budget
 from tests.platform.hub.conftest import FIXED_NOW, HubDatabase
 from tests.platform.hub.measured import measured as figure
@@ -57,7 +62,14 @@ WAKES = 1_000
 TASKS = 50
 """Tasks of one refresh of many records."""
 OUTAGE = timedelta(hours=12)
+AUDITS = 200_000
+"""Audit rows, one in `AUDIT_EVERY` of main session 3, whose last turn a prompt of the platform began."""
+AUDIT_EVERY = 100
+"""Main session 3 has 2,000 audit rows, twice what the lookup may read, scattered among those of other sessions. With a
+larger share of all rows than any session of a hub has, such as every second one, the planner rather walks down the
+primary key than through `audit_session`."""
 SEEDED = (
+    "hub.audit",
     "hub.task",
     "hub.session",
     "hub.session_transition",
@@ -65,7 +77,7 @@ SEEDED = (
     "hub.operation",
     "hub.operation_transition",
 )
-SCANNED = ("Seq Scan on session_transition", "Seq Scan on session_ping")
+SCANNED = ("Seq Scan on session_transition", "Seq Scan on session_ping", "Seq Scan on audit")
 """What the plans never hold: a scan of a table that grows with the hub's history."""
 
 _RESTED = (
@@ -85,13 +97,15 @@ _MAINS = (
     f" {_RESTED} - interval '1 day', {_RESTED} FROM generate_series(1, %(all)s) AS n"
 )
 _MAIN_TURNS = (
-    "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
+    "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by, reason)"
     f" SELECT md5('main-' || n)::uuid, v.seq, v.state, {_RESTED} - make_interval(secs =>"
     f" CASE WHEN v.seq = 4 AND n %% 50 = 0 THEN 140 ELSE v.before END), {_RESTED} - make_interval(secs => v.before),"
-    " %(device)s FROM generate_series(1, %(mains)s) AS n CROSS JOIN"
+    " %(device)s, CASE WHEN n = 3 AND v.seq = 3 THEN %(platform)s::text END"
+    " FROM generate_series(1, %(mains)s) AS n CROSS JOIN"
     " (VALUES (1, 'working', 600), (2, 'idle', 300), (3, 'working', 150), (4, 'idle', 0)) AS v (seq, state, before)"
 )
-"""A told main session: it rested, its subagents ended, it worked again and rests."""
+"""A told main session: it rested, its subagents ended, it worked again and rests. A prompt of the platform began the
+last turn of main session 3; the reason is written with the row, since no transition is ever changed."""
 _LOST_TURNS = (
     "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
     f" SELECT md5('main-' || n)::uuid, v.seq, v.state, {_RESTED} - make_interval(secs => v.before),"
@@ -150,6 +164,15 @@ _WAKES = (
     " CASE WHEN n %% 2 = 0 THEN %(now)s::timestamptz END, CASE WHEN n %% 2 = 0 THEN 'undelivered' END"
     " FROM generate_series(1, %(wakes)s) AS n"
 )
+_AUDITS = (
+    "INSERT INTO hub.audit (seq, at, actor_kind, action, result, session_id, target_kind, target_id, prev_hash, hash)"
+    " SELECT n, date_trunc('milliseconds', %(now)s - make_interval(secs => (%(audits)s - n) * 0.01)), 'session',"
+    " 'read.session.get_operation', 'ok',"
+    " md5('main-' || CASE WHEN n %% %(audit_every)s = 0 THEN 3 ELSE n END)::uuid, 'operation',"
+    " md5('other-' || n)::uuid::text, CASE WHEN n > 1 THEN repeat('0', 64) END,"
+    " encode(sha256(('row-' || n)::bytea), 'hex') FROM generate_series(1, %(audits)s) AS n"
+)
+"""Reads of other operations only: none proves the wake the lookup asks for."""
 _IDS = "SELECT n, md5(%s::text || n)::uuid FROM generate_series(%s::int, %s::int) AS n ORDER BY n"
 
 
@@ -177,6 +200,9 @@ def _seed(database: HubDatabase) -> None:
         "stops": STOPS,
         "pings": PINGS,
         "wakes": WAKES,
+        "audits": AUDITS,
+        "audit_every": AUDIT_EVERY,
+        "platform": PLATFORM_TURN,
     }
     with database.admin(autocommit=False) as admin, admin.transaction():
         admin.execute("SET LOCAL session_replication_role = replica")
@@ -188,8 +214,8 @@ def _seed(database: HubDatabase) -> None:
         )
         admin.execute("INSERT INTO hub.wg (id, org_id, is_default, created_seq) VALUES (%s, %s, true, 0)", (wg, org))
         sessions = (_TASKS, _MAINS, _MAIN_TURNS, _LOST_TURNS, _CHILDREN, _CHILD_TURNS)
-        for insert in (*sessions, _STOPS, _STOP_TURNS, _PINGS, _WAKES):
-            admin.execute(insert, values)
+        for write in (*sessions, _STOPS, _STOP_TURNS, _PINGS, _WAKES, _AUDITS):
+            admin.execute(write, values)
 
 
 @pytest.fixture
@@ -250,7 +276,7 @@ def test_the_search_for_missed_ends_at_volume(hub_pool: Pool, seeded: None) -> N
         assert len(expected) == LOST
         passes: dict[str, tuple[timedelta, set[UUID]]] = {
             "an ordinary pass": (timedelta(seconds=30), set()),
-            "the first pass of a process": (steps.MISSED_WINDOW, expected),
+            "the first pass ever, without a cursor": (steps.MISSED_WINDOW, expected),
             "a cursor twelve hours old": (OUTAGE, expected),
         }
         for name, (age, children) in passes.items():
@@ -272,20 +298,92 @@ def test_the_search_for_missed_ends_at_volume(hub_pool: Pool, seeded: None) -> N
 
 
 @pytest.mark.timing
-def test_the_attention_lookup_of_the_wakes_at_volume(hub_pool: Pool, seeded: None) -> None:
+def test_the_lookup_of_a_turn_before_a_wake_is_given_up_at_volume(hub_pool: Pool, seeded: None) -> None:
     with hub_pool.connection() as connection:
         connection.autocommit = True
+        [session] = _ids(connection, "main-", 3, 3)
+        step, written = str(_v7()), FIXED_NOW - timedelta(hours=1)
+        values = steps._turn_params(session, steps.OPERATION, step, written)
+        plan = _plan(connection, steps._TURN_SQL, values)
+        assert not [scan for scan in SCANNED if scan in plan], plan
+        assert "audit_session" in plan, plan
+        assert steps._turn_read(connection, session, steps.OPERATION, step, written) is False
+        read = partial(steps._turn_read, connection, session, steps.OPERATION, step, written)
+        figure(MISSED_WORK, _slowest(read), "the turn of a wake about to be given up")
+        connection.execute("SET plan_cache_mode = force_generic_plan")
+        try:
+            generic = partial(connection.execute, steps._TURN_SQL, values, prepare=True)
+            figure(MISSED_WORK, _slowest(lambda: generic().fetchall()), "the turn of a wake, generic")
+        finally:
+            connection.execute("RESET plan_cache_mode")
+
+
+@pytest.mark.timing
+def test_the_lookup_of_the_wake_a_read_proves_at_volume(hub_pool: Pool, seeded: None) -> None:
+    """Every read of a step a device reports asks it: once for a step nobody waits for, once for one of many wakes."""
+    with hub_pool.connection() as connection:
+        connection.autocommit = True
+        [session] = _ids(connection, "main-", 1, 1)
+        [step] = _ids(connection, "step-", WAKES, WAKES)
+        connection.execute(
+            "UPDATE hub.session_ping SET created_at = %s WHERE ref = %s", (FIXED_NOW - timedelta(hours=2), str(step))
+        )
+        for name, ref, expected in (("no wake", str(_v7()), 0), ("one of many wakes", str(step), 1)):
+            values = {"session": session, "kind": steps.OPERATION, "ref": ref, "late": steps.LATE}
+            plan = _plan(connection, steps.READ_OPEN_SQL, values)
+            assert not [scan for scan in SCANNED if scan in plan], plan
+            read = partial(steps.read_open, connection, session, steps.OPERATION, ref)
+            assert len(read()) == expected
+            figure(MISSED_WORK, _slowest(read), f"the wake a read proves, {name}")
+        # the reads of one push together, as its first read behind the audit lock asks for them
+        reads = [(session, steps.OPERATION, ref) for ref in (str(step), *(str(_v7()) for _ in range(15)))]
+        sessions, kinds, refs = (list(column) for column in zip(*reads, strict=True))
+        values = {"sessions": sessions, "kinds": kinds, "refs": refs, "late": steps.LATE}
+        plan = _plan(connection, steps.OPEN_READS_SQL, values)
+        assert not [scan for scan in SCANNED if scan in plan], plan
+        together = partial(steps.reads_open, connection, reads)
+        assert {ref: len(found) for (_session, _kind, ref), found in together().items() if found} == {str(step): 1}
+        figure(MISSED_WORK, _slowest(together), "the wakes the reads of a push prove")
+        connection.execute("SET plan_cache_mode = force_generic_plan")
+        try:
+            generic = partial(connection.execute, steps.OPEN_READS_SQL, values, prepare=True)
+            figure(MISSED_WORK, _slowest(lambda: generic().fetchall()), "the wakes the reads of a push prove, generic")
+        finally:
+            connection.execute("RESET plan_cache_mode")
+
+
+def _inputs(connection: psycopg.Connection[Any], tasks: list[UUID]) -> dict[UUID, store.Read]:
+    """The attention inputs of the tasks, read in a transaction of their own as every reader of the hub has one: the
+    reads turn the JIT compilation off for their transaction alone (`pulls.NO_JIT`)."""
+    with connection.transaction():
+        return store.read_inputs_all(connection, tasks, FIXED_NOW)
+
+
+def _generic_inputs(connection: psycopg.Connection[Any], query: str, values: dict[str, Any]) -> list[Any]:
+    """The first query of `_inputs` as a prepared statement, in such a transaction as well."""
+    with connection.transaction():
+        connection.execute(pulls.NO_JIT)
+        return connection.execute(query, values, prepare=True).fetchall()
+
+
+@pytest.mark.timing
+def test_the_attention_lookup_of_the_wakes_at_volume(hub_pool: Pool, seeded: None) -> None:
+    with hub_pool.connection() as connection:
+        connection.autocommit = True  # each read begins and ends its own transaction (`_inputs`)
         tasks = _ids(connection, "task-", 1, TASKS)
         query, values = store._inputs_query(tasks[:1], FIXED_NOW)
-        plan = _plan(connection, query, values)
+        with connection.transaction():
+            connection.execute(pulls.NO_JIT)
+            plan = _plan(connection, query, values)
+        assert "\nJIT:" not in plan, plan
         assert not [scan for scan in SCANNED if scan in plan], plan
         assert "session_ping_undelivered" in plan, plan
         for name, asked in (("one task with many wakes", tasks[:1]), ("a batch of tasks", tasks)):
-            assert set(store.read_inputs_all(connection, asked, FIXED_NOW)) == set(asked)
-            figure(ATTENTION_WORK, _slowest(partial(store.read_inputs_all, connection, asked, FIXED_NOW)), name)
+            assert set(_inputs(connection, asked)) == set(asked)
+            figure(ATTENTION_WORK, _slowest(partial(_inputs, connection, asked)), name)
         connection.execute("SET plan_cache_mode = force_generic_plan")
         try:
-            read = partial(connection.execute, query, values, prepare=True)
-            figure(ATTENTION_WORK, _slowest(lambda: read().fetchall()), "one task with many wakes, generic")
+            read = partial(_generic_inputs, connection, query, values)
+            figure(ATTENTION_WORK, _slowest(read), "one task with many wakes, generic")
         finally:
             connection.execute("RESET plan_cache_mode")

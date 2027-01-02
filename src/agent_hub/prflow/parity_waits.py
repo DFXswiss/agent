@@ -138,9 +138,10 @@ FORBIDS: Mapping[str, tuple[Held, Mapping[str, Held]]] = {
     machine.QUICK_RUNNING: (_held("review_1"), {}),  # the job before Review 1 until ADR-3486
     # a review's own job, or the first job of a review while one runs or waits for a device already; no row says which
     # run that one is. A Review 2 waits only for a review created after the result of Review 1: an older one is that
-    # Review 1, whose subagent may run on after its result (`machine._of_run`)
+    # Review 1, whose subagent may run on after its result (`machine._of_run`). A refused one keeps its job until that
+    # is ordered again
     **dict.fromkeys(
-        (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE),
+        (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE, machine.REVIEW_REFUSED),
         (
             _held("review_1", unsure={"review_2"}),
             {machine.REVIEW_2: _held("review_2", unsure={"review_1"})},
@@ -223,7 +224,15 @@ UNDELIVERED: Mapping[str, Held] = {
     machine.ASK: Held(BUT_CONFLICT, frozenset({"conflict"})),
 }
 """Which orders of its head a job no session got yet forbids: every one but a conflict, which overtakes it
-(`machine._decide`, `_overtakes`), unless the job is named here."""
+(`machine._decide`, `_overtakes`), unless the job is named here or ends by itself (`RERUN_ENDS`)."""
+RERUN_ENDS = frozenset({"review_2", "fix_checks"})
+"""The orders a job `rerun` no session got yet holds only until its retry has shown (`machine._rerun_over`), whether
+the hub leads or not: green checks bring the Review 2, and a head that is red at another attempt or beside the job's
+runs brings the fix (`Standing._rerun_ended`)."""
+RERUN_UNSAID = frozenset({"review_1", "fix_review"})
+"""The orders beside a job `rerun` no session got yet of which no kept row says whether it holds them: the job can be
+given before a clean Review 1 (`machine._ends_wait`), and once its retry has shown the Review 1 or the fix of a review
+follows in its place, so neither is judged there."""
 DELIVERED: Mapping[str, str] = {
     machine.QUICK: machine.QUICK_RUNNING,
     machine.REVIEW_1: machine.REVIEW_RUNNING,
@@ -309,8 +318,9 @@ class Standing(NamedTuple):
         away = self.own is not None and self.head != head  # the job of another head (module docstring)
         if away or (kind == RETRY and machine.RERUN in (self.step, self.job)):
             return None if away and not leads else False
-        if not leads:
-            return self._unled(kind, head, fact)
+        ended = self.job == machine.RERUN and kind in RERUN_ENDS | RERUN_UNSAID  # led or not
+        if ended or not leads:
+            return self._rerun_ended(kind, fact, leads) if ended else self._unled(kind, head, fact)
         if self.reason == machine.CHECKS_PENDING and self.step != machine.CONFLICT and kind == "review_2":
             green = fact(LIGHT_GREEN)
             if green is not False:
@@ -335,14 +345,30 @@ class Standing(NamedTuple):
     def reviews(self, kind: str, head: str, at: datetime) -> bool:
         """While this stands at `at`, a session has the coordinator's job of the review `kind` for `head`, and no row
         leaves open when it was given or whether it still ran: the hub led, so an ended reason would have a row."""
-        reasons = (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE, machine.TURN_OPEN)
-        runs = self.job is None and self.reason in reasons
+        given = (machine.REVIEW_RUNNING, machine.REVIEW_WAITS_DEVICE, machine.REVIEW_REFUSED, machine.TURN_OPEN)
+        runs = self.job is None and self.reason in given
         mine = (self.step, self.own, self.head) == (kind, kind, head) and self.given is not None
         return runs and mine and any(begin <= at and (end is None or at < end) for begin, end in self.led)
 
+    def _rerun_ended(self, kind: str, fact: Callable[[str], bool | None], leads: bool) -> bool | None:
+        """`held` of an order of `RERUN_ENDS` or `RERUN_UNSAID` while a job `rerun` no session got yet stands: the job
+        ends once its retry has shown, and the head's steps go on. Of the Review 1 and the fix of a review no kept row
+        says whether it had (`RERUN_UNSAID`), so they are not judged. The Review 2 is held while the light checks were
+        not green (`LIGHT_GREEN`) and comes once they were; None where no row says it. Of the fix no kept row says
+        which attempt of a run was red, so that case is not judged. While the hub does not lead nothing is free,
+        as in `_unled`: the coordinator still waits for the turn of the session (`machine._decide`, `_urgent`) and
+        writes no row."""
+        if kind != "review_2":
+            return None
+        green = fact(LIGHT_GREEN)
+        if green is None or (green and not leads):
+            return None
+        return not green
+
     def _unled(self, kind: str, head: str, fact: Callable[[str], bool | None]) -> bool | None:
         """`held` while the hub does not lead (module docstring): a job no session got yet holds every order of its
-        head, and a delivered one what it holds in the table but `UNLED`. No reason is asked, and nothing is free."""
+        head but those it ends for by itself (`_rerun_ended`, asked before), and a delivered one what it holds in the
+        table but `UNLED`. No reason is asked, and nothing is free."""
         if self.job is not None:
             return True
         if self.own is None or (self.own, kind) in UNLED:

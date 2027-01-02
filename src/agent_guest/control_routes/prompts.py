@@ -8,8 +8,8 @@
   the session's count of accepted prompts is that turn, else ``409 state_conflict`` (``prompts`` module docstring).
   ``again`` true with ``turn`` (the runner's registration again of that continuation) creates nothing: it queues the
   delivery again only while the unused row of exactly that prompt still holds that turn, else ``409 state_conflict``.
-  ``attempt`` with ``turn`` (the runner's identity of that registration) is kept with the row and named in its
-  ``prompt_accepted`` and ``prompt_refused``; without ``turn`` it is ``400 request_invalid``.
+  ``attempt`` (the runner's identity of that registration; without ``turn`` since the guest change
+  ``COORDINATOR-ATTEMPT``) is kept with the row and named in its ``prompt_accepted`` and ``prompt_refused``.
   Unknown session ``404 not_found``; stopped or failed session, or a ``prompt_id`` that was already accepted,
   ``409 state_conflict``; the same ``prompt_id`` with another text ``409 id_conflict``. The registered prompt is then
   queued for the explicitly selected Codex lifecycle or for delivery into the Claude TUI (``delivery.py``, GST-06);
@@ -22,7 +22,8 @@
   and its delivery goes on as after any refusal. An accepted prompt closes the session's compaction window
   (``turns.close``): the turn it starts is confirmed. For a session started with the hub's early-stop rule an accepted
   prompt that is not the platform's sets the scope of its last instruction of a person (``turn_rules.prompt_accepted``,
-  pull request #2194, the same for the piped programs' worker): the text is read there and kept nowhere.
+  pull request #2194, the same for the piped programs' worker): the text is read there and kept nowhere, only the
+  word of its scope is.
 * ``SESSION_EVENTS["agent_starting"]`` - the TUI-ready watcher of ``delivery.py`` (``prompt_delivering`` and the
   deferred initial prompt).
 * ``STARTUP`` - after a restart of the control process the TUI-ready watcher of every ``agent_starting`` session is

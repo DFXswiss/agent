@@ -37,13 +37,17 @@ placement lock. A `poll` that renews a live grant, waits out its retry time or w
 counts a device and never sets a target (it only voids one). It takes the task, the session and its own ticket's row in
 the order of the judged path, each `SKIP LOCKED`, and keeps them until its commit: a stop of the session, a close of the
 task or a release mark (`capacity.marks`) commits before the poll reads the session, or waits until the poll committed,
-so nothing the runner acts on is ever handed out for a session that was over by then. While another transaction holds
-one of these rows the poll writes nothing, and its unlocked read answers only what is still true and harmless when it
-reaches the runner: a wait, a move, a closed ticket, how a placement ended. Never a grant, because it could not renew
-it: the lease might end during the runner's physical check and another start take the same room. A live placement only
-while the poll holds the task and the session and just the ticket is held (a report), and none that is over and only
-waits to be settled. Every other of those requests answers that the ticket waits (`Ended`), and the worker or the next
-poll renews the grant, answers or settles the placement or ends the ticket under the rows.
+so nothing the runner acts on is ever handed out for a session that was over by then. One `poll` takes no row at all:
+that of a closed ticket of kind `work` whose session and task are not over and whose live placement, if any, stands
+(`agent_hub.workplace.store.unjudged`). It starts nothing: the VM runs already, and the source only reads how it stands.
+So it answers a running placement also while another transaction holds the task or the session, maybe the stop of the
+session, and the next poll after that commit answers the end. While another transaction holds one of these rows any
+other poll writes nothing, and its unlocked read answers only what is still true and harmless when it reaches the
+runner: a wait, a move, a closed ticket, how a placement ended. Never a grant, because it could not renew it: the lease
+might end during the runner's physical check and another start take the same room. A live placement only while the poll
+holds the task and the session and just the ticket is held (a report), and none that is over and only waits to be
+settled. Every other of those requests answers that the ticket waits (`Ended`), and the worker or the next poll renews
+the grant, answers or settles the placement or ends the ticket under the rows.
 A grant is only written under the placement lock, so the grants of a device
 (below, "Several grants per device") and the order of its tickets hold. A new ticket and a ticket the
 unlocked read finds due (no live grant, no release asked, its retry time passed) are left to the worker at once,
@@ -1915,6 +1919,9 @@ def dispatch(
             raise
         unjudged = later.waits(req)  # the worker ends, renews or settles the ticket, as after `close_or_leave`
     if unjudged is not None:
+        if req.kind == "run" and unjudged.get("placement_state") == "lost":
+            # a started test whose target fell silent: its task no longer works (ADR-4759), after the commit
+            effects.signal(runplace.SIGNAL, task_id=task_id)
         return later.told(db, device, req, unjudged, now) if leave else unjudged
     if leave:
         # a judgement reads every device of the workgroup: never in a request, also while its locks are free (ADR-1191,
@@ -1990,6 +1997,8 @@ def _under_lock(
             # the target learns of its attempt at once, not with its next periodic reconcile: the hint goes out after
             # the commit (`Effects.flush` of the route), as the report and the cancel hint the other device
             effects.hint(answer["device_id"], "reconcile", {})
+            # the test now waits for the VM of this attempt, which a runner of before ADR-4759 never says
+            effects.signal(runplace.SIGNAL, task_id=task_id)
         return answer
     if vm_class is None or vm_class not in CLASSES or req.cpus not in CLASSES[vm_class].cpus:
         ended = _unoffered_placed(db, device, req, now, key)

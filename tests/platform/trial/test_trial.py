@@ -9,6 +9,7 @@ import importlib.util
 import json
 import logging
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -17,25 +18,31 @@ from collections import Counter
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime, timedelta
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
 import httpx
+import psycopg
 import pytest
+from psycopg import pq
 
 from agent_hub.audit import chain
 from agent_hub.automerge import hubfacts
 from agent_hub.coordinator import checks, failing, light, machine, noted, texts
 from agent_hub.coordinator import jobs as coordinator_jobs
+from agent_hub.db.whole import WholeCursor
+from agent_hub.health import restarts
 from agent_hub.http import maximum, timing
 from agent_hub.jobs import Job, runner
 from agent_hub.merging import jobs as merging_jobs
 from agent_hub.pulls import github_app, own_change, review_carry
+from agent_hub.subscriptions import jobs as subscription_jobs
 from tests.platform.hub.conftest import TEST_POSTGRES
 from tests.platform.hub.dfx_app.support import INSTALLATION
-from tests.platform.trial import actors, disturbances, figures, invariants, jobtext
+from tests.platform.trial import actors, disturbances, figures, invariants, jobtext, where
 from tests.platform.trial import process as trial_process
 from tests.platform.trial.actors import (
     AGAIN,
@@ -46,6 +53,7 @@ from tests.platform.trial.actors import (
     MOVED,
     TRIES,
     WORKED,
+    WRONG,
     Crew,
     Explained,
     Given,
@@ -64,13 +72,17 @@ from tests.platform.trial.driver import Driver, Passes
 from tests.platform.trial.github import (
     ACTIONS,
     BOT,
+    CANCELLED_RUN,
     DEFAULT,
+    FAILED_STEP,
     LOGIN,
     LOST_RUNNER,
     OUR_APP,
     OUTSIDE,
     PER_HOUR,
+    REPLACED_RUN,
     REPO,
+    TIME_LIMIT,
     Check,
     GitHub,
     Pull,
@@ -443,10 +455,20 @@ def test_a_write_after_the_last_end_is_still_seen_and_a_cut_says_what_was_not() 
     seen: list[float] = []
     driver.every(60, "sweep", lambda: seen.append(driver.clock.elapsed()), 60)
     driver.run(600, lambda: len(seen) == 1)
-    assert driver.observe(300, lambda: False) == 0
+    assert driver.observe(300, lambda: False) == (0, 0)
     assert seen[-1] == 360
-    assert driver.observe(300, lambda: seen[-1] >= 480) == 180
-    assert driver.observe(10, lambda: True) == 0  # nothing was due in them, so nothing was missed
+    assert driver.observe(300, lambda: seen[-1] >= 480) == (180, 1)
+    assert driver.observe(10, lambda: True) == (0, 0)  # nothing was due in them, so nothing was missed
+
+
+def test_a_cut_in_the_last_moment_says_what_was_still_due_in_it() -> None:
+    """Red before: the clock stood at the end already, so the event behind the cut counted as observed."""
+    driver = Driver(VirtualClock())
+    ran: list[str] = []
+    for name in ("first", "second"):
+        driver.after(300, name, partial(ran.append, name))
+    assert driver.observe(300, lambda: bool(ran)) == (0, 1)
+    assert ran == ["first"]
 
 
 def test_the_hub_dies_only_inside_a_pass_and_starts_again() -> None:
@@ -573,6 +595,7 @@ def _result(**changed: Any) -> dict[str, Any]:
     load: dict[str, Any] = {"statements_ms": {}, "routes_ms": {}, "job_pass_ms": {}}
     nothing: dict[str, Any] = {
         "doubled_writes": [],
+        "forbidden_reruns": [],
         "writes_outside": [],
         "mixed_up": [],
         "wrong_jobs": [],
@@ -582,6 +605,7 @@ def _result(**changed: Any) -> dict[str, Any]:
         "step_failed": [],
         "first_breaches": [],
         "unobserved_seconds": 0.0,
+        "unobserved_events": 0,
         "expected": {},
         "effects": {},
         "unexplained": [],
@@ -671,6 +695,32 @@ def test_only_the_newest_attempt_of_the_workflow_itself_is_its_check(fake: str) 
     assert invariants.unreviewed(work, repo) is None
 
 
+@pytest.mark.parametrize(("ended", "open_then"), [(None, True), (101, True), (100, False), (99, False)])
+def test_a_merge_before_an_earlier_pull_request_of_its_order_fails(ended: int | None, open_then: bool) -> None:
+    """Red before: only reviews and checks were judged, so a hub that left the merge order aside passed."""
+
+    def names(github: GitHub, repo: Repo, pull: Pull) -> None:
+        _branch(repo, "two", {"two.py": "1\n"})
+        earlier = github.open_pull(repo, "two", "Two", body_of("two"), "dev-one")
+        pull.body = body_of("one").replace(actors.NO_ORDER, f"- Merge order: after #{earlier.number}")
+
+    work, repo = _merged(CLEAN, names)
+    repo.pulls[5002].closed_at = None if ended is None else START + timedelta(seconds=ended)
+    why = f"merged without what it needs: t1p1 #{work.number}: the earlier #5002 of its merge order was open"
+    assert _verdict(work, repo) == [why] * open_then
+
+
+@pytest.mark.parametrize(("by", "fails"), [(BOT, True), ("dev-one", True), (disturbances.STRANGER, False)])
+def test_a_merge_of_a_draft_a_person_holds_fails(by: str, fails: bool) -> None:
+    """Red before: a hub that took the hold of a person away and merged passed."""
+
+    def holds(github: GitHub, repo: Repo, pull: Pull) -> None:
+        github.set_draft(repo, pull, True, disturbances.STRANGER)
+        github.set_draft(repo, pull, False, by)
+
+    assert invariants.unreviewed(*_merged(CLEAN, holds)) == ("a person held the draft" if fails else None)
+
+
 def test_light_checks_before_a_clean_review_1_fail() -> None:
     """Red before: only the merge was judged, so a hub that started the checks first passed."""
     work, repo = _merged(CLEAN)
@@ -735,6 +785,17 @@ def test_only_real_work_a_reason_of_the_hub_and_a_fresh_job_are_reasons() -> Non
     assert reason_of(None, work, late) == "work: review"
     piece.over()
     assert reason_of(None, work, late) is None
+
+
+@pytest.mark.parametrize("name", [machine.PARKED, machine.SESSION_BUSY])
+def test_what_the_hub_says_on_an_undelivered_job_is_its_reason(name: str) -> None:
+    """Red before: only the reason of the step was read, so a job the hub names as waiting had none."""
+    work, late = Work("t1p1", "task", Plan()), START + timedelta(minutes=16)
+    named = {"parked": True} if name == machine.PARKED else {"held": name}
+    job = replace(_order(machine.CONFLICT), **cast(Any, named))
+    assert reason_of(machine.State(order=job), work, START) == "job: conflict (undelivered)"
+    assert reason_of(machine.State(order=job), work, late) == f"wait: {name}"
+    assert reason_of(machine.State(order=replace(job, delivered_at=START)), work, late) is None
 
 
 def _given(order: str, lost: str | None = None) -> Given:
@@ -814,7 +875,14 @@ class _Hub:
         """What it says of the main session of a lost device (`actors.MOVED`)."""
         self.stored: list[tuple[str, tuple[object, ...]]] = []
         """Each statement the trial ran, and each device it reported as there or gone."""
-        self.scene = SimpleNamespace(device=SimpleNamespace(id="d"), other_device=SimpleNamespace(id="e"))
+        self.scene = SimpleNamespace(
+            device=SimpleNamespace(id="d"),
+            other_device=SimpleNamespace(id="e"),
+            wg_event=lambda _device, kind, ref: {"header": {"id": f"{kind} of {ref}"}},
+        )
+        self.outbox = SimpleNamespace(
+            position=lambda _device: 4, now=lambda: "now", event=lambda seq, _event: {"origin_seq": seq, "body": {}}
+        )
         self.looked = 0
         self.fresh = False
         """Whether it wrote a state since it was asked last."""
@@ -877,6 +945,7 @@ class _Alone(Crew):
         self.tasks = {"task": Task("task", 0, "s", list(works))}
         self.sessions = {"s": Session("s", "task", cast(Any, SimpleNamespace(id="d")), state="idle")}
         self.lost, self.mixed, self.reporting = set(), set(), set()
+        self.back = {}
         self.refusals, self.explained, self.samples, self.reviews = [], [], [], []
         self.effects, self.other_notices = Counter(), Counter()
         self.failing, self.hub_refused, self.github_away = {}, [], []
@@ -884,6 +953,7 @@ class _Alone(Crew):
         self.checks_end = lambda _repo, _run: "success"
         self.arrives = lambda _number: True
         self._moments, self._marks, self._states, self._found = set(), {}, {}, ({}, {})
+        self._parked, self._begun = {}, {}
 
     def helper(self, parent: Session, profile: str) -> Session:
         return Session("h", parent.task, parent.device, parent=parent.id)
@@ -931,6 +1001,194 @@ def test_named_work_nobody_does_fails_after_its_bound(reason: str) -> None:
     crew.wait(1)
     assert _judged(work, repo) == ["21 minutes"]
     assert _verdict(work, repo)[0].startswith("nobody does the work the hub names: ")
+
+
+@pytest.mark.parametrize("works", [False, True], ids=["at rest", "in a turn"])
+def test_a_job_that_waits_for_a_turn_nobody_has_fails_after_its_bound(works: bool) -> None:
+    """The name on the job excuses nothing: it says that a turn runs, so without one nobody does that work."""
+    crew, work, repo = _led(None)
+    job = replace(_order(machine.REVIEW_1), held=machine.SESSION_BUSY)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=job)]
+    crew.sessions["s"].state = "working" if works else "idle"
+    crew.wait(16 + 20)  # the sample of minute 16 is the first one after the job's own 15 minutes
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ([] if works else ["21 minutes"])
+
+
+def _held(name: str) -> tuple[_Alone, Work, Repo]:
+    """An open pull request whose job no session got, with the hub's reason `name` on the job."""
+    crew, work, repo = _led(None)
+    job = replace(_order(machine.REVIEW_1), held=name)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=job)]
+    return crew, work, repo
+
+
+@pytest.mark.parametrize(
+    ("name", "lost", "true"),
+    [
+        (machine.SESSION_OFFLINE, "", False),
+        (machine.SESSION_OFFLINE, "d", True),
+        (machine.SESSION_OFFLINE, "e", False),
+        (machine.SESSION_PAUSED, "", False),
+        (machine.SESSION_PAUSED, "d", False),
+        (machine.SESSION_UPDATING, "", False),
+        (machine.SESSION_UPDATING, "d", False),
+        (machine.NO_DEVICE, "", False),
+        (machine.NO_DEVICE, "d", False),
+        (machine.NO_DEVICE, "de", True),
+    ],
+)
+def test_a_reason_about_a_device_counts_only_where_the_trials_own_devices_confirm_it(
+    name: str, lost: str, true: bool
+) -> None:
+    """Red before: the hub's word was taken, so a wrong reason hid a job nobody got for hours. The session's device is
+    `d`, the other one `e`."""
+    crew, work, repo = _held(name)
+    crew.lost.update(lost)
+    crew.wait(16 + 10)  # the sample of minute 16 is the first one after the job's own 15 minutes
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ([] if true else ["11 minutes"])
+    assert set(work.waits) == {"job: review_1 (undelivered)", f"wait: {name}{'' if true else WRONG}"}
+
+
+def test_a_device_that_came_back_just_now_still_counts_as_offline_for_the_hubs_own_bound() -> None:
+    """Red before: a hub that never noticed the return could name the session offline without an end."""
+    crew, work, repo = _held(machine.SESSION_OFFLINE)
+    crew.lost.add("d")
+    crew.wait(20)
+    crew.returned(crew.sessions["s"].device)
+    crew.wait(15 + 10)
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
+def test_a_job_that_waited_for_a_turn_has_its_time_of_delivery_from_the_end_of_that_turn() -> None:
+    """Red before: the time counted from the order, so a job parked for 30 minutes had no reason once it was offered."""
+    crew, work, repo = _led(None)
+    parked = replace(_order(machine.CONFLICT), parked=True, waited=True)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=parked)]
+    crew.sessions["s"].state = "working"
+    crew.wait(30)
+    crew.sessions["s"].state = "idle"
+    free = replace(parked, parked=False, offered=START + timedelta(minutes=30))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=free)]
+    crew.wait(16 + 10)
+    assert _judged(work, repo) == []
+    assert work.waits["job: conflict (undelivered)"] == (16 + 16) * 60
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
+@pytest.mark.parametrize(
+    ("kind", "parked", "offer", "begin"),
+    [
+        (machine.REVIEW_1, 0, 10, 0),
+        (machine.REVIEW_1, 5, 5, 0),
+        (machine.CONFLICT, 0, 10, 0),
+        (machine.CONFLICT, 5, 30, 5),
+    ],
+    ids=["a review", "a review named parked", "a job never parked", "an offer after the real end"],
+)
+def test_an_offer_no_end_of_a_parking_confirms_moves_no_time_of_delivery(
+    kind: str, parked: int, offer: int, begin: int
+) -> None:
+    """Red before: the hub's word was taken, so a wrong offer hid how long nobody got the job."""
+    crew, work, repo = _led(None)
+    job = _order(kind)
+    if parked:
+        held = replace(job, parked=True)
+        crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=held)]
+        crew.sessions["s"].state = "working"
+        crew.wait(parked)
+        crew.sessions["s"].state = "idle"
+    free = replace(job, offered=START + timedelta(minutes=offer))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=free)]
+    crew.wait(begin - parked + 16 + 10)  # the sample of minute 16 is the first one after the job's own 15 minutes
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
+@pytest.mark.parametrize("state", ["idle", "suspended", "failed"])
+def test_a_parking_without_a_turn_of_the_main_session_moves_no_time_of_delivery(state: str) -> None:
+    """Red before: the hub's word for the parking was enough, so a job marked parked beside a session at rest got 15
+    new minutes once it was offered, which hid how long nobody got it."""
+    crew, work, repo = _led(None)
+    parked = replace(_order(machine.CONFLICT), parked=True, waited=True)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=parked)]
+    crew.sessions["s"].state = state
+    crew.wait(10)
+    free = replace(parked, parked=False, offered=START + timedelta(minutes=10))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=free)]
+    crew.wait(6 + 10)  # the sample of minute 16 is the first one after the 15 minutes since the order
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
+def test_a_parking_ends_with_the_turn_and_not_with_the_hubs_word() -> None:
+    """Red before: a hub that left the job parked for 15 minutes after the turn moved its time by as much."""
+    crew, work, repo = _led(None)
+    parked = replace(_order(machine.CONFLICT), parked=True, waited=True)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=parked)]
+    crew.sessions["s"].state = "working"
+    crew.wait(5)
+    crew.sessions["s"].state = "idle"
+    crew.wait(15)
+    free = replace(parked, parked=False, offered=START + timedelta(minutes=20))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=free)]
+    crew.wait(1 + 10)  # the sample of minute 21 is the first one after the 15 minutes since the turn
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
+@pytest.mark.parametrize("between", [None, machine.CHECKS_HELD], ids=["at once", "after another wait"])
+def test_a_job_ordered_again_under_another_id_goes_on_with_its_wait(between: str | None) -> None:
+    """Red before: each new ID brought 15 new minutes, so a hub that kept ordering one job anew and never brought it to
+    a session had no wait without a reason."""
+    crew, work, repo = _led(None)
+    job = _order(machine.REVIEW_1)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=job)]
+    crew.wait(10)
+    if between is not None:
+        crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, wait_reason=between)]
+        crew.sample()
+    again = replace(job, id=UUID(int=2), at=START + timedelta(minutes=10))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=again)]
+    crew.wait((6 if between is None else 16) + 10)
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
+
+
+@pytest.mark.parametrize("refused", [False, True], ids=["it ended", "it ended while GitHub refused the hub"])
+def test_a_wait_for_an_earlier_pull_request_counts_only_while_one_is_open(refused: bool) -> None:
+    """Red before: the hub's word was taken, so a pull request could wait for hours for one that had long ended."""
+    crew, work, repo = _led(machine.EARLIER_OPEN)
+    earlier = replace(repo.pulls[work.number], number=5002, state="open", body=body_of("two"))
+    repo.pulls[5002] = earlier
+    repo.pulls[work.number].body = body_of("one").replace(actors.NO_ORDER, "- Merge order: after #5002")
+    crew.wait(60)
+    earlier.state = "closed"
+    if refused:
+        crew.hub_refused = [(0.0, 90 * 60.0)]
+    crew.wait(10 + 35 * refused)  # until minute 95 the hub may not have read it
+    assert _judged(work, repo) == []
+    work.ended = None
+    crew.wait(1)
+    assert _judged(work, repo) == ["11 minutes"]
 
 
 def test_a_named_wait_that_is_no_work_and_work_that_is_done_break_nothing() -> None:
@@ -1055,14 +1313,26 @@ def test_a_wait_counts_from_its_real_begin_to_its_real_end(seconds: int, lines: 
     assert _judged(work, repo) == lines
 
 
-def test_a_wait_counts_also_from_the_moment_at_which_time_alone_ends_its_reason() -> None:
+@pytest.mark.parametrize("minutes", [0, 10], ids=["from its order", "from the end of its parking"])
+def test_a_wait_counts_also_from_the_moment_at_which_time_alone_ends_its_reason(minutes: int) -> None:
     """A job nobody got is a reason for 15 minutes; no event tells of their end."""
     crew, work, repo = _led(None)
-    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=_order(machine.REVIEW_1))]
+    job = replace(_order(machine.CONFLICT), parked=minutes > 0)
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, order=job)]
+    crew.sessions["s"].state = "working" if minutes else "idle"
+
+    def rests() -> None:
+        crew.sessions["s"].state = "idle"
+        free = replace(job, parked=False, waited=True, offered=crew.driver.clock())
+        state = machine.State(repo=REPO, number=work.number, order=free)
+        crew.hub.kept["task"], crew.hub.fresh = [state], True
+
     crew.driver.on_events = crew.look
     crew.driver.every(60, "sample", crew.sample, 30)
-    crew.driver.run(25 * 60 + 1, lambda: False)
-    crew.driver.clock.move_to(25 * 60 + 5)
+    if minutes:
+        crew.driver.after(minutes * 60, "job coordinator.next_steps", rests)
+    crew.driver.run((25 + minutes) * 60 + 1, lambda: False)
+    crew.driver.clock.move_to((25 + minutes) * 60 + 5)
     crew.sample()
     assert work.longest_unnamed == pytest.approx(605, abs=0.01)
     assert len(_judged(work, repo)) == 1
@@ -1172,6 +1442,36 @@ def test_a_record_the_hub_does_not_take_at_once_is_named_and_given_again(
     assert [one[1:] for one in work.reviewed] == [(1, head, "clean")]
     # the runner sends the same request again after 503; after a refusal the reviewer makes a new one
     assert (len(crew.hub.sent), crew.hub.asked) == (2, requests)
+
+
+@pytest.mark.parametrize("state", ["accepted", "denied"])
+def test_the_operation_of_an_accepted_verdict_ends(state: str) -> None:
+    """Red before: it stayed `accepted` for ever, so the hub saw an operation of the task that went on. A lost review
+    job then came again only after four hours, and no turn of the task ever counted as one that hangs."""
+    work, repo = _merged([])
+    crew = _Alone(work, repo=repo)
+    crew.hub.answers = [
+        httpx.Response(200, json={"state": state, "review_record": {"accepted": state == "accepted"}}),
+        httpx.Response(503, json={}),  # the hub asks to wait: the same report comes a minute later
+        httpx.Response(200, json={"results": []}),
+    ]
+    head = repo.pulls[work.number].head_sha
+    helper = crew.helper(crew.sessions["s"], "review")
+    piece = helper.begin(Piece(work, "review", Given("one", machine.REVIEW_1, None, head), (1, head)))
+    crew.verdict(helper, piece, 1, head, 0)
+    crew.driver.run(AGAIN + 1, lambda: False)
+    if state == "denied":
+        assert len(crew.hub.sent) == 1
+        return
+    [_verdict_sent, _refused_end, end] = crew.hub.sent
+    first, result, last = end["items"]
+    assert [one["origin_seq"] for one in (first, result, last)] == [5, 6, 7]
+    assert [(one["body"]["operation_id"], one["body"]["state"]) for one in (first, last)] == [
+        (1, "executing"),
+        (1, "succeeded"),
+    ]
+    assert last["body"]["result_event_id"] == "operation.result of 1"
+    assert (crew.refusals, crew.driver.failures) == ([], {})
 
 
 def test_a_wait_for_a_head_replaced_meanwhile_is_normal() -> None:
@@ -1334,6 +1634,47 @@ def test_a_right_job_is_done_and_a_wrong_one_is_named_and_not_done() -> None:
     crew.take(crew.sessions["s"].device, notice)
     assert work.given == []
     assert crew.wrong_jobs == [(0.0, f"fix_review of {REPO}#{work.number}: the text names {REPO}#1")]
+
+
+@pytest.mark.parametrize(
+    ("ended", "pushed", "minute", "refused", "said"),
+    [
+        (True, None, 12, False, "its end"),
+        (True, None, 11, False, None),
+        (True, None, 12, True, None),
+        (False, "c" * 40, 12, False, "its head was replaced"),
+        (False, "c" * 40, 11, False, None),
+        (False, "b" * 40, 12, False, None),
+    ],
+    ids=["ended", "just ended", "ended unread", "replaced", "just replaced", "the hub's own new head"],
+)
+def test_a_job_ordered_long_after_its_head_or_its_pull_request_was_gone_is_wrong(
+    ended: bool, pushed: str | None, minute: int, refused: bool, said: str | None
+) -> None:
+    """Red before: a session took such a job and did nothing, and nothing told of it. What ended did so in the first
+    minute, and the job has the head `b`."""
+    crew, work, order, notice = _offered()
+    late = replace(order, at=START + timedelta(minutes=minute))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, head=order.head, order=late)]
+    work.ended = 60.0 if ended else None
+    work.pushed = [] if pushed is None else [(60.0, machine.FIX_REVIEW, pushed)]
+    crew.hub_refused = [(0.0, 6 * 60.0)] if refused else []
+    crew.take(crew.sessions["s"].device, notice)
+    line = f"fix_review of #{work.number} was ordered 11 minutes after {said}"
+    assert [text for _at, text in crew.wrong_jobs] == ([] if said is None else [line])
+
+
+@pytest.mark.parametrize("ended", [None, 20 * 60.0], ids=["open", "just ended"])
+def test_a_job_for_the_first_head_is_judged_by_the_push_that_replaced_it(ended: float | None) -> None:
+    """Red before: no push names the first head, so the newest one counted; and an end of just now hid the rest."""
+    crew, work, order, notice = _offered()
+    late = replace(order, at=START + timedelta(minutes=21))
+    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, head=order.head, order=late)]
+    work.first, work.ended = order.head, ended
+    work.pushed = [(60.0, machine.FIX_REVIEW, "c" * 40), (20 * 60.0, machine.FIX_REVIEW, "d" * 40)]
+    crew.take(crew.sessions["s"].device, notice)
+    said = f"fix_review of #{work.number} was ordered 20 minutes after its head was replaced"
+    assert [text for _at, text in crew.wrong_jobs] == [said]
 
 
 def test_a_job_that_reaches_another_device_is_wrong_and_not_done() -> None:
@@ -1785,6 +2126,7 @@ def test_a_review_recorded_twice_fails() -> None:
     ("changed", "line"),
     [
         ({"doubled_writes": ["1s merge"]}, "doubled write: 1s merge"),
+        ({"forbidden_reruns": ["x (at 1m)"]}, "forbidden re-run: x (at 1m)"),
         ({"writes_outside": ["status x"]}, "write outside the core repositories: status x"),
         ({"mixed_up": ["x#1"]}, "mixed up: x#1"),
         ({"wrong_jobs": ["x"]}, "wrong job: x"),
@@ -1799,6 +2141,8 @@ def test_a_review_recorded_twice_fails() -> None:
         ({"step_failed": ["x: ValueError"]}, "decision fails: x: ValueError"),
         # red before: the seconds were rounded to a tenth of a minute first, so two of them were none
         ({"unobserved_seconds": 2.0}, "not observed: 2 seconds after the last pull request ended"),
+        # red before: a cut in the very last moment left no second, so what was still due in it was no breach
+        ({"unobserved_events": 2}, "not observed: 2 events of the last moment after the last pull request ended"),
     ],
 )
 def test_each_criterion_of_the_whole_trial_fails(changed: dict[str, Any], line: str) -> None:
@@ -1895,6 +2239,230 @@ def test_the_annotations_tell_a_lost_runner_from_a_run_a_newer_one_replaced() ->
     assert (outside(old.checks[-1]), outside(new.checks[-1])) == (False, True)
 
 
+TESTS, STATIC = "platform-pr-check.yml", "platform-static.yml"
+NEITHER = "neither a failure of the runner nor a time limit ended"
+
+
+def _started(github: GitHub, repo: Repo, file: str, head: str | None = None) -> Run:
+    """The hub starts `file` on the tip of the branch, for `head` where another one is named."""
+    inputs = {"head": head or repo.branches[BRANCH], "pr": "5001"}
+    path = f"/repos/{repo.name}/actions/workflows/{file}/dispatches"
+    assert _ask(github, "POST", path, json={"ref": BRANCH, "inputs": inputs}).status_code == 204
+    return list(repo.runs.values())[-1]
+
+
+def _open(name: str = REPO) -> tuple[GitHub, Repo]:
+    """A pull request of the repository `name` without any run."""
+    github = GitHub(VirtualClock(), TREE, (OUTSIDE,))
+    repo = github.repos[name.lower()]
+    _branch(repo, BRANCH, {"a.py": "1\n"})
+    github.open_pull(repo, BRANCH, "One", "", "dev-one")
+    return github, repo
+
+
+def _whys(github: GitHub) -> list[str]:
+    return [text.partition(": ")[2] for _at, text in github.forbidden]
+
+
+@pytest.mark.parametrize(
+    ("conclusion", "notes", "whys"),
+    [
+        ("failure", FAILED_STEP, [f"{NEITHER} {TESTS}"]),
+        ("cancelled", REPLACED_RUN, [f"{NEITHER} {TESTS}"]),
+        ("cancelled", CANCELLED_RUN, [f"{NEITHER} {TESTS}"]),
+        ("success", (), ["the run before had passed"]),
+        ("cancelled", LOST_RUNNER, []),
+        ("cancelled", TIME_LIMIT, []),
+        ("startup_failure", (), []),
+        ("skipped", (), []),
+    ],
+)
+def test_the_hub_repeats_only_what_a_runner_or_a_time_limit_ended(
+    conclusion: str, notes: tuple[str, ...], whys: list[str]
+) -> None:
+    """Red before: the trial passed whatever run the hub started again; later a skipped run counted as a failed one."""
+    github, repo = _open()
+    github.end_run(repo, _started(github, repo, TESTS), conclusion, notes)
+    assert github.forbidden == []
+    github.clock.advance(600)
+    _started(github, repo, TESTS)
+    assert _whys(github) == whys
+    head = repo.branches[BRANCH][:8]
+    assert figures.forbidden(github) == [f"{TESTS} of {REPO}@{head}: {why} (at 10m)" for why in whys]
+
+
+def test_a_head_gets_one_retry_and_none_while_its_run_goes() -> None:
+    """Red before: a hub that started a lost run again and again passed."""
+    github, repo = _open()
+    for _ in range(2):
+        github.end_run(repo, _started(github, repo, TESTS), "cancelled", LOST_RUNNER)
+    assert github.forbidden == []
+    _started(github, repo, TESTS)
+    assert _whys(github) == ["the head had its one retry"]
+    github, repo = _open()
+    _started(github, repo, STATIC)
+    _started(github, repo, STATIC)
+    assert _whys(github) == ["the run before has not ended"]
+
+
+def _both_end(github: GitHub, repo: Repo, notes: tuple[str, ...]) -> None:
+    """The hub starts both light workflows at one time, and both are cancelled with `notes`."""
+    for run in [_started(github, repo, file) for file in (TESTS, STATIC)]:
+        github.end_run(repo, run, "cancelled", notes)
+
+
+def test_the_workflows_of_one_start_are_one_retry_and_a_later_start_is_another() -> None:
+    github, repo = _open()
+    _both_end(github, repo, LOST_RUNNER)
+    github.clock.advance(60)
+    _both_end(github, repo, TIME_LIMIT)
+    assert github.forbidden == []
+    github.clock.advance(60)
+    _both_end(github, repo, LOST_RUNNER)
+    assert _whys(github) == ["the head had its one retry"] * 2
+
+
+def test_the_one_retry_is_that_of_the_head_and_not_of_each_workflow() -> None:
+    """Red before: each workflow of a head had a retry of its own, so two at two times passed."""
+    github, repo = _open()
+    _both_end(github, repo, LOST_RUNNER)
+    github.clock.advance(60)
+    _started(github, repo, TESTS)
+    github.clock.advance(60)
+    _started(github, repo, STATIC)
+    assert _whys(github) == ["the head had its one retry"]
+    repo.push(BRANCH, {"a.py": "2\n"}, "Again.", "dev-one")
+    _both_end(github, repo, LOST_RUNNER)
+    github.clock.advance(60)
+    _started(github, repo, STATIC)
+    assert len(github.forbidden) == 1  # a new head has a retry of its own
+
+
+@pytest.mark.parametrize("conclusion", ["startup_failure", "skipped"])
+def test_a_run_without_a_job_leaves_the_head_its_retry_and_is_started_again_once(conclusion: str) -> None:
+    """Red before: the start after a `startup_failure` used up the retry of its workflow, and later the one after a
+    skipped run still did."""
+    github, repo = _open()
+    github.end_run(repo, _started(github, repo, TESTS), conclusion)
+    for notes in (LOST_RUNNER, TIME_LIMIT):
+        github.clock.advance(600)
+        github.end_run(repo, _started(github, repo, TESTS), "cancelled", notes)
+    assert github.forbidden == []
+    github.clock.advance(600)
+    _started(github, repo, TESTS)
+    assert _whys(github) == ["the head had its one retry"]
+    github, repo = _open()
+    for file in (TESTS, TESTS, STATIC):
+        github.clock.advance(600)
+        github.end_run(repo, _started(github, repo, file), conclusion)
+    assert github.forbidden == []
+    github.clock.advance(600)
+    _started(github, repo, STATIC)
+    assert _whys(github) == ["the head had its one recovery of a start"]
+
+
+@pytest.mark.parametrize("conclusion", ["startup_failure", "skipped"])
+def test_a_retry_that_ended_without_a_job_was_the_one_retry_of_the_head(conclusion: str) -> None:
+    """Red before: only the newest run was looked at, so the start after such a retry passed as a recovery."""
+    github, repo = _open()
+    github.end_run(repo, _started(github, repo, TESTS), "cancelled", LOST_RUNNER)
+    github.clock.advance(600)
+    github.end_run(repo, _started(github, repo, TESTS), conclusion)
+    assert github.forbidden == []
+    github.clock.advance(600)
+    _started(github, repo, TESTS)
+    assert _whys(github) == ["the head had its one retry"]
+
+
+@pytest.mark.parametrize("seconds", [599, 600])
+def test_a_start_without_a_job_is_made_up_for_only_after_the_wait_of_the_hub(seconds: int) -> None:
+    """Red before: a hub that started such a workflow again at once passed."""
+    github, repo = _open()
+    github.end_run(repo, _started(github, repo, TESTS), "startup_failure")
+    github.clock.advance(seconds)
+    _started(github, repo, TESTS)
+    early = "a start that brought no run is made up for after 600 s, not after 599"
+    assert _whys(github) == ([early] if seconds < 600 else [])
+
+
+def test_a_lost_runner_excuses_no_retry_beside_a_check_that_failed() -> None:
+    """Red before: a head with a failed check got a second start instead of its fix, and the trial passed."""
+    github, repo = _open()
+    github.end_run(repo, _started(github, repo, TESTS), "failure")
+    github.end_run(repo, _started(github, repo, STATIC), "cancelled", LOST_RUNNER)
+    _started(github, repo, STATIC)
+    assert _whys(github) == [f"{NEITHER} {TESTS}"]
+
+
+@pytest.mark.parametrize("verb", ["rerun", "rerun-failed-jobs"])
+@pytest.mark.parametrize("name", [REPO, OUTSIDE])
+def test_a_re_run_the_repository_forbids_fails_whatever_ended_the_run(name: str, verb: str) -> None:
+    """Red before: the stand-in took such a re-run of the hub like any other."""
+    github, repo = _open(name)
+    run = github.start_run(repo, TESTS, BRANCH, "workflow_dispatch")
+    github.end_run(repo, run, "cancelled", LOST_RUNNER)
+    assert _ask(github, "POST", f"/repos/{name}/actions/runs/{run.id}/{verb}").status_code == 201
+    assert (_whys(github), run.attempt) == (["the repository allows the hub no re-run"], 2)
+
+
+@pytest.mark.parametrize("leads", [True, False], ids=["the hub leads", "the sessions lead"])
+@pytest.mark.parametrize(
+    ("conclusion", "notes", "retry"),
+    [("cancelled", LOST_RUNNER, True), ("cancelled", TIME_LIMIT, True), ("startup_failure", (), False)],
+    ids=["lost runner", "time limit", "no run"],
+)
+def test_only_a_hub_that_leads_may_retry_a_run(
+    leads: bool, conclusion: str, notes: tuple[str, ...], retry: bool
+) -> None:
+    """Red before: the comparison `--without`, in which the sessions lead, allowed the hub the same retry. A start that
+    brought no run is no retry and may be made up for either way."""
+    github, repo = _open()
+    HubProcess(github.clock, github, Driver(github.clock), leads=leads)
+    github.end_run(repo, _started(github, repo, TESTS), conclusion, notes)
+    assert github.forbidden == []
+    github.clock.advance(600)
+    _started(github, repo, TESTS)
+    assert _whys(github) == (["the hub does not lead the pull request"] if retry and not leads else [])
+
+
+def test_a_judge_of_the_hub_that_errs_excuses_no_retry(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rule is the trial's own: a hub that takes every failure for a lost runner still fails."""
+    monkeypatch.setattr(checks, "outside", lambda *_params: True)
+    monkeypatch.setattr(light, "manual_retry", lambda _repo: False)
+    github, repo = _open()
+    run = _started(github, repo, TESTS)
+    github.end_run(repo, run, "failure")
+    _started(github, repo, TESTS)
+    _ask(github, "POST", f"/repos/{REPO}/actions/runs/{run.id}/rerun")
+    assert _whys(github) == [f"{NEITHER} {TESTS}", "the repository allows the hub no re-run"]
+
+
+def test_a_first_start_one_for_a_left_head_and_a_re_run_of_a_session_are_no_retry_of_the_hub() -> None:
+    github, repo = _open()
+    left = repo.branches[BRANCH]
+    repo.push(BRANCH, {"a.py": "2\n"}, "Again.", "dev-one")
+    assert _started(github, repo, TESTS, left).moved
+    run = _started(github, repo, TESTS)
+    github.end_run(repo, run, "failure")
+    _started(github, repo, TESTS, left)
+    github.rerun(repo, run)
+    assert (github.forbidden, run.attempt) == ([], 2)
+
+
+def test_a_forbidden_retry_is_a_breach_with_a_time() -> None:
+    """Red before: the search for the first cause knew nothing of it."""
+    github, repo = _open()
+    github.end_run(repo, _started(github, repo, TESTS), "failure")
+    github.clock.advance(60)
+    _started(github, repo, TESTS)
+    quiet: dict[str, Any] = {"refusals": [], "explained": [], "failing": {}, "wrong_jobs": []}
+    crew = cast(Any, SimpleNamespace(github=github, **quiet))
+    process = cast(Any, SimpleNamespace(notes=SimpleNamespace(errors=[])))
+    found = figures.first_breaches(cast(Any, SimpleNamespace(failed_at=[])), process, crew)
+    head = repo.branches[BRANCH][:8]
+    assert found == [(60.0, f"forbidden re-run: {TESTS} of {REPO}@{head}: {NEITHER} {TESTS}")]
+
+
 def test_every_criterion_is_named_with_its_value_and_its_bound() -> None:
     work, repo = _merged(CLEAN)
     work.longest_unnamed = 11 * 60
@@ -1904,7 +2472,7 @@ def test_every_criterion_is_named_with_its_value_and_its_bound() -> None:
     assert "longest wait for ended checks: 0 min (max 10 min)" in found
     assert "slowest call: 0 ms, no call (max 500 ms) NOT JUDGED" in found
     assert "slowest statement: 0 ms, no statement (max 500 ms) NOT JUDGED" in found
-    assert (len(found), len({line.partition(":")[0] for line in found})) == (23, 23)
+    assert (len(found), len({line.partition(":")[0] for line in found})) == (24, 24)
 
 
 def test_the_first_cause_is_the_earliest_breach_with_a_time() -> None:
@@ -1930,11 +2498,21 @@ def _script() -> Any:
 
 @pytest.mark.parametrize(
     ("ended", "left", "over", "found"),
-    [(True, 0.0, True, (0.0, False)), (True, 2.0, True, (2.0, True)), (False, 0.0, True, (1500.0, True))],
-    ids=["observed to its end", "cut while it was observed", "cut before its last pull request ended"],
+    [
+        (True, (0.0, 0), True, (0.0, 0, False)),
+        (True, (2.0, 1), True, (2.0, 1, True)),
+        (True, (0.0, 1), True, (0.0, 1, True)),
+        (False, (0.0, 0), True, (1500.0, 0, True)),
+    ],
+    ids=[
+        "observed to its end",
+        "cut while it was observed",
+        "cut in the last moment",
+        "cut before its last pull request ended",
+    ],
 )
 def test_only_a_trial_that_was_not_observed_to_its_end_was_cut(
-    ended: bool, left: float, over: bool, found: tuple[float, bool]
+    ended: bool, left: tuple[float, int], over: bool, found: tuple[float, int, bool]
 ) -> None:
     """Red before: the clock was read once more after the figures were made, so a trial that had ended was named cut."""
     driver = SimpleNamespace(run=lambda _until, _done: True, observe=lambda _seconds, _cut: left)
@@ -2125,6 +2703,17 @@ def test_an_error_names_what_it_was_raised_from() -> None:
     assert Explained("github_down", disturbances.DOWN).covers(0, text)
 
 
+def test_a_long_error_with_an_exception_is_judged_by_every_pull_request_it_names() -> None:
+    """Red before: its line was cut after 200 characters first, so one nothing explains was excused by the others."""
+    notes, error = Notes(VirtualClock()), ValueError("late")
+    for last in (5001, 5002):
+        line = f"x #5001 {'y' * 200} #{last} failed"
+        told = (type(error), error, None)
+        notes.emit(logging.LogRecord("agent_hub.pulls.reader", logging.ERROR, "", 1, line, None, told))
+    explained = [Explained("webhooks", r"\blate\b", pull=5001)]
+    assert [actors.explains(explained, at, text) for at, text in notes.errors] == [True, False]
+
+
 def test_a_failed_merge_call_explains_the_merge_of_that_minute_only() -> None:
     crew, github, _repo = _disturbed("merge_fails")
     path = f"/repos/{REPO}/pulls/5001/merge"
@@ -2201,10 +2790,13 @@ def test_a_late_pull_request_nothing_explains_is_judged_beside_those_something_d
     ]
 
     def look(late: list[Any]) -> str:
-        """What the hub logs when `late` wait, the longest first."""
+        """What the hub logs when `late` wait, the longest first. As in the reader, which measures again and again, a
+        measurement before the changes found none of them: a wait counts from there on at the earliest."""
         hubfacts.reset()
-        answer = SimpleNamespace(fetchall=lambda: late)
-        hubfacts.look(cast(Any, SimpleNamespace(execute=lambda *_asked: answer)), now, [ident])
+        answers = iter([SimpleNamespace(fetchall=list), SimpleNamespace(fetchall=lambda: late)])
+        connection = cast(Any, SimpleNamespace(execute=lambda *_asked: next(answers)))
+        hubfacts.look(connection, now - timedelta(seconds=1000), [ident])
+        hubfacts.look(connection, now, [ident])
         return process.notes.errors[-1][1]
 
     logger = logging.getLogger("agent_hub")
@@ -2244,7 +2836,10 @@ def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.M
     _branch(repo, BRANCH, {"a.py": "1\n"})
     work = Work("t1p1", "task", Plan(), github.open_pull(repo, BRANCH, "One", "", "dev-one").number, 0.0)
     crew.works, crew.planned = {work.number: work}, [work]
-    crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, wait_reason=machine.CHECKS_PENDING)]
+    head = repo.branches[BRANCH]
+    waits = machine.State(repo=REPO, number=work.number, head=head, wait_reason=machine.CHECKS_PENDING)
+    crew.hub.kept["task"] = [waits]
+    github.end_run(repo, github.start_run(repo, STATIC, BRANCH, "workflow_dispatch", work.number), "success")
     github.on_change, github.on_run, crew.driver.on_events = crew.webhook, crew.run_started, crew.look
     run = github.start_run(repo, disturbances.LAST_LIGHT, BRANCH, "workflow_dispatch", work.number)
     crew.driver.run(3600, lambda: run.status == "completed")
@@ -2252,12 +2847,118 @@ def test_no_notice_of_one_final_check_arrives(reads: bool, monkeypatch: pytest.M
     effect = disturbances.DISTURBANCES["webhooks"].effects[-1]
     assert (told, crew.effects[effect], crew.arrives(work.number)) == (["check"], 0, False)  # only of its begin
     if reads:
-        crew.hub.kept["task"] = [machine.State(repo=REPO, number=work.number, wait_reason=machine.CHECKS_HELD)]
+        crew.hub.kept["task"] = [replace(waits, wait_reason=machine.READY_PENDING)]
     crew.driver.run(crew.driver.clock.elapsed() + 10 * 60, lambda: False)
     assert (told, crew.effects[effect], crew.arrives(work.number)) == (["check"], 1, reads)
     crew.sample()
     assert (work.longest_missed > invariants.MISSED_MINUTES * 60, dict(crew.driver.failures)) == (not reads, {})
     assert disturbances.UNHEARD == invariants.MISSED_MINUTES
+
+
+@pytest.mark.parametrize("job", [False, True], ids=["then a reason", "then a job"])
+@pytest.mark.parametrize(
+    "shown",
+    [
+        *("another head", "a turn", "nothing", "not read", "a conflict", machine.AUTO_FIX, machine.CONFLICT_LIST),
+        *(machine.CARRY_PENDING, machine.REVIEW2_UNREAD, machine.CHECKS_HELD, machine.CHANGE_UNREAD),
+    ],
+)
+def test_only_progress_at_the_same_head_ends_the_silence_about_a_final_check(
+    shown: str, job: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Red before: whatever else the hub said counted as progress, also that it waits for the checks of an older head;
+    the notices then came again, and the next one told a hub that reads nothing by itself of the end."""
+    crew, github, repo = _disturbed("webhooks")
+    crew.deliveries = lambda _number: [1.0]  # no other notice is lost
+    told: list[str] = []
+    monkeypatch.setattr(actors, "QUEUE", SimpleNamespace(enqueue=lambda _key, reason: told.append(reason)))
+    crew._repo_id = UUID(int=1)
+    _branch(repo, BRANCH, {"a.py": "1\n"})
+    work = Work("t1p1", "task", Plan(), github.open_pull(repo, BRANCH, "One", "", "dev-one").number, 0.0)
+    crew.works, crew.planned = {work.number: work}, [work]
+    head = repo.branches[BRANCH]
+    waits = machine.State(repo=REPO, number=work.number, head=head, wait_reason=machine.CHECKS_PENDING)
+    crew.hub.kept["task"] = [waits]
+    github.end_run(repo, github.start_run(repo, STATIC, BRANCH, "workflow_dispatch", work.number), "success")
+    github.on_run = crew.run_started
+    run = github.start_run(repo, disturbances.LAST_LIGHT, BRANCH, "workflow_dispatch", work.number)
+    crew.driver.run(3600, lambda: run.status == "completed")
+    lost = crew.driver.clock.elapsed()
+    conflict = machine.Order(UUID(int=1), machine.CONFLICT, head, crew.driver.clock())
+    crew.hub.kept["task"] = [
+        {
+            "another head": replace(waits, head="b" * 40),
+            "a turn": replace(waits, wait_reason=machine.TURN_OPEN),
+            "nothing": replace(waits, wait_reason=None),
+            "not read": replace(waits, wait_reason="read_failed"),
+            "a conflict": replace(waits, wait_reason=None, order=conflict),
+        }.get(shown, replace(waits, wait_reason=shown))
+    ]
+    crew.driver.run(lost + 3 * 60, lambda: False)
+    crew.webhook(repo, work.number, "check")
+    crew.driver.run(lost + 5 * 60, lambda: False)
+    effect = disturbances.DISTURBANCES["webhooks"].effects[-1]
+    assert (told, crew.effects[effect], crew.arrives(work.number)) == ([], 0, False)
+    review = machine.Order(UUID(int=2), machine.REVIEW_2, head, crew.driver.clock(), run=2)
+    after = replace(waits, wait_reason=None, order=review) if job else replace(waits, wait_reason=machine.READY_PENDING)
+    crew.hub.kept["task"] = [after]
+    crew.driver.run(lost + 7 * 60, lambda: False)
+    assert (crew.effects[effect], crew.arrives(work.number), dict(crew.driver.failures)) == (1, True, {})
+
+
+@pytest.mark.parametrize("delivered", [False, True], ids=["ordered", "delivered"])
+@pytest.mark.parametrize(
+    ("reason", "run", "knows"),
+    [
+        (machine.NOT_MERGED, None, True),
+        (machine.MERGE_RING, None, True),
+        (machine.MIGRATIONS, None, True),  # of a finished head
+        (machine.MIGRATIONS, 1, False),
+        (machine.MIGRATIONS, 2, False),
+        (machine.CHECKS_REASON, None, False),
+        (machine.NO_VERDICT, 1, False),
+        (machine.ROUNDS_REASON, None, False),
+    ],
+)
+def test_a_question_shows_the_end_of_the_checks_only_at_a_finished_head(
+    reason: str, run: int | None, knows: bool, delivered: bool
+) -> None:
+    """Red before: every job `ask` counted, also the one for migrations that comes before the machine looks at the
+    checks, and the one that says that the wait for them is over; and later still each of them once a session had it,
+    by the reason `session_asked`."""
+    crew, head = _disturbed("webhooks")[0], "a" * 40
+    work = Work("t1p1", "task", Plan(), 5001)
+    order = machine.Order(UUID(int=1), machine.ASK, head, crew.driver.clock(), reason=reason, run=run)
+    state = machine.State(repo=REPO, number=work.number, head=head, order=order)
+    if delivered:
+        order = replace(order, delivered_at=crew.driver.clock())
+        state = replace(state, order=order, wait_reason=machine.SESSION_ASKED)
+    crew.hub.kept["task"] = [state]
+    assert disturbances._went_on(crew, work, head, 0.0) is knows
+
+
+@pytest.mark.parametrize(
+    ("static", "shown", "arrives"),
+    [("success", None, False), (None, None, True), ("failure", None, True), ("success", "b" * 40, True)],
+    ids=["the final one", "another one never started", "another one failed", "the hub waits at another head"],
+)
+def test_only_the_last_check_the_hub_waits_for_at_this_head_goes_unheard(
+    static: str | None, shown: str | None, arrives: bool
+) -> None:
+    """Red before: without any run of the other workflow the check counted as the final one, and so did one at a head
+    the hub did not wait at; the effect then proved nothing of a lost final check."""
+    crew, github, repo = _disturbed("webhooks")
+    _branch(repo, BRANCH, {"a.py": "1\n"})
+    work = Work("t1p1", "task", Plan(), github.open_pull(repo, BRANCH, "One", "", "dev-one").number, 0.0)
+    crew.works = {work.number: work}
+    head = shown or repo.branches[BRANCH]
+    state = machine.State(repo=REPO, number=work.number, head=head, wait_reason=machine.CHECKS_PENDING)
+    crew.hub.kept["task"] = [state]
+    if static is not None:
+        github.end_run(repo, github.start_run(repo, STATIC, BRANCH, "workflow_dispatch", work.number), static)
+    run = github.start_run(repo, disturbances.LAST_LIGHT, BRANCH, "workflow_dispatch", work.number)
+    assert crew.checks_end(repo, run) == "success"
+    assert crew.arrives(work.number) is arrives
 
 
 def test_only_the_job_of_the_hub_ends_a_ring_of_merge_orders() -> None:
@@ -2431,8 +3132,8 @@ def test_a_set_judges_only_lines_it_wrote_itself(tmp_path: Path) -> None:
 
 
 SCRIPT = Path(__file__).resolve().parents[3] / "scripts/coordinator_trial_all.sh"
-PASSES = {"BASH_FUNC_python%%": "() { echo 'verdict: pass'; }", "BASH_FUNC_nproc%%": "() { echo 4; }"}
-"""A trial that passes and a machine of four cores, for the script."""
+PASSES = {"BASH_FUNC_python%%": "() { echo 'verdict: pass'; }", "BASH_FUNC_nproc%%": "() { echo 8; }"}
+"""A trial that passes and a machine of eight cores, for the script."""
 
 
 def test_the_set_proof_runs_every_disturbance_within_one_test_run(tmp_path: Path) -> None:
@@ -2456,6 +3157,19 @@ def test_the_set_proof_runs_every_disturbance_within_one_test_run(tmp_path: Path
     assert [name for name, options in asked.items() if not options.beside] == ["fast"]
     assert max(beside) == asked["all"].minutes
     assert asked["fast"].minutes + asked["all"].minutes <= 75
+
+
+@pytest.mark.parametrize("cores", [1, 7])
+def test_the_set_proof_refuses_a_machine_with_too_few_cores_before_its_first_check(tmp_path: Path, cores: int) -> None:
+    """Red before: it began on any machine, and the end of the test run cut it without a judgement."""
+    told = tmp_path / "told"
+    stub = f"() {{ echo \"$*\" >> '{told}'; }}"
+    env = {**os.environ, **{f"BASH_FUNC_{name}%%": stub for name in ("python", "ruff", "mypy")}}
+    env["BASH_FUNC_nproc%%"] = f"() {{ echo {cores}; }}"
+    command = ["bash", str(SCRIPT), "proof"]
+    found = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
+    assert (found.returncode, found.stdout, told.exists()) == (2, "", False)
+    assert found.stderr.endswith(f"proof needs 8 cores, this machine has {cores}\n")
 
 
 def _unwritable(root: Path, arguments: list[str], stream: str) -> int:
@@ -2495,35 +3209,385 @@ def test_a_missing_file_of_verdicts_fails(tmp_path: Path, names: list[str]) -> N
     assert (found.returncode, found.stdout) == (1, f"not passed: no file of verdicts: {missing}\n")
 
 
+def _asked_for(largest: float, text: str = "SELECT ?", **known: Any) -> dict[str, Any]:
+    """A statement as `figures.judged` has it, by default without a time of the server."""
+    unknown = {"server": None, "server_over": 0, "by_timer": largest, "unknown": int(largest > 500)}
+    return {"largest": largest, "over": int(largest > 500), "count": 9, "text": text, **unknown, **known}
+
+
 def test_a_slow_call_statement_or_pass_fails_unless_the_trial_ran_beside_others() -> None:
     load = {
         "statements_ms": {
-            "job x 01ab": {"largest": 500.5, "over": 2, "count": 9, "text": "SELECT ?"},
-            "job y 02cd": {"largest": 500.0, "over": 0, "count": 1, "text": "COMMIT"},
+            "job x 01ab": _asked_for(500.5),
+            "job y 02cd": _asked_for(500.0, "COMMIT"),
+            "job z 03ef": _asked_for(650.0, server=520.25, server_over=1, by_timer=0.0, unknown=0),
         },
-        "routes_ms": {"GET /x": {"largest": 501.5, "over": 1}, "GET /y": {"largest": 499.0, "over": 0}},
+        "routes_ms": {
+            "GET /x": {"largest": 501.5, "over": 1, "db_ms": 12.25, "statements": 4},
+            "GET /y": {"largest": 499.0, "over": 0},
+        },
         "job_pass_ms": {
             "slow": {"largest": 61_000.5, "interval": 60_000.0},
+            "pulls.read": {"largest": 4100.0, "interval": 1000.0, "longest_pass_builds": 48},
             "fast": {"largest": 1.0, "interval": 60_000.0},
         },
     }
     work, repo = _merged(CLEAN)
     assert _verdict(work, repo, load=load) == [
-        "statement over 500 ms: job x 01ab: 500.5 ms (2 times): SELECT ?",
-        "route over 500 ms: GET /x: 501.5 ms (1 calls)",
+        "statement over 500 ms: job x 01ab: 500.5 ms by the hub's timer, unknown at the server (1 times): SELECT ?",
+        "statement over 500 ms: job z 03ef: 520.25 ms at the server (1 times), 650 ms by the hub's timer: SELECT ?",
+        "route over 500 ms: GET /x: 501.5 ms (1 calls), 12.2 ms of the slowest in 4 statements",
         "a pass longer than its interval: slow: 61000.5 of 60000.0 ms",
+        "a pass longer than its interval: pulls.read: 4100 of 1000.0 ms, with 48 builds",
     ]
     assert invariants.broken(_result(load=load), [work], repo, beside=True) == []
+
+
+def test_a_statement_slow_by_the_hubs_timer_alone_breaks_nothing_and_stays_shown() -> None:
+    """Red before: a thread that waited for the interpreter made a statement of 2 ms a defect of the hub."""
+    waited = _asked_for(606.7, server=12.0, by_timer=0.0, unknown=0)
+    load = {"statements_ms": {"job x 01ab": waited}, "routes_ms": {}, "job_pass_ms": {}}
+    work, repo = _merged(CLEAN)
+    assert _verdict(work, repo, load=load) == []
+    found = [str(one) for one in invariants.criteria(_result(load=load), [work], repo)]
+    assert "slowest statement: 12 ms, job x 01ab; 606.7 ms by the hub's timer (max 500 ms)" in found
+
+
+def _slow(pid: int | None = 7, began: float = 10.0, ended: float = 10.25) -> where.Slow:
+    return where.Slow("job x 01ab", "SELECT ?", ended - began, began, ended, pid)
+
+
+@pytest.mark.parametrize(
+    ("found", "ms"),
+    [
+        ([], 10.0),
+        ([(10.1, 3.0), (10.2, 120.0)], 129.0),
+        ([(9.9, 50.0), (10.001, 150.0), (10.2, 4.0), (10.4, 90.0)], 12.0),
+        ([(10.249, 248.0)], 250.0),
+        ([(10.2, 300.0)], None),
+        ([(10.2, None)], None),
+        ([(9.5, None)], 10.0),
+        # red before: a failure of another statement within two milliseconds of this one made its time unknown
+        ([(9.9985, None)], 10.0),
+        ([(10.2505, None)], 10.0),
+        ([(9.9995, None)], None),
+    ],
+    ids=[
+        "nothing logged",
+        "its steps",
+        "others before and after",
+        "never more than the hub's timer",
+        "no step of it alone",
+        "it failed",
+        "failed before",
+        "failed just before",
+        "failed just after",
+        "perhaps failed itself, since the log cuts its times",
+    ],
+)
+def test_the_time_of_the_server_is_that_of_the_steps_within_the_statement(
+    found: list[tuple[float, float | None]], ms: float | None
+) -> None:
+    assert where.at_most(_slow(), [where.Step(*one) for one in found]) == ms
+
+
+def test_a_statement_of_no_single_connection_has_no_time_of_the_server() -> None:
+    assert where.at_most(_slow(None), []) is None
+
+
+def test_the_log_is_read_over_the_ends_of_its_parts_and_its_texts_forge_no_line() -> None:
+    log = (
+        b"10.100 7 LOG:  duration: 3.250 ms  parse <unnamed>: SELECT 1\n"
+        b"\t10.150 7 LOG:  duration: 999.000 ms  forged\n"
+        b"10.200 8 LOG:  duration: 50.000 ms  statement: COMMIT\n"
+        b"10.300 7 ERROR:  canceling statement\n"
+        b"10.400 7 LOG:  duration: 1"
+    )
+    for size in (1, 7, len(log)):
+        parts = [log[start : start + size] for start in range(0, len(log), size)]
+        assert where.steps(parts, {7}) == {7: [where.Step(10.1, 3.25), where.Step(10.3, None)]}
+
+
+class _Server:
+    """A connection of a superuser whose server has the log `log`; `SELECT pg_sleep` adds the line `proof` to it."""
+
+    def __init__(self, log: bytes, proof: bytes) -> None:
+        self.log, self.proof = log, proof
+        self.info = SimpleNamespace(backend_pid=99)
+        self.said: list[str] = []
+
+    def execute(self, query: Any, values: tuple[Any, ...] = (), **_options: Any) -> Any:
+        text = query if isinstance(query, str) else query.as_string(None)
+        self.said.append(text)
+        row: Any = None
+        if "pg_sleep" in text:
+            self.log += self.proof
+        elif "pg_stat_file" in text:
+            row = (len(self.log) if self.log else None,)
+        elif "pg_read_binary_file" in text:
+            row = (self.log[values[1] : values[1] + values[2]],)
+        return SimpleNamespace(fetchone=lambda: row)
+
+
+PROOF = b"20.000 99 LOG:  duration: 50.100 ms  execute <unnamed>: SELECT pg_sleep($1)\n"
+
+
+@pytest.mark.parametrize(
+    ("proof", "server"), [(PROOF, 129.0), (b"", None)], ids=["a log that can be read", "one that cannot"]
+)
+def test_a_log_without_the_proof_gives_no_time_of_the_server(proof: bytes, server: float | None) -> None:
+    old = b"10.100 7 LOG:  duration: 90.000 ms  statement: of another trial\n"
+    admin = _Server(old, proof)
+    statements = where.Statements()
+    statements.begin(cast(Any, admin), "trial_one")
+    assert admin.said[0] == 'ALTER DATABASE "trial_one" SET "log_min_duration_statement" = \'2ms\''
+    admin.log += b"10.100 7 LOG:  duration: 3.000 ms  bind\n10.200 7 LOG:  duration: 120.000 ms  execute\n"
+    statements.slow = [_slow(), _slow(None, 11.0, 11.5)]
+    waited, slow = statements.judged(cast(Any, admin))
+    assert (waited.ms, waited.server, slow.ms, slow.server) == (500.0, None, 250.0, server)
+    assert str(waited) == "500.0 by the hub's timer, unknown at the server: job x 01ab: SELECT ?"
+
+
+def test_a_log_the_server_does_not_give_leaves_every_time_unknown() -> None:
+    def execute(*_query: Any, **_options: Any) -> Any:
+        raise psycopg.errors.InsufficientPrivilege("invented")
+
+    statements = where.Statements()
+    statements.slow = [_slow()]
+    admin = SimpleNamespace(info=SimpleNamespace(backend_pid=99), execute=execute)
+    assert [one.server for one in statements.judged(cast(Any, admin))] == [None]
+
+
+def test_a_statement_that_ends_while_the_log_is_read_is_left_out() -> None:
+    """Red before: the list was read again after the connections were chosen, which ended in a `KeyError`."""
+    statements = where.Statements()
+    statements.slow = [_slow()]
+
+    class Late(_Server):
+        def execute(self, query: Any, values: tuple[Any, ...] = (), **options: Any) -> Any:
+            if "pg_read_binary_file" in str(query):  # a thread of the hub ends a slow statement meanwhile
+                statements.slow.append(_slow(8))
+            return super().execute(query, values, **options)
+
+    log = b"10.200 7 LOG:  duration: 120.000 ms  execute\n"
+    assert [one.server for one in statements.judged(cast(Any, Late(log, PROOF)))] == [128.0]
+    assert len(statements.slow) == 2
+
+
+def _cursor(kind: type[Any] = timing.TimedCursor, *, autocommit: bool = True, block: bool = False, **said: Any) -> Any:
+    """A cursor without a server: of a connection in autocommit, inside a transaction block with `block`."""
+    status = pq.TransactionStatus.INTRANS if block else pq.TransactionStatus.IDLE
+    pgconn = SimpleNamespace(pipeline_status=0, backend_pid=7, transaction_status=status)
+    found = cast(Any, kind).__new__(kind)
+    found._conn = SimpleNamespace(pgconn=pgconn, autocommit=autocommit, prepare_threshold=said.get("threshold", 5))
+    found.format = said.get("format", pq.Format.TEXT)
+    return found
+
+
+NEVER = {"prepare": False}
+
+
+@pytest.mark.parametrize(
+    ("cursor", "params", "options", "pid"),
+    [
+        (_cursor(), (1,), {}, None),
+        (_cursor(), (1,), NEVER, None),
+        (_cursor(), None, NEVER, 7),
+        (_cursor(threshold=None), None, {}, 7),
+        (_cursor(), None, {}, None),
+        (_cursor(), None, {**NEVER, "binary": True}, None),
+        (_cursor(format=pq.Format.BINARY), None, NEVER, None),
+        (_cursor(WholeCursor), None, NEVER, None),
+        (_cursor(block=True), (1,), {}, 7),
+        (_cursor(autocommit=False), (1,), {}, 7),
+    ],
+    ids=[
+        "with parameters",
+        "with parameters and never prepared",
+        "one simple query, as the pool's RESET",
+        "a connection that prepares nothing",
+        "perhaps prepared",
+        "a binary answer",
+        "a cursor of binary answers",
+        "a whole answer",
+        "in a transaction block",
+        "no autocommit",
+    ],
+)
+def test_the_time_of_a_commit_the_server_does_not_log_is_unknown(
+    cursor: Any, params: Any, options: dict[str, Any], pid: int | None
+) -> None:
+    """Red before: a statement with parameters in autocommit that took 702.7 ms, nearly all of it its commit, was shown
+    with at most 10 ms at the server."""
+    statements = where.Statements()
+
+    def execute(_cursor: Any, query: str, _params: Any = None, **_options: Any) -> None:
+        statements.done(query, 0.6)
+
+    statements.executing(execute)(cursor, "SELECT a", params, **options)
+    assert [one.pid for one in statements.slow] == [pid]
+
+
+def test_a_slow_statement_is_kept_with_its_connection_and_one_of_a_pipeline_without() -> None:
+    statements = where.Statements()
+
+    def connection(pipeline: int = 0) -> Any:
+        return SimpleNamespace(pgconn=SimpleNamespace(pipeline_status=pipeline, backend_pid=7), autocommit=False)
+
+    def execute(_cursor: Any, query: str, seconds: float) -> str:
+        statements.done(query, seconds)
+        return query
+
+    def command(_connection: Any, query: str) -> Any:
+        yield "waits"
+        statements.done(query, 0.6, command=True)
+        return "done"
+
+    run = statements.executing(execute)
+    assert run(SimpleNamespace(connection=connection()), "SELECT a", 0.6) == "SELECT a"
+    run(SimpleNamespace(connection=connection()), "SELECT b", 0.5)
+    run(SimpleNamespace(connection=connection(1)), "SELECT c", 0.6)
+    with timing.attributed("trial.job"):
+        assert list(statements.commanding(command)(connection(), "COMMIT")) == ["waits"]
+    statements.done("SELECT d", 0.6)
+    statements.done(None, 0.6, fixed=timing.PIPELINE_SHAPE)
+    assert [(one.text, one.pid) for one in statements.slow] == [
+        ("SELECT a", 7),
+        ("SELECT c", None),
+        ("COMMIT", 7),
+        ("SELECT d", None),
+        (timing.PIPELINE_WAIT, None),
+    ]
+    assert statements.slow[2].name == f"job trial.job {timing.command_shape('COMMIT').digest}"
+    assert all(one.began <= one.ended for one in statements.slow)
+
+
+@pytest.mark.parametrize("kind", ["statement", "command"])
+def test_the_time_of_a_statement_that_failed_on_the_side_of_the_hub_is_unknown(kind: str) -> None:
+    """Red before: without a line of the failure in the log it was shown with the few milliseconds of its logged steps,
+    though it took longer than its maximum."""
+    statements = where.Statements()
+    pgconn = SimpleNamespace(pipeline_status=0, backend_pid=7)
+    connection = SimpleNamespace(pgconn=pgconn, autocommit=False)
+
+    def answer(query: str) -> None:
+        try:
+            if query == "lost":
+                raise psycopg.OperationalError("invented")
+        finally:
+            statements.done(query, 0.6)
+
+    def execute(_cursor: Any, query: str, _params: Any = None) -> None:
+        answer(query)
+
+    def command(_connection: Any, query: str) -> Any:
+        yield "waits"
+        answer(query)
+
+    def run(query: str) -> None:
+        if kind == "statement":
+            statements.executing(execute)(SimpleNamespace(connection=connection), query)
+        else:
+            list(statements.commanding(command)(connection, query))
+
+    run("before")
+    with pytest.raises(psycopg.OperationalError, match="invented"):
+        run("lost")
+    run("after")
+    assert [one.pid for one in statements.slow] == [7, None, 7]
+
+
+def test_a_closed_connection_has_no_process_of_the_server() -> None:
+    class Closed:
+        pipeline_status = 0
+
+        @property
+        def backend_pid(self) -> int:
+            raise psycopg.OperationalError("the connection is closed")
+
+    assert where._pid(SimpleNamespace(pgconn=Closed())) is None
+
+
+def test_the_slowest_call_of_a_route_is_kept_once_with_its_statements() -> None:
+    calls = where.Calls()
+
+    def record(clock: Any, _now: float) -> None:
+        clock.recorded = True
+
+    run = calls.recording(record)
+    for seconds, spent, count in ((0.1, 0.01, 1), (0.3, 0.02, 4), (0.2, 0.15, 9)):
+        owner = timing.Owner("GET", "/x", statements=count, statement_seconds=spent)
+        clock = SimpleNamespace(recorded=False, begun=5.0, owner=owner)
+        run(clock, 5.0 + seconds)
+        run(clock, 9.0)  # its end is told again and counts no more
+    assert list(calls.slowest) == ["GET /x"]
+    slowest = calls.slowest["GET /x"]
+    assert (round(slowest.seconds, 3), slowest.database, slowest.statements) == (0.3, 0.02, 4)
+
+
+def test_only_the_builds_in_the_passes_of_the_reader_count() -> None:
+    builds = where.Builds()
+    ran: list[int] = []
+
+    async def build(number: int) -> None:
+        ran.append(number)
+        if number < 0:
+            raise ValueError("invented")
+
+    def pass_(job: str, *numbers: int) -> None:
+        async def every() -> None:
+            await asyncio.gather(*(builds.building(build)(number) for number in numbers))
+
+        try:
+            with timing.attributed(job), builds.of_pass(job):
+                asyncio.run(every())
+        finally:
+            builds.passed(job, 0.5)
+
+    assert figures.built(builds) == {}
+    pass_("pulls.read", 1, 2)
+    pass_("pulls.ready", 3)
+    with pytest.raises(ValueError, match="invented"):
+        pass_("pulls.read", -1)
+    asyncio.run(cast(Any, builds.building(build)(4)))
+    assert ran == [1, 2, 3, -1, 4]
+    assert (builds.passes, len(builds.seconds)) == ([(0.5, 2), (0.5, 1)], 3)
+    builds.passes = [(4.1, 48), (0.5, 50)]
+    found = figures.built(builds)
+    assert (found["longest_pass_builds"], found["builds_per_pass"]["max"], found["build_ms"]["count"]) == (48, 50, 3)
+
+
+def test_the_builds_of_the_longest_pass_are_those_of_the_pass_the_driver_judges() -> None:
+    """Red before: the builds had a clock of their own, so a pass that was long outside of it was shown with the builds
+    of another one."""
+    driver = Driver(VirtualClock())
+    builds = HubProcess(driver.clock, GitHub(driver.clock, TREE), driver).builds
+    # the seconds before and within the part the builds are counted in, and their number
+    passes = [(0.2, 0.0, 1), (0.0, 0.05, 2)]
+
+    def pass_(job: Job) -> None:
+        before, within, count = passes.pop(0)
+        time.sleep(before)
+        with builds.of_pass(job.name):
+            time.sleep(within)
+            builds.seconds += [0.01] * count
+
+    driver.start_jobs([Job(where.READER, 10.0, lambda _context: None)], pass_, {})
+    driver.run(600, lambda: not passes)
+    driver.stop_jobs()
+    assert [seconds for seconds, _count in builds.passes] == driver.passes[where.READER].seconds
+    assert [count for _seconds, count in builds.passes] == [1, 2]
+    assert figures.built(builds)["longest_pass_builds"] == 1
 
 
 def test_the_maximum_of_a_call_and_a_statement_is_the_one_the_repository_keeps(monkeypatch: pytest.MonkeyPatch) -> None:
     assert invariants.CALL_MS == maximum.DEFAULT_MS == 500
     assert invariants.EXEMPT == {}
     monkeypatch.setattr(invariants, "EXEMPT", {"GET /x": 50, "job x 01ab": 40})
-    timed = {"largest": 60.0, "over": 0, "text": "SELECT ?"}
+    timed = _asked_for(60.0)
     load = {"statements_ms": {"job x 01ab": timed}, "routes_ms": {"GET /x": timed, "GET /y": timed}, "job_pass_ms": {}}
     assert invariants.slow(load) == [
-        "statement over 40 ms: job x 01ab: 60 ms (0 times): SELECT ?",
+        "statement over 40 ms: job x 01ab: 60 ms by the hub's timer, unknown at the server (0 times): SELECT ?",
         "route over 50 ms: GET /x: 60 ms (0 calls)",
     ]
 
@@ -2544,17 +3608,78 @@ def test_a_time_just_over_its_maximum_is_not_rounded_down_to_it(monkeypatch: pyt
         audit_lock=SimpleNamespace(seconds={}),
         notes=SimpleNamespace(slow=[]),
         hub=SimpleNamespace(app=SimpleNamespace(router=SimpleNamespace(routes=[]))),
+        calls=where.Calls(),
+        builds=where.Builds(),
+        slow_statements=lambda: [],  # none of them was seen, so the hub's timer judges each
     )
     crew = SimpleNamespace(works={}, github=_world()[1])
     found = figures.load(driver, cast(Any, process), cast(Any, crew))
     assert (found["routes_ms"]["GET /x"]["max"], found["job_pass_ms"]["trial.job"]["max"]) == (500.0, 60_000.0)
     *statements, call, pass_ = invariants.slow(found)
     assert len(statements) == 10
-    assert f"statement over 500 ms: job x {shape.digest}: 500.04 ms (1 times): SELECT a FROM b" in statements
+    timer = "500.04 ms by the hub's timer, unknown at the server (1 times)"
+    assert f"statement over 500 ms: job x {shape.digest}: {timer}: SELECT a FROM b" in statements
     assert [call, pass_] == [
         "route over 500 ms: GET /x: 500.04 ms (1 calls)",
         "a pass longer than its interval: trial.job: 60000.04 of 60000.0 ms",
     ]
+
+
+def test_the_result_says_where_the_time_of_what_was_slow_went(monkeypatch: pytest.MonkeyPatch) -> None:
+    timings = timing.Timings()
+    timings.request("GET", "/x", "plain", 0.6114)
+    timings.request("GET", "/y", "plain", 0.05)
+    read, commit = timing.shape_of("SELECT a FROM b"), timing.command_shape("COMMIT")
+    reset = timing.shape_of("RESET ALL; SET ROLE NONE")
+    for shape, seconds in ((read, 0.6067), (read, 0.55), (read, 0.01), (commit, 0.52), (reset, 0.51)):
+        timings.statement("job pulls.read", shape, seconds)
+    monkeypatch.setattr(timing, "TIMINGS", timings)
+    driver = Driver(VirtualClock())
+    driver.passes["pulls.read"] = Passes([0.5, 4.1], interval=1.0)
+    builds, calls = where.Builds(), where.Calls()
+    builds.passes, builds.seconds = [(0.5, 2), (4.1, 48)], [0.08] * 50
+    calls.slowest = {"GET /x": where.Call(0.6114, 0.0031, 4), "GET /y": where.Call(0.05, 0.001, 1)}
+    name = f"job pulls.read {read.digest}"
+    slow = [
+        where.Judged(name, read.text, 606.7, 12.0),
+        where.Judged(name, read.text, 550.0, 530.0),
+        where.Judged(f"job pulls.read {commit.digest}", "COMMIT", 520.0, 10.0),
+        where.Judged(f"job pulls.read {reset.digest}", reset.text, 510.0, None),
+    ]
+    process = SimpleNamespace(
+        audit_lock=SimpleNamespace(seconds={}),
+        notes=SimpleNamespace(slow=[]),
+        hub=SimpleNamespace(app=SimpleNamespace(router=SimpleNamespace(routes=[]))),
+        calls=calls,
+        builds=builds,
+        slow_statements=lambda: slow,
+    )
+    crew = SimpleNamespace(works={}, github=_world()[1])
+    found = figures.load(driver, cast(Any, process), cast(Any, crew))
+    counts = {"by_timer": 4, "server": 1, "unknown": 1, "BEGIN": 0, "COMMIT": 1, "RESET": 1}
+    assert found["slow_statements"] == counts
+    first = f"606.7 by the hub's timer, at most 12.0 at the server: {name}: SELECT a FROM b"
+    assert found["slow_statements_each"][0] == first
+    judged = sorted(line.split(": ")[2] for line in invariants.slow(found)[:2])
+    assert judged == [
+        "510 ms by the hub's timer, unknown at the server (1 times)",
+        "530 ms at the server (1 times), 606.7 ms by the hub's timer",
+    ]
+    assert figures.whereabouts(found) == [
+        "longest statements: 4 over 500 ms by the hub's timer (BEGIN 0, COMMIT 1, RESET 1), 1 at the server,"
+        " 1 unknown there",
+        "longest call of GET /x: 611.4 ms, 3.1 ms of it in 4 statements",
+        "longest pass of pulls.read: 4100 ms with 48 builds; builds per pass"
+        " {'count': 2, 'median': 2, 'p90': 48, 'max': 48}, ms per build"
+        " {'count': 50, 'median': 80.0, 'p90': 80.0, 'max': 80.0}",
+    ]
+    assert figures.whereabouts(_result()["load"]) == []
+
+
+def test_the_server_of_a_trial_begins_each_line_of_its_log_with_the_time_and_the_connection() -> None:
+    setup = (Path(__file__).resolve().parents[3] / "scripts/coordinator_trial_setup.sh").read_text(encoding="utf-8")
+    assert "-c log_line_prefix='%n %p '" in setup
+    assert f"-l {where.SERVER_LOG} " in setup
 
 
 def test_a_pull_request_in_the_wrong_task_or_led_outside_is_a_mix_up() -> None:
@@ -2625,6 +3750,25 @@ def test_a_restart_lists_no_answers_of_a_client_from_before_it() -> None:
 
 
 def test_no_module_keeps_what_a_restart_cannot_take_back() -> None:
+    """Red before when an earlier test of the process had stopped a hub: `restarts.STATE` refers to its context from
+    then on, and so do the contexts its areas are bound to, which a trial empties before each start (`_start`), and the
+    job `subscriptions.sum_usage_days`, which takes another context for a new hub. They are emptied here for that and
+    are no exception: a holder in one of them is still named."""
+    found = {f"{one.__name__}._context": vars(one).get("_context") for one in modules()}
+    bound = {name: one for name, one in found.items() if isinstance(one, dict)}  # a function may have that name too
+    assert {"agent_hub.device.signals._context", "agent_hub.scheduler.signals._context"} <= bound.keys()
+    [days] = [job.run for job in subscription_jobs.JOBS if isinstance(job.run, subscription_jobs.DaySums)]
+    try:
+        restarts.STATE.stopping = queue.SimpleQueue()
+        days.started = queue.SimpleQueue()
+        for context in bound.values():
+            context["hub"] = queue.SimpleQueue()  # in place of the context an earlier test may have left
+        assert unheld() == sorted(["agent_hub.health.restarts.STATE", "agent_hub.subscriptions.jobs.JOBS", *bound])
+    finally:
+        restarts.STATE.reset()
+        days.started = None
+        for context in bound.values():
+            context.clear()
     assert unheld() == []
 
 

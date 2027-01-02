@@ -302,7 +302,19 @@ function Settings({ org, wg, writer }: { readonly org: string; readonly wg: stri
       live = false;
     };
   }, [app, org, wg]);
-  const constraints = useConstraints(org, wg, pulled === 'ready' ? orderOf(current) : null);
+  const { state, userId } = useOrgView(org);
+  // Another person's settings: signed by a principal the organization's log knows, whose rights are not this person's
+  // (an agent signs with the rights of its person). A signer the log does not know says nothing, so the page asks.
+  // The event's `scope_seq` goes along: only the hub's newest event is the one a publication would be for.
+  const foreign =
+    current.status === 'set' &&
+    state !== null &&
+    userId !== null &&
+    state.principals.has(current.author) &&
+    state.acting(current.author) !== userId
+      ? current.seq
+      : null;
+  const constraints = useConstraints(org, wg, pulled === 'ready' ? orderOf(current) : null, writer, foreign);
   if (pulled === 'loading') return <p data-testid="wg-settings.loading">{t('wg-settings.loading')}</p>;
   if (pulled !== 'ready')
     return (

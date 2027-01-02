@@ -741,13 +741,24 @@ REFUSED: LiteralString = (
     "UPDATE hub.covered_repo SET state = CASE WHEN %(error)s = 'forbidden' THEN 'forbidden' ELSE 'not_installed' END,"
     " read_at = %(now)s, read_error = %(error)s, read_failure = NULL, interval_seconds = 1800, due_at = %(due)s"
     " WHERE id = %(id)s AND state IN ('covered', 'forbidden')"
+    " AND (%(github_id)s::bigint IS NULL OR github_id IS NULL OR github_id = %(github_id)s::bigint)"
 )
+"""Not where the row keeps another GitHub ID than the refused read asked: another repository took the name while
+GitHub answered, and the refusal is none of that one (`write_refused`). The statement compares the ID as it writes, so
+under the lock of the row."""
 FAILED: LiteralString = "UPDATE hub.covered_repo SET read_failure = %(code)s, due_at = %(due)s WHERE id = %(id)s"
 PAUSED: LiteralString = (
-    "UPDATE hub.covered_repo SET read_failure = CASE WHEN id = ANY(%(held)s::uuid[]) THEN 'rate_limited' END"
-    " WHERE org_id = %(org)s AND state = 'covered' AND reconciled_at IS NULL"
-    " AND (id = ANY(%(held)s::uuid[])) <> (read_failure IS NOT DISTINCT FROM 'rate_limited')"
+    "WITH held AS MATERIALIZED (SELECT c.id FROM hub.covered_repo c WHERE c.org_id = %(org)s AND c.state = 'covered'"
+    " AND c.reconciled_at IS NULL"
+    " AND (c.id = ANY(%(held)s::uuid[])) <> (c.read_failure IS NOT DISTINCT FROM 'rate_limited')"
+    ' ORDER BY c.full_name COLLATE "C" FOR NO KEY UPDATE OF c)'
+    " UPDATE hub.covered_repo u SET read_failure = CASE WHEN u.id = ANY(%(held)s::uuid[]) THEN 'rate_limited' END"
+    " FROM held WHERE u.id = held.id"
 )
+"""The repositories of one organization whose mark of the budget changes, taken in the order of their names first and
+written then (`created.KEEP_REPO` says why by the bytes). An update alone takes the rows as it finds them: it could
+hold the row of a later name and wait for an earlier one, which a batch of the job `pulls.covered_repos` holds while
+it waits for the later one (`repos.note`). A row another writer changed meanwhile is looked at again under its lock."""
 
 
 def write_listed(
@@ -790,10 +801,13 @@ def write_reconciled(
     return connection.execute(RECONCILED, values).fetchone() is not None
 
 
-def write_refused(connection: Any, repo: Repo, error: str, now: datetime) -> None:
-    """GitHub does not show the repository (`graphql.repository_error`): it is shown as not readable."""
+def write_refused(connection: Any, repo: Repo, error: str, now: datetime, *, github_id: int | None = None) -> bool:
+    """GitHub does not show the repository (`graphql.repository_error`): it is shown as not readable. `github_id` is
+    GitHub's ID of the repository the refused read asked, the claim's or the one the pass read with the row. False,
+    with nothing written, where the row keeps another one by now (`REFUSED`) or is read no more."""
     due_at = now + timedelta(seconds=1800)
-    connection.execute(REFUSED, {"id": repo.id, "error": error, "now": now, "due": due_at})
+    values = {"id": repo.id, "error": error, "now": now, "due": due_at, "github_id": github_id}
+    return bool(connection.execute(REFUSED, values).rowcount)
 
 
 def write_failed(connection: Any, repo: Repo, code: str, now: datetime) -> None:

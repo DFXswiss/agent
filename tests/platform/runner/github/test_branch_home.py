@@ -23,7 +23,6 @@ import pytest
 from agent_runner.credentials import cache, identities
 from agent_runner.github import branch_home, fork, identity
 from agent_runner.github.branch_home import ISSUE_TYPE, PULL_TYPE, UPDATE_TYPE
-from agent_runner.github.client import GitHubError
 from agent_runner.operations import records
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.orgs.db import session
@@ -61,10 +60,16 @@ class WriterHub:
     raw: dict[str, Any] | None = None
     """An answer sent without the contract check (a hub that breaks the contract)."""
     asked: list[dict[str, str]] = field(default_factory=list)
-    installed: bool = True
-    """The hub keeps that the App's installation reaches the repository."""
-    pulled: bool = False
-    """The hub keeps an open pull request of the acting account with the branch, not where it comes from."""
+    wrote: list[str] = field(default_factory=list)
+    """The events the device named as the task's last write of the branch."""
+    known: bool | None = None
+    """Whether a branch no fact of the device names is in the repository, None where the hub keeps nothing of it."""
+    pulled: str | None = None
+    """Where the head of an open pull request of the acting account is: `repository`, `fork` or `unknown`."""
+    unread: bool = False
+    """The hub does not know which App reaches the repository."""
+    operations: list[dict[str, Any]] | None = field(default_factory=list)
+    """The task's operations as the hub registered them, None where it cannot answer (`results.branch_fork`)."""
 
     def install(self) -> WriterHub:
         original = self.hub.route
@@ -73,6 +78,10 @@ class WriterHub:
             split = urlsplit(target)
             if (method, split.path) == ("GET", CORE_WRITER):
                 return self.answer(dict(parse_qsl(split.query)))
+            if (method, split.path) == ("GET", f"/v1/device/tasks/{TASK}"):
+                if self.operations is None:
+                    return 503, {"error": "unavailable"}
+                return 200, {"task": {"task_id": TASK}, "sessions": [], "operations": self.operations}
             answer: tuple[int, dict[str, Any]] = original(method, target, body)
             return answer
 
@@ -81,31 +90,56 @@ class WriterHub:
 
     def answer(self, query: dict[str, str]) -> tuple[int, dict[str, Any]]:
         self.hub.check("api/device-core-writer.request.json", query)
-        self.asked.append({name: value for name, value in query.items() if name not in ("session", "login")})
+        self.asked.append({name: value for name, value in query.items() if name not in ("session", "login", "wrote")})
         assert query.get("login") == (READER_LOGIN if "branch" in query else None)
+        if "wrote" in query:
+            assert {"here", "fork"} & query.keys()
+            self.wrote.append(query["wrote"])
         if self.refusal is not None:
             return self.refusal
         if self.raw is not None:
             return 200, self.raw
-        reason = self.reason(query)
+        reason, home = self.reason(query)
         if reason is None:
-            answer: dict[str, Any] = {"writer": {"identity": self.writer, "login": BOT, "installed": self.installed}}
+            named = {"identity": self.writer, "login": BOT, "installed": True}
+            answer: dict[str, Any] = {"writer": named, "home": home}
         else:
-            answer = {"writer": None, "reason": reason}
+            answer = {"writer": None, "reason": reason, "home": home}
         self.hub.check("api/device-core-writer.response.json", answer)
         return 200, answer
 
-    def reason(self, query: dict[str, str]) -> str | None:
+    def reason(self, query: dict[str, str]) -> tuple[str | None, str | None]:
+        """Why nobody is named, None when the App is, and where the branch lives."""
         if query["act"] == "change":
-            return None if self.writer is not None and query.get("opened") == self.writer else "author"
-        if "fork" in query:
-            return "fork"
-        if query["act"] == "pull" and "chosen" in query:
-            return "chosen"
-        if self.writer is None or query.get("passed") == self.writer:
-            return "no_writer"
-        looks = query["act"] == "pull" or (self.pulled and "branch" in query)
-        return "unknown" if looks and "here" not in query else None
+            return None if self.writer is not None and query.get("opened") == self.writer else "author", None
+        absent = "no_writer" if self.writer is None else "unread" if self.unread else None
+        place, unknown = self.place(query)
+        if place == "fork":
+            return "fork", "fork"
+        pull = query["act"] == "pull"
+        found: tuple[str | None, str | None] = (None, "repository")
+        if not pull and absent == "no_writer":
+            found = "no_writer", "fork"
+        elif place is None:
+            found = "unread" if absent == "unread" else unknown, None
+        elif pull and ("chosen" in query or absent == "no_writer"):
+            found = "chosen" if "chosen" in query else "no_writer", "repository"
+        elif absent == "unread":
+            found = ("chosen", "fork") if "chosen" in query else ("unread", None)
+        return found
+
+    def place(self, query: dict[str, str]) -> tuple[str | None, str]:
+        """Where the branch is, None where nothing says it, and the reason of a refusal for it."""
+        if "missing" in query:
+            return ("fork" if "named" in query else None), "history"
+        pull, here = query["act"] == "pull", "here" in query
+        pulled = self.pulled if "branch" in query else None
+        there = here or self.known is True or pulled == "repository"
+        unplaced = not there and (pull or pulled is not None)
+        stays = not here and (pulled == "fork" or (pull and self.known is False))
+        if "fork" in query or stays or (unplaced and "named" in query):
+            return "fork", "unknown"
+        return (None if unplaced else "repository"), "unknown"
 
 
 async def started(r: R10) -> tuple[Kit, str, str, WriterHub]:
@@ -152,6 +186,8 @@ def test_every_step_goes_to_the_repository_with_the_app(
             {"act": "branch", "branch": "work", "here": "1"},
             {"act": "pull", "branch": "work", "here": "1"},
         ]
+        # the commit follows the new branch and the pull request the push; the push goes where its commit was made
+        assert hub.wrote == [str(made.result_event_id), str(push.result_event_id)]
         assert refs(github, FORK) == forks
         # where the branch goes costs no read of a fork (E-93)
         assert not [path for path in github.paths() if FORK in path or "forks" in path or "/user/repos" in path]
@@ -159,17 +195,14 @@ def test_every_step_goes_to_the_repository_with_the_app(
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
 
-@pytest.mark.parametrize("answers", ["no account", "a hub of before the route"])
 def test_without_an_account_that_may_write_the_fork_is_used_and_says_what_will_not_run(
-    store_dsn: str, start_github: Any, tmp_path: Path, answers: str
+    store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
     github = start_github(world=forked_world())
 
     async def body(r: R10) -> None:
         _kit, _company, sid, hub = await started(r)
         hub.writer = None
-        if answers == "a hub of before the route":
-            hub.refusal = (404, {"error": "not_found"})
         made = ok(await r.run(sid, BRANCH_TYPE, CREATE), BRANCH_TYPE)
         assert {name: made[name] for name in ("fork", "fork_notice")} == fork.notice(REPO, FORK)
         assert "starts no light checks" in made["fork_notice"]
@@ -184,113 +217,48 @@ def test_without_an_account_that_may_write_the_fork_is_used_and_says_what_will_n
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
 
-INSTALLATION = "GET /repos/{owner}/{repo}/installation"
-PASSES = ["not installed", "not released to the workgroup", "no App"]
+GAPS = {
+    "a hub of before the route": branch_home.NO_ROUTE_TEXT,
+    "a hub of before the home of a branch": branch_home.NO_HOME,
+    "an unknown session": branch_home.NO_SESSION,
+    "no App is known to reach the repository": branch_home.UNREAD,
+    "nobody knows where the branch is": branch_home.UNKNOWN,
+}
 
 
-@pytest.mark.parametrize("case", ["it writes", *PASSES])
-def test_the_device_looks_whether_an_app_the_hub_knows_no_installation_of_writes(
-    store_dsn: str, start_github: Any, tmp_path: Path, case: str
+@pytest.mark.parametrize("gap", GAPS)
+def test_a_decision_the_hub_does_not_give_writes_nothing_and_asks_github_nothing(
+    store_dsn: str, start_github: Any, tmp_path: Path, gap: str
 ) -> None:
-    """A repository outside the coordinated ones: an App that may write it is used as everywhere, and one that may not
-    is passed over, so the way through the fork stays what it was and says what will not run."""
-    world = forked_world()
-    if case == "not installed":
-        world["installations"].pop()
-    github = start_github(world=world)
-
-    async def body(r: R10) -> None:
-        kit, company, sid, hub = await started(r)
-        hub.installed = False
-        if case == "not released to the workgroup":
-            await choose(kit.env.pool, enabled=[], session_id=sid, task_id=TASK)
-        elif case == "no App":
-            hub.writer = kit.hub.add(identity_body(token=""), owner=ORG_A, kind="org")
-            await choose(kit.env.pool, enabled=[(hub.writer, WG)], session_id=sid, task_id=TASK)
-        op = await r.run(sid, BRANCH_TYPE, CREATE)
-        made = ok(op, BRANCH_TYPE)
-        if case == "it writes":
-            assert (acted(op), hub.asked) == (company, [{"act": "branch"}])
-            assert "fork" not in made
-            assert WORK in refs(github, REPO)
-        else:
-            assert hub.asked == [{"act": "branch"}, {"act": "branch", "passed": hub.writer}]
-            assert {name: made[name] for name in ("fork", "fork_notice")} == fork.notice(REPO, FORK)
-            assert acted(op) != company
-
-    run10(store_dsn, github, tmp_path, body, token=TOKEN)
-
-
-@pytest.mark.parametrize("route", ["GET /app", INSTALLATION])
-def test_a_look_github_does_not_answer_now_holds_the_operation(
-    store_dsn: str, start_github: Any, tmp_path: Path, route: str
-) -> None:
+    """Blockers 1 and 2 of Review 2 of #4889: no fork in place of a decision, and no look at GitHub to close a gap of
+    the hub. The operation says what is missing."""
     github = start_github(world=forked_world())
+    advance(github, REPO, "topic", {"later.txt": "later\n"})
+    forks = refs(github, FORK)
 
     async def body(r: R10) -> None:
-        _kit, _company, sid, hub = await started(r)
-        hub.installed = False
-        github.faults({"route": route, "kind": "error", "status": 502, "times": 5})
-        op = await r.run(sid, BRANCH_TYPE, CREATE)
-        assert (op.state, op.held_reason, op.answer) == ("received", "github_unavailable", None)
+        _kit, company, sid, hub = await started(r)
+        if gap == "a hub of before the route":
+            hub.refusal = (404, {"error": "not_found"})
+        elif gap == "an unknown session":
+            hub.raw = {"writer": None, "reason": "session", "home": None}
+        elif gap == "a hub of before the home of a branch":  # that hub did not know where the head is either
+            hub.raw = {"writer": None, "reason": "chosen"}
+        else:
+            hub.unread = gap == "no App is known to reach the repository"
+        before = len(github.paths())
+        op = await r.run(sid, PULL_TYPE, {**PULL, "head": "topic"})
+        assert (refused(op), message(op)) == ("upstream_error", GAPS[gap])
+        assert hub.asked == [{"act": "pull", "branch": "topic"}]
         assert writes(github) == []
+        looks = ("installation", "/git/", "/branches/", FORK)
+        assert not [path for path in github.paths()[before:] if any(look in path for look in looks)]
+        hub.refusal, hub.raw = None, None
+        named = await r.run(sid, PULL_TYPE, {**PULL, "head": "topic", "github_identity": company})
+        assert "fork" not in ok(named, PULL_TYPE)  # the way out the text names
+        assert refs(github, FORK) == forks
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
-
-
-@pytest.mark.parametrize("case", ["another App's key", "GitHub refuses to show the installation"])
-def test_an_app_that_github_does_not_take_is_passed_over(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
-) -> None:
-    checks = identity.check_account
-
-    async def other_app(context: Any, operation: Any, data: Any, version: int) -> None:
-        if data["identity_kind"] == identities.ORG:
-            raise CheckFailed("identity_unavailable", message=identity.OTHER_APP)
-        await checks(context, operation, data, version)
-
-    async def forbidden(_context: Any, _app: Any, _repo: str) -> bool:
-        raise GitHubError("forbidden", status=403)
-
-    github = start_github(world=forked_world())
-
-    async def body(r: R10) -> None:
-        _kit, _company, sid, hub = await started(r)
-        hub.installed = False
-        if case == "another App's key":
-            monkeypatch.setattr(identity, "check_account", other_app)
-        else:
-            monkeypatch.setattr(identity, "app_writes", forbidden)
-        assert ok(await r.run(sid, BRANCH_TYPE, CREATE), BRANCH_TYPE)["fork"] == FORK
-
-    run10(store_dsn, github, tmp_path, body, token=TOKEN)
-
-
-def test_an_app_to_look_at_whose_key_is_on_its_way_holds_the_operation(
-    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    github = start_github(world=forked_world())
-
-    async def body(r: R10) -> None:
-        kit, _company, sid, hub = await started(r)
-        hub.installed = False
-        await without_key(kit, monkeypatch)
-        op = await r.run(sid, BRANCH_TYPE, CREATE)
-        assert (op.state, op.held_reason) == ("received", "github_connection")
-
-    run10(store_dsn, github, tmp_path, body, token=TOKEN)
-
-
-def test_a_hub_that_names_a_passed_record_again_breaks_the_contract(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def never(_request: Any, _writer: Any, _repo: str) -> bool:
-        return False
-
-    monkeypatch.setattr(identity, "writes", never)
-    hub = Answers({"writer": {**NAMED["writer"], "installed": False}})
-    with pytest.raises(CheckFailed) as refusal:
-        with_hub(monkeypatch, hub, BRANCH_TYPE, {}, created)
-    assert (refusal.value.code, refusal.value.message) == ("upstream_error", branch_home.BROKEN)
-    assert len(hub.targets) == 2
 
 
 def test_an_account_chosen_for_the_task_is_not_replaced_and_the_refusal_names_the_writer(
@@ -312,6 +280,40 @@ def test_an_account_chosen_for_the_task_is_not_replaced_and_the_refusal_names_th
         assert "fork" not in ok(named, BRANCH_TYPE)
         assert WORK in refs(github, REPO)
         assert len(hub.asked) == 1  # an App that writes the repository asks nothing
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+@pytest.mark.parametrize("missing", ["the hub's answer", "the result of a push"])
+def test_a_branch_whose_place_cannot_be_read_is_written_nowhere(
+    store_dsn: str, start_github: Any, tmp_path: Path, missing: str
+) -> None:
+    """The session moved here from another device that wrote the branch: without that device's result nobody knows
+    whether the branch is in the fork. The device says so and the hub decides (Review 2 of #4995): where an account
+    writes the repository the operation is refused with the way out, also with an open pull request from the fork, which
+    the missing write may have superseded; where none does, the place changes nothing."""
+    github = start_github(world=forked_world())
+    world = github.double.world
+    for owner, name in (tuple(FORK.split("/")), ("octo-org", "hello")):
+        there = world.repo(owner, name)
+        assert there is not None
+        there.refs[WORK] = there.refs["refs/heads/main"]
+    push = {"id": RECORD, "type": PUSH_TYPE, "state": "succeeded", "error_code": None, "result_event_id": RECORD}
+
+    async def body(r: R10) -> None:
+        _kit, company, sid, hub = await started(r)
+        hub.operations = None if missing == "the hub's answer" else [push]
+        for pulled in (None, "fork"):
+            hub.pulled = pulled
+            op = await committed(r, sid, "changed\n")
+            assert (refused(op), message(op)) == ("upstream_error", branch_home.UNPLACED)
+            assert hub.asked.pop() == {"act": "branch", "branch": "work", "missing": "1"}
+        assert hub.asked == []
+        assert writes(github) == []
+        named = {"repo": REPO, "branch": "work", "message": "Change.", "github_identity": company}
+        assert "fork" not in ok(await r.run(sid, COMMIT_TYPE, named), COMMIT_TYPE)
+        hub.writer = None
+        assert ok(await committed(r, sid, "changed again\n"), COMMIT_TYPE)["fork"] == FORK
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
@@ -347,70 +349,107 @@ def test_a_branch_the_task_has_in_its_fork_stays_there(
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
 
-def test_a_branch_the_fork_only_copied_is_the_repositorys(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
-    """A fork holds copies of the repository's branches: a branch a person pushed into the repository is found there,
-    whatever the fork holds."""
+@pytest.mark.parametrize("held", ["the branch is in the repository too", "nobody has it"])
+def test_a_head_the_hub_places_in_the_fork_is_never_taken_from_the_repository(
+    store_dsn: str, start_github: Any, tmp_path: Path, held: str
+) -> None:
+    """Review 2 of #5252: the hub says fork and the fork has no such branch. The repository may hold another one of that
+    name, so the operation is refused and says what is missing; it was opened from the repository before."""
+    github = start_github(world=forked_world())
+    if held == "the branch is in the repository too":
+        advance(github, REPO, "topic", {"later.txt": "later\n"})
+    mine = github.double.world.repo(*FORK.split("/"))
+    assert mine is not None
+    del mine.refs["refs/heads/topic"]
+
+    async def body(r: R10) -> None:
+        _kit, _company, sid, hub = await started(r)
+        hub.known = False
+        op = await r.run(sid, PULL_TYPE, {**PULL, "head": "topic"})
+        assert refused(op) == "not_found"
+        assert f"{FORK} has no branch of that name; nothing was written" in message(op)
+        assert writes(github) == []
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+@pytest.mark.parametrize("known", [True, None], ids=["it is in the repository", "nobody knows"])
+def test_without_an_account_that_writes_a_head_is_looked_for_in_no_fork(
+    store_dsn: str, start_github: Any, tmp_path: Path, known: bool | None
+) -> None:
+    """Review 2 of #5252: no account writes the repository, which says nothing about where the head is. A copy of the
+    branch in the fork is not taken for it: known in the repository it comes from there, else nothing is decided."""
     github = start_github(world=forked_world())
     advance(github, REPO, "topic", {"later.txt": "later\n"})
     assert "refs/heads/topic" in refs(github, FORK)
 
     async def body(r: R10) -> None:
-        _kit, company, sid, hub = await started(r)
+        _kit, _company, sid, hub = await started(r)
+        hub.writer, hub.known = None, known
+        before = len(github.paths())
         op = await r.run(sid, PULL_TYPE, {**PULL, "head": "topic"})
-        assert "fork" not in ok(op, PULL_TYPE)
-        assert acted(op) == company
-        asked = {"act": "pull", "branch": "topic"}
-        assert hub.asked == [asked, {**asked, "here": "1"}]
+        if known:
+            assert "fork" not in ok(op, PULL_TYPE)
+        else:
+            assert (refused(op), message(op)) == ("upstream_error", branch_home.UNKNOWN)
+            assert writes(github) == []
+        assert looked(github, before) == []
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
 
-def test_a_branch_only_the_fork_holds_opens_its_pull_request_from_there(
-    store_dsn: str, start_github: Any, tmp_path: Path
+@pytest.mark.parametrize("known", [True, False], ids=["it is in the repository", "it is not"])
+def test_where_a_branch_is_says_the_hub_and_never_the_fork(
+    store_dsn: str, start_github: Any, tmp_path: Path, known: bool
 ) -> None:
-    """A person, or another task, pushed it into the fork: the task made nothing there and the hub knows nothing of it.
-    The pull request is opened from the fork as before, and the answer says what will not run for it."""
+    """A fork holds copies of the repository's branches, so a branch of that name there says nothing. The hub knows the
+    branch from its deliveries: in the repository the App opens the pull request; else it comes from the fork as before,
+    and the answer says what will not run for it."""
     github = start_github(world=forked_world())
     advance(github, REPO, "topic", {"later.txt": "later\n"})
-    there = github.double.world.repo("octo-org", "hello")
-    assert there is not None
-    del there.refs["refs/heads/topic"]
+    assert "refs/heads/topic" in refs(github, FORK)
+    if not known:
+        there = github.double.world.repo("octo-org", "hello")
+        assert there is not None
+        del there.refs["refs/heads/topic"]
 
     async def body(r: R10) -> None:
         _kit, company, sid, hub = await started(r)
+        hub.known = known
         op = await r.run(sid, PULL_TYPE, {**PULL, "head": "topic"})
         made = ok(op, PULL_TYPE)
-        assert {name: made[name] for name in ("fork", "fork_notice")} == fork.notice(REPO, FORK)
-        assert acted(op) != company
+        assert (acted(op) == company) is known
+        notice = {} if known else fork.notice(REPO, FORK)
+        assert {name: made[name] for name in ("fork", "fork_notice") if name in made} == notice
         assert hub.asked == [{"act": "pull", "branch": "topic"}]
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
 
-@pytest.mark.parametrize("both", [False, True], ids=["only in the fork", "in the repository as well"])
-def test_a_commit_to_the_branch_of_an_open_pull_request_looks_where_the_branch_is(
-    store_dsn: str, start_github: Any, tmp_path: Path, both: bool
+@pytest.mark.parametrize("where", ["fork", "repository"])
+def test_a_commit_to_the_branch_of_an_open_pull_request_goes_where_the_branch_is(
+    store_dsn: str, start_github: Any, tmp_path: Path, where: str
 ) -> None:
     """A later task goes on with an open pull request of the acting account outside the core repositories: its commits
     reach the branch of the fork, and no second branch of that name is made in the repository."""
     github = start_github(world=forked_world())
-    world = github.double.world
-    names = [tuple(FORK.split("/")), ("octo-org", "hello")]
-    for owner, name in names if both else names[:1]:
-        found = world.repo(owner, name)
+    there = where == "repository"
+    for owner, name in (tuple(FORK.split("/")), ("octo-org", "hello"))[: 2 if there else 1]:
+        found = github.double.world.repo(owner, name)
         assert found is not None
         found.refs[WORK] = found.refs["refs/heads/main"]
 
     async def body(r: R10) -> None:
         _kit, company, sid, hub = await started(r)
-        hub.pulled = True
+        hub.pulled = where
         commit = await committed(r, sid, "more\n")
         made = ok(commit, COMMIT_TYPE)
         push = ok(await pushed(r, sid, made["commit_sha"]), PUSH_TYPE)
-        assert made.get("fork") == push.get("fork") == (None if both else FORK)
-        assert (acted(commit) == company) is both
-        assert (WORK in refs(github, REPO)) is both
-        assert refs(github, REPO if both else FORK)[WORK] == made["commit_sha"]
+        assert made.get("fork") == push.get("fork") == (None if there else FORK)
+        assert push.get("fork_of") == (None if there else REPO)
+        assert (acted(commit) == company) is there
+        assert (WORK in refs(github, REPO)) is there
+        assert refs(github, REPO if there else FORK)[WORK] == made["commit_sha"]
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
@@ -591,23 +630,57 @@ def test_a_branch_in_the_fork_goes_on_while_the_writers_key_is_on_its_way(
 def test_a_chosen_account_opens_the_pull_request_of_the_repositorys_branch_as_before(
     store_dsn: str, start_github: Any, tmp_path: Path
 ) -> None:
-    """The branch is in the repository and not in the fork: no fork is involved, so the chosen account that may only
-    read the repository is not refused for the one that writes it."""
+    """The hub knows the branch in the repository: the chosen account that may only read it is not refused for the one
+    that writes it, and no fork is looked for, although one holds a branch of that name."""
     github = start_github(world=forked_world())
     head = advance(github, REPO, "topic", {"later.txt": "later\n"})
-    there = github.double.world.repo("octo-user", FORK.partition("/")[2])
-    assert there is not None
-    del there.refs["refs/heads/topic"]
+    assert "refs/heads/topic" in refs(github, FORK)
 
     async def body(r: R10) -> None:
         kit, company, sid, hub = await started(r)
+        hub.known = True
         reader = kit.hub.add(identity_body(token=TOKEN, signing_key=user_signing_key()), owner=ALICE)
         await choose(kit.env.pool, enabled=[(company, WG)], task_choice=reader, session_id=sid, task_id=TASK)
+        before = len(github.paths())
         op = await r.run(sid, PULL_TYPE, {**PULL, "head": "topic"})
         assert "fork" not in ok(op, PULL_TYPE)
         assert acted(op) == reader
         assert hub.asked == [{"act": "pull", "branch": "topic", "chosen": "1"}]
         assert refs(github, REPO)["refs/heads/topic"] == head
+        assert looked(github, before) == []
+
+    run10(store_dsn, github, tmp_path, body, token=TOKEN)
+
+
+def looked(github: Any, before: int) -> list[str]:
+    """The requests since `before` that look for the place of a branch at GitHub: a fork, or a ref."""
+    looks = (FORK, "/forks", "/user/repos", "/git/", "/branches/")
+    return [path for path in github.paths()[before:] if any(look in path for look in looks)]
+
+
+def test_an_account_chosen_for_the_task_does_not_say_where_a_head_is(
+    store_dsn: str, start_github: Any, tmp_path: Path
+) -> None:
+    """Review 2 of #4995: nobody knows where the head is, so nothing is decided and GitHub is not asked either. Naming
+    the account in the operation is the way out: it means the fork of that account."""
+    github = start_github(world=forked_world())
+    advance(github, REPO, "topic", {"later.txt": "later\n"})
+    assert "refs/heads/topic" in refs(github, FORK)
+
+    async def body(r: R10) -> None:
+        kit, company, sid, hub = await started(r)
+        reader = kit.hub.add(identity_body(token=TOKEN, signing_key=user_signing_key()), owner=ALICE)
+        await choose(kit.env.pool, enabled=[(company, WG)], task_choice=reader, session_id=sid, task_id=TASK)
+        before = len(github.paths())
+        pull = {**PULL, "head": "topic"}
+        op = await r.run(sid, PULL_TYPE, pull)
+        assert (refused(op), message(op)) == ("upstream_error", branch_home.UNKNOWN)
+        assert (looked(github, before), writes(github)) == ([], [])
+        op = await r.run(sid, PULL_TYPE, {**pull, "github_identity": reader})
+        assert ok(op, PULL_TYPE)["fork"] == FORK
+        assert acted(op) == reader
+        asked = {"act": "pull", "branch": "topic", "chosen": "1"}
+        assert hub.asked == [asked, {**asked, "named": "1"}]
 
     run10(store_dsn, github, tmp_path, body, token=TOKEN)
 
@@ -623,6 +696,7 @@ def test_the_app_changes_and_only_it_the_pull_request_it_opened(
 
     async def body(r: R10) -> None:
         kit, company, sid, hub = await started(r)
+        hub.known = True
         opened = ok(await r.run(sid, PULL_TYPE, {**PULL, "head": "topic"}), PULL_TYPE)["number"]
         change = {"repo": REPO, "number": opened, "title": "Another title"}
         op = await r.run(sid, UPDATE_TYPE, change)
@@ -765,19 +839,46 @@ async def created(request: Any, client: Any) -> None:
     await branch_home.writes_here(request, client, REPO, READS)
 
 
+async def written_there(request: Any, client: Any) -> None:
+    assert await branch_home.writes_here(request, client, REPO, WRITES) is None
+
+
+def test_an_account_that_writes_the_repository_asks_the_hub_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Answers(NAMED)
+    with_hub(monkeypatch, hub, BRANCH_TYPE, {}, written_there)
+    assert hub.targets == []
+
+
 @pytest.mark.parametrize(
     ("answer", "text"),
     [
         (HubTransportError("hub_unreachable"), branch_home.UNREACHABLE),
         (HubRefusal(500, "internal"), branch_home.UNREACHABLE),
         (HubRefusal(400, "request_invalid"), branch_home.REFUSED.format(code="request_invalid")),
-        ({}, branch_home.BROKEN),
-        ({"writer": None, "reason": "later"}, branch_home.BROKEN),
-        ({"writer": "x"}, branch_home.BROKEN),
-        ({"writer": {"identity": "x", "login": BOT, "installed": True}}, branch_home.BROKEN),
-        ({"writer": {"identity": RECORD, "login": "octo-user", "installed": True}}, branch_home.BROKEN),
-        ({"writer": {"identity": RECORD, "installed": True}}, branch_home.BROKEN),
-        ({"writer": {"identity": RECORD, "login": BOT}}, branch_home.BROKEN),
+        ({}, branch_home.NO_HOME),
+        # Review 2 of #5252: a hub of before `home` names an account or a reason, and neither says where the branch is
+        (NAMED, branch_home.NO_HOME),
+        ({"writer": None, "reason": "chosen"}, branch_home.NO_HOME),
+        ({"writer": None, "reason": "fork"}, branch_home.NO_HOME),
+        ({"writer": None, "reason": "no_writer"}, branch_home.NO_HOME),
+        ({"writer": None, "reason": "unknown"}, branch_home.UNKNOWN),
+        ({**NAMED, "home": "fork"}, branch_home.BROKEN),
+        ({**NAMED, "home": None}, branch_home.BROKEN),
+        ({"writer": None, "reason": "fork", "home": None}, branch_home.BROKEN),
+        ({"writer": None, "reason": "chosen", "home": "elsewhere"}, branch_home.BROKEN),
+        ({"writer": None, "reason": "no_writer", "home": "repository"}, branch_home.BROKEN),  # nobody writes there
+        ({"writer": None, "reason": "later", "home": "fork"}, branch_home.BROKEN),
+        ({"writer": "x", "home": "repository"}, branch_home.BROKEN),
+        ({"writer": {"identity": "x", "login": BOT, "installed": True}, "home": "repository"}, branch_home.BROKEN),
+        (
+            {"writer": {"identity": RECORD, "login": "octo-user", "installed": True}, "home": "repository"},
+            branch_home.BROKEN,
+        ),
+        ({"writer": {"identity": RECORD, "installed": True}, "home": "repository"}, branch_home.BROKEN),
+        # Review 2 of #4995: an App the hub did not verify is not taken, nor one it says nothing about
+        ({"writer": {"identity": RECORD, "login": BOT, "installed": False}, "home": "repository"}, branch_home.UNREAD),
+        ({"writer": {"identity": RECORD, "login": BOT}, "home": "repository"}, branch_home.BROKEN),
+        ({"writer": {"identity": RECORD, "login": BOT, "installed": "yes"}, "home": "repository"}, branch_home.BROKEN),
     ],
 )
 def test_an_answer_that_is_none_is_no_account_and_no_fork(
@@ -794,6 +895,14 @@ def test_a_guest_before_the_change_gets_the_results_without_the_notice() -> None
     older = guest_features.without_fork_notice(answer)
     assert older == {**answer, "result": {"branch": "work", "sha": "a" * 40, "fork": FORK}}
     assert guest_features.without_fork_notice({"status": "pending"}) == {"status": "pending"}
+
+
+def test_a_guest_before_the_change_gets_a_push_without_the_repository_of_its_fork() -> None:
+    result = {"branch": "work", "sha": "a" * 40, "url": "https://github.example/x", "fork": FORK, "fork_of": REPO}
+    answer = {"operation_id": "x", "status": "succeeded", "result": result}
+    older = guest_features.without_fork_of(answer)
+    assert older == {**answer, "result": {name: value for name, value in result.items() if name != "fork_of"}}
+    assert guest_features.without_fork_of({"status": "pending"}) == {"status": "pending"}
 
 
 def test_the_notice_fits_its_bound_for_the_longest_names() -> None:

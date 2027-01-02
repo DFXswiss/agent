@@ -1062,7 +1062,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Dass die Person die Vorauswahl sieht und abwählen kann, bleibt ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „The default is a setting“).
 - **Nachtrag (Auftrag des Owners vom 2026-12-28):** Ob der Hub die Pull Requests einer Arbeitsgruppe führt, ist eine Einstellung dieser Arbeitsgruppe statt eines Schalters.
   Das ändert den Nachtrag vom 2026-12-24: Der Schalter `hub_leads_pulls` entfällt, und der Hub schaltet `coordinator` nur für Aufgaben einer Arbeitsgruppe ein, in der ein Admin der Organisation die Einstellung in den Einstellungen der Arbeitsgruppe eingeschaltet hat (`hub_leads`, ohne Einstellung aus).
-  Ist sie aus, schaltet der Hub dort keine Arbeitsweise mehr ein; die schon eingeschalteten bleiben an, bis eine Person sie ausschaltet ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachtrag „Whether the hub leads is a setting of the workgroup“).
+  Ist sie aus, schaltet der Hub dort keine Arbeitsweise mehr ein, und die von ihm selbst eingeschalteten schaltet er wieder aus; eine, die eine Person gewählt hat, bleibt an ([ADR-1417](adr/1417-coordinator-mode-the-pull-request-process-on-the-hub.md), Nachträge „Whether the hub leads is a setting of the workgroup“ und „The way back“).
 
 <a id="e-33"></a>
 
@@ -1517,6 +1517,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Ungleichbehandlung ist ein Fehler und wird behoben.
   Dass ein Eingriff über den Agenten kam, darf angezeigt werden;
   es mindert seine Wirkung nicht.
+- **Changed by [E-107](#e-107)** (2026-12-31): There is no exception any more.
+  The sentence that a written exception allows a difference is lifted, and with it every list of exceptions in this entry.
+  What still lies with the person today is a defect and stands with its group in [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4.
 - **Wortlaut:** „prüfe bitte mit einem eigenen agenten ob es im agent repo nicht unmissverständlich klar geregelt
   ist, dass ein ki agent gleichberechtigt mit einem menschen sein muss, ich bin der meinung das haben wir klar als
   anfgorderung definiert, wenn das nicht klar als regel drinsteht dann muss das ergänzt werden“
@@ -1760,6 +1763,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   wer ein Passwort oder eine Passphrase setzt, liest einen schlichten Hinweis, dass das Konto bei Verlust nicht
   wiederhergestellt werden kann – nichts weiter.
   Die Einladung bleibt Voraussetzung jeder Registrierung.
+- **Changed by [E-107](#e-107)** (2026-12-31): A step on sign-in, keys or agents that asks for a fresh proof of a sign-in method also takes the own signature of an agent with full access.
+  Until that is built, the built state is a defect of [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, group A.
 - **Wortlaut:** die Anforderungen vollständig (2026-12-04), danach die Entscheide des Auftraggebers vom selben Tag
   (englisch, „[…]“ kürzt die Namen von Repositories anderer Produkte):
   > # DFX Agent – Anforderungen an Authentifizierung und Verschlüsselung
@@ -2037,6 +2042,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Solange ein Terminal an der Pane eines
   Unteragenten hängt, wird er nicht pausiert, und seine Leerlaufzeit zählt ab dem Moment, in dem das letzte Terminal
   gegangen ist, wie bei der Hauptsession.
+  **Geändert durch [E-109](#e-109)** (2027-01-02): Nothing is paused any more; an attached terminal holds the end of the agent while it is attached.
   Ein in die Pane eines Unteragenten getippter Turn folgt derselben Regel wie
   einer in der Hauptsession (Task 01a24211, Pull Request #636: der Agent handelt als Agent seines Tasks).
   Wortlaut:
@@ -2100,6 +2106,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Bisher ist das **nur ein Konzept**
   ([ADR-640](adr/640-business-agent.md), Status „Proposed“); gebaut wird erst nach den Entscheiden des Owners dort
   (§10).
+- **Changed by [E-107](#e-107)** (2026-12-31): No step of the platform stays with the owner against their own agent with full access.
+  The limits of this entry are those of the business task, which is a session without full access and keeps them.
 - **Wortlaut:** „Ich brauche einen Agent, der 24/7 in Betrieb ist und der sich ausschließlich um die
   Business-Erfolge von agent.dfx.swiss kümmert.
   Also er ist dafür zuständig, dass wir mit agent.dfx.swiss effektiv
@@ -2695,14 +2703,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-66"></a>
 
-### E-66 – Der Hub löscht nicht: vollständiges Löschverbot für erhaltene Daten
+### E-66 – The software deletes no received data of its own accord; people may delete
 
-- **Datum:** 2026-12-07
-- **Regel:** Allgemeine Regel: Der Hub löscht nicht.
-  Alle Daten, die der Hub bekommt und die irgendwie informativ
-  oder nützlich sind, haben ein vollständiges Löschverbot.
-  Die Regel gilt im Agent-Repository allgemein:
-  `CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum Review-Befund.
+- **Datum:** 2026-12-07, made precise on 2027-01-01
+- **Rule:**
+  1. **The software does not delete of its own accord.**
+     The ban binds the software we build and operate: the hub, the runner, jobs, scripts and agents.
+     None of them deletes, of its own accord, data the hub received that is informative or useful in any way.
+  2. **People may delete.**
+     Users may delete their own data, and administrators may delete within their rights.
+     The software carries out such a deletion when a person expressly triggers it, and that is no breach of this rule.
+  3. **The exceptions stay.**
+     The deletions by the software that the supplements below decided, and the recorded exceptions under [Offene Abweichungen](#d-offen), stay as they are.
+  4. **What a review reports.**
+     A breach is a deletion the software makes of its own accord, never one a person triggered.
+     The rule holds for the whole repository, and its text for reviews stands in `CONTRIBUTING.md` and `REVIEW.md`.
 - **Wortlaut:** „der hub darf nicht löschen“ – „der hub darf nicht löschen, das ist eine generelle regel! alle daten
   die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
 - **Bezug:** Anlass war die Zeit des letzten Kontakts eines Geräts, die der Hub beim Trennen löschte (die Geräteliste
@@ -2850,10 +2865,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Warum:** Er enthält keinen Zugang, hat nie eine Session bedient und kann nichts anzeigen; neu entsteht keiner mehr, weil ein Datensatz erst mit seinem Login gespeichert wird.
   - **Bleibt:** seine Zeile ohne den versiegelten Inhalt in `hub.row_history` und die Audit-Zeile `credential.delete` mit dem Hub als Urheber; jeder Datensatz, dessen Login einmal abgeschlossen war, auch ein abgelaufener oder abgewiesener.
   - **Wo:** `agent_hub.subscriptions.unfinished`; erfasst unter [Offene Abweichungen](#d-offen).
+- **Supplement of 2027-01-01 – the ban binds the software, not people:**
+  - **What:** points 1 and 2 of the rule above say whom the ban binds and who may delete.
+    Where an older text of this repository says that the hub does not delete or deletes nothing, it means a deletion the software makes of its own accord.
+    Where an older text cites E-66 for a row that stays after a person removed something, it describes what is built, not a demand of this rule.
+  - **Expressly triggered** means that a person orders the deletion of this data, in the web client, with the agent tool or with a command of the operator.
+    An agent that carries out such an order acts for its person ([E-107](#e-107)); it never infers a deletion from another order.
+    A deletion that a schedule, a limit, an age or a state sets off is one of the software's own accord.
+  - **Unchanged:** every earlier decision under this entry, every cleanup job and every recorded exception.
+  - **Settled by it:** the deletion of a community message by its author or a moderator is triggered by a person, so erasing its content is no deviation ([ADR-069](adr/069-community-chat.md)).
+    The same holds for `agent-hub reports-reset`, which an operator runs by hand ([ADR-906](adr/906-work-management.md) §7).
+  - **Implementation:** open – the built hub keeps a copy of most of what a person deletes; the places stand under [Offene Abweichungen](#d-offen).
 
 <a id="e-67"></a>
 
-### E-67 – Der Hub speichert, was er braucht, nichts doppelt, keine Kopien von Code, und löscht nichts
+### E-67 – The hub stores what it needs, nothing twice and no copies of code, and deletes nothing of its own accord
 
 - **Datum:** 2026-12-08
 - **Regel:** Der Hub speichert alles, was er für seine Arbeit braucht, und nichts, was er dafür nicht braucht: nichts,
@@ -2863,9 +2889,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Protokolle behielten
   ihre eigene Grenze; seit 2026-12-12 speichert der Hub keine vollständige Ausgabe mehr (Schärfung vom 2026-12-14
   unten).
-  Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden.
-  Code, der
-  Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.
+  The hub deletes nothing of its own accord: [E-66](#e-66) holds, and nothing of E-66 is decided here.
+  No code is built that deletes data of its own accord; the operator clears rubbish by hand.
+  Code that carries out a deletion a person expressly triggers is allowed (E-66, supplement of 2027-01-01).
 - **Wortlaut:** „Alles, was der Hub macht, muss grundsätzlich gespeichert werden … Aber nichts soll doppelt
   gespeichert werden.
   Wenn etwas auf GitHub ist, muss es nicht bei uns in der Datenbank sein.
@@ -3053,6 +3079,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ([ADR-908](adr/908-telegram-pictures-and-files-as-attachments.md); der Auftraggeber entschied D-835-2 am 2026-12-10:
   „ich will bilder und dateien senden können"); angehängte Bilder kann der Orchestrator seit
   [ADR-912](adr/912-orchestrator-reads-code-and-web-pages.md) mit `Read` in seinem Workspace selbst ansehen.
+- **Carried out by [E-107](#e-107)** (2026-12-31): it extends the supplement below to every step of the platform.
 - **Nachtrag 2026-12-10 (Auftraggeber, Regel zum eigenen Agenten):** „everything a user can do on the platform, the
   user's own agent must be able to do as well; a step only a person can do is a bug.“
   Der eigene Agent des Nutzers
@@ -3189,6 +3216,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Auslastung in Prozent entscheidet nur noch bei gleicher Belegung, und an die Stelle der kleinsten Geräte-ID tritt eine feste Reihum-Folge, sodass gleiche Geräte abwechselnd drankommen.
   Gleichzeitige Anfragen werden nacheinander gezählt und landen nicht alle auf einem Gerät.
   Ruhende Sessions ziehen über den Umzug von ADR-631 auf ein deutlich weniger belegtes Gerät, nie eine laufende Runde, eine laufende Arbeits-VM oder gebundene Arbeit.
+  **Geändert durch [E-109](#e-109)** (2027-01-02): Once nothing rests, no resting session moves; only the start of a successor is placed.
   Umsetzung: [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md); der Satz „Nichts anderes bestimmt die Reihenfolge“ oben gilt seither nur noch für die Auslastung unter Geräten gleicher Belegung.
 - **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md), geändert durch [ADR-1452](adr/1452-all-work-symmetric-across-eligible-runners.md) (siehe „Geändert am 2026-12-16“).
   Der Runner misst bei jedem
@@ -3545,7 +3573,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   entsteht in keinem Fall.
   Bis dahin gelten beide Aussagen unverändert.
   Gilt unter [E-58](#e-58) (der Hub rechnet),
-  [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (der Hub löscht nicht), [E-67](#e-67) (nichts doppelt)
+  [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (the software deletes nothing of its own accord), [E-67](#e-67) (nichts doppelt)
   und [E-70](#e-70) (ruhige Seiten): auch ein Board, ein Backlog und eine Zeitachse sind ruhige Seiten.
 - **Umsetzung:** offen – [ADR-906](adr/906-work-management.md) legt die Entscheide und die Grenzen der Pakete
   WM-01 … WM-26 fest ([work-management-work-packages.md](work-management-work-packages.md)); jedes Paket schreibt
@@ -4287,6 +4315,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Arbeit eines Monitors (ein Weckruf, ein fälliger Lauf, eine Nachricht an den gehosteten Orchestrator) wartet nicht auf diese Frist: Eine ruhende Session mit solcher Arbeit zieht sofort um.
      Der Umzug wartet, bis der Checkpoint ihres letzten Arbeitsschritts vollständig ist, höchstens zehn Minuten (`agent_hub.failover.outdated.CHECKPOINT_WAIT`), und die Nachfolgerin stellt genau diesen wieder her.
      Was dort läuft, wird nicht beendet.
+     **Geändert durch [E-109](#e-109)** (2027-01-02): Once nothing rests, no resting session stays on or moves off such a device; a follow-up starts a successor on a device with the minimum version.
      Arbeit ohne anderes Gerät wartet sichtbar mit `device_outdated` und wird nie auf das alte Gerät gelegt.
   4. **Sichtbar.**
      Die Gerätelisten zeigen `below_minimum_version` mit der laufenden und der erwarteten Version.
@@ -4347,6 +4376,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      The person's own steps stay the person's: passkeys, the account's security, personal approvals, merges into production branches and releases.
      This replaces, for the hosted orchestrator, the limit to capturing tasks, managing sessions and looking things up.
      Supplement of 2026-12-27: of the releases only the merge into a production branch stays the person's own step; either orchestrator may have the hub merge the release pull request `develop` -> `staging` under a release grant of the person ([E-60](#e-60), supplement of the same day).
+- **Changed by [E-107](#e-107)** (2026-12-31): Both kinds of agent are also equal to their person.
+  The written exceptions of E-49 and E-55 that the reference below names no longer exist for either.
+  Point 2 and the last sentence of the rule no longer ask an agent with full access for the person's confirmation: the agent's own signature takes that place, for both kinds alike, and no control is dropped for anybody else.
+  Point 4 no longer keeps passkeys, the account's security, approvals and releases for the person; that a person merges into a production branch stays as a working rule.
+  Until each step is opened the built state stays, as a defect of [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4.
 - **Wortlaut:** „Owner decision: full parity on agent.dfx.swiss between a user's locally connected agents (including Codex) and their hosted platform orchestrator.“
   Dazu der normative Text oben und die Grenzen „Scope platform actions only, not unrelated local computer functions“ und „Mark conflicting historical restrictions (including ADR-1528, merge rules if applicable) as implementation gaps against the target, not permanent exceptions or authorization to bypass controls.“
   (Auftrag vom 2026-12-19, über den Agenten erteilt.)
@@ -4739,6 +4773,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Where the owner, as an administrator, can bypass or skip a check on GitHub, the owner can do the same on the Agent platform.
   3. **Never stricter.**
      The Agent platform is never stricter than GitHub for carrying out merges and comparable actions.
+- **Changed by [E-107](#e-107)** (2026-12-31): The person's agent with full access gives such an act itself, with its own signature.
+  That the person confirms it with the passkey is the built state and a defect of [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4, entry C1.
 - **Wortlaut:** Anweisung des Auftraggebers vom 2026-12-28: „nimm das als regel auf! alles was ich auf github.com direkt tun kann, muss auch über agnet.dfx.swiss technisch möglich sein.
   wenn ich als admin eine prüfung umgehebn bzw überspringen kann, dann muss ich das auch auf der agent plattform tun können.
   die agent plattform darf niemals strenger sein als die github plattofrm für das ausführen von merges und so.“
@@ -4907,9 +4943,52 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-105](#e-105): its time limit and its push hold for a change of this state like for every other event.
   Changes [ADR-076](adr/076-situation-view-and-attention-categories.md) and [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) as far as they count a wait as work.
   Keeps the aim of ADR-4581: nobody may believe a task has ended that the platform is going to resume; what such a task shows from now on is its wait.
-- **Umsetzung:** offen – the rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
-  Where the built state differs stands under [Offene Abweichungen](#d-offen).
-  A later pull request brings the code; its ADR gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+- **Umsetzung:** gebaut bis auf einen Test, dessen Runner eine ältere Version hat, und eine GitHub-Operation, die ihr Gerät zurückhält ([Offene Abweichungen](#d-offen)) – [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) gives every state of a session and of an operation one meaning: work, a wait with its cause, rest after an ended turn, an end, or unknown.
+  The hub stores it with the task and with each of its sessions, and every surface reads it there.
+  The rule texts are `CONTRIBUTING.md` and `REVIEW.md` ("Hard rule: a wait is never presented as work").
+
+<a id="e-107"></a>
+
+### E-107 – An agent with full access is never restricted compared with its person
+
+- **Datum:** 2026-12-31
+- **Rule:**
+  1. **Never less than the person.**
+     When a person gave an agent full access, the platform never refuses, limits, delays or silently ignores an action of that agent that the person may do with the same rights.
+  2. **Being an agent is no reason.**
+     That an agent asks is never by itself a reason for a refusal or for another result.
+  3. **The same effect.**
+     The same action has the same effect, follow-up effects included: what the hub accepts, keeps and applies later counts from the agent wherever it counts from the person.
+  4. **No step back to the person.**
+     A person is never sent to the web page, to a click or to another manual step for something they asked their agent to do.
+  5. **No false success.**
+     A command never reports success when a part of its effect was refused.
+  6. **Limits.**
+     An agent has exactly its person's rights, never more, and never the rights of another person.
+     Full access have the locally connected agent and the hosted orchestrator of the same person ([E-91](#e-91)); a session or a subagent without it keeps its own limits ([E-72](#e-72)), and a revoked or replaced agent has no access.
+     The audit names the agent and the person.
+     The person is informed of security-relevant acts and can revoke the agent at any time; informing never delays or blocks the act.
+  7. **No exceptions.**
+     An agent with full access can do everything on the platform that its person can do.
+     A step that only the person can do is a defect and a merge blocker, whatever an older text says.
+  8. **The agent's own signature.**
+     Where a step is a WebAuthn gesture, the hub and any device that verifies the approval accept the agent's own signature, made with its key under full access.
+     A person's passkey or hardware key is never copied or exported, a gesture is never imitated, and an agent's act is never recorded as the person's own gesture.
+  9. **Able is not told.**
+     The agent acts on its person's order; working rules on when it should act, for example who merges into `main`, stay as they are.
+     What a third party or hardware outside the platform demands is not in the platform's power and is named with the closest possible way.
+  10. **Measured by the effect.**
+     Parity is proven by the same outcome of the same action, never by the existence of a command.
+- **Bezug:** Changes [E-49](#e-49): a written exception no longer allows a difference.
+  Changes [E-91](#e-91) and [E-55](#e-55) where they keep a step for the person, and keeps the equality of the two kinds of agent.
+  Changes [E-102](#e-102): the person's agent with full access gives an act on GitHub as well.
+  Carries out for every step what the supplement of 2026-12-10 to [E-69](#e-69) already says of a user's own agent.
+  Leaves the limits of the business task of [E-57](#e-57), a session without full access, as they are.
+  Sharpens [E-04](#e-04) and [E-27](#e-27), and leaves the working rule of [E-60](#e-60) on who merges into a production branch as it is.
+  Leaves [E-39](#e-39) as it is where a provider asks for a human.
+- **Umsetzung:** offen – [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md).
+  A later pull request, #4876, brings the rule texts of `CONTRIBUTING.md` and `REVIEW.md`, because rules documents change only in a pull request of their own ([E-108](#e-108)); the rule holds from this entry on.
+  The [inventory](agent-parity-inventory/README.md) names what the built state still does differently, see [Offene Abweichungen](#d-offen).
 
 <a id="e-108"></a>
 
@@ -4927,6 +5006,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      A pull request never changes rules documents together with files that are no rules documents.
   4. **One release per pull request.**
      Every pull request that changes a rules document needs the explicit release of an admin of the repository for exactly that pull request.
+     Since 2027-01-02 that is an active admin, on the platform, of the organization the repository belongs to, or a person whose GitHub account is an admin of the repository ([ADR-4767](adr/4767-rules-documents-change-alone-and-with-an-admins-release.md), addendum).
      The admin may give it through an AI agent, which passes it to the hub, and the hub accepts it and merges.
   5. **No general release.**
      No setting, grant or release of a task, a repository, a base or a period covers such a pull request.
@@ -4942,6 +5022,62 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-102](#e-102): a person's own act on GitHub or on the platform stays as GitHub allows it.
   Keeps [E-91](#e-91): a locally connected agent and the hosted orchestrator pass a release on alike.
 - **Umsetzung:** built – the hub enforces both parts for every repository it handles (pull request #4767, reasons `rules_mixed` and `rules_release`); the rule text is [docs/a38.md, "Rules documents"](../a38.md#rules-documents).
+
+<a id="e-109"></a>
+
+### E-109 – An agent ends with its job: its history lies at the hub, and the runner device is left as it was
+
+- **Datum:** 2027-01-02
+- **Rule:**
+  1. **One job, then the end.**
+     An agent gets a job, does the job, and is then ended.
+  2. **Nothing is paused.**
+     No agent has a suspended state, and nothing of an agent is kept resting for a later use.
+  3. **The archive is central.**
+     The conversation history of an agent and everything else of it worth keeping is archived at the hub.
+  4. **The device looks as before.**
+     After the end the runner device looks exactly as it did before the agent started, and nothing of the agent is left on it.
+  5. **Every agent.**
+     The rule holds for every agent, a subagent and a main session alike.
+  6. **A follow-up starts a new agent.**
+     A further instruction, a wake-up, a review result or a merge starts a new agent from the archive at the hub.
+- **How it is read:**
+  - **The job of a subagent is done** when the turn of its newest instruction ended and settled and its result reached the parent.
+  - **The job of a main session is done** when its turn ended and its final archive is complete.
+  - **The hub decides every end**, and the device carries it out, because a device decides nothing ([E-76](#e-76)).
+  - **Nothing is lost by the end.**
+    The result text stays readable after the end.
+    The conversation history is archived at the hub before the device removes it.
+    The agent itself saves the work in its workspace by committing and pushing, because the hub stores no copies of code ([E-67](#e-67)).
+    The end names what was not saved and never drops it silently.
+  - **"The device looks as before"** means that the agent's user, its directories, its unit, its token, its journal rows and its own VMs are gone.
+    A session VM that a workgroup shares stays only while another live agent needs it, and it is deleted afterwards.
+  - **Removing remains is no deletion of received data.**
+    What an agent leaves on a device is not data the hub received, so removing it once the archive is complete is not a deletion in the sense of [E-66](#e-66).
+    The archive at the hub is received data, and the software does not delete it.
+  - **A follow-up starts a successor from the archive**, and the parent keeps the identifier it holds.
+    A person's attached terminal holds the end while it is attached.
+  - **Every agent program is treated the same** ([E-81](#e-81), [E-100](#e-100)).
+    A program that cannot restore a conversation yet starts fresh with a reported note, until it can.
+    That note is a defect to be closed and no second rule for that program.
+  - Neither the rule nor any step towards it has a feature switch.
+- **Not decided:**
+  - What happens when the final export reports unsaved files: the end waits, one ordered turn commits and pushes, or the agent ends with the loss named.
+  - Whether a device may keep a cache of git objects that belongs to no agent.
+  - How long the archives of children stay at the hub.
+  - Whether reopening a window on an ended agent starts a successor.
+  - The time between the end of a turn and the end of a main session, until the cost of a restore is measured.
+  - How the final archive of the hosted orchestrator's session is sealed; this point was found while ADR-5806 was written and is no part of the decision.
+- **Bezug:** Changes interpretation [A10](#a-10): a subagent no longer keeps running after its turn; a further instruction reaches a successor that continues its conversation.
+  Keeps [Idee 26](#k-idee-26), [Idee 40](#k-idee-40) and [Idee 43](#k-idee-43): the successor continues the original conversation with its complete history, on any suitable VM, and never from a summary.
+  Carries [Idee 39](#k-idee-39) further: the process ends and its sandbox is released with the end of each agent, not only at the confirmed close of the task, and logs, results and context stay.
+  Carries [E-62](#e-62) and [E-78](#e-78) further: a runner device holds nothing of an agent that has ended, not only nothing of a closed task.
+  Keeps [E-66](#e-66), [E-67](#e-67) and [E-76](#e-76) as read above.
+  Changes the sentence of [E-56](#e-56) on a terminal attached to the pane of a subagent: it no longer holds a pause, it holds the end.
+  Changes [E-71](#e-71) and [E-89](#e-89) where they move or continue a resting session: once nothing rests, only the start of a successor is placed.
+  Keeps [E-106](#e-106): an ended agent is shown as ended, and a follow-up the hub has ordered is shown as a wait with its cause.
+- **Umsetzung:** offen – [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) names ten ordered steps: step 1 is the pull request of this entry, #5806, which brings the rule texts only, and steps 2 to 10 are later pull requests.
+  The built state still lets agents rest, see [Offene Abweichungen](#d-offen).
 
 <a id="regel-pull-request-records"></a>
 
@@ -5058,6 +5194,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - **A10 – Subagenten laufen weiter:** Ein Subagent bekommt Folge-Anweisungen seines Hauptagenten und läuft weiter,
   statt nach einem Turn zu enden ([Idee 26](#k-idee-26) „vollwertige Claude-Code-Session“, [E-11](#e-11),
   [A1](#a-1)).
+  **Geändert durch [E-109](#e-109)** (2027-01-02): A subagent is ended once its job is done; a further instruction starts a successor that continues its conversation from the archive at the hub.
 <a id="a-11"></a>
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
@@ -5311,32 +5448,14 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     [spec/03-api.md](spec/03-api.md), [spec/05-runner.md](spec/05-runner.md), [spec/13-work-vm.md](spec/13-work-vm.md) and [spec/16-ci-runners.md](spec/16-ci-runners.md) mark theirs with one sentence near the top and at individual places, `README.md` the poll of `agent knock`.
     `AGENTS.md` does not name the rule yet
   - Schließt: one pull request per area that gives its events a live frame and leaves the interval as a safety net only; a person adds the rule to `AGENTS.md`
-- Regel / Stelle: [E-106](#e-106) Waits shown as work
-  - Gebauter Stand heute (`develop` 29377111): The hub stores `working` for more than work (`agent_hub.sessions.derive.works_sql`, [ADR-4581](adr/4581-a-task-works-while-anything-of-it-works.md) section 1).
-    It is enough that a subagent has not arrived yet, from `requested` to `prompt_delivering` or in `resuming`, or that a live session has an operation in `accepted` or `executing`, unless that session or the main session is interrupted or the session's device is offline or retired.
-    Neither state of an operation proves that a machine is busy: a `test.run` is `executing` already in the queue for its VM, and a `subagent.request` stays open as long as its subagent stands in `requested`.
-    The attention record repeats this: `agent_hub.attention.derive._working` answers `working/operation` for every such operation and `working/subagents` for a subagent that only starts or resumes, from what `src/agent_hub/attention/store.py` reads.
-    The category `working` also holds the reasons `queued`, `starting` and `github_wait`, which are waits (`agent_hub.attention.derive.CATEGORIES`).
-    `model_retry` left it for `blocked`, and `model_refused` is a wait for a person (`needs_decision`), with [ADR-4686](adr/4686-a-refusal-of-the-model-provider-never-leaves-a-task-standing.md).
-    The overview `working`, shown as "Running", counts all of them (`OVERVIEW`).
-    The state word is "starting" for `queued` and `starting`, but `working` for a waiting operation, a starting subagent and `github_wait` (`AGENT_STATES`).
-    The stored state of a task whose turn the platform will continue after a refusal of the model provider is `idle`, although it waits.
-    The counter of active helpers takes every subagent that has not ended, a resting one included (`subagents_active` in `src/agent_hub/attention/store.py`).
-    A session that was `working` when its device went offline keeps its task `working` until the device counts as failed, by default after 300 seconds (`agent_hub.failover.sweep`).
-    `diagnose` answers `task_running` ("The task runs; nothing to do."), and `healthy` true when it finds nothing else, for a task that is `working` only because a subagent waits in `requested`, and also for one that is `starting` or `idle` (`agent_platform.diagnose._running`).
-    It names a stuck start only of the newest session, only in `agent_starting` or `prompt_delivering`, and only after ten minutes.
-    The following sections of the specification describe this built state and are corrected together with the code.
-    [spec/02-data-model.md](spec/02-data-model.md) section 2.4 gives a session's GitHub quota wait `working/github_wait`.
-    Its section 2.4.1 lets a task work for a subagent that starts or resumes and for every `accepted` or `executing` operation, a wait for checks included, and keeps a task `idle` that the runner will still continue.
-    [spec/03-api.md](spec/03-api.md) names `working/github_wait` in section 4.6.0, `working/queued` for a session without a device in section 4.6.2, and `working/github_wait` as an effect of the outbox item `session_wait` in section 6.1.
-    [spec/06-web.md](spec/06-web.md) section 4.0 ("One state per card") gives the state word `working` also to `working/operation`, `working/subagents` and `working/github_wait`, and builds `starting` on the records `working/queued` and `working/starting`.
-    The same section describes the reason `github_wait` as category `working`.
-    A count in production shows the extent (2026-12-31, around 09:00 UTC).
-    The attention category `working` held 81 tasks, and 49 of them did have a session in the state `working`.
-    For 18 of the other 32, a session still waiting for its start was all there was: the reason read `model_retry` for 4 and `operation` for 14.
-    What the last 14 of the 32 were doing is unexamined.
-    The queue in `requested` was 46 sessions long at that time, and its oldest entry had been there for over 20 minutes
-  - Schließt: the code pull request: the hub stores each wait as a wait with cause and beginning, all code that acts on the state is gone through, `diagnose` reports a task that only waits, and the specification sections above are corrected
+- Regel / Stelle: [E-106](#e-106) A test of an older runner
+  - Gebauter Stand heute: A runner of a version before [ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) does not report whether a test it carries out on its own device waits for its VM or runs.
+    While the hub has no live attempt of the test, it therefore shows such a task as unknown with the cause `test_unreported`, neither as waiting nor as working, although the test may run
+  - Schließt: every runner on the version of ADR-4759 or a later one
+- Regel / Stelle: [E-106](#e-106) A GitHub operation held on its device
+  - Gebauter Stand heute: A `github.*` operation that waits for the task owner to connect GitHub or to give access is held by its device for at most 15 minutes and reaches the hub only afterwards ([ADR-4759](adr/4759-a-wait-has-a-state-of-its-own.md) section 3).
+    The hub therefore never shows this operation as work, but it cannot name this wait, its cause or its beginning either; the task shows what the rest of it does
+  - Schließt: the operation is registered before its device holds it, or the device reports the hold and its end to the hub
 - Regel / Stelle: [E-69](#e-69) Token im Gespräch
   - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
   - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt
@@ -5378,7 +5497,17 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Von G1 offen bleiben `recovery new`, `vnc` (öffnet das VNC-Programm auf dem Computer der Person, den eine Session nicht hat), die Befehle des KAS-Zugangs der Organisation
     (`credentials show-kas`, `reveal-kas`, `move-kas`, `delete-kas`, `set-kas`, solange `org_kas` und `org_subscriptions` beide eingeschaltet sind, und `subscriptions org-rotate` einer Organisation mit KAS-Zugang; ADR-418 in der Fassung vom 2026-12-23: nie an eine Session) und die Abo-Optionen `--vnc`, `--click` und `--from-kas` des Werkzeugs.
     Gap G8 is open: the hosted orchestrator writes a note about a pull request with `pull.note`, and a local agent has no command for it ([ADR-2925](adr/2925-notes-about-a-pull-request-stay-on-the-platform.md)).
-  - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; `AGENTS.md` ergänzt eine Person
+  - Schließt: die Lücken G1 bis G8 von [ADR-1750](adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md) Abschnitt 4, je mit einer eigenen Änderung, die keine Bestätigung und keinen hardwaregestützten Nachweis abschwächt; für einen Agenten mit Vollzugriff tritt seit [E-107](#e-107) seine eigene Signatur an die Stelle der Bestätigung; `AGENTS.md` ergänzt eine Person
+- Regel / Stelle: [E-107](#e-107) An agent with full access is never restricted compared with its person
+  - Gebauter Stand heute: The hub, the agent tool, the web client and the runner still treat such an agent differently from its person in many places; the [inventory](agent-parity-inventory/README.md) lists them as "unintended" or "kept for the person today, to be opened".
+    [ADR-4749](adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 4 names every step still kept for the person with its group.
+  - Schließt: the repair of every place the inventory calls "unintended", the guards of ADR-4749 section 3, and one pull request per group A to D of its section 4
+- Regel / Stelle: [E-109](#e-109) An agent ends with its job
+  - Gebauter Stand heute: An agent outlives its job.
+    A subagent keeps running after its turn, is suspended when idle and is resumed by the next instruction, and a main session rests on its VM between two prompts.
+    The hub ends only a finished review subagent, and only where it leads the pull requests.
+    Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
+  - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
 - Regel / Stelle: [E-92](#e-92) In sich geschlossene VMs und unabhängige Platzierung
   - Gebauter Stand heute (`develop` 0e570ae): Die VMs einer Session hängen an deren Gerät: die Arbeits-VM (ihr Spiegel kommt vom Gerät der Session), die Browser-VM und, solange es nicht stärker belegt ist, der Subagent; eine Arbeits-VM, die dort nicht passt, kommt nur auf ein anderes Gerät, wenn die ganze Session umzieht, sonst bleibt sie auf dem Gerät der Session.
     Den `test.run` platziert der Hub auf dem am wenigsten belasteten geeigneten Gerät ([ADR-1776](adr/1776-placed-test-runs.md)), solange der Schalter `placed_test_runs` an ist (`src/agent_hub/features.json`); solange er aus ist, läuft der `test.run` wie bisher auf dem Gerät der Session.
@@ -5407,6 +5536,8 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ist der offene Pull Request in Konflikt, liest er dasselbe ohne einen Commit erneut, höchstens alle zehn Minuten und 72 Stunden lang; den Konflikt und den eigenen Head kennt er aus den synchronisierten Daten des Hubs.
     Fehlt nur noch der Text zu einem Commit des Hubs, liest er nichts bei GitHub: Commit und Text hat der Hub behalten, Pull Request und Head synchronisiert.
     `measuring.source` holt je Repository einer Mess-VM den kurzlebigen Link zum Herunterladen des Commits; er ist kein gespeicherter Stand von GitHub, und auf diesem Weg erreicht kein Code den Hub.
+    `cicontrol.links` holt für eine platzierte leichte Prüfung solche Links, den ihres Heads und den seiner Merge-Basis (#5140).
+    Die Merge-Basis selbst liest die zentrale Synchronisierung einmal je Head und erneut nach jedem neuen Start einer Prüfung (`pulls.ready`, `hub.ci_head.base_sha`); `cicontrol.links` nimmt sie aus der Datenbank.
     `pulls.skips` lädt nach einem neuen Commit, höchstens alle drei Stunden, das Archiv eines Core-Repositorys und zählt die im Code übersprungenen Tests ([ADR-3234](adr/3234-ignored-measurements-and-tests-per-repository.md)).
     Der Code geht dabei nur durch den Arbeitsspeicher; gespeichert werden Pfad, Zeile und Art ([E-67](#e-67)).
     Der Git-Spiegel im lokalen Netz ([ADR-4717](adr/4717-a-git-mirror-in-the-local-network-serves-reads.md)) liest GitHub neben der zentralen Synchronisierung.
@@ -5554,6 +5685,10 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The picture of a check for humans in a subscription login ([E-39](#e-39), [ADR-100](adr/100-parallel-subscription-logins.md)) reaches the hub only while its login request is active; the relay table `hub.request_picture` holds only the newest one.
     [E-46](#e-46) forbids a recording of either, so their repair needs a way that meets both rules.
     Repaired since 2026-12-29: the open pull requests of the page "Pull Requests" (`open-counts`, `open-all`, `open-list`, `open-history`), whose states, figures and chart the hub stores in the background ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 13).
+    The tasks that took part in a pull request lie stored with their order and number per key epoch of a workgroup (migration `20270102011538_pr_task_part`); a request that names several of these places with tasks still merges their stored rows and counts each task once (`agent_hub.contexts.took_part`).
+    This is an open deviation: the hub cannot see from the tags alone that they are one pull request, but devices and clients already name tags that belong together (`agent_hub.contexts.same`), and no order and number per pull request is stored from that yet.
+    The other organizations with tasks "Finished today" are an open deviation too: they are counted while the hub answers (`of=done` of `GET /v1/me/attention/organizations`, `agent_hub.attention.organizations`), because their day begins at the local midnight of the asking browser, which the hub does not store.
+    The numbers of every other situation are stored (migration `20270102011540_attention_org_total`).
     No complete list of such places exists yet.
     Since #4393 every fact and every figure of the list of a workgroup's linked pull requests is stored ([ADR-1516](adr/1516-open-pull-request-overview-from-an-organization-setting.md) section 14).
   - Schließt: A list of every place that computes or fetches at request time, then one pull request per area
@@ -5632,9 +5767,9 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien).
     Ergänzt am 2026-12-15: Das Entfernen gespeicherter Ereignis-Inhalte von vor dem 2026-12-14 (`session.tool`, `operation.result`, `workvm.run`, `session.file` über 8192 Byte versiegelt;
     `hub.prune_event_contents`, `agent-hub storage-cleanup --apply --class event-contents-2026-12`, mit Platzhalter in `hub.event_removed`) ist keine offene Abweichung: der Auftraggeber hat es entschieden ([E-66](#e-66), Ergänzung vom 2026-12-15).
-    **Offene Abweichung, wartet auf den Auftraggeber** (vorgeschlagen von WM-12, Pull Request #1834, [ADR-906](adr/906-work-management.md) §7; kein Entscheid des Auftraggebers):
+    **No deviation since 2027-01-01, because a person triggers it with a command** (recorded by WM-12, pull request #1834, [ADR-906](adr/906-work-management.md) §7):
     `agent-hub reports-reset` löscht die Projektionstabellen der Berichte `report_task`, `report_topic`, `report_sprint_series`, `report_sprint`, `report_scope_wg` und `report_worklog` (`reports/projection.py`, abgeleitet aus `audit`, das nur wächst) und setzt ihren Cursor `report_cursor` zurück; der Job berechnet sie danach aus dem Audit neu.
-    Vorgeschlagen ist, sie unter (d) zu führen; bis der Auftraggeber entscheidet, ist dieses Löschen eine offene Abweichung von [E-66](#e-66), und kein Request und kein Job löscht dort.
+    No request and no job deletes there.
     **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember;
     mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
     die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
@@ -5642,7 +5777,33 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     Ergänzt am 2026-12-14 (Entscheid B, Migration `20261214164822_narrow_archives`, [E-66](#e-66)): `outbox_receipt_removed` und `request_nonce_removed` wachsen nicht mehr, `metric_sample_removed` nur noch um Rohmesswerte ohne Rollup, `context_chunk_removed` nur noch um die Chunks des letzten Checkpoints jeder Session, von Protokollen und Uploads.
     Ergänzt am 2026-12-26 ([E-66](#e-66), [ADR-3022](adr/3022-what-the-hub-stops-keeping.md)): `context_chunk_removed` behält 72 Stunden, die Ereignisse `session.hook` und `platform.read` bleiben 14 Tage; beides ist keine offene Abweichung, sondern in der Ergänzung vom 2026-12-26 geregelt.
     Ergänzt am 2026-12-15 (zweiter Entscheid, [E-66](#e-66)): Fünf Klassen von `agent-hub storage-cleanup` (`checkpoint-oversized` bis `log-archive`) entfernen von Hand Live-Checkpoints über 32 MiB, versiegelt vor dem 2026-12-11, und Protokolle, angenommen vor dem 2026-12-13, beide von Tasks, an denen keine Session arbeitet, mit ihren archivierten Chunks.
-  - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
+    Added on 2027-01-01 ([E-66](#e-66), supplement of that day): (b) is no deviation any more, because a person triggers the deletion of a community message.
+  - Schließt: (a), (d), (e) and (f) stay for the reason given; (b) is settled by the supplement of 2027-01-01; (c) needs a decision between E-46 and E-66; storage needs the measurement before the rollout
+- Regel / Stelle: [E-66](#e-66) point 2 – deletions by a person that the software does not really carry out (as of 2027-01-01)
+  - Gebauter Stand heute: what a person deletes leaves the live tables or the view, and a copy or the original stays stored.
+    The copies in `hub.row_history` never hold the sealed content of a credential, a login or a key; three of the marked rows below do keep their secret.
+    - **Copied into `hub.row_history`:** the trigger `hub.keep_row()` copies the row a person deletes, without its secrets (`agent_hub.storage.history.HISTORY`, migration `20261210092540_row_history`).
+      This concerns, among others, credential records, subscriptions with their readings, mailboxes, GitHub identities, agent profiles, links of tasks, links of pull requests, push subscriptions and an unfinished registration.
+      Records that are a user's own text and no secret - personal rules and the `orchestrator_*` records - stay there as a whole, sealed.
+      No API answers with these rows, but the export of an organization carries those that belong to it, its workgroups, tasks and sessions, its users and its devices.
+      The copies selected by the user (`sel_kind` `user`) of a withdrawn unfinished registration are in no export of an organization when the user was never a member: the withdrawal takes the user from the invitation, so these rows stay in the hub alone.
+      The history of the invitation itself keeps the former `registered_user` and `registered_at` and is exported: with its organization, or with every organization for an invitation of the platform.
+      That withdrawal (`agent_hub.auth.jobs.USER_ROWS`) names neither `hub.vault_item` nor `hub.central_credential`.
+      A personal item of the vault would stay live with its `ct`, and a model credential would stop the withdrawal, because it refers to `hub.principal`; whether an unfinished account can have such a row is not checked.
+    - **Moved into an archive `hub.<table>_removed`:** the classes `checkpoint-oversized`, `checkpoint-oversized-idle` and `log-stored` of `agent-hub storage-cleanup`, which the operator applies by hand, delete live objects.
+      The metadata of each object stays in `hub.context_object_removed` without a limit.
+      The chunks the trigger archives stay in `hub.context_chunk_removed` until 72 hours have passed or the operator applies the matching archive class.
+      The attachment archives get nothing from a person's deletion today, because no function lets a person delete a stored attachment.
+    - **Only marked, and the secret stays:** the row stays in its live table with its secret and gets a mark.
+      - A model credential: `DELETE /v1/me/model-credentials/{kind}` only sets `removed_at` on `hub.central_credential`, and the sealed content `ct` stays (`agent_hub.model_credentials.store.remove`).
+      - An item of the agent vault: a person can only revoke it, which sets `revoked_at` on `hub.vault_item`, and its sealed content `ct` stays ([ADR-101](adr/101-agent-vault.md)).
+      - A GitHub webhook: retiring it sets `retired_at` on `hub.github_hook`, and its `secret` stays.
+    - **Only marked, without a secret:** the row stays in its live table and gets a mark.
+      This concerns, among others, a removed passkey (`removed_at`), a retired approval passkey (`retired_at`), a removed Telegram bot (`removed_at`), a removed checklist item of a milestone (`ended_at`), a voided work log (`voided_at`),
+      an ended task pin (`unpinned_at`), an ended task watch (`ended_at`), a removed repository watch and a removed pull request ignore (both `removed_at`).
+    - **Whiteboard entries:** a deletion adds the event `whiteboard.delete`; the earlier events of the entry stay in `hub.event`, and the hub still lists the entry with `deleted: true`.
+    - **No function to delete:** among others, a direct message ([ADR-1050](adr/1050-direct-messages.md)), a task with its messages, a stored attachment, a finished account (`DELETE /v1/me/registration` takes only an unfinished one) and, as named above, an item of the agent vault.
+  - Schließt: no package yet; what the software does in each of these places needs an order of its own
 - Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – gefaltete GitHub-Budgetberichte ([ADR-1914](adr/1914-every-github-quota-wait-is-a-defect.md) Lücke G6)
   - Gebauter Stand heute: Der Job `github_budgets.fold` löscht jede Zeile von `hub.github_budget_report` in der Transaktion, die sie in die Stunden, die Limitwechsel, die Aufschlüsselung und das Mangelsignal faltet (`agent_hub.github_budgets.store.FOLDED`); ein gescheiterter Durchlauf löscht nichts.
     Nur diese Zeilen; der Writer darf auf dieser Tabelle löschen (Migration `20261221151506_github_capacity`), `agent_hub.storage.history.EXEMPT` führt sie in der Klasse `owner-exception`.

@@ -102,6 +102,8 @@ export interface SessionRow {
   readonly vm_id?: string | null;
   readonly state: string;
   readonly state_reason: string | null;
+  /** What the session does, stored by the hub (ADR-4759, `sessions/shown.ts`); absent from an older hub. */
+  readonly meaning?: unknown;
   readonly estimate_ms: number | null;
   readonly created_at: string;
   readonly first_working_at: string | null;
@@ -165,7 +167,9 @@ const PROGRESS = ['requested', 'vm_assigning', 'vm_ready', 'sandbox_ready', 'age
  * `running`); a row without `first_working_at` after one with it; a row without a device after one with a device (the
  * hub never takes a session's device away: the answer of `POST /v1/tasks` or of a follow-up names its new session
  * waiting, and the scheduler places it right after the answer, so its `session` frame may arrive first, ADR-2431
- * decision 9); a start-up state before the stored start-up state.
+ * decision 9); a row without a VM after one with a VM (the hub never takes that away either: the queue's copy of a start
+ * step names the VM without a new transition, and its frame may overtake the one of the step itself, ADR-048); a
+ * start-up state before the stored start-up state.
  */
 export function staleSession(
   known: SessionEntry | undefined,
@@ -179,6 +183,7 @@ export function staleSession(
   if (known.row.running === false && row.running === true) return true;
   if (known.row.first_working_at !== null && row.first_working_at === null) return true;
   if (known.row.device_id !== null && row.device_id === null) return true;
+  if (typeof known.row.vm_id === 'string' && row.vm_id === null) return true;
   const before = PROGRESS.indexOf(known.row.state);
   const after = PROGRESS.indexOf(row.state);
   return after >= 0 && after < before;

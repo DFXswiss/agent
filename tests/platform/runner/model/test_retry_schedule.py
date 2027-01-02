@@ -30,6 +30,7 @@ RETRY: dict[str, Any] = {
         {"after_s": 900, "spread_s": 900},
     ],
     "attempts": {"rate_limit": 515, "overloaded": 67, "server_error": 67, "authentication_failed": 515},
+    "within_s": {"rate_limit": 691200, "overloaded": 86400, "server_error": 86400, "authentication_failed": 691200},
     "worked_s": 900,
     "pace": {"answer_s": 60, "refused_s": 300},
 }
@@ -182,6 +183,8 @@ def test_the_places_of_many_sessions_fill_the_spread() -> None:
 
 
 def test_a_shorter_schedule_leaves_a_recorded_continuation_due(store_dsn: str) -> None:
+    """It still waits for its access like any other, and is back at its own time once the order waits no more."""
+
     async def body(found: FKit) -> None:
         hub_sends(found, RETRY)
         sid = await started(found)
@@ -192,6 +195,9 @@ def test_a_shorter_schedule_leaves_a_recorded_continuation_due(store_dsn: str) -
         hub_sends(found, none)
         async with found.env.pool.connection() as conn:
             await retry.align(found.kit.session_env, conn, sid, T0 + 3600)
+        assert (await row(found, sid) or ())[2] == at(T0 + 3600)
+        async with found.env.pool.connection() as conn:
+            await retry.align(found.kit.session_env, conn, sid, None)
         assert await row(found, sid) == before
 
     run(store_dsn, body)
@@ -221,6 +227,8 @@ def test_without_a_readable_schedule_the_runners_own_holds(store_dsn: str, sched
         {"model_fallback": {"api": 6, "retry": {**RETRY, "worked_s": "900"}}},
         {"model_fallback": {"api": 6, "retry": {**RETRY, "worked_s": -1}}},
         {"model_fallback": {"api": 6, "retry": {**RETRY, "pace": {"answer_s": 60}}}},
+        {"model_fallback": {"api": 6, "retry": {**RETRY, "within_s": [1]}}},
+        {"model_fallback": {"api": 6, "retry": {**RETRY, "within_s": {"overloaded": "1"}}}},
     ],
 )
 def test_what_is_no_schedule(found: Any) -> None:
@@ -230,8 +238,142 @@ def test_what_is_no_schedule(found: Any) -> None:
 def test_the_schedule_as_the_runner_reads_it() -> None:
     read = policy.continuations({"model_fallback": {"api": 6, "retry": RETRY}})
     assert read == policy.Continuations(
-        ((10.0, 60.0), (180.0, 180.0), (600.0, 600.0), (900.0, 900.0)), RETRY["attempts"], 900.0, 60.0, 300.0
+        ((10.0, 60.0), (180.0, 180.0), (600.0, 600.0), (900.0, 900.0)),
+        RETRY["attempts"],
+        900.0,
+        60.0,
+        300.0,
+        RETRY["within_s"],
     )
+    older = policy.continuations({"model_fallback": {"api": 6, "retry": without_bounds()}})
+    assert older is not None
+    assert older.within == {}
+
+
+HOUR = 3600
+DAY = 24 * HOUR
+
+
+def without_bounds() -> dict[str, Any]:
+    """The schedule of a hub that bounds the continuations by their number alone."""
+    return {name: value for name, value in RETRY.items() if name != "within_s"}
+
+
+def last_try(sid: str, failed_at: float, end: float, attempt: int = 0) -> Any:
+    """The try at the `end` of the refusals, at the session's own place in the spread of this attempt."""
+    spread = RETRY["waits"][min(attempt, 3)]["spread_s"]
+    return at(end) + timedelta(seconds=round(spread * retry._fraction(sid, at(failed_at)), 3))
+
+
+@pytest.mark.parametrize("error", ["server_error", "overloaded"])
+@pytest.mark.parametrize("child", [False, True])
+def test_a_long_wait_the_provider_names_never_outlasts_the_bound(store_dsn: str, error: str, child: bool) -> None:
+    """A provider that names two days is asked once more when the day of the class is over, and not after that; the
+    end is stored, so a daemon that started anew in between keeps it."""
+
+    async def body(found: FKit) -> None:
+        hub_sends(found, RETRY)
+        env = found.kit.session_env
+        sid = await child_of(found) if child else await started(found)
+        retry.note(env, sid, 48 * HOUR)
+        await failed(found, sid, error)
+        last = last_try(sid, T0, T0 + DAY)
+        assert await row(found, sid) == (error, 0, last, None)
+        retry._reported(env).clear()
+        retry._provider_waits(env).clear()
+        async with found.env.pool.connection() as conn:  # a look at the access order keeps the end
+            await retry.align(env, conn, sid, None)
+        assert await row(found, sid) == (error, 0, last, None)
+        assert await continued(found, T0 + DAY - 1) == 0
+        assert await continued(found, last.timestamp()) == 1
+        found.wall.now += 5
+        retry.note(env, sid, 48 * HOUR)
+        await failed(found, sid, error)
+        assert await row(found, sid) is None
+        assert f"retry_exhausted session_id={sid} stop_error={error} attempts=1" in found.log()
+
+    run(store_dsn, body)
+
+
+def test_an_older_hub_bounds_no_time(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        hub_sends(found, without_bounds())
+        sid = await started(found)
+        retry.note(found.kit.session_env, sid, 48 * HOUR)
+        await failed(found, sid, "server_error")
+        assert (await row(found, sid) or ())[2] == last_try(sid, T0, T0 + 48 * HOUR)
+
+    run(store_dsn, body)
+
+
+Refused = tuple[float, str]
+
+
+@pytest.mark.parametrize(
+    ("refusals", "goes_on"),
+    [
+        ([(0, "overloaded"), (DAY - 1, "overloaded")], True),
+        ([(0, "overloaded"), (DAY, "overloaded")], False),
+        # another class in between begins the time of the class anew, not the one of all of them
+        ([(0, "overloaded"), (20 * HOUR, "rate_limit"), (30 * HOUR, "overloaded")], True),
+        ([(0, "overloaded"), (20 * HOUR, "rate_limit"), (30 * HOUR, "overloaded"), (54 * HOUR, "overloaded")], False),
+        ([(0, "rate_limit"), (8 * DAY - 1, "overloaded")], True),
+        ([(0, "rate_limit"), (8 * DAY - 1, "overloaded"), (8 * DAY, "server_error")], False),
+        # a refused login keeps its own time over the other classes
+        ([(0, "authentication_failed"), (HOUR, "rate_limit"), (2 * DAY - 1, "authentication_failed")], True),
+        ([(0, "authentication_failed"), (HOUR, "rate_limit"), (2 * DAY, "authentication_failed")], False),
+    ],
+)
+def test_the_refusals_end_by_their_time(store_dsn: str, refusals: list[Refused], goes_on: bool) -> None:
+    """The time of a class and the time of all refusals together, each counted from its first refusal."""
+    within = {**RETRY["within_s"], "authentication_failed": 2 * DAY}
+
+    async def body(found: FKit) -> None:
+        hub_sends(found, {**RETRY, "within_s": within})
+        child = await child_of(found)
+        for after, error in refusals:
+            assert after == 0 or await row(found, child) is not None
+            found.wall.now = T0 + after
+            await failed(found, child, error)
+        assert (await row(found, child) is not None) == goes_on
+
+    run(store_dsn, body)
+
+
+def test_a_turn_that_worked_begins_the_time_anew(store_dsn: str) -> None:
+    async def body(found: FKit) -> None:
+        hub_sends(found, RETRY)
+        sid = await started(found)
+        await failed(found, sid, "overloaded")
+        assert await continued(found, T0 + 100) == 1
+        found.wall.now = T0 + HOUR
+        await failed(found, sid, "overloaded")
+        found.wall.now = T0 + DAY
+        await failed(found, sid, "overloaded")
+        assert await row(found, sid) is not None
+        found.wall.now = T0 + HOUR + DAY
+        await failed(found, sid, "overloaded")
+        assert await row(found, sid) is None
+
+    run(store_dsn, body)
+
+
+def test_the_wait_the_order_names_is_followed_past_the_bound(store_dsn: str) -> None:
+    """The hub orders that wait itself, so the turn goes on once it ends; its next refusal is given up."""
+
+    async def body(found: FKit) -> None:
+        hub_sends(found, RETRY)
+        sid = await started(found)
+        await failed(found, sid, "server_error")
+        async with found.env.pool.connection() as conn:
+            await retry.align(found.kit.session_env, conn, sid, T0 + 2 * DAY)
+        due_at = last_try(sid, T0, T0 + 2 * DAY)
+        assert (await row(found, sid) or ())[2] == due_at
+        assert await continued(found, due_at.timestamp()) == 1
+        await failed(found, sid, "server_error")
+        assert await row(found, sid) is None
+
+    run(store_dsn, body)
 
 
 async def on_access(found: FKit, sid: str, key: str | None, label: str = "operator") -> None:
@@ -284,29 +426,30 @@ def test_the_sessions_on_one_access_share_one_answer(store_dsn: str) -> None:
 @pytest.mark.parametrize("child", [False, True])
 def test_the_hub_hears_the_end_of_every_hold_once(store_dsn: str, child: bool) -> None:
     """A due continuation that is held names the end of the hold, else the hub would show a wait for a person although
-    the platform goes on (KONZEPT E-106)."""
+    the platform goes on (KONZEPT E-106). The newest refusal on the access holds the sessions refused before it, so the
+    session refused last asks, also when another one is due first (ADR-4686 section 1)."""
 
     async def body(found: FKit) -> None:
         hub_sends(found, RETRY)
         env = found.kit.session_env
-        refused_at = {sid: T0 + n for n, sid in enumerate(await refused_together(found, ["operator:x"] * 2))}
+        waits_for, asks = await refused_together(found, ["operator:x"] * 2)  # refused at `T0` and a second later
+        assert due(waits_for, T0, 0) < due(asks, T0 + 1, 0)
         if child:
             async with found.env.pool.connection() as conn:
                 await conn.execute("UPDATE runner.session SET depth = 1")
-        asks, waits_for = sorted(refused_at, key=lambda sid: due(sid, refused_at[sid], 0))
-        failed_at = refused_at[waits_for]
         before = await waits(found)
         assert await continued(found, T0 + 100) == 1
-        ends = at(T0 + 100) + timedelta(seconds=60 + 60 * retry._fraction(waits_for, at(failed_at)))
-        first_hold = shown(ends.timestamp())
-        assert (await waits(found))[len(before) :] == [(asks, None), (waits_for, first_hold)]
-        for later in (105, 110):  # the same hold is named once, and the row keeps its own time
+        refusal_hold = (waits_for, shown(T0 + 1 + 300))
+        assert (await waits(found))[len(before) :] == [refusal_hold, (asks, None)]
+        ends = at(T0 + 100) + timedelta(seconds=60 + 60 * retry._fraction(waits_for, at(T0)))
+        answer_hold = (waits_for, shown(ends.timestamp()))
+        for later in (105, 110):  # the hold moves to the awaited answer, named once, and the row keeps its own time
             assert await continued(found, T0 + later) == 1
-        assert len(await waits(found)) == len(before) + 2
-        assert (await row(found, waits_for) or ())[2:] == (due(waits_for, failed_at, 0), None)
+            assert (await waits(found))[len(before) :] == [refusal_hold, (asks, None), answer_hold]
+        assert (await row(found, waits_for) or ())[2:] == (due(waits_for, T0, 0), None)
         retry._reported(env).clear()  # a restarted daemon names it once more
         assert await continued(found, T0 + 115) == 1
-        assert (await waits(found))[-1] == (waits_for, first_hold)
+        assert (await waits(found))[len(before) :] == [refusal_hold, (asks, None), answer_hold, answer_hold]
         found.wall.now = T0 + 120
         await failed(found, asks)  # refused: the hold moves
         assert await continued(found, T0 + 125) == 1

@@ -2,12 +2,13 @@
 (`agent_hub.device.rehearsal`, `agent_hub.app`, V1 of the hub call inventory, ADR-1191). The connections of the device
 calls have the statements of the device state prepared before the hub listens; the limit of the preparation and a
 failure leave connections unprepared, counted, and the hub starts; a connection opened later in place of one that
-reached its age is prepared before it is lent, one in place of a broken one or one that rolled back by the first read
+reached its age is prepared before it is lent, one in place of a broken one or one that dropped them by the first read
 of the state on it (`agent_hub.device.routes`); and the backend of the asynchronous library is loaded."""
 
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import subprocess
@@ -30,7 +31,7 @@ from agent_hub.db.pool import DEVICE_POOL_MAX, HubPool, open_served_pool
 from agent_hub.device import rehearsal, routes, state
 from agent_hub.device.rehearsal import DEVICES, prepare
 from agent_hub.device.routes import STATE_SNAPSHOT
-from agent_hub.http import timing
+from agent_hub.http import maximum, timing
 from agent_hub.operations import rehearsal as registration
 from tests.platform.hub.conftest import HubDatabase, hub_environ
 from tests.platform.hub.device.support import Fleet
@@ -106,7 +107,7 @@ def connected(fleet: Fleet) -> Actor:
 
 def planned(connection: psycopg.Connection[Any]) -> dict[str, tuple[int, int]]:
     """The prepared statements of the connection and how often each ran with its one plan for all values and with a plan
-    made for its values. It commits its read: psycopg drops every prepared statement of a connection with a rollback."""
+    made for its values. It commits its read, so the connection is idle."""
     found = {str(text): (int(one), int(own)) for text, one, own in connection.execute(PREPARED, prepare=False)}
     connection.commit()
     return found
@@ -220,7 +221,7 @@ def test_a_hub_with_a_pool_of_its_caller_prepares_nothing(fleet: Fleet, monkeypa
 def test_the_limit_lends_the_rest_unprepared_and_counts_them_and_the_hub_starts(
     fleet: Fleet, lines: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The clock of the limit jumps over it while the fourth connection is read: three are prepared, the other seven
+    """The clock of the limit jumps over it while the fourth connection is read: three are prepared, the others
     are lent as they are and counted, nothing failed, and the hub starts and answers."""
     connected(fleet)
     read, passed, reads = state.active_state, [0.0], [0]
@@ -236,14 +237,15 @@ def test_the_limit_lends_the_rest_unprepared_and_counts_them_and_the_hub_starts(
     app = create_app(fleet.hub.config, clock=fleet.hub.clock, jobs=[], run_jobs=False)
     with TestClient(app, base_url=fleet.hub.config.public.origin) as client:
         level, fields = written(lines)
+        rest = DEVICE_POOL_MAX - 3
         assert level == "WARNING"
         assert fields == {
-            "prepared": "3", "unprepared": "7", "failed": "0", "devices": "1", "ms": "5000", "error": "-"
+            "prepared": "3", "unprepared": str(rest), "failed": "0", "devices": "1", "ms": "5000", "error": "-"
         }  # fmt: skip
         assert reads[0] == 4  # no read after the limit
         plans = lane_plans(app.state.hub.pool)
         assert len(plans) == DEVICE_POOL_MAX  # all of them are lent
-        assert sorted(len(found) > STATEMENTS for found in plans.values()) == [False] * 7 + [True] * 3
+        assert sorted(len(found) > STATEMENTS for found in plans.values()) == [False] * rest + [True] * 3
         with app.state.hub.pool.lane(10) as connections:
             for connection in connections:
                 lent_as_before(connection)
@@ -298,6 +300,11 @@ def test_every_statement_is_bounded_and_reads_only(
     assert set(found) == {("20ms", rehearsal.LOCK_TIMEOUT, "off", "on", "repeatable read", "force_generic_plan")}
 
 
+def test_a_statement_is_stopped_at_its_maximum_and_not_before() -> None:
+    """A statement within its maximum never leaves a connection unprepared, and none runs longer than it."""
+    assert f"{maximum.DEFAULT_MS:g}ms" == rehearsal.STATEMENT_TIMEOUT
+
+
 # --- a connection that is not prepared while the hub serves ----------------------------------------------------------
 
 
@@ -315,7 +322,7 @@ class Lends:
 def state_read(fleet: Fleet, device: Actor, connection: psycopg.Connection[Any]) -> dict[str, Any]:
     """One read of the device's state on `connection`, through the function of the route `GET /v1/device/state`."""
     context: Any = SimpleNamespace(pool=Lends(connection), config=fleet.hub.config, clock=fleet.hub.clock)
-    return asyncio.run(routes._coalesced_state(context, UUID(device.id), "platform"))
+    return dict(json.loads(asyncio.run(routes._coalesced_state(context, UUID(device.id), "platform"))))
 
 
 COUNTING = "SELECT (SELECT count(*) FROM ("
@@ -330,15 +337,13 @@ def only_counted(prepared: dict[str, Any], expected: set[str]) -> None:
         assert f"({re.sub(r'\$\d+', '?', text)})" in counting, text
 
 
-def test_one_read_prepares_every_statement_after_a_rollback(fleet: Fleet, lane: HubPool) -> None:
-    """psycopg drops the prepared statements of a connection whose transaction rolls back, or whose savepoint does while
-    the transaction goes on and commits; the other connections keep theirs. One read of the state afterwards leaves all
-    of its statements prepared, the same as on a connection that never rolled back but for the lists without rows, which
-    it only counts, and the next read uses those plans."""
+def test_a_rollback_keeps_every_statement(fleet: Fleet, lane: HubPool) -> None:
+    """A connection whose transaction rolls back, or whose savepoint does while the transaction goes on and commits,
+    keeps its prepared statements (`agent_hub.db.statements`), and the next read of the state plans none."""
     device = connected(fleet)
     prepare(lane, fleet.hub.config, fleet.hub.clock)
     with lane.lane(10) as connections:
-        whole, savepoint, *others, untouched = connections
+        whole, savepoint, *_others, untouched = connections
         expected = set(planned(untouched))
         assert len(expected) > STATEMENTS
         with whole.transaction(force_rollback=True):
@@ -346,16 +351,34 @@ def test_one_read_prepares_every_statement_after_a_rollback(fleet: Fleet, lane: 
         with savepoint.transaction(), savepoint.transaction(force_rollback=True):  # the outer one commits
             savepoint.execute("SELECT 1")
         for rolled in (whole, savepoint):
-            assert planned(rolled) == {}
+            assert set(planned(rolled)) == expected
             assert state_read(fleet, device, rolled)["state"] == "active"
-            first = planned(rolled)
-            only_counted(first, expected)
-            assert all(own == 0 for _one, own in first.values()), first
-            state_read(fleet, device, rolled)
-            assert {text: one for text, (one, _own) in planned(rolled).items()} == {
-                text: 2 * one for text, (one, _own) in first.items()
-            }
-            lent_as_before(rolled)
+            found = planned(rolled)
+            assert set(found) == expected
+            assert all(own == 0 for _one, own in found.values()), found
+
+
+def test_one_read_prepares_every_statement_after_they_were_dropped(fleet: Fleet, lane: HubPool) -> None:
+    """On a connection that dropped its prepared statements one read of the state leaves all of its statements prepared,
+    the same as on one that kept them but for the lists without rows, which it only counts, and the next read uses
+    those plans. The other connections keep theirs."""
+    device = connected(fleet)
+    prepare(lane, fleet.hub.config, fleet.hub.clock)
+    with lane.lane(10) as connections:
+        dropped, *others, untouched = connections
+        expected = set(planned(untouched))
+        assert len(expected) > STATEMENTS
+        dropped.execute("DEALLOCATE ALL", prepare=False)
+        assert planned(dropped) == {}
+        assert state_read(fleet, device, dropped)["state"] == "active"
+        first = planned(dropped)
+        only_counted(first, expected)
+        assert all(own == 0 for _one, own in first.values()), first
+        state_read(fleet, device, dropped)
+        assert {text: one for text, (one, _own) in planned(dropped).items()} == {
+            text: 2 * one for text, (one, _own) in first.items()
+        }
+        lent_as_before(dropped)
         assert all(set(planned(other)) == expected for other in others)
 
 
@@ -388,7 +411,7 @@ def test_the_connection_prepares_as_before_after_a_read(
         connection.commit()
         left = planned(connection)
         assert "SELECT 'once'" not in left
-        assert any(text.startswith(COUNTING) for text in left) is not fails
+        assert any(text.startswith(COUNTING) for text in left)
 
 
 def test_the_count_of_the_lists_is_prepared_for_every_device(fleet: Fleet, lane: HubPool) -> None:
@@ -415,7 +438,7 @@ def test_the_count_of_the_lists_is_prepared_for_every_device(fleet: Fleet, lane:
         assert len(before) == 2  # one per kind
         for device in (*varied.devices.values(), bare):
             kind = "org" if device.id == own else "platform"
-            answer = asyncio.run(routes._coalesced_state(context, UUID(device.id), kind))
+            answer = json.loads(asyncio.run(routes._coalesced_state(context, UUID(device.id), kind)))
             assert answer["state"] == "active"
             after = connection.execute(counts, (COUNTING,), prepare=False).fetchall()
             connection.commit()

@@ -1,11 +1,11 @@
 // The task list as the card table of the DFX Work design (the prototype's `PROTO.table` of the Tasks page; 06-web.md
 // section 12.3a, "Tables"): one row per task with exactly the prototype's cells - the title, the workgroup (left out on
-// a phone), the task's state in the five words of the design with its ring (`RowState`, the hub's `work_state`) and the last activity (the calm time label,
+// a phone), the task's state in the seven words of the design with its ring (`RowState`, the hub's `work_state`) and the last activity (the calm time label,
 // a control of its own above the row's hit area). Everything else a task row said stands in the preview of the Tasks
 // page (`TaskPreview`) and on the task's page. The title is the link to the task's tab "Details" covering its row; with
 // `onSelect` (the Tasks page) it is a button that shows the task in the preview instead: from 1100 px in the preview
-// beside the table, the chosen row marked, below in the preview's dialog. Every head orders the rows it shows (`useTableSort`: a click
-// orders by the column, a second one turns the order round); the state orders as the design lists the five states. On
+// beside the table, the chosen row marked, below in the preview's dialog. Every head orders the loaded rows (`useTableSort`: a click
+// orders by the column, a second one turns the order round); the state orders as the design lists the seven states. On
 // a phone each row is two lines: the title, then the state and the time.
 import { useMemo } from 'react';
 import { Link } from 'react-router-dom';
@@ -16,7 +16,7 @@ import { WORK_STATES } from '../../../core/tasks/workStates';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { type Column, ResponsiveTable, ROW_HIT } from '../../calm/ResponsiveTable';
-import { useTableSort } from '../../calm/useTableSort';
+import { type TableSortState, useTableSort } from '../../calm/useTableSort';
 import { useI18n } from '../../i18n';
 import { type RowAttributes, WindowedList } from '../../lists/WindowedList';
 import { RowFigures, RowState, sameTaskItem, TaskItem, type TaskItemData, TaskTitle, taskKey } from './TaskItem';
@@ -50,24 +50,31 @@ const OPEN_HIT = `${ROW_HIT} block min-w-0`;
 export const TaskCardTable = (props: TaskCardTableProps) => <CardTable {...props} most={OVERVIEW_LIMIT} />;
 
 /** The whole task list as a card table, on its list page: the table's rows are the window of the shared list, which
- *  bounds them, at most 480 px high from `md` with the rows scrolling under the head. */
+ *  bounds them, at most 480 px high from `md` with the rows scrolling under the head. A head orders all loaded tasks,
+ *  of which the window shows a part (`order` of `WindowedList.tsx`). */
 export function TaskCardList({
   listId,
   items,
+  sent = items.map(taskKey),
   page,
   maxRows,
   paging,
   ...table
 }: Omit<TaskCardTableProps, 'capped' | 'empty' | 'testId'> & {
   readonly listId: ListId;
+  /** The tasks of the items in the hub's order, where they stand in another one (a query the browser sorts). */
+  readonly sent?: readonly string[];
   readonly page: number;
   readonly maxRows: number;
   readonly paging: ListPaging;
 }) {
+  const order = useTaskColumns({ ...table, items });
   return (
     <WindowedList
       listId={listId}
-      items={items}
+      items={order.rows}
+      {...(order.sort !== undefined && { order: `${order.sort.column} ${order.sort.direction}` })}
+      sent={sent}
       // the rows of the filters: the hub names no number of them (KONZEPT E-101)
       uncounted
       getKey={taskKey}
@@ -81,21 +88,26 @@ export function TaskCardList({
       loading={paging.loading}
       failed={paging.failed}
       onLoadMore={paging.loadMore}
-      renderWindow={(shown) => <CardTable {...table} items={shown} most={shown.length} capped />}
+      renderWindow={(shown) => <CardRows {...table} order={{ ...order, rows: shown }} most={shown.length} capped />}
     />
   );
 }
 
-function CardTable({
+function CardTable({ items, ...table }: TaskCardTableProps & { readonly most: number }) {
+  return <CardRows {...table} order={useTaskColumns({ ...table, items })} />;
+}
+
+interface TaskOrder extends TableSortState<TaskItemData> {
+  readonly columns: readonly Column<TaskItemData>[];
+}
+
+/** The columns of the table of `items`, and these in the order its heads give them. */
+function useTaskColumns({
   items,
-  most,
   showWorkgroup = false,
-  empty,
   selected = null,
   onSelect,
-  capped = false,
-  testId = 'tasks.card-table',
-}: TaskCardTableProps & { readonly most: number }) {
+}: Pick<TaskCardTableProps, 'items' | 'showWorkgroup' | 'selected' | 'onSelect'>): TaskOrder {
   const { t } = useI18n();
   const figured = items.some((item) => item.figures != null);
   const columns = useMemo((): readonly Column<TaskItemData>[] => {
@@ -150,7 +162,7 @@ function CardTable({
       header: t('tasks.column.status'),
       kind: 'status',
       sortable: true,
-      // the design's order of the five states; a task the hub names no state for stands last
+      // the design's order of the seven states; a task the hub names no state for stands last
       sortValue: (item) => {
         const state = item.attention?.work_state ?? null;
         return state === null ? null : WORK_STATES.indexOf(state);
@@ -191,7 +203,20 @@ function CardTable({
     };
     return [title, ...(showWorkgroup ? [workgroup] : []), status, ...(figured ? [consumption] : []), activity];
   }, [t, showWorkgroup, onSelect, selected, figured]);
-  const sorted = useTableSort(columns, items);
+  return { columns, ...useTableSort(columns, items) };
+}
+
+/** The table of the rows `order` holds, at most `most` of them. */
+function CardRows({
+  order,
+  most,
+  empty,
+  selected = null,
+  onSelect,
+  capped = false,
+  testId = 'tasks.card-table',
+}: Omit<TaskCardTableProps, 'items'> & { readonly order: TaskOrder; readonly most: number }) {
+  const { t } = useI18n();
   const rowAttributes = (item: TaskItemData): RowAttributes => ({
     'data-testid': 'tasks.row',
     'data-task': item.row.task_id,
@@ -204,12 +229,12 @@ function CardTable({
   return (
     <ResponsiveTable
       label={t('tasks.list.label')}
-      columns={columns}
-      rows={sorted.rows}
+      columns={order.columns}
+      rows={order.rows}
       getKey={taskKey}
       limit={most}
-      sort={sorted.sort}
-      onSort={sorted.onSort}
+      sort={order.sort}
+      onSort={order.onSort}
       rowAttributes={rowAttributes}
       card
       capped={capped}

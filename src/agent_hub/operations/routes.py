@@ -35,8 +35,9 @@ from agent_hub.events.routes import parse_count
 from agent_hub.gitmirror import grant
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
+from agent_hub.merging import requests as merge_requests
 from agent_hub.notifications.rules import publish_rows_async
-from agent_hub.operations import read
+from agent_hub.operations import copies, read
 from agent_hub.operations.register import Outcome, RegistrationRequest, register
 from agent_hub.operations.types import TASK_CAPTURE
 from agent_hub.orgs import rights
@@ -108,17 +109,20 @@ async def post_operation(context: Context, principal: ActiveDevice, body: Regist
                 device=device,
                 kind=principal.attributes.get("kind"),
                 operation=body.operation_id,
-                now=now,
+                now=context.clock(),  # the ticket's time runs from here, however long the registration waited
             )
             outcome.body.update(ticket)
             outcome.effects.flush()
+            for ended in outcome.ended_merges:  # the coordinator's next step; a failed note is only logged
+                merge_requests.note_ended(context.pool, ended)
 
         await asyncio.to_thread(committed)
         await publish_rows_async(context, outcome.notices)  # a milestone's transition (ADR-1049 section 8)
         return outcome.body
 
-    # a request that is cancelled leaves the registration running: its frames and notices go out all the same
-    return await turns.kept(registered())
+    # a request that is cancelled leaves the registration running: its frames and notices go out all the same, and the
+    # runner's repeat joins it
+    return await copies.joined(device, body, registered)
 
 
 def _task_wg(connection: Any, user: UUID, query: str, key: UUID) -> None:

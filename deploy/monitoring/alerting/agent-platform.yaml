@@ -97,6 +97,11 @@
 # judged (kind="placement"). On 2026-12-31 children waited 14 to 24 minutes
 # behind other work of the hub without an alert.
 #
+# agent-hub-start-unmeasured (warning, 0m). The job sessions.first_start, which
+# looks for such starts every 5 seconds, has not measured for more than 2
+# minutes (agent_hub_start_measured_age_seconds of agent_hub.prom). The alert
+# above then knows of no start that still waits, so its silence says nothing.
+#
 # agent-hub-access-queue-still (warning, 0m). Access decisions were due for more
 # than 3 minutes while no drain closed one
 # (agent_hub_access_pending_still_seconds of agent_hub.prom;
@@ -346,6 +351,14 @@
 # session state until the runner's full-state report (resync) is taken. The
 # runner log lines runner.sync item_rejected and runner.alert
 # session_transition_rejected name kind, code and for sessions both states.
+#
+# agent-runner-outbox-backlog (warning, 15m). More than 50 items of the device
+# have waited in its outbox for 15 minutes (agent_runner_device_outbox_backlog):
+# its reports and its usage reach the hub late or not at all. A connected runner
+# sends items at once, so the hub stores them too slowly, or the runner asks the
+# hub about an item in conflict and its answers come too slowly to prove whose
+# item it has (runner log lines runner.sync runtime_asked and position_late;
+# runbook runner-installation.md section 5).
 #
 # agent-runner-subscription-unmeasurable (warning, 0m). A subscription the
 # device measures could not be measured for more than 30 minutes
@@ -1122,6 +1135,8 @@ groups:
             (review_late) or its light checks (light_late) have not started 15
             minutes after nothing else was left to wait for, or the hub's decision
             of it or of its whole task failed three times in a row (step_failed).
+            The cause step_failed counts every task in the mode coordinator, also
+            where the hub does not lead the workgroup.
             The hub's log names the pull request: "coordinator task=... pull=...
             step=... waits without a reason" for silent, "coordinator task=...
             pull=... review_late cause=..." or "... light_late cause=..." for a
@@ -2418,6 +2433,62 @@ groups:
                   reducer: { type: last, params: [] }
                   type: query
 
+      - uid: agent-runner-outbox-backlog
+        title: Agent runner outbox waits for the hub
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 15m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: Reports of a runner device have waited in its outbox for 15 minutes
+          description: >-
+            agent_runner_device_outbox_backlog is above 50: the hub has not
+            acknowledged these items, so session states, events and usage of
+            this device reach it late. Without agent-runner-hub-disconnected
+            the hub stores the items too slowly, or the runner asks it about an
+            item in conflict and the answers come too slowly to prove whose item
+            it has: then the runner log repeats runner.sync runtime_asked or
+            position_late. Runbook runner-installation.md section 5.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_runner_device_outbox_backlog)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [50] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
       - uid: agent-runner-subscription-unmeasurable
         title: Agent subscription not measurable
         condition: C
@@ -3319,8 +3390,9 @@ groups:
             last 4 minutes). kind="order": a child on a device has no access
             order yet; the hub's log lines first_start.recovered,
             first_start.held and first_start.failed name the session and the
-            path that lost it. kind="placement": the scheduler's worker has not
-            judged a new main session yet; the log lines reschedule.held and
+            path that lost it. kind="placement": the scheduler has not judged a
+            new main session, or an automatic attempt whose time has come, yet
+            or only so late; the log lines reschedule.held and
             reschedule.failed name what stopped it.
         data:
           - refId: A
@@ -3354,6 +3426,60 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [10] }
+                  operator: { type: and }
+                  query: { params: [C] }
+
+      - uid: agent-hub-start-unmeasured
+        title: The hub no longer measures late starts of sessions
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: The hub has not looked for starts without a decision for more than 2 minutes
+          description: >-
+            agent_hub_start_measured_age_seconds is above 120: the job
+            sessions.first_start, which runs every 5 seconds, has ended no
+            measurement since. A child whose start got lost is not started
+            again, and agent-hub-start-undecided names only the starts somebody
+            decided late. The hub's log names a pass that failed (job
+            sessions.first_start failed); without such a line a pass hangs or
+            the jobs of the hub stand still.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server) (agent_hub_start_measured_age_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [120] }
                   operator: { type: and }
                   query: { params: [C] }
 

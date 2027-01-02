@@ -22,11 +22,16 @@
 //   browser holds, or clears either when the frame carries none, so its row changes as a device's watch report or the
 //   hub's pass over the bound arrives (`frames`); a kept state newer than a device answer wins over it (`supersede`).
 //   An end (`merged`, `closed`) it brings after the row was loaded is marked `live` until the hub's next row of the link
-//   replaces it. The frame leaves before the hub stored what it says, and it may arrive late, so it orders nothing: a
-//   row of a list always replaces it, and what the hub stores after that row arrives by the next frame.
+//   replaces it. The frame leaves before the hub stored what it says, and it may arrive late: a row of a list always
+//   replaces it, what the hub stores after that row is followed by a frame `pr_links` and read again (below), and a
+//   frame of a kept state older than the one the link holds (`checked_at`) is dropped, so a late one never takes back
+//   what a newer one or a row said.
 // - the live frame `pr_links` (contracts/changes/PULLS-LINKS-FRAME.md) says that the lists and figures of a workgroup
 //   answer something else than before, a row's kept state or `untold` included: `changes` counts them per workgroup,
-//   and the lists on the screen are read again for each (`core/pulls/queries.ts`).
+//   and the lists on the screen are read again for each (`core/pulls/queries.ts`). Of the kept state and of `untold`
+//   only what they say counts. A commit that stores only a newer time of the same facts sends none: `checked_at`,
+//   `told_at` and `text` of the watch, `since` of `untold`, and the times, the points left and GitHub's message of its
+//   `read`. A row read before such a commit keeps its older time until the list is read again for another reason.
 //
 // The action functions and selectors live in `core/pulls/state.ts`: slices load with the first screen, the pull-request
 // code only when it is shown (06-web.md section 12.2).
@@ -514,6 +519,12 @@ function watchOf(value: unknown): PullWatch | null | undefined {
   return { state: value.state as PullWatch['state'], checkedAt: value.checked_at, current: value.current };
 }
 
+/** Whether the hub's time `at` is before `than`; a time that does not read orders nothing. */
+function isOlder(at: string, than: string): boolean {
+  const [a, b] = [Date.parse(at), Date.parse(than)];
+  return !Number.isNaN(a) && !Number.isNaN(b) && a < b;
+}
+
 /**
  * The frame `pr_watch` `{wg_id, epoch, tag, watch, untold}` (PR-LIST-OPEN, ADR-608): a device's
  * watch report or the hub's pass over the bound changed the kept state of a link or its `untold`; a link the browser holds takes both at
@@ -523,7 +534,10 @@ function watchOf(value: unknown): PullWatch | null | undefined {
  * another form, or of a link the browser does not hold, changes nothing: the read that brings the link is followed by
  * another one once the hub stored what the frame says (`pr_links`). An end the link did not hold yet is `live`; the same
  * one sent again (with another `untold`) stays what it was, so an end the row was loaded with never becomes one. A frame
- * without `fork` says nothing of the fork: the row keeps what it knows until it ends (PR-LINK-FORK).
+ * without `fork` says nothing of the fork: the row keeps what it knows until it ends (PR-LINK-FORK). The frames of a
+ * link are ordered by the state they describe: one whose `checked_at` is before that of the kept state the link holds
+ * is dropped whole, with its `untold` and `fork`, so an older one never replaces a newer one. A frame without a kept
+ * state (`watch` null) names no time and is taken as before.
  */
 function applyWatch(store: Store, data: unknown): void {
   if (!isRecord(data) || typeof data.wg_id !== 'string' || typeof data.tag !== 'string') return;
@@ -536,6 +550,9 @@ function applyWatch(store: Store, data: unknown): void {
     const link = state.links[id];
     if (link === undefined) return state;
     const { watch: old, untold: _oldUntold, fork: known, ...rest } = link;
+    // the frame says what the hub kept at `checked_at`: one of a state before the one the link holds arrived late and
+    // changes nothing, so a closed pull request that was opened again never shows as closed once more
+    if (watch !== null && old !== undefined && isOlder(watch.checkedAt, old.checkedAt)) return state;
     const again = watch !== null && old?.state === watch.state && old.checkedAt === watch.checkedAt;
     const ends = !again && (watch?.state === 'merged' || watch?.state === 'closed');
     const live = ends || (again && old.live === true);

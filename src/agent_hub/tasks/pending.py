@@ -13,8 +13,8 @@ is not an end). Every rule that closes a task reads it with the undelivered prom
   followed (`agent_hub.sessions.derive.model_stop_sql`): a retry is due, or a person has to act;
 - `quota`: a live session waits for model quota or is held by the urgency rule (`hub.session.wait_until`).
 
-`silent_sql` says that the device of a live session is offline or retired, as `agent_hub.sessions.derive.works_sql`
-reads it: whether something still runs there is unknown.
+`silent_sql` says that the device of a live session is offline or retired, as the derivation of the task state reads
+the device (`agent_hub.sessions.work.parts_sql`): whether something still runs there is unknown.
 
 Each part is a scalar subquery of one row and no `EXISTS`: in a statement over many tasks the planner may answer an
 `EXISTS` from one scan of the whole table (ADR-1191), while a scalar one is looked up per task.
@@ -49,13 +49,17 @@ False for a session that never worked and for one that ended. The hub's own wake
 
 `unsaved_sql` answers what a close of the task may lose (ADR-4681 section 8): a close stops the sessions, and the device
 then removes their files. It answers the first of these words that holds, NULL when nothing is lost and for a task whose
-main sessions never worked:
+main sessions never worked and never had a terminal:
 
 - `pull_missing`: a session changed a repository without a pull request (`hub.session.draft_missing_since`), and no pull
   request of the task is open or merged;
 - `files_unknown`: the device has not reported this rest of the newest main session that worked, or could not say
-  whether git holds its files;
-- `terminal_open`: a person's terminal is attached to it, maybe with a text not sent yet;
+  whether git holds its files, or its runner does not count the terminals (`rest_attaches` NULL: nothing binds such a
+  report to this rest);
+- `terminal_open`: a person's terminal is attached to it, maybe with a text not sent yet, or its device joined the
+  tunnel of one (`terminal_attaches`) that no report of a rest covers yet (`rest_attaches`), so a report that was on
+  its way when the terminal came closes nothing. A session that had a terminal counts also when it never worked, until a
+  report that covers the terminal says that none is attached and that git holds every file;
 - `files_unsaved`: it holds files or commits git does not hold;
 - `files_unknown` again for a task with a live subagent: it has files of its own, and no device counts them.
 
@@ -121,7 +125,7 @@ _CUT = ", ".join(f"'{reason}'" for reason in sorted(CUT_REASONS))
 def pending_sql(task: str) -> str:
     """SQL, a word or NULL (module docstring), for the task whose ID is the SQL expression `task`: lookups by the task
     in the caller's statement. The operation is one row in the order of the partial index `operation_task_running`,
-    whose predicate names the same literal states, as `works_sql` reads it."""
+    whose predicate names the same literal states, as `agent_hub.sessions.work.parts_sql` reads it."""
     return (
         f"CASE WHEN (SELECT true FROM hub.operation po WHERE po.task_id = {task} AND po.state IN ({_RUNS})"
         f" AND po.type <> '{REPORT}' ORDER BY po.created_at DESC, po.id DESC LIMIT 1) IS NOT NULL THEN '{OPERATION}'"
@@ -277,20 +281,25 @@ def _late_child_sql(now: str) -> str:
 
 def unsaved_sql(task: str) -> str:
     """SQL, a word or NULL: what a close of the task may lose (module docstring, `unsaved_sql`). Every lookup is by the
-    task or the session and reads one row; the report of the device is on the session's row."""
+    task or the session and reads one row, the one of a link that is not closed by the partial index
+    `pr_link_task_kept`; the report of the device is on the session's row."""
     return (
         f"(SELECT CASE WHEN (SELECT true FROM hub.session pd WHERE pd.task_id = {task}"
         " AND pd.draft_missing_since IS NOT NULL LIMIT 1) IS NOT NULL AND (SELECT true FROM hub.pr_link pk"
         f" WHERE pk.task_id = {task} AND pk.outcome IS DISTINCT FROM 'closed' ORDER BY pk.created_at LIMIT 1) IS NULL"
         f" THEN '{PULL_MISSING}'"
         f" WHEN pu.rest_seq IS NULL OR pu.rest_seq < pu.worked THEN '{FILES_UNKNOWN}'"
-        f" WHEN pu.rest_terminal THEN '{TERMINAL_OPEN}'"
+        f" WHEN pu.rest_terminal OR pu.terminal_attaches > COALESCE(pu.rest_attaches, 0) THEN '{TERMINAL_OPEN}'"
         f" WHEN pu.rest_workspace = 'git_unsaved' THEN '{FILES_UNSAVED}'"
-        f" WHEN pu.rest_workspace IS DISTINCT FROM 'git' THEN '{FILES_UNKNOWN}'"
+        f" WHEN pu.rest_workspace IS DISTINCT FROM 'git' OR pu.rest_attaches IS NULL THEN '{FILES_UNKNOWN}'"
         f" WHEN (SELECT true FROM hub.session pb WHERE pb.task_id = {task} AND pb.depth > 0"
         f" AND pb.state NOT IN ({_ENDED}) LIMIT 1) IS NOT NULL THEN '{FILES_UNKNOWN}' END"
         " FROM (SELECT ps.id, ps.created_at, ps.rest_seq, ps.rest_workspace, ps.rest_terminal,"
+        " ps.rest_attaches, ps.terminal_attaches,"
         " (SELECT pw.seq FROM hub.session_transition pw WHERE pw.session_id = ps.id AND pw.state = 'working'"
         f" ORDER BY pw.seq DESC LIMIT 1) AS worked FROM hub.session ps WHERE ps.task_id = {task} AND ps.depth = 0) pu"
-        " WHERE pu.worked IS NOT NULL ORDER BY pu.created_at DESC, pu.id DESC LIMIT 1)"
+        # one that never worked hides no earlier one: it counts only until its terminal left git holding everything
+        " WHERE pu.worked IS NOT NULL OR (pu.terminal_attaches IS NOT NULL AND (pu.rest_workspace = 'git'"
+        " AND NOT pu.rest_terminal AND pu.rest_attaches >= pu.terminal_attaches) IS NOT TRUE)"
+        " ORDER BY pu.created_at DESC, pu.id DESC LIMIT 1)"
     )

@@ -71,6 +71,7 @@ from agent_hub.features import (
     RECORDS_DECIDE,
     Switches,
 )
+from agent_hub.jobs import wake
 from agent_hub.mergepolicy import contract
 from agent_hub.mergepolicy.assess import Inputs, assess
 from agent_hub.mergepolicy.constraints import UNREAD, KeptCriteria
@@ -78,14 +79,17 @@ from agent_hub.mergepolicy.inputs import KEY
 from agent_hub.merging import policy
 from agent_hub.merging.policy import FACTS_PENDING, FROZEN, OUTSIDE, Assessment, Generation, Pinned
 from agent_hub.pulls import frames
+from agent_hub.pulls.review_source import HOLD_JOB
 
 if TYPE_CHECKING:
     from agent_hub.evaluation.decide import Decision
 
-ENGINE = "9"
+ENGINE = "10"
 """The revision of the assessment's rules: raise it in the change that changes what a verdict means (8: a head that adds
 nothing to its base is never merged, `agent_hub.automerge.holds`; 9: rules documents change alone and with the release
-of an admin of the repository, `agent_hub.automerge.rulesrelease`)."""
+of an admin of the repository, `agent_hub.automerge.rulesrelease`; 10: a head whose whole change is result rows of test
+runs and that has no review record has no unknown count of merge blockers,
+`agent_hub.mergepolicy.assess._open_blockers`)."""
 PERSON = "api"
 """The origin of a person's own request (`agent_hub.merging.requests.create`)."""
 ORDER = "merge_order"
@@ -444,7 +448,11 @@ class HubAssessor:
             refused = self.criteria(connection, request)
             decision = decide.decided(connection, cast(UUID, row[14]), int(row[15]), self.clock(), switches)
         if decision is not None and decision.tell is not None:
-            frames.send([decision.tell])  # after the commit: the job finds this decision stored and tells nobody
+            # after the commit: the job `evaluation.decide` does not know when the view stored here reaches its age, and
+            # learns it first, so no failure of what follows loses that
+            decide.stored(decision, self.clock)
+            frames.send([decision.tell])  # that job finds this decision stored and tells nobody
+            wake(HOLD_JOB)  # nor does it begin the job that stores what holds the merge
         generation = None if decision is None else decision.generation
         return replace(judged(decision, request, str(row[0]), refused), generation=generation)
 

@@ -40,6 +40,7 @@ from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.events.explained import searches
 from tests.platform.hub.invites.support import expires_in, package_of
 from tests.platform.hub.merging.support import hosted_client, local_client, session_client
+from tests.platform.hub.orgs.support import Actor
 from tests.platform.hub.orgs.test_admit import Anchors
 from tests.platform.hub.orgs.test_admit import _admit as add_admit
 from tests.platform.hub.orgs.test_admit import _wraps as admit_wraps
@@ -143,6 +144,28 @@ def test_both_sides_are_admitted_once_after_the_persons_confirmation(checkpoints
     assert rows(hub, "SELECT used_at IS NOT NULL, proven_by FROM hub.step_confirmation WHERE id = %s", UUID(first)) == [
         (True, b64url_encode(owner.credential_id))
     ]
+
+
+def test_the_confirmation_of_a_revoked_agent_admits_nothing(checkpoints: Checkpoints) -> None:
+    """ADR-4880: a revocation ends the confirmations its agent has not used, also for a request that passed the hub's
+    entry just before it."""
+    owner = person(checkpoints)
+    hub = owner.hub
+    agent = local_client(checkpoints, owner.user_id)
+    ident = required(agent.delete(victim(hub, owner.user_id)))
+    assert owner.confirm(ident).status_code == 200
+    acting = agent.key.principal.attributes["agent_id"]
+    bound = rows(hub, "SELECT method, target, request_sha256 FROM hub.step_confirmation WHERE id = %s", UUID(ident))[0]
+    request = (hub.clock(), UUID(owner.user_id), acting, *bound, hub.clock())
+    assert owner.browser.delete(f"/v1/me/agents/{acting}").status_code == 200
+    assert rows(hub, gate._CONSUME, *request) == []
+    with hub.pool.connection() as connection:  # the same request while the agent is active
+        connection.execute(
+            "UPDATE hub.agent SET state = 'active', revoked_at = NULL, revoked_reason = NULL, bundle_ct = %s"
+            " WHERE id = %s",
+            (bytes(64), acting),
+        )
+    assert rows(hub, gate._CONSUME, *request) == [(UUID(ident),)]
 
 
 def test_another_body_or_target_is_not_admitted(checkpoints: Checkpoints) -> None:
@@ -521,13 +544,14 @@ APPOINTING = ("invite", "admit", "role")
 
 
 class Appointment:
-    """The scene's admin makes an admin with an entry of `kind`; `body` is the request, sent byte for byte again."""
+    """The scene's admin makes an admin with an entry of `kind`; `body` is the request, sent byte for byte again. `by`:
+    the admin's agent with an identity of its own, which signs the entry itself (kinds `invite` and `role`)."""
 
-    def __init__(self, checkpoints: Checkpoints, kind: str, role: str = "admin") -> None:
+    def __init__(self, checkpoints: Checkpoints, kind: str, role: str = "admin", *, by: Actor | None = None) -> None:
         scene = checkpoints.scene
-        admin, draft = scene.admin, scene.draft
+        admin, draft = by or scene.admin, scene.draft
         self.draft, self.kind = draft, kind
-        self.owner = Person(checkpoints.outbox.hub, admin.id, admin.browser)
+        self.owner = Person(checkpoints.outbox.hub, scene.admin.id, scene.admin.browser)
         self.path = f"/v1/orgs/{draft.id}/{'invites' if kind == 'invite' else 'log'}"
         self.account: str | None = None
         if kind == "invite":

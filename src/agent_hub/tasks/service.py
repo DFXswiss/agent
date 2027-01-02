@@ -68,7 +68,11 @@ task, so it starts no session of its own.
 
 **`close_task`** (`POST /v1/tasks/{task}/close`, `task:write`): the task becomes `closed` (audit `task.close`), every
 live session `stopping` (the device gets `session.control {action:"stop"}`), a session that never got a device
-`stopped`. Closing a closed task answers it unchanged.
+`stopped`. Closing a closed task answers it unchanged. With `unprompted: true` (the sandbox of a person's tool,
+`agent-platform browser close`, ADR-5285) it is closed only for its owner and only while it holds no prompt, else `409
+conflict` `owner` or `started` and nothing changes; decided under the lock every prompt of the task takes first
+(`_prompt_time`), so a prompt that arrives at the same time either keeps the task open or comes after its end and
+reopens it as always.
 """
 
 from __future__ import annotations
@@ -86,6 +90,7 @@ from psycopg.types.json import Jsonb
 from agent_hub.agents import combinations, defaults, hosted, orchestrator, pinning
 from agent_hub.agents.combinations import Combination
 from agent_hub.agents.keys import key_id_of
+from agent_hub.agents.store import full_access
 from agent_hub.analysis import request as analysis_request
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.chain import ACTING_AGENT, AuditRow
@@ -108,7 +113,7 @@ from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
 from agent_hub.models.allowed import check as check_catalog_model
 from agent_hub.models.allowed import check_task as check_model
-from agent_hub.modes.choice import choose, session_agent
+from agent_hub.modes.choice import choose
 from agent_hub.monitorops import notices as monitor_notices
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
@@ -592,20 +597,28 @@ def _canary_of(
     pointers = [pointer for pointer, holds in refused.items() if holds]
     if pointers:
         raise HubError("request_invalid", detail={"pointers": pointers})
-    if principal is None or session_agent(connection, principal):
+    if principal is None or not full_access(connection, principal):
         raise HubError("mode_needs_instruction")
     return canary.require(connection, cast(UUID, principal.principal_id), wg_id, given.release_request)
 
 
 def _check_review(
-    principal: Principal | None, given: Given, *, captured: bool, handling: str, modes: bool, todos: bool
+    connection: Connection,
+    principal: Principal | None,
+    given: Given,
+    *,
+    captured: bool,
+    handling: str,
+    modes: bool,
+    todos: bool,
 ) -> None:
     """The form of a task that is a review of a release (`review_page`), nothing for every other one: an ordinary task
     with its prompt like a canary (`_canary_of`), which is no canary itself and takes no working mode, whose driver
     would write into it, no to-dos, whose texts its session reads, and no orchestrator session, when the request names
-    one; without a name it is handled by one session (`400 request_invalid` with the pointer). Only a
-    person's own click starts one: every agent - of a platform session, the hosted orchestrator, one connected by a
-    person - is refused (`403 mode_needs_instruction`)."""
+    one; without a name it is handled by one session (`400 request_invalid` with the pointer). A
+    person starts one, and so does the person's agent with full access - connected by the person or the hosted
+    orchestrator - with the person's own grant (`review_page.start`); no agent that acts as a session does (`403
+    mode_needs_instruction`), so that no session orders its own review."""
     if given.release_review is None:
         return
     special = given.start or given.analysis is not None or given.orchestrator or given.release_request is not None
@@ -619,7 +632,7 @@ def _check_review(
     pointers = [pointer for pointer, holds in refused.items() if holds]
     if pointers:
         raise HubError("request_invalid", detail={"pointers": pointers})
-    if principal is None or principal.kind == "agent":
+    if principal is None or not full_access(connection, principal):
         raise HubError("mode_needs_instruction")
 
 
@@ -636,7 +649,7 @@ def _release_of(
 ) -> UUID | None:
     """What the new task has to do with a release: the request it is the canary of (`_canary_of`), after the form of
     a review (`_check_review`); None for every other task."""
-    _check_review(principal, given, captured=captured, handling=handling, modes=modes, todos=todos)
+    _check_review(connection, principal, given, captured=captured, handling=handling, modes=modes, todos=todos)
     return _canary_of(connection, principal, wg_id, given, captured=captured, handling=handling)
 
 
@@ -749,23 +762,6 @@ def create_task(
             special=orchestrator or analysis is not None or release_review is not None,
             switches=switches,
         )
-        pinned, model_id = _pin_for_new_task(
-            context,
-            connection,
-            user=user,
-            wg_id=wg_id,
-            combination=combination,
-            model_id=model_id,
-            orchestrator=orchestrator,
-            # a captured task, an analysis, a task handled by an orchestrator session and a window of the agent tool
-            # (E-56, ADR-544) run the first and the second program, never the third (ADR-1027 section 13)
-            limited=captured or analysis is not None or stored_handling == handling_settings.ORCHESTRATOR,
-            window=start,
-            # the hosted orchestrator's task and an analysis get no role model (`_role_model`)
-            handling=None if orchestrator or analysis is not None else stored_handling,
-            starts=not captured,
-            now=now,
-        )
         _require_named(connection, user, wg_id, given, context.config.platform_root_key)
         _lock_and_check_fields(connection, org_id, fields_given)
         release = _release_of(
@@ -799,6 +795,25 @@ def create_task(
         )
         if again is not None:
             return Outcome(body=again)
+        # after `append_events`, so the audit lock comes before the access lock a choice of the hub takes
+        # (`agent_hub.agents.choice`): it counts every placement and choice before it, and those after it count it
+        pinned, model_id = _pin_for_new_task(
+            context,
+            connection,
+            user=user,
+            wg_id=wg_id,
+            combination=combination,
+            model_id=model_id,
+            orchestrator=orchestrator,
+            # a captured task, an analysis, a task handled by an orchestrator session and a window of the agent tool
+            # (E-56, ADR-544) run the first and the second program, never the third (ADR-1027 section 13)
+            limited=captured or analysis is not None or stored_handling == handling_settings.ORCHESTRATOR,
+            window=start,
+            # the hosted orchestrator's task and an analysis get no role model (`_role_model`)
+            handling=None if orchestrator or analysis is not None else stored_handling,
+            starts=not captured,
+            now=now,
+        )
         # no placement in the request (ADR-2431 decision 9 as amended): the main session waits for the scheduler's
         # worker, which places it right after the answer; only a person's model filters that placement, a role model is
         # a preference (ADR-1012 section 4, `load.task_model` reads `model_by_role`)
@@ -1386,11 +1401,28 @@ def _stop_hint(session: SessionRow, effects: Effects) -> None:
         effects.hint(session.device_id, CONTROL_HINT, {"session_id": str(session.id), "action": "stop"})
 
 
-def close(context: HubContext, user: UUID, task_id: UUID) -> Outcome:
+def _own_unprompted(connection: Connection, user: UUID, task_id: UUID) -> None:
+    """`409 conflict` unless `user` owns the task and it holds no prompt, which stays so until the transaction ends
+    (module docstring)."""
+    writable(connection, user, task_id)
+    connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (PROMPT_LOCK, str(task_id)))
+    found = connection.execute(
+        "SELECT owner_id, EXISTS (SELECT 1 FROM hub.event e WHERE e.task_id = t.id AND e.kind = 'prompt')"
+        " FROM hub.task t WHERE t.id = %s",
+        (task_id,),
+    ).fetchone()
+    owner, prompted = cast(tuple[UUID, bool], found)
+    if owner != user or prompted:
+        raise HubError("conflict", detail={"reason": "started" if owner == user else "owner"})
+
+
+def close(context: HubContext, user: UUID, task_id: UUID, *, unprompted: bool = False) -> Outcome:
     """`POST /v1/tasks/{task}/close` (module docstring)."""
     now = context.clock()
     actor = Actor("user", user)
     with context.pool.connection() as connection, connection.transaction():
+        if unprompted:
+            _own_unprompted(connection, user, task_id)
         task = task_for_write(connection, user, task_id)
         outcome = Outcome(body={})
         if task.state != "closed":

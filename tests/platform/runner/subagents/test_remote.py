@@ -492,6 +492,469 @@ def test_the_end_of_a_resting_remote_child_is_told_without_waking_its_parent(rig
     run(rig, body)
 
 
+@pytest.mark.parametrize(
+    ("snapshots", "asked"),
+    [
+        (("stopped",), False),  # `idle`, then `stopped`: neither `suspended` nor `stopping` was ever listed
+        (("stopping", "stopped"), False),  # `suspended` alone was skipped
+        (("stopped",), True),  # the parent's own stop, with the same skipped snapshots, is told as before
+    ],
+)
+def test_a_release_whose_suspended_snapshot_was_skipped_still_has_a_ping_of_its_own(
+    rig: Rig, snapshots: tuple[str, ...], asked: bool
+) -> None:
+    """Review 2 of #4761: the parent's device reads the hub's list in snapshots and may see the child `idle` and then
+    ended. The end's ping with the ID of the last turn, which was pinged, would be dropped as a repeat; it gets the ID
+    of a release and wakes nobody."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        assert [(ping.ping_id, ping.wake) for ping in found.pinged] == [(turns.ping_id(child, request), True)]
+        task = None
+        if asked:
+            op_id, task = await _instruct(found, parent, child, "subagent.stop")
+
+            async def stop_routed() -> bool:
+                return any(item["operation_id"] == op_id for item in await routed(found))
+
+            await until(stop_routed, "the routed stop")
+        for step in snapshots:
+            state(found, remote_children=[listed(child, parent, step)])
+            await found.controller.remote.reconcile(desired.desired)
+        if task is not None:
+            await task
+        await settle_remote(found)
+
+        assert child not in found.controller.remote.released  # `suspended` was never seen
+        _turn, end = found.pinged
+        if asked:
+            assert (end.ping_id, end.wake) == (turns.ping_id(child, request), True)
+        else:
+            assert (end.ping_id, end.wake) == (turns.released_ping_id(child, request), False)
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert len(found.pinged) == 2  # once
+        answer = await found.read(parent, {"session_id": child})
+        assert (answer["result"]["state"], answer["result"]["final_text"]) == ("stopped", "The change looks good.")
+
+    run(rig, body)
+
+
+def test_an_end_before_the_last_turns_ping_keeps_the_turns_id_and_wakes_the_parent(rig: Rig) -> None:
+    """The other side of the skipped snapshots: the child ended before this device pinged its last turn. The end's ping
+    is then the first with that turn's ID, so it is delivered and wakes the parent, as before."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        assert found.pinged == []
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert [(ping.ping_id, ping.wake) for ping in found.pinged] == [(turns.ping_id(child, request), True)]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("snapshots", [("stopped",), ("stopping", "stopped")])
+def test_an_end_after_a_failed_ping_of_the_last_turn_keeps_the_turns_id_and_wakes_the_parent(
+    rig: Rig, snapshots: tuple[str, ...]
+) -> None:
+    """Review 2 of #5080: the ping of the last turn failed, so the parent never learned of that turn. The end that
+    follows `idle` without a `suspended` snapshot is then no release: it is the first ping the parent gets with that
+    turn's ID, and it wakes the parent. Told again, it is sent once."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        record = found.controller.notify
+        failed: list[Any] = []
+
+        async def refuse(_context: Any, ping: Any) -> None:
+            failed.append(ping)
+            raise RuntimeError("the guest does not answer")
+
+        found.controller.notify = refuse
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        assert [(ping.ping_id, ping.wake) for ping in failed] == [(turns.ping_id(child, request), True)]
+        assert found.pinged == []
+        found.controller.notify = record
+        for step in snapshots:
+            state(found, remote_children=[listed(child, parent, step)])
+            await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+
+        assert child not in found.controller.remote.released  # `suspended` was never seen
+        assert [(ping.ping_id, ping.wake) for ping in found.pinged] == [(turns.ping_id(child, request), True)]
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert len(found.pinged) == 1  # once
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("lost", ["the call failed after the store", "the memory of the daemon"])
+def test_an_end_after_a_stored_ping_of_the_last_turn_has_a_ping_of_its_own(rig: Rig, lost: str) -> None:
+    """Review 2 of #5133: the ping of the last turn is stored for the parent, which has it or gets it with the next
+    flush. That the call which stored it failed afterwards, or that this daemon no longer remembers it, changes nothing
+    of that: the end with that turn's ID would be dropped as a repeat, so it has the ID of a release and wakes nobody.
+    """
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        record = found.controller.notify
+        stored: list[Any] = []
+
+        async def store(_context: Any, ping: Any) -> None:
+            await sql(
+                env,
+                "INSERT INTO runner.ping (id, session_id, kind, ref) VALUES (%s, %s, %s, %s)",
+                ping.ping_id,
+                ping.parent_session_id,
+                ping.kind,
+                ping.child_session_id,
+            )
+            stored.append(ping)
+            if lost == "the call failed after the store":
+                raise RuntimeError("the wake could not be read")
+
+        found.controller.notify = store
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        assert [(ping.ping_id, ping.wake) for ping in stored] == [(turns.ping_id(child, request), True)]
+        found.controller.notify = record
+        found.controller.remote.told.clear()
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+
+        assert child not in found.controller.remote.released  # `suspended` was never seen
+        assert [(ping.ping_id, ping.wake) for ping in found.pinged] == [(turns.released_ping_id(child, request), False)]
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert len(found.pinged) == 1  # once
+
+    run(rig, body)
+
+
+def storing(env: Any, calls: list[Any]) -> Any:
+    """A `notify` that keeps each ping for the parent once, as `pings.send.Pinger.store` does, and notes every call."""
+
+    async def notify(_context: Any, ping: Any) -> None:
+        await sql(
+            env,
+            "INSERT INTO runner.ping (id, session_id, kind, ref) VALUES (%s, %s, %s, %s) ON CONFLICT (id) DO NOTHING",
+            ping.ping_id,
+            ping.parent_session_id,
+            ping.kind,
+            ping.child_session_id,
+        )
+        calls.append(ping)
+
+    return notify
+
+
+def test_an_end_told_under_its_last_turns_id_is_told_under_it_again_after_a_restart(rig: Rig) -> None:
+    """Review 2 of #5218: the ping of the last turn failed before it was stored, so the end was told under that turn's
+    ID and is stored under it. A daemon started since finds that row beside the closed turn; it is the end's own ping,
+    not the turn's, so the end is repeated under the same ID, which the parent drops, and never as a release."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        calls: list[Any] = []
+
+        async def refuse(_context: Any, _ping: Any) -> None:
+            raise RuntimeError("the guest does not answer")
+
+        found.controller.notify = refuse
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        found.controller.notify = storing(env, calls)
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [(turns.ping_id(child, request), True)]
+        assert await env.rows("SELECT end_ping::text FROM runner.remote_child WHERE session_id = %s", child) == [
+            (turns.ping_id(child, request),)
+        ]
+
+        found.controller.remote = remote.Remote(found.controller)  # the restart
+        await settle_remote(found)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [(turns.ping_id(child, request), True)] * 2
+        assert await env.rows("SELECT id::text FROM runner.ping WHERE session_id = %s", parent) == [
+            (turns.ping_id(child, request),)
+        ]
+
+    run(rig, body)
+
+
+def test_an_end_whose_ping_id_could_not_be_kept_is_told_by_the_next_tick(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5244: the write that keeps the ID of the end fails for a moment. Nothing was told then, so the end
+    is neither marked as pinged nor taken out of `closing`: the tick after it keeps the ID and tells the end, once."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        calls: list[Any] = []
+        found.controller.notify = storing(env, calls)
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        turn = (turns.ping_id(child, request), True)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [turn]
+
+        broken = "UPDATE runner.no_such_table SET end_ping = %s, end_release = %s WHERE session_id = %s"
+        monkeypatch.setattr(remote, "_KEEP_END", broken)  # the store does not take the write
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [turn]  # the end is not told without its kept ID
+        assert await env.rows("SELECT end_ping::text FROM runner.remote_child WHERE session_id = %s", child) == [
+            (None,)
+        ]
+        assert child in found.controller.remote.closing
+        assert f"{child}:end" not in found.controller.remote.pinged
+
+        monkeypatch.undo()  # the store answers again
+        await found.controller.remote.tick()
+        end = (turns.released_ping_id(child, request), False)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [turn, end]
+        assert await env.rows("SELECT end_ping::text FROM runner.remote_child WHERE session_id = %s", child) == [
+            (end[0],)
+        ]
+        assert child not in found.controller.remote.closing
+        await found.controller.remote.tick()
+        assert len(calls) == 2  # once
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("kept_by", ["this runner", "a runner before the release was kept"])
+@pytest.mark.parametrize("told_as", ["a release", "its last turn"])
+def test_a_told_end_is_sent_as_kept_when_an_instruction_was_handed_over_since(
+    rig: Rig, told_as: str, kept_by: str
+) -> None:
+    """Review of #5244: the end was told and its ID kept. An instruction of the child is marked as handed over after
+    that, so a daemon started since computes the IDs of the end from that instruction. It sends the kept ID all the
+    same, as a release or not as it was kept: the parent drops the repeat, and no second ping of the end wakes it.
+    Review 2 of #5338: an end a runner kept without its release (`end_release` NULL) is a release by its kept ID, which
+    is made of the instruction of then, not of the one handed over since."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        calls: list[Any] = []
+
+        async def refuse(_context: Any, _ping: Any) -> None:
+            raise RuntimeError("the guest does not answer")
+
+        # the ping of the last turn is stored (the end is a release then), or it failed (the end has its ID)
+        found.controller.notify = storing(env, calls) if told_as == "a release" else refuse
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        calls.clear()
+        found.controller.notify = storing(env, calls)
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        if told_as == "a release":
+            end = (turns.released_ping_id(child, request), False)
+        else:
+            end = (turns.ping_id(child, request), True)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [end]
+        assert await env.rows(
+            "SELECT end_ping::text, end_release FROM runner.remote_child WHERE session_id = %s", child
+        ) == [(end[0], told_as == "a release")]
+        if kept_by != "this runner":
+            await sql(env, "UPDATE runner.remote_child SET end_release = NULL WHERE session_id = %s", child)
+
+        later = uuid7()
+        await sql(
+            env,
+            "INSERT INTO runner.subagent_instruction (operation_id, child_session_id, parent_session_id, created_at,"
+            " delivered_at) SELECT %s, child_session_id, parent_session_id, created_at + interval '1 second',"
+            " created_at + interval '1 second' FROM runner.subagent_instruction WHERE operation_id = %s",
+            later,
+            request,
+        )
+        found.controller.remote = remote.Remote(found.controller)  # the restart
+        await settle_remote(found)
+        assert found.controller.remote.closing == {}  # the end was taken up, with the later instruction
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [end, end]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("listed_ping", ["after the turn's end", "before it"])
+def test_an_end_after_a_last_turn_the_hubs_listed_ping_told_has_a_ping_of_its_own_after_a_restart(
+    rig: Rig, listed_ping: str
+) -> None:
+    """Review 1 of #5218: the hub listed the end of the last turn before this device handled it, so its ping, stored
+    with the hub's ID as its own, told that turn and no row has the turn's ID (`pings.same_end.told`). A daemon started
+    since reads that ping as the turn's: the end under the turn's ID would be dropped in the same way, so it has the ID
+    of a release. A listed ping stored before the turn's end told an earlier end: the turn's ping failed, nothing told
+    the turn, and the end keeps the turn's ID and wakes the parent."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        hub_ping = uuid7()
+
+        async def by_the_hub(_context: Any, ping: Any) -> None:
+            await sql(
+                env,
+                "INSERT INTO runner.ping (id, session_id, kind, ref, hub_id, created_at) SELECT %s, %s, %s, %s, %s,"
+                " ended_at + %s::interval FROM runner.subagent_instruction WHERE operation_id = %s",
+                hub_ping,
+                ping.parent_session_id,
+                ping.kind,
+                ping.child_session_id,
+                hub_ping,
+                "0 seconds" if listed_ping == "after the turn's end" else "-1 seconds",
+                request,
+            )
+            if listed_ping == "before it":
+                raise RuntimeError("the guest does not answer")
+            # else: the listed ping told this end, and no second one is stored
+
+        found.controller.notify = by_the_hub
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        assert await env.rows("SELECT id::text FROM runner.ping WHERE session_id = %s", parent) == [(hub_ping,)]
+
+        calls: list[Any] = []
+        found.controller.notify = storing(env, calls)
+        found.controller.remote = remote.Remote(found.controller)  # the restart: the memory of the told turn is gone
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await settle_remote(found)
+        if listed_ping == "after the turn's end":
+            end = (turns.released_ping_id(child, request), False)
+        else:
+            end = (turns.ping_id(child, request), True)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [end]
+        await found.controller.remote.tick()
+        assert len(calls) == 1  # once
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("restart", ["before the end", "after the end was told"])
+def test_a_stop_the_parent_asked_for_is_no_release_after_a_restart(rig: Rig, restart: str) -> None:
+    """Review 2 of #5218: the last turn's ping is stored and the parent stops the child itself. A daemon started since
+    no longer remembers the stop (`asked`); the child's row does, so the end keeps the turn's ID and no ping of a
+    release reaches the parent for a stop it asked for."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events = Events(found)
+        parent, child, request = await placed_elsewhere(found)
+        desired = found.ops.kit.session_env
+        calls: list[Any] = []
+        found.controller.notify = storing(env, calls)
+        state(found, remote_children=[listed(child, parent)])
+        await found.controller.remote.reconcile(desired.desired)
+        await events.mark(child, request)
+        await events.output(child, "The change looks good.", "msg_a")
+        await events.end(child, request)
+        await settle_remote(found)
+        state(found, remote_children=[listed(child, parent, "idle")])
+        await found.controller.remote.reconcile(desired.desired)
+        assert [(ping.ping_id, ping.wake) for ping in calls] == [(turns.ping_id(child, request), True)]
+        op_id, task = await _instruct(found, parent, child, "subagent.stop")
+
+        async def stop_routed() -> bool:
+            return any(item["operation_id"] == op_id for item in await routed(found))
+
+        await until(stop_routed, "the routed stop")
+        if restart == "before the end":
+            found.controller.remote = remote.Remote(found.controller)
+        state(found, remote_children=[listed(child, parent, "stopped")])
+        await found.controller.remote.reconcile(desired.desired)
+        await task
+        await settle_remote(found)
+        if restart != "before the end":
+            found.controller.remote = remote.Remote(found.controller)
+            await settle_remote(found)
+        assert not found.controller.remote.asked  # the memory of the stop is gone
+        told = {(ping.ping_id, ping.wake) for ping in calls}
+        assert told == {(turns.ping_id(child, request), True)}
+        assert await env.rows("SELECT id::text FROM runner.ping WHERE session_id = %s", parent) == [
+            (turns.ping_id(child, request),)
+        ]
+
+    run(rig, body)
+
+
 def test_the_result_and_the_ping_of_a_remote_child_come_from_the_inbox(rig: Rig) -> None:
     async def body(env: Any) -> None:
         found = await setup(env)
@@ -1325,7 +1788,7 @@ def test_a_child_placed_here_starts_with_its_listed_request_and_answers_its_acce
         }
         assert [(item["operation_id"], item["step"]) for item in await routed(found)] == [(request, "accepted")]
         assert any(f"remote started child_session_id={child}" in line for line in found.lines)
-        # listed again before the hub saw the acceptance: answered again, never started twice
+        # listed again before the hub saw the acceptance: that answer is under way, and it is never started twice
         event = (await env.rows("SELECT event_id::text FROM runner.child_params WHERE operation_id = %s", request))[0][
             0
         ]
@@ -1333,7 +1796,7 @@ def test_a_child_placed_here_starts_with_its_listed_request_and_answers_its_acce
         await found.controller.reconcile(placed_state(found, child, prompts, "working"), Book())
         await asyncio.wait([found.controller.remote.placing[child]])
         assert len([1 for name, _v in found.guest.calls if name == "create_session"]) == 1
-        assert [(item["operation_id"], item["step"]) for item in await routed(found)] == [(request, "accepted")] * 2
+        assert [(item["operation_id"], item["step"]) for item in await routed(found)] == [(request, "accepted")]
         # nothing listed for a running child: nothing to hand over
         done = found.controller.remote.placing[child]
         await found.controller.reconcile(placed_state(found, child, [], "idle"), Book())
@@ -1642,6 +2105,65 @@ def test_a_hand_over_is_retried_only_when_it_may_succeed_and_refused_for_good_ot
         assert answered[1:] == [(op, "refused", "not_found"), (later, "refused", "not_found")]
         for item in await routed(found):
             assert SCHEMAS.errors("outbox/child_prompt.json", item) == []
+
+    run(rig, body)
+
+
+def test_an_answer_is_written_once_while_the_hub_does_not_have_it(rig: Rig) -> None:
+    """The hub lists an instruction until the answer arrived. Red before: every device state until then wrote the answer
+    again, so the outbox of a device with a backlog grew by the answers themselves."""
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        events, child, request = await placed_here(found)
+        await found.state(child, "prompt_delivering")
+        await found.state(child, "prompt_accepted", prompt_id=request)
+        await turn_ends(found, child)
+        await settle_turn(found)
+        remote_ = found.controller.remote
+        taken, missing = uuid7(), uuid7()
+        [(first,)] = await env.rows("SELECT event_id::text FROM runner.child_params WHERE operation_id = %s", request)
+        event = await events.params(
+            taken, "subagent.instruct", {"session_id": child, "prompt": "x"}, parent=ELSEWHERE_PARENT
+        )
+        prompts: list[dict[str, Any]] = [
+            {"operation_id": request, "params_event_id": first, "triggered_by": OWNER},
+            {"operation_id": missing, "params_event_id": uuid7(), "triggered_by": None},
+            {"operation_id": taken, "params_event_id": event, "triggered_by": None},
+        ]
+        wanted = placed_state(found, child, prompts, "idle")
+
+        async def reconciled() -> list[tuple[str, str]]:
+            await found.controller.reconcile(wanted, Book())
+            await asyncio.wait([remote_.placing[child]])
+            return [(item["operation_id"], item["step"]) for item in await routed(found)]
+
+        async def acknowledged() -> None:
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_state(conn, outbox.PUSHED, str(await outbox.head(conn)))
+
+        # the start answered the request: nothing is written again while that answer is under way
+        assert await reconciled() == [(request, "accepted")]
+        await pull(env)
+        await reconciled()
+        found.env.clock.now += remote.PARAMS_WAIT_S
+        answers = [(request, "accepted"), (missing, "refused"), (taken, "accepted")]
+        assert await reconciled() == answers
+        for _state in range(3):
+            assert await reconciled() == answers
+        assert [entry[1] for entry in guest(found).registered()] == [taken]
+        # the hub has the answers and lists the request all the same: it is answered again, once
+        await acknowledged()
+        prompts[:] = prompts[:1]
+        wanted = placed_state(found, child, prompts, "idle")
+        assert await reconciled() == [*answers, (request, "accepted")]
+        assert await reconciled() == [*answers, (request, "accepted")]
+        # what the hub no longer lists is forgotten
+        assert set(remote_.answered) == {request}
+        # a hub that takes no such item gets none, and nothing counts as answered
+        state(found, moving=False)
+        await remote_._answer(taken, child, remote.ACCEPTED)
+        assert taken not in remote_.answered
 
     run(rig, body)
 
@@ -2520,6 +3042,7 @@ def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig
         # a job of the child starts (the runs of the work VM manager, a stand-in without VMs): reported once while the
         # hub's listing may still predate it
         vms = object.__new__(WorkVms)
+        vms.older = {}
         vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
         workvm_service.install(env.context, vms)
         await remote_.tick()
@@ -2549,6 +3072,272 @@ def test_the_device_of_a_placed_child_reports_whether_a_job_runs_for_it(rig: Rig
     run(rig, body)
 
 
+def test_the_device_of_a_placed_child_reports_the_jobs_of_the_sessions_below_it(rig: Rig) -> None:
+    """ADR-093 addendum PR-5503: a child of the placed child runs beside it, so the hub gets no report of its own; its
+    job is reported with the placed child. A job of a session that is not below it is not."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+        from agent_runner.workvm.manager import WorkVms  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, _request = await placed_here(found)
+        grand, great, apart = uuid7(), uuid7(), uuid7()
+        for sid, parent, depth in ((grand, child, 2), (great, grand, 3), (apart, uuid7(), 2)):
+            await sql(
+                env,
+                "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, parent_id, depth, state, created_at)"
+                " SELECT %s, task_id, org_id, wg_id, vm_id, %s, %s, 'suspended', now() FROM runner.session"
+                " WHERE id = %s",
+                sid,
+                parent,
+                depth,
+                child,
+            )
+        vms = object.__new__(WorkVms)
+        vms.older = {}
+        workvm_service.install(env.context, vms)
+
+        async def reported(job_of: str | None, *, listed: bool) -> list[bool]:
+            """What the device reports in all, after `job_of` runs a job and the hub lists the child."""
+            identity = SimpleNamespace(session_id=job_of)
+            vms.runs = {} if job_of is None else {"job-1": SimpleNamespace(identity=identity)}  # type: ignore[dict-item]
+            entry = {"session_id": child, "parent_elsewhere": True, **({"jobs": True} if listed else {})}
+            state(found, sessions=[entry])
+            await found.controller.remote.report_jobs()
+            return [bool(b["jobs"]) for kind, b in await found.ops.outbox() if "jobs" in b]
+
+        assert await reported(apart, listed=False) == []
+        assert await reported(great, listed=False) == [True]
+        assert await reported(grand, listed=True) == [True]
+        assert await reported(None, listed=True) == [True, False]
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("where", ["own_vm", "vm_below", "task_vm"])
+def test_a_job_from_before_a_restart_of_the_daemon_is_reported_until_its_work_vm_says_it_ended(  # noqa: PLR0915
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """ADR-093 addendum PR-5608: the daemon that started the job is gone, so its work VM is asked. Until it answered,
+    what the hub lists stays, and an unreadable answer is no end."""
+
+    async def body(env: Any) -> None:  # noqa: PLR0915 - one daemon, asked again and again
+        from agent_runner.workvm import manager  # noqa: PLC0415
+        from agent_runner.workvm import records as workvm_records  # noqa: PLC0415
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+        from agent_runner.workvm.jobs import WorkVmError  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, _request = await placed_here(found)
+        grand = uuid7()
+        await sql(
+            env,
+            "INSERT INTO runner.session (id, task_id, org_id, wg_id, vm_id, parent_id, depth, state, created_at)"
+            " SELECT %s, task_id, org_id, wg_id, vm_id, id, 2, 'suspended', now() FROM runner.session WHERE id = %s",
+            grand,
+            child,
+        )
+        task = (await found.stored(child)).task_id
+        owner = {"own_vm": child, "vm_below": grand, "task_vm": None}[where]
+        old = SimpleNamespace(
+            id="wvm-old", scope="task" if owner is None else "session", state="running", task_id=task, session_id=owner
+        )
+        apart = SimpleNamespace(id="wvm-apart", scope="session", state="running", task_id=task, session_id=uuid7())
+        listed_vms = {vm.id: vm for vm in (old, apart)}
+        answer: Any = asyncio.get_running_loop().create_future()
+        asked: list[str] = []
+
+        async def every(_db: Any, *_states: str) -> list[Any]:
+            return list(listed_vms.values())
+
+        async def get(_db: Any, workvm_id: str) -> Any:
+            return listed_vms[workvm_id]
+
+        async def jobs(vm: Any) -> list[dict[str, Any]]:
+            asked.append(vm.id)
+            found_ = await answer if isinstance(answer, asyncio.Future) else answer
+            if isinstance(found_, Exception):
+                raise found_
+            return [{"job_id": "job-old", "state": found_}]
+
+        monkeypatch.setattr(workvm_records, "every", every)
+        monkeypatch.setattr(workvm_records, "get", get)
+        vms: Any = object.__new__(manager.WorkVms)
+        vms.runs, vms.older, vms._jobs = {}, None, jobs
+        vms.deps = SimpleNamespace(db=env.pool, log=found.lines.append)
+        workvm_service.install(env.context, vms)
+
+        async def reported(*, listed: bool) -> list[bool]:
+            """What the device reports in all once the question this look asked is answered."""
+            entry = {"session_id": child, "parent_elsewhere": True, **({"jobs": True} if listed else {})}
+            state(found, sessions=[entry])
+            await found.controller.remote.report_jobs()
+            if not isinstance(answer, asyncio.Future) or answer.done():
+                while any(one.question is not None for one in vms.older.values()):
+                    await asyncio.sleep(0)
+            return [bool(b["jobs"]) for _kind, b in await found.ops.outbox() if "jobs" in b]
+
+        assert await reported(listed=True) == []  # asked, no answer yet
+        assert await reported(listed=False) == []
+        assert vms.older["wvm-old"].question is not None
+        answer.set_result(WorkVmError("workvm_unreachable"))
+        assert await reported(listed=True) == []
+        monkeypatch.setattr(manager, "OLDER_AGAIN_SECONDS", 0.0)
+        answer = WorkVmError("workvm_unreachable")
+        assert await reported(listed=True) == []
+        assert asked == ["wvm-old", "wvm-old"]  # unreadable a second time: one line all the same (below)
+        answer = "running"
+        assert await reported(listed=True) == []
+        assert await reported(listed=False) == [True]
+        answer = "exited"
+        assert await reported(listed=True) == [True]  # the look that asks still has the last answer
+        assert await reported(listed=True) == [True, False]
+        count = len(asked)
+        assert await reported(listed=False) == [True, False]
+        assert set(asked) == {"wvm-old"}
+        assert len(asked) == count  # it runs only jobs of this daemon from now on
+        assert sum("older_jobs_unknown workvm_id=wvm-old" in line for line in found.lines) == 1
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("now", [None, "stopped"])
+def test_a_work_vm_from_before_the_daemon_that_runs_no_more_has_no_job_and_is_not_asked(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, now: str | None
+) -> None:
+    """Its jobs ended with it: once its row is gone (None) or says that it no longer runs, an unreadable answer before
+    counts no longer, and the VM is asked neither then nor later."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import manager  # noqa: PLC0415
+        from agent_runner.workvm import records as workvm_records  # noqa: PLC0415
+        from agent_runner.workvm.jobs import WorkVmError  # noqa: PLC0415
+
+        old: Any = SimpleNamespace(id="wvm-old", scope="task", state="running", task_id="task", session_id=None)
+        row: Any = old
+        asked: list[str] = []
+        lines: list[str] = []
+
+        async def get(_db: Any, _workvm_id: str) -> Any:
+            return row
+
+        async def jobs(vm: Any) -> list[dict[str, Any]]:
+            asked.append(vm.id)
+            raise WorkVmError("workvm_unreachable")
+
+        monkeypatch.setattr(workvm_records, "get", get)
+        monkeypatch.setattr(manager, "OLDER_AGAIN_SECONDS", 0.0)
+        vms: Any = object.__new__(manager.WorkVms)
+        vms.runs, vms.older, vms._jobs = {}, {old.id: manager.Older(old)}, jobs
+        vms.deps = SimpleNamespace(db=env.pool, log=lines.append)
+
+        assert vms.older_job("task", set()) is None
+        await vms.older[old.id].question
+        assert vms.older[old.id].runs is True
+        row = None if now is None else SimpleNamespace(**{**vars(old), "state": now})
+        assert vms.older_job("task", set()) is True  # the look that asks still has the last answer
+        await vms.older[old.id].question
+        assert vms.older == {}
+        assert vms.older_job("task", set()) is False
+        assert asked == ["wvm-old"]
+        assert sum("older_jobs_unknown" in line for line in lines) == 1
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("case", ["no_child_left", "each_child_has_a_job"])
+def test_the_tick_forgets_a_work_vm_from_before_the_daemon_that_no_child_asks_for(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """ADR-093 addendum PR-5764: the last placed child left, or each one has a job of this daemon, so nobody asks for
+    the VMs of the daemon before. One that is gone leaves the memory with the next look of the tick, 5 s apart."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import manager  # noqa: PLC0415
+        from agent_runner.workvm import records as workvm_records  # noqa: PLC0415
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+
+        found = await setup(env)
+        _events, child, _request = await placed_here(found)
+        # the VM of a task no child here belongs to: it is never asked for its jobs
+        running: list[Any] = [
+            SimpleNamespace(id="wvm-old", scope="task", state="running", task_id=uuid7(), session_id=None)
+        ]
+        looks: list[int] = []
+
+        async def every(_db: Any, *_states: str) -> list[Any]:
+            looks.append(len(running))
+            return list(running)
+
+        monkeypatch.setattr(workvm_records, "every", every)
+        vms: Any = object.__new__(manager.WorkVms)
+        vms.runs, vms.older = {}, None
+        vms.deps = SimpleNamespace(db=env.pool, log=found.lines.append)
+        workvm_service.install(env.context, vms)
+        entry: dict[str, Any] = {"session_id": child, "parent_elsewhere": True}
+        state(found, sessions=[entry])
+        remote_ = found.controller.remote
+        await remote_.tick()
+        assert set(vms.older) == {"wvm-old"}
+
+        if case == "no_child_left":
+            state(found, sessions=[])
+        else:
+            vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}
+        running.clear()
+        await remote_.tick()
+        assert set(vms.older) == {"wvm-old"}  # the last look is less than 5 s ago
+        monkeypatch.setattr(manager, "OLDER_AGAIN_SECONDS", 0.0)
+        await remote_.tick()
+        assert vms.older == {}
+        await remote_.tick()
+        assert looks == [1, 0]  # nothing is left to look for
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("begun", [True, False])
+def test_a_question_for_a_job_from_before_the_daemon_ends_with_the_loop(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, begun: bool
+) -> None:
+    """A VM that does not answer keeps no task after the daemon's loop that asked, begun or not."""
+
+    async def body(env: Any) -> None:
+        from agent_runner.workvm import manager  # noqa: PLC0415
+        from agent_runner.workvm import records as workvm_records  # noqa: PLC0415
+        from agent_runner.workvm import service as workvm_service  # noqa: PLC0415
+
+        found = await setup(env)
+        old: Any = SimpleNamespace(id="wvm-old", scope="task", state="running", task_id="task", session_id=None)
+        asked = asyncio.Event()
+
+        async def get(_db: Any, _workvm_id: str) -> Any:
+            return old
+
+        async def jobs(_vm: Any) -> list[dict[str, Any]]:
+            asked.set()
+            await asyncio.Event().wait()
+            return []
+
+        monkeypatch.setattr(workvm_records, "get", get)
+        vms: Any = object.__new__(manager.WorkVms)
+        vms.runs, vms.older, vms._jobs = {}, {old.id: manager.Older(old)}, jobs
+        vms.deps = SimpleNamespace(db=env.pool, log=found.lines.append)
+        workvm_service.install(env.context, vms)
+        assert vms.older_job("task", set()) is None
+        question = vms.older[old.id].question
+        if begun:
+            await asyncio.wait_for(asked.wait(), 5)
+        stopping = asyncio.Event()
+        stopping.set()
+        await found.controller.loop(stopping)
+        assert question.cancelled()
+        assert vms.older[old.id].question is None
+
+    run(rig, body)
+
+
 def test_a_jobs_report_never_restates_a_state_older_than_a_transition_before_it(rig: Rig) -> None:
     """Review of #675: the state is read and the report enqueued under the child's row lock, the lock of every
     transition of the session service: a transition under way is waited for and comes first."""
@@ -2562,6 +3351,7 @@ def test_a_jobs_report_never_restates_a_state_older_than_a_transition_before_it(
         _events, child, _request = await placed_here(found)
         state(found, sessions=[{"session_id": child, "parent_elsewhere": True}])
         vms = object.__new__(WorkVms)
+        vms.older = {}
         vms.runs = {"job-1": SimpleNamespace(identity=SimpleNamespace(session_id=child))}  # type: ignore[dict-item]
         workvm_service.install(env.context, vms)
         session_env = found.ops.kit.session_env

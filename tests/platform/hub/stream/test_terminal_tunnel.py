@@ -21,6 +21,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.requests import store
 from agent_hub.terminal import routes
 from agent_hub.vnc import relay
+from agent_runner.terminal.requests import ATTACH_HEADER, HELD_HEADER
 from tests.platform.hub.conftest import HubHarness, SigningKey, contracts_registry
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.operations.test_release_records import BASE, START
@@ -44,10 +45,10 @@ def _request(desk: Desk, user: Actor, session: str, *, device: Actor | None = No
     return str(envelope["header"]["id"])
 
 
-def _connect(live: LiveHub, key: SigningKey, path: str) -> ClientConnection:
+def _connect(live: LiveHub, key: SigningKey, path: str, extra: dict[str, str] | None = None) -> ClientConnection:
     opener = ws_connect(
         f"ws://127.0.0.1:{live.port}{path}",
-        additional_headers=signed_headers(key, live.clock, path),
+        additional_headers={**signed_headers(key, live.clock, path), **(extra or {})},
         open_timeout=10,
         max_size=2**20,
     )
@@ -189,6 +190,62 @@ def test_nobody_else_and_nothing_else_joins(hub: HubHarness, live: LiveHub, desk
         connection.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", (session,))
     _refused(live, _user(writer), path)  # the session ended
     assert _audit(hub, request_id) == []
+
+
+def _attaches(hub: HubHarness, session: str) -> int | None:
+    with hub.pool.connection() as connection:
+        row = connection.execute("SELECT terminal_attaches FROM hub.session WHERE id = %s", (session,)).fetchone()
+    assert row is not None
+    return None if row[0] is None else int(row[0])
+
+
+def _held(end: ClientConnection) -> str | None:
+    """The terminal the hub says it holds the task for, in its answer to the device's join."""
+    assert end.response is not None
+    return end.response.headers.get(HELD_HEADER)
+
+
+def test_the_hub_keeps_the_terminal_before_it_pairs_anybody(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    """ADR-4681 section 8: the person waits in the tunnel; once both ends are paired the number is stored."""
+    writer = desk.scene.writer
+    _task, session = desk.scene.start_session(desk.scene.device)
+    request_id = _request(desk, writer, session)
+    client_end = _connect(live, _user(writer), f"/v1/sessions/{session}/terminal/{request_id}")
+    path = f"/v1/device/terminal/{request_id}"
+    assert _attaches(hub, session) is None
+    device_end = _connect(live, _device(desk), path, {ATTACH_HEADER: f"{session}:5"})
+    assert _held(device_end) == "5"  # the device learns that it is stored, and starts nothing without that
+    for end in (client_end, device_end):
+        assert json.loads(end.recv(timeout=10))["session"] == session
+        assert _attaches(hub, session) == 5
+    client_end.close()
+    with pytest.raises(ConnectionClosed):
+        device_end.recv(timeout=10)
+    assert _attaches(hub, session) == 5  # only a report of the session at rest ends it
+    # an earlier one joins later; an older runner names none
+    for extra, held in (({ATTACH_HEADER: f"{session}:4"}, "4"), (None, None)):
+        joined = _connect(live, _device(desk), f"/v1/device/terminal/{_request(desk, writer, session)}", extra)
+        assert _held(joined) == held
+        assert _attaches(hub, session) == 5
+
+
+def test_a_join_for_no_session_of_the_device_is_refused(hub: HubHarness, live: LiveHub, desk: Desk) -> None:
+    writer = desk.scene.writer
+    task, session = desk.scene.start_session(desk.scene.device)
+    _other, elsewhere = desk.scene.start_session(desk.scene.other_device)
+    request_id = _request(desk, writer, session)
+    path = f"/v1/device/terminal/{request_id}"
+    child = _child(hub, session)
+    wrong = [f"{elsewhere}:1", f"{child}:1", f"{uuid7()}:1", f"{session}:0", f"{session}:x", f"{session}", "x:1", ""]
+    for named in (*wrong, f"{session}:2147483648"):
+        with pytest.raises(InvalidStatus) as refused:
+            _connect(live, _device(desk), path, {ATTACH_HEADER: named})
+        assert refused.value.response.status_code == 403
+    with hub.pool.connection() as connection, connection.transaction():
+        connection.execute("UPDATE hub.task SET state = 'closed', closed_at = now() WHERE id = %s", (task,))
+    with pytest.raises(InvalidStatus):
+        _connect(live, _device(desk), path, {ATTACH_HEADER: f"{session}:1"})
+    assert [_attaches(hub, found) for found in (session, elsewhere, child)] == [None, None, None]
 
 
 def test_a_person_who_lost_the_right_on_the_task_is_refused(hub: HubHarness, live: LiveHub, desk: Desk) -> None:

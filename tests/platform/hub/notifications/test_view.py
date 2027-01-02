@@ -107,9 +107,11 @@ V4 = "6f1c1a52-3b5e-4c8f-9a0d-2d6c1e7b9f10"
         ("model.access_none", "2026-12-14T21:40:00.000Z", {"until": "2026-12-14T21:40:00.000Z"}),
         ("model.access_none", "x", None),
         ("model.access_none", None, {"until": None}),
-        # ADR-2852: the measuring run that stands still
+        # ADR-2852: the measuring run that stands still, and no more
         ("measuring.standstill", ID, {"run": ID}),
         ("measuring.standstill", "x", None),
+        ("measuring.standstill_over", ID, {"run": ID}),
+        ("measuring.standstill_over", "x", None),
         # ADR-4979: the red phase, its causes and the branch; a name out of form has no detail
         (
             "branch.red",
@@ -201,6 +203,7 @@ ORG_TARGET = {"kind": "org", "org": ORG}
         ("model.access_none", (ORG, None, None), "2026-12-14T21:40:00.000Z", ORG_TARGET),
         # the page of the organization's measuring runs, not the task they belong to (ADR-2852)
         ("measuring.standstill", (ORG, WG, TASK), ID, {"kind": "measuring", "org": ORG}),
+        ("measuring.standstill_over", (ORG, WG, TASK), ID, {"kind": "measuring", "org": ORG}),
         # the page of everything behind the red branches of the repository (ADR-4979)
         (
             "branch.red",

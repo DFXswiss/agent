@@ -12,10 +12,11 @@
 - `open`: the tasks of the person among the counted workgroups that match every filter of the request (state, status,
   urgency, person, topic, overview or situation, "My tasks" and the query) and whose status is `todo` or
   `inProgress` - the open tasks, as `by_status` counts them; `active`: those of them whose agent works now (state
-  `starting` or `working`). The counts are the hub's over the whole table, never over a page of a list.
+  `working`; a task that starts or waits is not active, ADR-4759). The counts are the hub's over the whole table, never
+  over a page of a list.
 - `by_work_state` (contracts/changes/DFX-WORK-STATES.md): those open tasks per task state of the design DFX Work, read
   from their attention record with the mapping of `by_work_state` of the counters (`work_state_clause`, the records
-  `agent_hub.attention.derive.work_state_of` gives each state); a task without a record yet counts in none, so the five
+  `agent_hub.attention.derive.work_state_of` gives each state); a task without a record yet counts in none, so they
   add up to `open` at most.
 - Order: the most open tasks first, then the person's ID; at most `PEOPLE_MAX` people, `complete` false when there
   are more.
@@ -36,7 +37,7 @@ import psycopg
 
 from agent_hub.attention.derive import WORK_STATES
 from agent_hub.attention.read import work_state_clause
-from agent_hub.sessions.derive import STARTING, WORKING
+from agent_hub.sessions.derive import WORKING
 from agent_hub.tasks.fields import COMPLETED, STATUSES
 
 Connection = psycopg.Connection[Any]
@@ -44,8 +45,8 @@ Condition = tuple[list[str], list[Any]]
 
 OPEN_STATUSES = tuple(status for status in STATUSES if status != COMPLETED)
 """The statuses of an open task: `todo` and `inProgress`."""
-ACTIVE_STATES = (STARTING, WORKING)
-"""The states of a task whose agent works now."""
+ACTIVE_STATES = (WORKING,)
+"""The states of a task whose agent works now; a start is a wait (ADR-4759)."""
 PEOPLE_MAX = 200
 """The people one answer names at most (`complete` says whether those are all)."""
 _SUBJECT = "coalesce(t.assignee_id, t.owner_id)"

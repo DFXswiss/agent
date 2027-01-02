@@ -70,6 +70,10 @@
       "group": "agent"
     },
     {
+      "action": "agent.proof",
+      "group": "agent"
+    },
+    {
       "action": "agent.register",
       "group": "agent"
     },
@@ -456,6 +460,14 @@
     {
       "action": "branch.red",
       "group": "pr"
+    },
+    {
+      "action": "branch.repair",
+      "group": "pr"
+    },
+    {
+      "action": "org.repair_owner",
+      "group": "org"
     },
     {
       "action": "github.quota_wait",
@@ -930,11 +942,19 @@
       "group": "read"
     },
     {
+      "action": "read.me.attention.organizations",
+      "group": "read"
+    },
+    {
       "action": "read.me.attention.summary",
       "group": "read"
     },
     {
       "action": "read.me.open_steps",
+      "group": "read"
+    },
+    {
+      "action": "read.me.release_reviews",
       "group": "read"
     },
     {
@@ -2026,6 +2046,10 @@
       "group": "task"
     },
     {
+      "action": "task.standstill",
+      "group": "task"
+    },
+    {
       "action": "read.modes",
       "group": "read"
     },
@@ -2063,6 +2087,10 @@
     },
     {
       "action": "log.trust",
+      "group": "log"
+    },
+    {
+      "action": "log.agent_access",
       "group": "log"
     },
     {
@@ -2147,6 +2175,14 @@
     },
     {
       "action": "vnc.close",
+      "group": "device_request"
+    },
+    {
+      "action": "browser_operate.connect",
+      "group": "device_request"
+    },
+    {
+      "action": "browser_operate.close",
       "group": "device_request"
     },
     {

@@ -61,6 +61,24 @@ def test_tasks_of_an_assigned_workgroup(world: World, fleet: Fleet) -> None:
     assert [row["task_id"] for row in idle["tasks"]] == [first]
 
 
+def test_the_filter_lists_what_the_row_says(world: World, fleet: Fleet) -> None:
+    """A runner of before ADR-4759 reads `state`, which says `scheduling` for a task that waits or is unknown: its
+    filter `scheduling` finds them. A runner that knows these states asks for each by its name."""
+    scene = org_device_scene(world)
+    states = ("scheduling", "pending", "unknown", "working")
+    made = {state: add_task(scene, state=state, offset_us=n) for n, state in enumerate(states)}
+    client = fleet.client(scene.device)
+
+    def listed(state: str) -> dict[str, tuple[str, str]]:
+        answer = client.get(f"/v1/device/workgroups/{scene.wg}/tasks", params={"state": state}).json()
+        return {row["task_id"]: (row["state"], row["task_state"]) for row in answer["tasks"]}
+
+    assert listed("scheduling") == {made[state]: ("scheduling", state) for state in states[:3]}
+    assert listed("pending") == {made["pending"]: ("scheduling", "pending")}
+    assert listed("unknown") == {made["unknown"]: ("scheduling", "unknown")}
+    assert listed("working") == {made["working"]: ("working", "working")}
+
+
 def test_a_task_row_names_the_stored_agent_program(world: World, fleet: Fleet) -> None:
     """`agent_program` of both reads (contracts/changes/TASK-AGENT-PROGRAM.md) is the column `task.agent_program`: what
     the placement derives for a task without a combination, and the program of a combination once the task has one."""
@@ -193,6 +211,29 @@ def test_runner_outdated_reads_in_the_form_the_device_knows(world: World, fleet:
         (other, "label_forbidden"),
         (merge, "runner_outdated" if known else "rights_denied"),  # the code of a merge without facts before
     ]
+
+
+def test_the_statement_maps_every_type_as_the_hub_does() -> None:
+    """`compat.other_fallbacks`, which the statement of the operations reads, names the same code as
+    `compat.device_code` for every operation type, also for one without an entry."""
+    others = compat.other_fallbacks()
+    types = {name for fact in compat.FACTS.values() for name in fact.types} | {"github.push"}
+    assert others
+    for op_type in types:
+        expected = compat.device_code(compat.CODE, knows=False, op_type=op_type)
+        assert others.get(op_type, compat.FALLBACK) == expected
+
+
+def test_a_task_without_operations_lists_none(world: World, fleet: Fleet) -> None:
+    scene = org_device_scene(world)
+    task, session = scene.start_session()
+    with fleet.hub.pool.connection() as connection, connection.transaction():
+        found = connection.execute("SELECT count(*) FROM hub.operation WHERE task_id = %s", (task,)).fetchone()
+    assert found == (0,)
+    answer = fleet.client(scene.device).get(f"/v1/device/tasks/{task}")
+    assert answer.headers["content-type"] == "application/json"
+    assert answer.json()["operations"] == []
+    assert [row["session_id"] for row in answer.json()["sessions"]] == [session]
 
 
 def test_task_refusals(world: World, fleet: Fleet) -> None:

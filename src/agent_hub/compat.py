@@ -26,7 +26,8 @@ field it also fails when the hub accepts that registration from a device that an
   keeps the check's own code (H3b: `params_invalid`), never `CODE`;
 - `OUTDATED`: the hub cannot judge an operation of `types` without it and letting it pass would be unsafe, so such a
   registration without it is `rejected` with `CODE` (`label_ci`, ADR-983; `merge_release`, the release merge of the
-  ADR-695 addendum of 2026-12-14);
+  ADR-695 addendum of 2026-12-14); so is a `label_ci` without its `person` (ADR-1517 section 8), whose refusal names
+  no missing field, since the registration names `label_ci` itself (`missing`);
 - `WITH_TYPE`: the runner names it since the change that brought the operation types that carry it; an older runner
   does not know those types and refuses them itself (its contracts), so a registration without it is a defect of the
   runner (`params_invalid`);
@@ -175,6 +176,13 @@ def fallback_for(op_type: str | None) -> str:
         if fact.when_missing == OUTDATED and op_type in fact.types:
             return fact.fallback
     return FALLBACK
+
+
+def other_fallbacks() -> dict[str, str]:
+    """The operation types whose `fallback_for` is another code than `FALLBACK`, for a statement that maps `CODE`
+    itself (`agent_hub.device.tasks.get_task`)."""
+    types = {name for fact in FACTS.values() for name in fact.types}
+    return {name: code for name in sorted(types) if (code := fallback_for(name)) != FALLBACK}
 
 
 def device_code(code: str | None, *, knows: bool, op_type: str | None) -> str | None:

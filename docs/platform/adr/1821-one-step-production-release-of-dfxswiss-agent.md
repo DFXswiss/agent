@@ -18,6 +18,8 @@ Since the correction of 2026-12-21 of [ADR-758](758-three-environments-each-foll
 For the target `agent-core/agent-hub` only, it also amends [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) sections 3.3 and 3.4 (a second proposal text, `dfx-agent-release-v1`, parsed as section 3 below says), section 3.7 step 4 (the device proposes it before the merge, while `main` has not moved) and section 4 (the optional `release` mark of the target's sealed record).
 Builds on [ADR-849](849-deploy-approval-by-link-confirmed-with-a-passkey.md) (approval passkeys and their SSHSIG form), [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) (merge requests, release grants, one executor) and [ADR-1688](1688-the-merge-executor-decides-with-the-merge-assessment.md) (the executor's assessment).
 Every route answers within 100 ms at the hub ([ADR-1191](1191-every-hub-api-call-answers-within-100-ms.md)); every GitHub read and write runs outside every request.
+Amended on 2026-12-31 by [ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md): sections 2, 4, 5, 13 and 16 are superseded where they keep the approval of a release, its key or its canary for the person against their own agent with full access; who merges into `main` stays a working rule.
+Until the pull request that opens it lands, the code still behaves as described here, which is a known defect listed there (section 4, B1, B2 and B5).
 
 - [KONZEPT](../KONZEPT.md): [E-11](../KONZEPT.md#e-11), [E-50](../KONZEPT.md#e-50), [E-66](../KONZEPT.md#e-66), [E-87](../KONZEPT.md#e-87), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no
@@ -665,6 +667,7 @@ Production had the one-step release on since 2026-12-27, and the release pull re
   The hub names at most ten workgroups, the one of the bound production target first and then those with another live deploy target (same amendment and #4656), so neither grants that release nothing nor other targets hide the one that does.
   The workgroup of the person's own act is named only for the repository's own `staging` (#4656) into exactly `main` (#4678), because no other pull request into `main` has a release approval.
   Once the hub answered for the grants, the page shows the first ten, and "Show all" leads to the list of every one (`/github/:owner/:repo/pull/:number/all?list=release`).
+  Since #5234 the page takes the workgroups from `places` of `GET /v1/me/release-reviews` (`contracts/changes/LISTS-RELEASE-REVIEWS.md`): every one in the same order, ten at a time, with their total.
   No route and no field is added, and every check of sections 4 and 10 stays: the page still reads the grant, the target and the pull request before it shows anything.
 - **The hub builds the facts by itself.**
   The facts of a head were due only when a task, a merge request or a review record named the pull request, so the lock stayed `checks_unread` for good.

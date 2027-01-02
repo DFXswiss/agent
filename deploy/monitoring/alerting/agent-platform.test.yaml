@@ -537,6 +537,26 @@ tests:
         alertname: agent-runner-outbox-rejected
         exp_alerts: []
 
+  # Outbox backlog: 51 items wait from the start until minute 20, so the alert fires exactly at minute 15 and clears
+  # with them. A device with 50 never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_runner_device_outbox_backlog{server="test-device"}'
+        values: '51x80 0x40'
+      - series: 'agent_runner_device_outbox_backlog{server="ok-device"}'
+        values: '50x120'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: agent-runner-outbox-backlog
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: agent-runner-outbox-backlog
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: test-device }
+      - eval_time: 25m
+        alertname: agent-runner-outbox-backlog
+        exp_alerts: []
+
   # GitHub quota below 20 % (HOT-52): the account's core quota falls under 1000 of 5000 from minute 3 and is renewed
   # at minute 10; another account and the graphql quota of the same account stay high. No `for`: it fires at the first
   # evaluation below the reserve and is silent again after the renewal.
@@ -731,6 +751,28 @@ tests:
     alert_rule_test:
       - eval_time: 5m
         alertname: agent-hub-start-undecided
+        exp_alerts: []
+
+  # A hub whose job no longer measures: the hub names the age itself, so the rule has no `for`; the age between two
+  # writes of a hub that measures does not fire.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_measured_age_seconds{server="hub-host"}'
+        values: '180x40'
+      - series: 'agent_hub_start_measured_age_seconds{server="busy-hub"}'
+        values: '9x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-unmeasured
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host }
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_start_measured_age_seconds{server="busy-hub"}'
+        values: '9x40'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: agent-hub-start-unmeasured
         exp_alerts: []
 
   # The queue of the access decisions: the hub counts how long nothing was closed; a busy queue that moves does not fire.

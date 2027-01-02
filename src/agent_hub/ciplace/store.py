@@ -52,13 +52,16 @@ state, `device_orders`), `running` (the target claimed it), `ended` (the target 
 **The claim** (Review 1 pass 3, defect 1): the target reports `running` before it obtains the VM, and obtains the VM and
 starts the command only once the hub acknowledged the claim (`report` answers `claimed`: the row is `running` on the
 caller). A claim of a row that is no longer placed on the caller is refused (`claimed` false), and the target starts
-nothing. So a `placed` row never ran anywhere - which is what lets the job place it anew and the source run it itself
-after `lost` - and a `running` row may have run: the job never places it anew or ends it `lost`, only `vm_lost` after
-`RUNNING_LOST`, and a restarted target ends a listed `running` row it does not know without a VM.
+nothing; so is one of a check of the hub's own queue that has the link of its head without that of its merge base, as
+only a hub from before the merge base left it (`cicontrol.store.replace_former`). So a `placed` row never ran
+anywhere - which is what lets the job place it anew and the source run it itself after `lost` - and a `running` row may
+have run: the job never places it anew or ends it `lost`, only `vm_lost` after `RUNNING_LOST`, and a
+restarted target ends a listed `running` row it does not know without a VM.
 
-Every decision is the job's (`decide`, the job `ciplace.place`, `agent_hub.ciplace.jobs`), never a request's. Two ends
-of a check of the hub's own queue come from its controller instead: the head is over (`cicontrol.store.end_head`), or
-GitHub gave no download link in time (`cicontrol.store.give_up_link`, `gone` with `transfer_failed`). The job's are:
+Every decision is the job's (`decide`, the job `ciplace.place`, `agent_hub.ciplace.jobs`), never a request's. Three
+ends of a check of the hub's own queue come from its controller instead: the head is over (`cicontrol.store.end_head`),
+GitHub gave no download link in time (`cicontrol.store.give_up_link`, `gone` with `transfer_failed`), or the merge base
+of the head is read again before the device claimed the check (`cicontrol.store._renew_base`). The job's are:
 
 - a `requested` check is placed on the first eligible device (`placed`), or `gone` with `no_room` when none has room
   (with `refused` when devices refused it before);
@@ -827,7 +830,12 @@ def report(db: Connection, target: UUID, body: Mapping[str, Any], now: datetime)
     told: list[str] = []
     if found.target == caller and found.state in OPEN:
         if state == "running" and found.state == "placed":
-            db.execute("UPDATE hub.ci_placement SET state = 'running', started_at = %s WHERE id = %s", (now, ident))
+            # never by an order from before the merge base, which `cicontrol.store.replace_former` replaces
+            db.execute(
+                "UPDATE hub.ci_placement p SET state = 'running', started_at = %s WHERE p.id = %s AND NOT EXISTS ("
+                "SELECT 1 FROM hub.ci_check c WHERE c.id = p.check_id AND c.url IS NOT NULL AND c.base_url IS NULL)",
+                (now, ident),
+            )
         elif state == "ended":
             sealed, result = body.get("result_sealed"), body.get("result")
             if (sealed is None) != (found.check is not None):

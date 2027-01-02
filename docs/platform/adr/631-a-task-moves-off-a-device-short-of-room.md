@@ -790,6 +790,8 @@ open, it is recorded here; the sections above stay as accepted.
    placed (`child_elsewhere`); the hub always takes the item `child_prompt` and always lists `child_prompts`,
    `remote_children` and `parent_elsewhere`, which list no child while none was placed elsewhere.
    Since the addendum PR-4761 of [ADR-093](093-workgroup-vms-follow-the-golden.md) the hub also lists `parent_rests`, with which the child's device ends a resting child before its VM moves.
+   Since the addendum PR-5102 there a running job the child's device reports (section 5) keeps `parent_rests` away, and the device asks the child's work VMs again before the end.
+   Since the addendum PR-5503 there the hub also lists `jobs_below` while a job runs for a session below a resting child on any device.
 2. **Request identity (section 3).**
    The device item is named `session_release` (outbox item kinds use underscores)
    and carries the device time `at`, like the other session items.
@@ -853,6 +855,8 @@ open, it is recorded here; the sections above stay as accepted.
      `executing`, keeps no task (section 2) and is not listed in `child_prompts`.
    - The child's device reports with the child's state whether a job runs in one of its work VMs (`jobs`); this is
      implemented with the subagents (step 4), not with the runner's release (step 2) as Implementation 2 says.
+     Since the addendum PR-5503 of ADR-093 the report counts a job of a session below the child on that device as well.
+     Since the addendum PR-5608 there it also counts a job from before a restart of the daemon.
    - Children of a task with a dedicated Mac also stay on the parent's device, as those of a dedicated VM.
    - The parent's device closes a remote turn before it pings it; a restarted parent's device pings the turns of live
      remote children that ended within the last hour again, with the same ping ID, and the guest drops a repeat.

@@ -5279,6 +5279,23 @@
     },
     {
       "method": "GET",
+      "path": "/v1/me/attention/organizations",
+      "name": "me-attention-organizations",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-attention-organizations.request.json",
+      "response": "api/me-attention-organizations.response.json",
+      "read_resource": "me.attention.organizations",
+      "streaming": false,
+      "owner": "LISTS-ELSEWHERE"
+    },
+    {
+      "method": "GET",
       "path": "/v1/me/open-steps",
       "name": "me-open-steps",
       "section": "4.6",
@@ -5293,6 +5310,23 @@
       "read_resource": "me.open_steps",
       "streaming": false,
       "owner": "OPEN-STEPS"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/me/release-reviews",
+      "name": "me-release-reviews",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "user"
+      ],
+      "path_params": {},
+      "request_kind": "query",
+      "request": "api/me-release-reviews.request.json",
+      "response": "api/me-release-reviews.response.json",
+      "read_resource": "me.release_reviews",
+      "streaming": false,
+      "owner": "LISTS-RELEASE-REVIEWS"
     },
     {
       "method": "GET",
@@ -6542,6 +6576,23 @@
       "request": "api/platform-operations.request.json",
       "response": "api/platform-operations.response.json",
       "read_resource": "platform.operations",
+      "streaming": false,
+      "owner": "ADR-4753"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/platform/operations/search",
+      "name": "platform-operations-search",
+      "section": "4.17",
+      "auth": "browser",
+      "rights": [
+        "platform:admin"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/platform-operations-search.request.json",
+      "response": "api/platform-operations-search.response.json",
+      "read_resource": null,
       "streaming": false,
       "owner": "ADR-4753"
     },
@@ -11950,6 +12001,25 @@
       "read_resource": null,
       "streaming": false,
       "owner": "ADR-3800"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/repair-owner",
+      "name": "org-repair-owner-put",
+      "section": "4.5",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-repair-owner-put.request.json",
+      "response": "api/org-repair-owner-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-4983"
     },
     {
       "method": "GET",
