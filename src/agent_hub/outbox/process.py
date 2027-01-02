@@ -178,7 +178,7 @@ from agent_hub.errors import HubError
 from agent_hub.events.store import Ready, StoredEvent, append_events, check_alone, check_events, send_events
 from agent_hub.models import dfx
 from agent_hub.monitoring.rollup import RAW_RETENTION
-from agent_hub.outbox import handlers_event, handlers_session, runtime
+from agent_hub.outbox import base, handlers_event, handlers_session, runtime
 from agent_hub.outbox.base import Connection, EventsFirst, ItemContext, PartsSpent, PushContext, SavepointsFirst
 from agent_hub.outbox.bodies import METRICS_WORKVMS, EventBody, RawItem, RuntimeBody, UsageBody, parse
 from agent_hub.outbox.chains import chains
@@ -443,10 +443,7 @@ WORKVM_CAP = METRICS_WORKVMS
 each one (`handlers_metrics.NEWEST_WORKVM`). At most 256 locks a push, and with the hub's 10 device connections at
 most 2,560 of the database's shared lock table (64 per connection by default, 6,400 at 100 connections): the largest
 value measured within 100 ms with that room left (#1912, figures in docs/platform/hub-call-inventory.md, V2)."""
-CLAIM = (
-    "SELECT id FROM unnest(%s::text[]) AS id"
-    " WHERE NOT pg_try_advisory_xact_lock(hashtextextended('hub.workvm:' || id, 0))"
-)
+CLAIM = base.CLAIM
 """Try to lock each work VM ID a push may claim (none in `KNOWN`) without waiting (`claim_workvms`); returns the IDs
 another push holds now. A key two IDs share only makes one of their pushes end early."""
 
@@ -477,7 +474,7 @@ KNOWN = (
 their owner: one read by the primary key for at most 256 IDs."""
 
 
-def claim_workvms(connection: Connection, now: datetime, planned: list[Planned]) -> list[Planned]:
+def claim_workvms(push: PushContext, planned: list[Planned]) -> list[Planned]:
     """Before any other step of the push: lock the work VM IDs its new `metrics` items name that it may claim (below),
     without waiting, in one statement. The push ends before the first new item that names an ID another push holds
     now, so no push ever waits for another at a work VM (no deadlock, no lock wait), and a push that goes on sees in
@@ -488,7 +485,11 @@ def claim_workvms(connection: Connection, now: datetime, planned: list[Planned])
     may claim are locked: one with a newest row within the raw retention (`KNOWN`) has stored samples that decide its
     owner - another device's push drops its samples in the checks without a write, the owner's own pushes run one
     after the other (`device_stream`) - so it needs no lock, and a device that names another device's work VMs can
-    never hold that device's pushes back. Returns the items to process."""
+    never hold that device's pushes back. `now` is from before the push waited, and the rollup may have pruned the
+    samples behind such a newest row since: the item that finds its work VM open at its own read takes the lock
+    itself before it writes (`handlers_metrics.hold`), so it skips the IDs locked here (`PushContext.claimed`).
+    Returns the items to process."""
+    connection, now = push.connection, push.now
     ids: set[str] = set()
     taken: list[tuple[Planned, set[str]]] = []
     first = True
@@ -506,6 +507,7 @@ def claim_workvms(connection: Connection, now: datetime, planned: list[Planned])
     if ids:
         ids -= {row[0] for row in connection.execute(KNOWN, (sorted(ids), now - RAW_RETENTION))}
     held = {row[0] for row in connection.execute(CLAIM, (sorted(ids),))} if ids else set()
+    push.claimed = frozenset(ids - held)
     found: list[Planned] = []
     for entry, named in taken:
         if named & held:
@@ -584,7 +586,9 @@ JOINING_KINDS = BATCHED_KINDS | {
 }
 """The event kinds a part may store beside its items (rule 2a): what a device reports of its sessions and operations.
 Those outside `BATCHED_KINDS` get an audit row of their own, so their part takes the audit lock before the scope heads
-(`agent_hub.events.store.send_events`). Every other kind stands only beside events (rule 2b): a `ci.check` is checked
+(`agent_hub.events.store.send_events`): before its first item that may need it (`PushContext.before_report`), or
+before its first item at all when it runs again with the lock first (rule 2c).
+Every other kind stands only beside events (rule 2b): a `ci.check` is checked
 again under the lock of its run, and a handler may read a `prompt` or a `task.*` event, which has to be stored then."""
 
 
@@ -1299,7 +1303,7 @@ def process(
         lambda item: _unlogged(parsed[item.origin_seq]),
     )
     size = _taken(planned[:size], limit, audited=audited)
-    planned = claim_workvms(connection, now, planned[:size])
+    planned = claim_workvms(push, planned[:size])
     fresh = [entry for entry in planned if not entry.resend]
     unlogged = {entry.origin_seq for entry in fresh if _unlogged(parsed[entry.origin_seq])}  # rule 3a
     new = [entry for entry in fresh if entry.origin_seq not in unlogged]
