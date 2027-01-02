@@ -517,9 +517,9 @@ def test_an_adoption_registered_first_is_linked_until_the_creator_takes_the_link
         rotate(ops, creator_epoch)
     taken = creator_epoch == 1  # under another epoch the creator has a link of its own
     if registers == "link":
-        refused = taken and not same_task
+        # before its row the link is not the hub's last word (contracts/changes/PR-LINK-CREATOR.md)
         sent = link(ops, creator, creator_epoch)
-        assert sent == ((409, {"error": "id_conflict"}) if refused else (200, {"replayed": taken}))
+        assert sent == ((404, {"error": "not_found"}) if taken else (200, {"replayed": False}))
     assert involve(creator, creation, creator_epoch, "created") == (200, {"replayed": False})
     assert told[1:] == [[other] if same_task or not taken else [other, task]]
     status, answer = error(client.get(f"/v1/device/pr-links/{ops.scene.wg}/{creator_epoch}/{tag(creator_epoch)}"))

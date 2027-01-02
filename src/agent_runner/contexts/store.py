@@ -996,13 +996,25 @@ async def pr_link_state(
 
 
 async def link_again(conn: AsyncConnection[Any], operation_id: str) -> bool:
-    """Make a refused registration due once more (`involvement._registered`); whether there was one."""
+    """Make a registration the hub refused or put off due at once (`involvement._registered`); whether there was
+    one."""
     cursor = await conn.execute(
         "UPDATE runner.context_pr_link SET state = 'pending', next_at = NULL, updated_at = now()"
-        " WHERE operation_id = %s AND state = 'refused'",
+        " WHERE operation_id = %s AND (state = 'refused' OR (state = 'pending' AND next_at IS NOT NULL))",
         (operation_id,),
     )
     return cursor.rowcount > 0
+
+
+async def involvement_open(conn: AsyncConnection[Any], operation_id: str) -> bool:
+    """Whether the operation's row is not at the hub yet and may still come (`prlinks.register`)."""
+    cursor = await conn.execute(
+        "SELECT NOT EXISTS (SELECT 1 FROM runner.context_pr_involvement WHERE operation_id = %s"
+        " AND state <> 'pending')",
+        (operation_id,),
+    )
+    row = await cursor.fetchone()
+    return row is not None and bool(row[0])
 
 
 # -- who took part in a pull request (ADR-650) ---------------------------------------------------------------------

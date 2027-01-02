@@ -4659,6 +4659,7 @@ covers that.
   - Where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, `JOBS_S`, asked in `rests` and again in `_release`
   - Decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it: a job of this daemon, any job in a work VM the child's end would delete, or a job below it the hub names (`jobs_below`).
     Once the end began no job starts for these sessions, and the task VM stays after it while a job runs in it.
+    After a restart the daemon asks the work VMs for the jobs of the one before (`WorkVms.older_job`), every 5 s until none runs.
     The work VMs are asked for at most 5 s, and no answer in time or an unreadable one counts as a running job, so nothing is ended on a guess.
     Whether the child is ended for the move at all is SE-58, which moves; this item only holds that end back for a fact of the device's own work VMs, as SE-33 does for a main session that leaves the device.
   - Package: -
@@ -7090,7 +7091,7 @@ covers that.
     A placed run's target applies it to the run's VM and refuses its attempt `decision_missing` (`agent_runner.runplace.target`, ADR-1776).
     Placed runs exist only while the hub's switch `placed_test_runs` is on (`src/agent_hub/features.json`).
 - Module: `src/agent_runner/workvm/manager.py`
-  - Items: RV-10, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
+  - Items: RV-10, SE-66, WV-01, WV-02, WV-03, WV-04, WV-05, WV-06, WV-07, WV-08, WV-09, WV-10, WV-11, WV-12, WV-13, WV-14, WV-15, WV-16, WV-17, WV-18, WV-19, WV-20, WV-22, WV-23, WV-24, WV-25, WV-26, WV-27, WV-28, WV-34, WV-37, WV-39, WV-42, WV-43, WV-44, WV-47
 - Module: `src/agent_runner/workvm/op_prechecks.py`
   - Items: WV-39
 - Module: `src/agent_runner/workvm/pieces.py`

@@ -17,8 +17,8 @@ second (KONZEPT E-105) and no request waits for it. `settle` goes on until nothi
 `FOLLOW_ROWS` and `requests.RELEASE_ROWS` rows after the other, so what a setting or a role left beyond these follows
 at once as well.
 
-No statement here waits for a row another transaction holds (`SKIP LOCKED`). `settle` says whether such a row is left
-(`LEFT`), and the job looks again until it is free (`agent_hub.records.outside_merge.follow`). Its timed pass is only
+No statement here waits for a row another transaction holds (`SKIP LOCKED`). `settle` names such rows (`LEFT`), and the
+job looks again until they are free (`agent_hub.records.outside_merge.follow`). Its timed pass is only
 the safety net for a wake a stopped hub lost, and what it corrects is logged as a defect of the event path.
 
 The module stands apart from `outside_hold`, which the merging area's own modules import: it takes the `off` of a link
@@ -70,18 +70,20 @@ UNJUDGED: LiteralString = (
 `pull_record_pull_unjudged`); such a hold shows a person until `outside_merge.judge_again` has judged it."""
 LEFT: LiteralString = (
     requests.OFFS
-    + " SELECT EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + " SELECT p.id FROM hub.pull_record_pull p WHERE "
     + requests.RELEASED
-    + ") OR EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + " UNION SELECT p.id FROM hub.pull_record_pull p WHERE "
     + _ADMITTED
-    + ") OR EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + " UNION SELECT p.id FROM hub.pull_record_pull p WHERE "
     + _OTHER
-    + ") OR EXISTS (SELECT 1 FROM hub.pull_record_pull p WHERE "
+    + " UNION SELECT p.id FROM hub.pull_record_pull p WHERE "
     + UNJUDGED
-    + ")"
 )
-"""Whether a row still has to follow: one another transaction held while the statements above passed over it, or one
-changed since. The same conditions in the same ranges, without a lock."""
+"""The rows that still have to follow: those another transaction held while the statements above passed over them, and
+those changed since. The same conditions in the same ranges, without a lock."""
+NO_JIT: LiteralString = "SET LOCAL jit = off"
+"""Before `LEFT`, for its transaction alone: a statement that names every row counts as so dear that PostgreSQL compiles
+it, which took 255 of 282 ms with one unnamed link `off` for more than 1,000 rows (#5711)."""
 
 
 class Settled(NamedTuple):
@@ -91,14 +93,21 @@ class Settled(NamedTuple):
     """The rows whose hold it ended."""
     followed: list[UUID]
     """The rows whose `by_person` it wrote again."""
-    left: bool
-    """Whether a row still has to follow (`LEFT`)."""
+    left: frozenset[UUID]
+    """The rows that still have to follow (`LEFT`)."""
 
 
 def follow(connection: Any, org: UUID | None) -> list[UUID]:
     """Let who can merge the held pull requests of `org` follow its settings and roles in this transaction (`FOLLOW`);
     the rows changed. The caller announces it after its commit."""
     return [row[0] for row in connection.execute(FOLLOW, {"org": org}).fetchall()]
+
+
+def still(pool: Any, org: UUID) -> frozenset[UUID]:
+    """The rows of `org` that still have to follow (`LEFT`), read in a transaction of its own."""
+    with transaction(pool) as connection:
+        connection.execute(NO_JIT)
+        return frozenset(row[0] for row in connection.execute(LEFT, {"org": org}).fetchall())
 
 
 def settle(pool: Any, org: UUID) -> Settled:
@@ -117,6 +126,4 @@ def settle(pool: Any, org: UUID) -> Settled:
         followed += other
         if all(len(rows) < requests.RELEASE_ROWS for rows in released) and len(other) < FOLLOW_ROWS:
             break
-    with transaction(pool) as connection:
-        [(left,)] = connection.execute(LEFT, {"org": org}).fetchall()
-    return Settled(ended, followed, bool(left))
+    return Settled(ended, followed, still(pool, org))
