@@ -4500,6 +4500,13 @@
    "/properties/refused/maxItems": "answer",
    "/properties/stored/maxItems": "answer"
   },
+  "contracts/api/device-sign-in-places.request.json": {
+   "/properties/memory_available_mib/anyOf/0/maximum": "integer",
+   "/properties/sign_ins/maxItems": "answer"
+  },
+  "contracts/api/device-sign-in-places.response.json": {
+   "/properties/places/maxItems": "answer"
+  },
   "contracts/api/device-state.response.json": {
    "/oneOf/1/properties/assigned/maxItems": "answer",
    "/oneOf/1/properties/central/properties/build_rules/items/properties/rule/anyOf/0/properties/max_bytes/maximum": "setting",

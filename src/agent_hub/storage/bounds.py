@@ -303,6 +303,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "the newest picture of a check for humans per active login request, replaced by the next, gone with the"
             " next response or the request's end (ADR-100 amendment of 2026-12-12)",
         ),
+        "sign_in_place": (
+            "latest",
+            "one row per automatic sign-in a device holds, replaced by its next report and gone 15 min after its last"
+            " one (requests.expire)",
+        ),
         "browser_watch": ("retention", "watch leases end within 30 s"),
         "renewal_claim": ("latest", "one row per subscription record and device that renewed it (ADR-092)"),
         "quota_unopened": ("latest", "one row per subscription record and device that could not open it (ADR-1027)"),
@@ -1387,8 +1392,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         # --- records kept by decision ---
         "audit": (
             "record",
-            "the audit chain (ADR-063: repeats within 300 s are one row; shortened only once, by the legacy read rows"
-            " of the owner's decision of 2026-12-15 behind a signed anchor)",
+            "the audit chain (ADR-063: repeats within one hour, of a write or a refusal within 300 s, are one row;"
+            " shortened once, by the legacy read rows of the owner's decision of 2026-12-15 behind a signed anchor)",
         ),
         "audit_read_wait": (
             "record",

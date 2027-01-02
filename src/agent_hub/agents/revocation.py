@@ -21,7 +21,7 @@ from uuid import UUID
 from agent_hub.agents import lineage, orchestrator, steps, store
 from agent_hub.agents.keys import key_id_of
 from agent_hub.agents.notify import account_changes
-from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
+from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK, held
 from agent_hub.auth.keys import Principal
 from agent_hub.db.pool import transaction
 from agent_hub.http.context import HubContext
@@ -56,15 +56,16 @@ def revoke_agents(context: HubContext, user: UUID, agent_id: UUID | None, by: Pr
             revoked = store.revoke_all(connection, user, now)
         else:
             revoked = store.revoke_tree(connection, user, agent_id, now)
-        for row in ended:
-            requests.audit_state(
-                connection,
-                row,
-                requests.FAILED,
-                now=now,
-                actor=requests.Actor("user", user),
-                error_code="key_revoked",
-            )
+        with held(connection):  # one append however many requests ended (ADR-1191)
+            for row in ended:
+                requests.audit_state(
+                    connection,
+                    row,
+                    requests.FAILED,
+                    now=now,
+                    actor=requests.Actor("user", user),
+                    error_code="key_revoked",
+                )
         notices = account_changes(connection, user, "agent_revoked", now, targets=revoked)
         hints = orchestrator.session_hints(connection, revoked)
     publish_rows(notices, context.pool)

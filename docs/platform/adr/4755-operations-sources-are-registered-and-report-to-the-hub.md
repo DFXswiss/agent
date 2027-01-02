@@ -25,6 +25,7 @@ Amended on 2027-01-01 (#5107): a source says what it has, and a run names its si
    The job `ops.probe` reads the two health routes of every live environment once a minute, never inside a request.
    `200` means that hub, database and tunnel are good, and `503 unavailable` in the hub's own error form that the hub answers while its database fails.
    No connection, or an answer that is not the hub's, makes hub and tunnel red as "not reachable through its public address".
+   The JSON of a gateway is not the hub's either: an answer counts only with every field of its contract or as a refusal the route gives, and a backup answer that contradicts itself is grey.
    From outside a dead tunnel and a dead hub look the same, so the page says exactly this and does not guess which of the two it is.
 3. **The probe is bounded.**
    It speaks `https` only, follows no redirect and sends no secret.
