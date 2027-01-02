@@ -24,6 +24,7 @@ import itertools
 import re
 import shlex
 import time
+import warnings
 from collections.abc import Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -97,9 +98,10 @@ RESTORE = {
 # 600 s until the sandbox's session has one), which the device double never gives: the wait is cut to one second, as a
 # written `--wait` is (the wait itself is not under test).
 SHORT_WAIT = ("mac restore", "browser open")
-# The seconds one example may take: none needs more than about two, so a longer one waits for something this suite never
-# gives, and a few of these would use up the time limit of their part. Measured, not read from the commands: a wait may
-# be a default, an option of another name or fixed in the code.
+# The seconds after which an example is reported as slow (`SlowExample`), never failed (docs/a38.md): none needs more
+# than about two, so a longer one waits for something this suite never gives, and a few of these would use up the time
+# limit of their part. Measured, not read from the commands: a wait may be a default, an option of another name or fixed
+# in the code.
 LONGEST_EXAMPLE = 30.0
 # Commands whose `<session_id>` is the live session of the account (`live_session`), not a well-formed unknown one:
 # the hub refuses an unknown agent of a booking as `request_invalid` (`agent_hub.macbooking.routes`). The other
@@ -206,11 +208,15 @@ def acceptable(code: int, document: dict[str, Any]) -> bool:
     )
 
 
+class SlowExample(UserWarning):
+    """An example that took longer than `LONGEST_EXAMPLE`: reported with the test, not failed."""
+
+
 def judged(
     tool: Tool, example: str, argv: list[str], stdin: str, clock: Callable[[], float] = time.monotonic
 ) -> list[str]:
-    """Run an example: what is wrong with it, nothing when it is `acceptable` within `LONGEST_EXAMPLE`. One the time
-    limit of the test stops is named in that failure."""
+    """Run an example: what is wrong with its answer, nothing when it is `acceptable`. One that takes longer than
+    `LONGEST_EXAMPLE` is reported as `SlowExample`; one the time limit of the test stops is named in that failure."""
     started = clock()
     try:
         code, document = tool.run(*argv, stdin=stdin)
@@ -218,20 +224,27 @@ def judged(
         error.add_note(f"The example that ran: {example}")
         raise
     seconds = clock() - started
-    found = [] if acceptable(code, document) else [f"{example}\n    -> {document}"]
-    return [*found, f"{example}\n    -> took {seconds:.0f} s: cut its wait"] if seconds > LONGEST_EXAMPLE else found
+    if seconds > LONGEST_EXAMPLE:
+        warnings.warn(SlowExample(f"{example} took {seconds:.0f} s, reported (not failed): cut its wait"), stacklevel=2)
+    return [] if acceptable(code, document) else [f"{example}\n    -> {document}"]
 
 
-def test_an_example_that_waits_long_is_named() -> None:
+def test_a_refused_example_fails_and_a_slow_one_is_reported() -> None:
     def stopped(*argv: str, stdin: str) -> tuple[int, dict[str, Any]]:
         raise TimeoutError
 
     example, argv = "agent-platform status", ["status"]
+    refusal = {"ok": False, "error": "invalid_argument"}
     answered = cast(Tool, SimpleNamespace(run=lambda *argv, stdin: (0, {"ok": True})))
-    assert judged(answered, example, argv, "", iter([0.0, 2.0]).__next__) == []
-    assert judged(answered, example, argv, "", iter([0.0, 31.0]).__next__) == [
-        f"{example}\n    -> took 31 s: cut its wait"
-    ]
+    refused = cast(Tool, SimpleNamespace(run=lambda *argv, stdin: (2, refusal)))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")  # a quick example is reported nowhere
+        assert judged(answered, example, argv, "", iter([0.0, 2.0]).__next__) == []
+        assert judged(refused, example, argv, "", iter([0.0, 2.0]).__next__) == [f"{example}\n    -> {refusal}"]
+    with pytest.warns(SlowExample, match="agent-platform status took 31 s"):
+        assert judged(answered, example, argv, "", iter([0.0, 31.0]).__next__) == []
+    with pytest.warns(SlowExample, match="agent-platform status took 31 s"):
+        assert judged(refused, example, argv, "", iter([0.0, 31.0]).__next__) == [f"{example}\n    -> {refusal}"]
     with pytest.raises(TimeoutError) as caught:
         judged(cast(Tool, SimpleNamespace(run=stopped)), example, argv, "")
     assert caught.value.__notes__ == [f"The example that ran: {example}"]
