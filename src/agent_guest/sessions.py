@@ -83,9 +83,9 @@ file of an ended session are removed by the cleanup job (``cleanup``, every minu
 final state (an export after its end, ``saved``; a subagent whose runner ordered no final archive at its end):
 ``SAVED_GRACE_SECONDS`` (1 h) after that, under disk pressure (``DISK_PRESSURE_FREE_FRACTION``) already
 ``PRESSURE_SETTLE_SECONDS`` after it, oldest first; ``RETENTION_SECONDS`` (7 days) after its end in any case. A
-subagent started with ``final_archive`` (ADR-5806 step 4, guest change SUBAGENT-FINAL-ARCHIVE) is kept like a main
-session until that export, and leaves with the next cleanup run once the runner released it (control action
-``release``, ``release``: its archive is sealed on the host, or none is taken for a recorded reason). ``purge``
+subagent started with ``final_archive`` (ADR-5806 step 4, guest change SUBAGENT-FINAL-ARCHIVE) leaves with the next
+cleanup run once the runner released it (control action ``release``, ``release``: its archive is sealed on the host, or
+none is taken for a recorded reason), and by its export alone never before ``RETENTION_SECONDS``. ``purge``
 (control action ``purge``, ADR-776)
 removes the same at once when the runner wipes the session's closed task. ``stop(..., final=
 "suspended")`` is the building block of GST-06's suspend; the session keeps its state (``idle``) until the stop ended,
@@ -3078,15 +3078,17 @@ class SessionManager:
           ADR-5806 step 4) at its end - that runner takes no export of a child, and the child's results reached the
           host through the journal while it ran;
         * a subagent the runner released (``release``) at that moment - and it leaves at once (``let_go``);
-        * any other session once an export after its end was handed out (``saved``): the host's final checkpoint, for
-          a subagent with an ordered final archive the export of that archive;
-        * else never - a session without that export (the runner's final checkpoint is still due, or the session is
-          the main orchestrator's, which has none, 05-runner.md section 17.6) stays until ``RETENTION_SECONDS``."""
-        if self._child(meta) and meta.get(ARCHIVE_FIELD) is not True:
-            return stopped_at
+        * a main session once an export after its end was handed out (``saved``): the host's final checkpoint;
+        * else never - a main session without that export (the runner's final checkpoint is still due, or the session
+          is the main orchestrator's, which has none, 05-runner.md section 17.6) and a subagent with an ordered
+          archive that is not released: the runner seals its export once and the release says it did, so a
+          handed-out export alone is no proof that another copy exists (a host that stopped before it sealed it). Both
+          stay until ``RETENTION_SECONDS``."""
         released = self._released.get(session_id, meta.get("released_at"))
-        if isinstance(released, int | float):
-            return released
+        if self._child(meta):
+            if isinstance(released, int | float):
+                return released
+            return None if meta.get(ARCHIVE_FIELD) is True else stopped_at
         found = self._saved.get(session_id, meta.get("saved_at"))
         return found if isinstance(found, int | float) else None
 

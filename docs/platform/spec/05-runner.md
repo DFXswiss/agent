@@ -2784,7 +2784,7 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   `stopped`/`failed`); for a subagent at its end, as a child has no checkpoint (ADR-072) and nothing reads its sandbox
   after its end.
   Since pull request #5835 ([ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) step 4, guest change `SUBAGENT-FINAL-ARCHIVE`) that holds only for a subagent whose start named no `final_archive` (an older runner).
-  A subagent whose start named it stays after its end like a main session, until an export after its end was handed out, and leaves at once, without the hour below, when the runner releases it (control action `release`, `agent_guest.sessions.release`; §6.6).
+  A subagent whose start named it stays after its end, also after an export and while the disk is short, and leaves at once, without the hour below, when the runner releases it (control action `release`, `agent_guest.sessions.release`; §6.6).
   The release is kept in memory and in the meta file (`released_at`), so a restart of the guest's control does not forget it.
   Since the ADR-072 addendum of 2026-12-12 every complete export leaves the workspace out, so it
   releases the session: the host holds the conversation and never the workspace, which git holds (ADR-539 §3; before,
@@ -2914,15 +2914,16 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   Only a hub with `contexts.api` 3 or more gets it; one with 3 gets no `attaches`, and `unknown` instead of `git`.
   No report proves that a terminal may be granted; only the hub's answer to the join does (section 11, `Agent-Terminal-Held`).
 - The final archive of a subagent ([ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) step 4, ADR-072 amendment of 2027-01-02, `contexts/final_archive.py`).
-  A subagent's session is due once, when its guest reports `stopped` or `failed` (`session_state`), and at no other moment: not at the end of a turn, not by the interval, not before its VM stops and not by the marks `mark_periodic`, `mark_vm_due` and `mark_unanswered`, which stay with main sessions.
+  A subagent's session is due once, when its guest reports `stopped` or `failed` (`session_state`) or, for an end no guest reported (a start that failed, a lost VM), at the next export round within a day after it (`store.mark_ended`), and at no other moment: not at the end of a turn, not by the interval, not before its VM stops and not by the marks `mark_periodic`, `mark_vm_due` and `mark_unanswered`, which stay with main sessions.
   Every end is covered: the stop its parent or the hub ordered, the end of its parent and a failure after which the guest answers.
   The device the subagent ran on takes the export and uploads it, also when its parent runs elsewhere.
   The runner names `final_archive: true` with the start and every resume of a subagent (request amender `contexts.final_archive`, only to a guest of the change `SUBAGENT-FINAL-ARCHIVE`), so the guest keeps the subagent after its end (§6.3).
-  Before the export the runner checks that the hub takes archives (`contexts.api` 5 or more, `final_archive.takes`) and that it holds the key of the workgroup, so nothing is exported that could not be sealed: the guest counts a handed-out export as the session's final state.
+  Before the export the runner checks that the hub takes archives (`contexts.api` 5 or more, `final_archive.takes`) and that it holds the key of the workgroup, so nothing is exported that could not be sealed.
+  Due checkpoints of main sessions are taken first (`store.due`).
   The export, the checks, `gitpart.strip`, the sealing and the cache are those of a checkpoint; the object is marked `runner.context_object.child` (runner migration `20270102132600_archive_object`, boolean NOT NULL DEFAULT false).
   Once the object is sealed in the cache, or once it is settled that no archive is taken for a reason that will not pass, the runner sends the guest `release`, and the guest removes the subagent at its next cleanup.
-  No release follows when the attempts ran out or the guest refused the export for its size: the guest then keeps the subagent by its own bounds (one hour after a handed-out export, 15 minutes while its disk is short, 7 days).
-  A release that did not arrive is not sent again.
+  No release follows when the attempts ran out or the guest refused the export for its size: the guest then keeps the subagent for its 7 days.
+  A release that did not arrive is not sent again; the guest then keeps the subagent until its closed task is wiped or its 7 days passed.
   For every settled request the runner enqueues one outbox audit `session.archive {state, reason?, unsaved?, object_id?}` in the transaction that settles it: `taken` with the files git did not hold, or `none` with the words of its log line as one token (`final_archive.reason_of`, at most 200 characters).
   When the hub later refuses the object for good, a second report says `refused` with the hub's code.
   Only a hub with `contexts.api` 5 or more gets a report; for an older one the subagent is released without an export (log line `hub_without_archive`).

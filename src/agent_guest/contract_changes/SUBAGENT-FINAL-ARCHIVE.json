@@ -1,5 +1,5 @@
 {
-  "summary": "A subagent's start may order its final archive (final_archive): the guest keeps the directories of such a subagent after its end until the runner took its final export, by the rules of a main session, and removes them with its next cleanup run once the runner released the session (control action release); without the order a subagent leaves as before (ADR-5806 step 4).",
+  "summary": "A subagent's start may order its final archive (final_archive): the guest keeps the directories of such a subagent after its end, also after its export was handed out, until the runner released the session (control action release), and then removes them with its next cleanup run, 7 days after the end in any case; without the order a subagent leaves as before (ADR-5806 step 4).",
   "parts": [
     "contracts/guest/session-control.request.json",
     "contracts/guest/sessions-create.request.json"

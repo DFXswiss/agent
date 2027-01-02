@@ -180,6 +180,26 @@ async def mark_periodic(conn: AsyncConnection[Any], *, interval_s: float, at: da
     return cur.rowcount
 
 
+ENDED_WITHIN = timedelta(days=1)
+"""How long after the end of a subagent `mark_ended` still makes its final archive due."""
+
+
+async def mark_ended(conn: AsyncConnection[Any], *, at: datetime) -> int:
+    """Subagents that ended within `ENDED_WITHIN` and were never due become due; their number. The guest's report of an
+    end marks its request itself (`session_state`), so this finds the ends no guest reported: a start that failed, a
+    VM that was lost, a stop the runner settled alone. Each then gets its archive or the recorded reason there is none
+    (ADR-5806 step 4), never a silent skip."""
+    cur = await conn.execute(
+        "INSERT INTO runner.context_session (session_id, task_id, org_id, wg_id, due_at)"
+        " SELECT s.id, s.task_id, s.org_id, s.wg_id, %s FROM runner.session s WHERE s.depth > 0"
+        " AND s.state IN ('stopped', 'failed') AND s.ended_at > %s"
+        " AND NOT EXISTS (SELECT 1 FROM runner.context_session c WHERE c.session_id = s.id)"
+        " ON CONFLICT (session_id) DO NOTHING",
+        (at, at - ENDED_WITHIN),
+    )
+    return cur.rowcount
+
+
 async def turn_ended(conn: AsyncConnection[Any], session_id: str, *, rests: bool = False) -> None:
     """The session's turn ended (`idle`, `suspended`, `stopped`, `failed`; `contexts.session_state`): its next accepted
     prompt opens a turn (`working_since`). A column of its own (`context_session.turn_ended`), so the mark depends on no
@@ -302,12 +322,15 @@ _WAITING_VM = (
 
 
 async def due(conn: AsyncConnection[Any], at: datetime, limit: int = 16) -> list[DueSession]:
-    """Due checkpoints whose backoff passed, except those waiting for their VM (`_WAITING_VM`)."""
+    """Due checkpoints whose backoff passed, except those waiting for their VM (`_WAITING_VM`): those of main sessions
+    first, then the final archives of subagents, each the longest due first - a burst of ended subagents never holds up
+    a checkpoint."""
     cursor = conn.cursor(row_factory=dict_row)
     await cursor.execute(
         f"SELECT {DUE_COLUMNS} FROM runner.context_session c WHERE c.due_at IS NOT NULL AND c.due_at <= %s"
         f" AND (c.next_at IS NULL OR c.next_at <= %s) AND NOT {_WAITING_VM}"
-        f" AND {_NOT_ORCHESTRATOR.format(column='c.session_id')} ORDER BY c.due_at, c.session_id LIMIT %s",
+        f" AND {_NOT_ORCHESTRATOR.format(column='c.session_id')} ORDER BY EXISTS (SELECT 1 FROM runner.session s"
+        " WHERE s.id = c.session_id AND s.depth > 0), c.due_at, c.session_id LIMIT %s",
         (at, at, limit),
     )
     return [DueSession(**row) for row in await cursor.fetchall()]

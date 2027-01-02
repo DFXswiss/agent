@@ -2367,7 +2367,7 @@ covers that.
   - Kind: schedule, threshold, measure-decide, local-state
   - Where: `src/agent_guest/sessions.py` `SessionManager.cleanup` (1278), `released_at` (1254), `short_of_disk` (1269), `saved` (1233), `cleanup_loop` (1354); `src/agent_guest/control_routes/context.py` `export_context` (76-111)
   - Decides: when the directories, user and harness file of an ended session are removed: a subagent at once; a main session 1 h after an export that began after its end, 15 min under disk pressure (below 30 % free), 7 days in any case; every minute.
-    Since #5835 (ADR-5806 step 4) "a subagent at once" holds for one whose start ordered no final archive; one whose start ordered it is kept like a main session and leaves without the hour when the runner releases it (`SessionManager.release`, 3035; `let_go`, 3063; `released_at`, 3074; `cleanup`, 3102).
+    Since #5835 (ADR-5806 step 4) "a subagent at once" holds for one whose start ordered no final archive; one whose start ordered it is kept like a main session and leaves without the hour when the runner releases it (`SessionManager.release`, 3035; `let_go`, 3063; `released_at`, 3074; `cleanup`, 3104).
   - Package: WP-10
 - ID: GU-22
   - Risk: medium

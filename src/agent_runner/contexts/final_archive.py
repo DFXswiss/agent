@@ -3,8 +3,8 @@ subagent").
 
 An agent ends with its job, and its conversation is archived at the hub. For a main session that is its checkpoint.
 A subagent had none before this step. Now its end makes one export due (`session_state.observe`: the guest's `stopped`
-or `failed`, whoever ordered the end - its parent, the hub for a finished job, the end of its parent, or a failure the
-guest could still report), which `Checkpointer` takes, seals and sends like a checkpoint: the same export order, the
+or `failed`, whoever ordered the end - its parent, the hub for a finished job, the end of its parent, or a failure; an end
+no guest reported is found by `store.mark_ended`), which `Checkpointer` takes, seals and sends like a checkpoint: the same export order, the
 same exclusions (no workspace, no file history, no pictures), the same pieces, the same key of the task's workgroup,
 the same upload from this device, which is the device the subagent ran on. Nothing here reads the subagent's rights
 profile, its agent program or its kind of subscription. The device decides nothing: the export follows the end that
@@ -23,12 +23,12 @@ What differs from a checkpoint:
   (`report`): `taken` (sealed here, with the number of files git does not hold, `unsaved`, when it was counted),
   `none` (no archive, with the reason) or `refused` (the hub refused the sealed archive for good, with its code; the
   sealed copy stays in the cache). The hub marks it `complete` itself when it commits the upload.
-- The guest keeps the subagent's directories until its export was handed out and lets them go at once when the runner
-  says so (`release`): after the archive is sealed in the cache, after an unchanged export, when the guest has no
-  conversation to export (`nothing`), and when the hub takes no archives (`HUB_WITHOUT`). For every other end of a
-  request - the attempts ran out, the transcript is above the export limit, the key of the workgroup is missing - the
-  runner does not release: the guest's copy is the only one, and the guest keeps it by the rule of a main session
-  (its retention of 7 days after the end).
+- The guest keeps the subagent's directories until the runner says it may let them go (`release`); an export it handed
+  out is not enough, since a device that stops before it sealed that export has no copy. The runner says so
+  after the archive is sealed in the cache, after an unchanged export, when the guest has no conversation to export
+  (`nothing`), and when the hub takes no archives (`HUB_WITHOUT`). For every other end of a request - the attempts ran out, the transcript is above the export limit, the key of the workgroup is missing - the
+  runner does not release: the guest's copy is the only one, and the guest keeps it for its retention (7 days after
+  the end).
 
 Old and new side by side: a hub before `ARCHIVE_API` refuses the chunks of a subagent's session and knows no
 `session.archive`, so nothing is exported for it and the subagent is released as before this step; a guest without
@@ -110,8 +110,8 @@ async def report(
 async def release(env: ContextEnv, session: LocalSession, vm: Any) -> str:
     """Tell the guest that nothing of the ended subagent is needed there any more (module docstring): `released`,
     `unsupported` (a guest without the change: it removes the subagent by its own times), `refused` or `failed`. A
-    release that did not arrive is not repeated: the guest then removes the subagent one hour after its export, or by
-    its retention."""
+    release that did not arrive is not repeated: the guest then removes the subagent by its retention, or when the
+    runner wipes its closed task."""
     async with env.sessions.transaction() as conn:
         if not await guest_features.current_guest(conn, vm.id, guest_features.FINAL_ARCHIVE):
             return "unsupported"

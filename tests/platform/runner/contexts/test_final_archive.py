@@ -110,6 +110,49 @@ def test_the_end_of_a_subagent_makes_its_archive_due_and_nothing_else_does(rig: 
     run(rig, body)
 
 
+def test_an_end_no_guest_reported_is_archived_or_its_reason_recorded(rig: Rig) -> None:
+    """A stop the runner settled alone, a start that reached no VM, a VM that is gone: the next round finds each."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await child_of(env)
+        unplaced = await ck.pk.add_session(3, state="working", depth=1)
+        before = await ck.pk.add_session(4, state="working", depth=1)
+        main = await ck.pk.add_session(5, state="idle")
+        now = ck.contexts.now()
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.session SET state = 'stopped', ended_at = %s WHERE id = %s", (now, sid))
+            await conn.execute(
+                "UPDATE runner.session SET state = 'failed', ended_at = %s, vm_id = NULL WHERE id = %s", (now, unplaced)
+            )
+            long_ago = now - store.ENDED_WITHIN
+            await conn.execute("UPDATE runner.session SET state = 'stopped', ended_at = %s WHERE id = %s", (long_ago, before))
+            await conn.execute("UPDATE runner.session SET state = 'stopped', ended_at = %s WHERE id = %s", (now, main))
+        worker = Checkpointer(ck.contexts)
+        assert await worker.round() == 2
+        found = {item["session_id"]: item["detail"] for item in await ck.audits(ACTION)}
+        assert sorted(found) == sorted([sid, unplaced])
+        assert found[sid]["state"] == "taken"
+        assert found[unplaced] == {"state": "none", "reason": "never_started"}
+        assert await worker.round() == 0  # asked once, also when nothing was archived
+
+    run(rig, body)
+
+
+def test_a_main_sessions_checkpoint_is_exported_before_waiting_archives(rig: Rig) -> None:
+    async def body(env: Any) -> None:
+        ck, sid = await child_of(env)
+        await observe(ck, sid, state="stopped", at=AT)
+        main = await ck.pk.add_session(5, state="idle")
+        later = ck.pk.kit.session_env.wall() + 10
+        ck.pk.kit.session_env.wall = lambda: later
+        await observe(ck, main, state="idle", at=AT)
+        async with env.pool.connection() as conn:
+            assert [row.session_id for row in await store.due(conn, ck.contexts.now())] == [main, sid]
+            assert [row.session_id for row in await store.due(conn, ck.contexts.now(), 1)] == [main]
+
+    run(rig, body)
+
+
 def test_the_archive_of_an_ended_subagent_is_sealed_reported_sent_and_leaves_the_cache(rig: Rig) -> None:
     async def body(env: Any) -> None:
         ck, sid = await child_of(env)

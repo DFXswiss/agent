@@ -400,6 +400,8 @@ class Checkpointer:
         if session is None:
             raise _Stop("session_gone")
         child = session.depth != 0
+        if child and session.vm_id is None:
+            raise _Stop("never_started")  # no guest ever held it: nothing to archive, and the hub learns why
         vm = None if session.vm_id is None else await vm_records.get(env.db, session.vm_id)
         if vm is None or vm.state == "deleted":
             raise _Stop("vm_gone")
@@ -480,8 +482,7 @@ class Checkpointer:
         return stored
 
     async def _archivable(self, session: records.LocalSession) -> None:
-        """`_Stop` when no final archive of the subagent can be taken now (`final_archive`), asked before the export:
-        the guest counts an export it handed out as the session's final state and removes the session an hour later,
+        """`_Stop` when no final archive of the subagent can be taken now (`final_archive`), asked before the export,
         so nothing is exported that could not be sealed. A hub before `final_archive.ARCHIVE_API` takes no archive of a
         subagent: the request ends and the guest lets the session go, as before ADR-5806 step 4. Without the key of
         the workgroup the request is postponed."""
@@ -1132,10 +1133,12 @@ class Checkpointer:
     # -- loop ----------------------------------------------------------------------------------------------------
 
     async def round(self) -> int:
-        """One export pass: periodic dues, then the due checkpoints. Returns their number."""
+        """One export pass: periodic dues and the ends no guest reported (`store.mark_ended`), then the due checkpoints.
+        Returns their number."""
         env = self.env
         async with env.sessions.transaction() as conn:
             await store.mark_periodic(conn, interval_s=env.interval_s, at=env.now())
+            await store.mark_ended(conn, at=env.now())
             dues = await store.due(conn, env.now())
         await self.take_all(dues)
         if dues:

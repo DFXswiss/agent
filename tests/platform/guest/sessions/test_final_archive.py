@@ -1,6 +1,6 @@
 """U-GST-final-archive (ADR-5806 step 4, guest change SUBAGENT-FINAL-ARCHIVE): a subagent whose start orders its final
-archive stays on the guest after its end until the runner took its export or released it, and leaves with the next
-cleanup run once it is released (``sessions.archive_ordered``, ``SessionManager.release``, ``let_go``, ``released_at``,
+archive stays on the guest after its end, also after its export, until the runner released it, and leaves with the next
+cleanup run then (``sessions.archive_ordered``, ``SessionManager.release``, ``let_go``, ``released_at``,
 ``cleanup``; ``control_routes/release.py``).
 
 Before the change a subagent was released at its end, because no runner took an export of it. A runner before the
@@ -58,20 +58,21 @@ def test_a_main_session_with_the_order_is_refused(manager: sessions.SessionManag
     assert not exists(manager, MAIN)
 
 
-def test_an_ordered_subagent_stays_until_its_export_and_then_the_grace_of_a_main_session(
-    manager: sessions.SessionManager, clock: FakeClock
+@pytest.mark.parametrize("free", [15 * GIB, 1 * GIB])
+def test_an_export_alone_never_lets_an_ordered_subagent_go(
+    manager: sessions.SessionManager, clock: FakeClock, free: int
 ) -> None:
-    manager.disk = Disk(manager.paths.sessions_root, 15 * GIB)
+    """A device that stops after it received the export and before it sealed it has no copy: only its release says it
+    has one, so the guest keeps the subagent, also while its disk is short."""
+    manager.disk = Disk(manager.paths.sessions_root, free)
     child(manager)
-    clock.advance(sessions.SAVED_GRACE_SECONDS)
-    assert manager.cleanup() == []  # before the change it left here: nobody took its conversation
-    assert manager.released_at(CHILD, manager._meta(CHILD), 0.0) is None
     manager.saved(CHILD, clock.now())  # the runner's export was handed out to its last byte
-    clock.advance(sessions.SAVED_GRACE_SECONDS - 1)
+    assert manager.released_at(CHILD, manager._meta(CHILD), 0.0) is None
+    clock.advance(sessions.RETENTION_SECONDS - 1)
     assert manager.cleanup() == []
-    clock.advance(1)
+    assert exists(manager, CHILD)
+    manager.release(CHILD)
     assert manager.cleanup() == [CHILD]
-    assert not exists(manager, CHILD)
 
 
 def test_an_ordered_subagent_without_export_and_release_leaves_after_the_retention(

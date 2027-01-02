@@ -638,25 +638,28 @@ Nothing restores from such an archive yet; that is step 5.
    A parent names its child by that ID, so step 5 finds the archive a successor continues from by it.
    Each attempt of a chain of the hub's attempts (`hub.session.retry_of`) is a session with an archive of its own.
 3. **When it is taken.**
-   The runner marks a subagent due when its guest reports `stopped` or `failed`, and at no other moment: not at the end of a turn, not every interval and not before its VM stops.
+   The runner marks a subagent due when its guest reports `stopped` or `failed`, or, for an end no guest reported, with its next export round within a day after the end (`store.mark_ended`), and at no other moment: not at the end of a turn, not every interval and not before its VM stops.
    That covers every end: a stop its parent ordered, a stop the hub ordered for a finished job, the end of its parent, and a failure after which the guest still answers.
    The end is the hub's or the parent's order, so the device decides nothing about the moment ([E-76](../KONZEPT.md#e-76)).
    The export runs on the device the subagent ran on, which may be another one than its parent's, and that device uploads it.
 4. **What holds the removal on the device.**
    A runner orders with the start of a subagent that the guest keeps its directories after its end (`final_archive`, guest change `SUBAGENT-FINAL-ARCHIVE`).
    The runner releases them (`release`) once the archive is sealed in its cache, or once it is settled that none is taken; the guest then removes them at its next cleanup.
-   Until then the guest keeps the subagent by the rules of a main session (ADR-539): one hour after an export handed out to its last byte, 15 minutes while its disk is short, 7 days after its end in any case.
+   Until then the guest keeps the subagent, also after an export it handed out and while its disk is short: a device that stops between the export and the seal has no copy, so only the release proves that one exists.
+   7 days after its end it goes in any case, as every session does (ADR-539).
    The sealed copy stays in the runner's cache until the hub committed it, as a main session's does, and is removed right after.
    A copy the hub refused for good is never evicted for room and holds the wipe of its closed task, which fails loudly as `held_upload` (ADR-776).
-   Those are the rules that already bound a main session's only copy, and no other rule lets the device delete one.
+   No other rule lets the device delete an only copy.
 5. **Never a silent skip.**
    For every export request of an ended subagent the runner reports once what became of it, as the outbox audit `session.archive`: `taken` with the files git did not hold, `none` with its reason, or later `refused` with the hub's code.
-   Reasons of `none` are, among others, a guest that exports nothing for its agent program or no longer holds the subagent (`export_refused:error=…:cause=…`), a VM that is gone (`vm_gone`), an export above the transcript limit (`export_refused:error=size_exceeded:…`) and attempts that ran out (`export_failed:error=…:attempts=8`).
+   Reasons of `none` are, among others, a guest that exports nothing for its agent program or no longer holds the subagent (`export_refused:error=…:cause=…`), a start that never reached a VM (`never_started`), a VM that is gone (`vm_gone`), an export above the transcript limit (`export_refused:error=size_exceeded:…`) and attempts that ran out (`export_failed:error=…:attempts=8`).
    A request that waits, such as one for a workgroup key the device does not hold yet, is reported when it is settled.
    The hub keeps the newest state on the session's row, and the audit rows keep every report.
 6. **At the hub.**
    The routes of §5 take a subagent's session.
-   The limit of one object (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB) and the quota of the organization hold unchanged.
+   The limit of one object (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB) holds unchanged.
+   The archives have a quota of their own per organization, as large as the one of the checkpoints (`AGENT_HUB_CONTEXT_ORG_BYTES` each): a checkpoint of a main session is never refused because of archives, and its upload never waits for one.
+   What an organization uses of each is one row of `hub.context_use`, kept by triggers (hub migration `20270102140412_context_use`), so the check of a chunk no longer sums every object and costs the same with any number of archives.
    An archive above the limit is refused at its first chunk with `413 quota_exceeded` of scope `object` and stores nothing; it stays on its device as `refused`, and the read shows that state with its reason.
    A commit keeps the newest `AGENT_HUB_CONTEXT_KEEP` complete archives of that subagent and removes only older ones of the same session, which move to `context_object_removed` ([E-66](../KONZEPT.md#e-66)).
    An archive is no checkpoint of its task: the order of §5, the device state's `context` and the pruning of a main session's commit read main sessions only.
@@ -676,9 +679,9 @@ Nothing restores from such an archive yet; that is step 5.
 Consequences:
 
 - The uploads of the fleet grow by one object per ended subagent.
-  They go through the upload loop of §4, one object at a time and at most eight per round, checkpoints of main sessions first, on the HTTP lane of large bodies; the outbox carries one audit item per archive.
-- The quota of an organization counts the archives; an organization with many subagents reaches it sooner, and a refused archive then stays on its device.
-- Known gaps, each a defect to be closed: a release the guest did not take is not sent again, so the guest's own bounds remove that subagent; a subagent whose VM was deleted before its export has no archive (`vm_gone`).
+  They are exported and sent after the checkpoints of main sessions, through the upload loop of §4, one object at a time and at most eight per round, on the HTTP lane of large bodies; the outbox carries one audit item per archive.
+- An organization may store up to twice `AGENT_HUB_CONTEXT_ORG_BYTES`; when its archives reach their quota, further ones are refused and stay on their device until the retention of closed tasks makes room, and its checkpoints are not affected.
+- Known gaps, each a defect to be closed: a release the guest did not take is not sent again, so that subagent stays on the guest until its task is wiped or 7 days passed; a subagent whose VM was deleted before its export has no archive (`vm_gone`).
 
 ## Evidence
 Spike KOR-33 (two clones of the golden, Claude Code 2.1.330, model double journalling every request): a transcript
