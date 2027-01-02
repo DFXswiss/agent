@@ -20,15 +20,26 @@ the group began at (`hub.core_branch_head`); each has to be the merge of a membe
 follow back, or a member that ended without its merge voids the result: what was proven is the content of all of them.
 
 **Red** (`_red`). The next group is the first half of the red one; a green half merges. The cause is a head that was red
-in a group and then alone on a base whose own checks are green: its request ends `refused` with `RED`, and the audit row
-names the run. So a test that is red only sometimes holds nobody back for its first red run. Where the base itself is
-red, no head is blamed: after one group of all, each waiting head is tried alone, the newest first, so the repair
-merges.
+alone in two runs, on a base whose own checks are green: its request ends `refused` with `RED`, and the audit row names
+the run. So a test that is red only sometimes, or only together with another head, blames nobody for one red run. A base
+that is exactly a group the check found green counts as green before its own run ended (`proven`). Where the base has no
+result, such a head rests until the base has one or moves (`unsure`), and the others go on.
+
+**A red base** (`_repairs`). No head is blamed. The waiting heads are tried together, so several renewals that are green
+only with each other merge, and then each alone, the newest first, so one repair merges beside heads that are red by
+themselves. A head that comes later begins a new group of all, and after `PAUSE_SECONDS` everything is tried again. Two
+repairs that are green only together are not found while a third waiting head is red by itself.
 A base with a row that is too old counts as red although its last run was green (`AGED`): time alone did that.
 
+**A merge GitHub refuses** (`refused`) leaves that member out and the others go on; its request ends with `REFUSED` after
+`REFUSED_MOST` builds.
+
+**Begun by events** (KONZEPT E-105): a request that begins to wait, the end of a run on the group or the base, and a base
+that moved wake the job at once (`merging.signals`); its interval is the safety net and the clock of the times below.
+
 **Kept** in `hub.core_branch.merge_check`, one value per base, changed only from the value it was read as (`_keep`), so
-two processes never build the same group. A build that never ended, a run without a result and a green group that does
-not merge end after `BUILD_SECONDS`, `RESULT_SECONDS` and `GREEN_SECONDS`.
+two processes never build the same group. A build that never ended, a run that never began or never ended, and a green
+group that does not merge end after `BUILD_SECONDS`, `RESULT_SECONDS`, `RUN_SECONDS` and `GREEN_SECONDS`.
 
 **What it does not see**: a merge by hand the hub was not told of yet when the write is sent, and the states between the
 merges of one group, of which only the last one was checked. A person's own request and a release base are never held
@@ -61,18 +72,24 @@ CHECK_JOB = "merging.check"
 """The job that builds and judges the groups (`merging.jobs`), woken when a request begins to wait."""
 WAIT = requests.CHECK_WAIT
 RED = requests.CHECK_RED
+REFUSED = "github_refused"
+"""The end of a request whose merge into the group GitHub refused `REFUSED_MOST` times, as of one into the base."""
+REFUSED_MOST = 3
 REPOSITORIES = ("dfxswiss/agent",)
 """The repositories whose merge result is checked, in lower case; `light.LIGHT` names the workflows of each."""
 MOST = 30
 """The members of one group at most."""
 SPACING_SECONDS = 360
 """The time between two fresh groups of a base at least."""
+PAUSE_SECONDS = 1800
+"""How long after the last group of all, on a red base on which every head was tried alone as well, all begins again."""
 RETRY_SECONDS = 60
 """The time after a build that failed."""
 BUILD_SECONDS = 300
 RESULT_SECONDS = 900
-BASE_SECONDS = 1800
-"""How long a head that was red twice waits for the result of the base itself."""
+"""How long a group waits for the first sign of its runs."""
+RUN_SECONDS = 3600
+"""How long a group waits for the end of runs the hub knows, which may wait for a runner first."""
 GREEN_SECONDS = 900
 AHEAD_MINUTES = 45
 """How far ahead the merge result is judged (`scripts/list_checks.py --ahead`, platform-pr-check.yml): the rest of its
@@ -80,6 +97,7 @@ run, `GREEN_SECONDS`, and the wait for a runner and the run of the base after th
 SEEN_SECONDS = 120
 """How long a new group waits for the push event of the hub's own last merge."""
 KEPT_BLAMED = 20
+KEPT_REFUSED = 2 * MOST
 WAITING_READ = 200
 RUNS_READ = 50
 IDLE, BUILDING, RUNNING, GREEN = "idle", "building", "running", "green"
@@ -99,8 +117,11 @@ class Member:
 
 @dataclass(frozen=True)
 class State:
-    """What the hub keeps of a base (module docstring). `suspects` are the heads of the last red group, `broken` the
-    newest base that was red itself and `passed` the heads tried alone on it, `blamed` the causes with their runs."""
+    """What the hub keeps of a base (module docstring). No group is fresh before `hold`, none begins before `rest`.
+    `suspects` are the heads of the last red group and `alone` the one that was red alone once. `broken` is the newest
+    base that was red itself, `tried` the heads of the last group of all on it and `passed` those tried alone. `blamed`
+    are the causes with their runs, `unsure` heads that were red alone twice, each with its base and run, `refused`
+    heads with how often GitHub refused them, and `proven` is the newest base that is exactly a green group."""
 
     phase: str = IDLE
     group: str = ""
@@ -113,21 +134,32 @@ class State:
     broken: str | None = None
     passed: tuple[str, ...] = ()
     blamed: tuple[tuple[str, int], ...] = ()
+    rest: datetime | None = None
+    alone: str | None = None
+    tried: tuple[str, ...] = ()
+    unsure: tuple[tuple[str, str, int], ...] = ()
+    refused: tuple[tuple[str, int], ...] = ()
+    proven: str | None = None
 
 
 @dataclass(frozen=True)
 class Verdict:
+    """What the runs of a commit say; `begun`: no result yet, and the hub knows a run."""
+
     word: str = OPEN
     run: int = 0
+    begun: bool = False
 
 
 @dataclass(frozen=True)
 class Seen:
-    """What the database says now: the newest base `tip` (None while it is not certain), whether the group still
-    `stands`, a member merges right now (`busy`), which members' requests are `open`, who waits, and the results."""
+    """What the database says now: the newest base `tip` (None while it is not certain), whether it is the hub's `own`
+    newest merge, whether the group still `stands`, a member merges right now (`busy`), which members' requests are
+    `open`, who waits, and the results."""
 
     now: datetime
     tip: str | None = None
+    own: bool = False
     stands: bool = True
     busy: bool = False
     open: frozenset[UUID] = frozenset()
@@ -149,13 +181,14 @@ class Order:
 
 @dataclass(frozen=True)
 class Built:
-    """The commit of the group with its members; `left` are those GitHub could not merge into it, and `conflicts` the
-    ones of them that did not merge into the base itself either."""
+    """The commit of the group with its members; `left` are those GitHub could not merge into it, `conflicts` the ones
+    of them that did not merge into the base itself either, and `refused` those whose merge GitHub refused."""
 
     commit: str | None
     members: tuple[Member, ...]
     left: tuple[Member, ...] = ()
     conflicts: tuple[Member, ...] = ()
+    refused: tuple[Member, ...] = ()
 
 
 class BuildFailed(Exception):
@@ -181,6 +214,12 @@ def dump(state: State) -> dict[str, Any]:
         "broken": state.broken,
         "passed": list(state.passed),
         "blamed": [list(each) for each in state.blamed],
+        "rest": None if state.rest is None else state.rest.isoformat(),
+        "alone": state.alone,
+        "tried": list(state.tried),
+        "unsure": [list(each) for each in state.unsure],
+        "refused": [list(each) for each in state.refused],
+        "proven": state.proven,
     }
 
 
@@ -201,6 +240,12 @@ def load(kept: object) -> State:
             broken=kept["broken"],
             passed=tuple(map(str, kept["passed"])),
             blamed=tuple((str(each[0]), int(each[1])) for each in kept["blamed"]),
+            rest=None if kept["rest"] is None else datetime.fromisoformat(kept["rest"]),
+            alone=kept["alone"],
+            tried=tuple(map(str, kept["tried"])),
+            unsure=tuple((str(each[0]), str(each[1]), int(each[2])) for each in kept["unsure"]),
+            refused=tuple((str(each[0]), int(each[1])) for each in kept["refused"]),
+            proven=kept["proven"],
         )
     except (KeyError, IndexError, TypeError, ValueError):
         return State()
@@ -218,6 +263,7 @@ def _heads(members: Iterable[Member]) -> tuple[str, ...]:
 
 def settle(state: State, seen: Seen) -> State:
     """What became of the group of `state` (module docstring)."""
+    state = _sure(state, seen)
     if state.phase == IDLE or state.at is None:
         return state
     age = (seen.now - state.at).total_seconds()
@@ -227,73 +273,130 @@ def settle(state: State, seen: Seen) -> State:
         return state
     if not seen.stands:
         return _idle(state)
-    if state.phase == GREEN:
-        return state if seen.open and age < GREEN_SECONDS else _idle(state)
-    return _ran(state, seen, age)
+    return _green(state, seen, age) if state.phase == GREEN else _ran(state, seen, age)
+
+
+def _sure(state: State, seen: Seen) -> State:
+    """The heads that were red alone twice on a base without a result (`unsure`): a green base makes them the cause, a
+    red one or another base begins anew with them."""
+    if not state.unsure or seen.tip is None:
+        return state
+    here = tuple(each for each in state.unsure if each[1] == seen.tip)
+    if seen.base.word == PASSED:
+        causes = tuple((head, run) for head, _tip, run in here)
+        return replace(state, blamed=(*state.blamed, *causes)[-KEPT_BLAMED:], unsure=())
+    return replace(state, unsure=() if seen.base.word == FAILED else here)
+
+
+def _green(state: State, seen: Seen, age: float) -> State:
+    """The group may merge; it ended once all of it did, and then the base is what the check found green."""
+    if age < GREEN_SECONDS and (seen.open or seen.tip is None):
+        return state
+    return _idle(state, proven=seen.tip if seen.own and not seen.open else None)
 
 
 def _ran(state: State, seen: Seen, age: float) -> State:
     """What the light checks of the group say."""
-    if seen.group.word == PASSED:
-        proven = frozenset(_heads(state.members))
-        left = tuple(each for each in state.suspects if each not in proven)
-        return replace(state, phase=GREEN, at=seen.now, suspects=left)
-    if seen.group.word == FAILED:
-        return _red(state, seen, age)
-    return _idle(state, suspects=()) if seen.group.word == LOST or age >= RESULT_SECONDS else state
-
-
-def _red(state: State, seen: Seen, age: float) -> State:
-    """The group was red (module docstring, "Red")."""
     heads = _heads(state.members)
+    if seen.group.word == PASSED:
+        left = tuple(each for each in state.suspects if each not in heads)
+        return replace(state, phase=GREEN, at=seen.now, suspects=left, alone=_other(state.alone, heads))
+    if seen.group.word == FAILED:
+        return _red(state, seen)
+    if seen.group.word == OPEN and age < (RUN_SECONDS if seen.group.begun else RESULT_SECONDS):
+        return state
+    if state.broken == state.tip and len(heads) == 1:  # on a red base the next head goes on
+        return _idle(state, suspects=(), passed=(*state.passed, *heads))
+    return _idle(state, suspects=(), tried=())
+
+
+def _other(alone: str | None, heads: Sequence[str]) -> str | None:
+    return None if alone in heads else alone
+
+
+def _red(state: State, seen: Seen) -> State:
+    """The group was red (module docstring, "Red" and "A red base")."""
+    heads = _heads(state.members)
+    single = heads if len(heads) == 1 else ()
     if seen.base.word == FAILED:
         if state.broken == state.tip:
-            return _idle(state, passed=(*state.passed, *heads), suspects=())
-        return _idle(state, broken=state.tip, passed=heads if len(heads) == 1 else (), suspects=())
-    if len(heads) > 1 or heads[0] not in state.suspects:
+            return _idle(state, passed=(*state.passed, *single), suspects=())
+        return _idle(state, broken=state.tip, tried=heads, passed=single, suspects=(), alone=None)
+    if not single:
         return _idle(state, suspects=heads)
+    head, run = heads[0], seen.group.run
+    if state.alone != head:
+        return _idle(state, suspects=heads, alone=head)
     if seen.base.word == PASSED:
-        return _idle(state, blamed=(*state.blamed, (heads[0], seen.group.run))[-KEPT_BLAMED:], suspects=())
-    return state if seen.base.word == OPEN and age < BASE_SECONDS else _idle(state, suspects=())
+        return _idle(state, blamed=(*state.blamed, (head, run))[-KEPT_BLAMED:], suspects=(), alone=None)
+    unsure = (*state.unsure, (head, cast(str, state.tip), run))[-KEPT_BLAMED:]
+    return _idle(state, unsure=unsure, suspects=(), alone=None)
+
+
+def ended(state: State) -> dict[str, int | None]:
+    """The heads that leave the check with the end of their request: the causes with their run, and those GitHub refused
+    too often (None)."""
+    refused: dict[str, int | None] = {head: None for head, count in state.refused if count >= REFUSED_MOST}
+    return refused | dict(state.blamed)
+
+
+def _repairs(state: State, waiting: Sequence[Member], now: datetime) -> tuple[Sequence[Member], dict[str, Any]]:
+    """The next members on a red base (module docstring, "A red base"), and what else of the state changes."""
+    newest = waiting[-MOST:]
+    fresh: dict[str, Any] = {"tried": _heads(newest), "hold": now + timedelta(seconds=SPACING_SECONDS)}
+    came = len(newest) > 1 and not set(_heads(newest)) <= set(state.tried)
+    if came and (state.hold is None or now >= state.hold):
+        return newest, fresh
+    left = [each for each in reversed(waiting) if each.head not in state.passed]
+    if left:
+        return left[:1], {}
+    if state.hold is None or now >= state.hold + timedelta(seconds=PAUSE_SECONDS - SPACING_SECONDS):
+        return newest, {**fresh, "passed": ()}
+    return (), {}
 
 
 def choose(state: State, seen: Seen, group: str) -> State:
     """The state with the next group to build under the name `group`, unchanged where none begins now."""
-    blamed = {head for head, _run in state.blamed}
-    waiting = [each for each in seen.waiting if each.head not in blamed]
-    if state.phase != IDLE or seen.tip is None or not waiting:
+    out = ended(state).keys() | {each[0] for each in state.unsure}
+    waiting = [each for each in seen.waiting if each.head not in out]
+    resting = state.rest is not None and seen.now < state.rest
+    if state.phase != IDLE or seen.tip is None or not waiting or resting:
         return state
-    hold = state.hold
     suspects = [each for each in waiting if each.head in state.suspects]
+    members: Sequence[Member] = ()
+    more: dict[str, Any] = {}
     if seen.base.word == FAILED and state.broken == seen.tip:
-        members = [each for each in reversed(waiting) if each.head not in state.passed][:1]
+        members, more = _repairs(state, waiting, seen.now)
     elif suspects:
         members = suspects[: (len(suspects) + 1) // 2]
-    elif hold is None or seen.now >= hold:
-        members, hold = waiting[:MOST], seen.now + timedelta(seconds=SPACING_SECONDS)
-    else:
-        members = []
+    elif state.hold is None or seen.now >= state.hold:
+        members, more = waiting[:MOST], {"hold": seen.now + timedelta(seconds=SPACING_SECONDS)}
     if not members:
         return state
-    return replace(
-        state,
-        phase=BUILDING,
-        group=group,
-        tip=seen.tip,
-        members=tuple(members),
-        commit=None,
-        at=seen.now,
-        hold=hold,
-        suspects=_heads(suspects),
-    )
+    group_ = {"phase": BUILDING, "group": group, "tip": seen.tip, "members": tuple(members), "commit": None}
+    return replace(state, **{**group_, "at": seen.now, "suspects": _heads(suspects), **more})
+
+
+def _counted(state: State, found: Built) -> tuple[tuple[str, int], ...]:
+    """How often GitHub refused each head, after this build."""
+    counts = dict(state.refused)
+    for each in found.members:
+        counts.pop(each.head, None)
+    for each in found.refused:
+        counts[each.head] = counts.pop(each.head, 0) + 1
+    return tuple(counts.items())[-KEPT_REFUSED:]
 
 
 def built(state: State, found: Built | None, now: datetime) -> State:
-    """The state after the build of its group, None for one that failed."""
-    if found is None or found.commit is None or not found.members:
+    """The state after the build of its group, None for one that failed: that one is built again after its time."""
+    if found is None:
         later = now + timedelta(seconds=RETRY_SECONDS)
-        return _idle(state, suspects=(), hold=later if state.hold is None else max(state.hold, later))
-    return replace(state, phase=RUNNING, commit=found.commit, members=found.members, at=now)
+        return _idle(state, rest=later, hold=later, tried=())
+    refused = _counted(state, found)
+    if found.commit is None or not found.members:
+        passed = (*state.passed, *_heads(state.members)) if state.broken == state.tip else state.passed
+        return _idle(state, refused=refused, passed=passed, suspects=())
+    return replace(state, phase=RUNNING, commit=found.commit, members=found.members, at=now, refused=refused)
 
 
 def between(way: Sequence[Sequence[Any]], base: str) -> list[str] | None:
@@ -416,9 +519,9 @@ def judge(connection: Connection, row: tuple[Any, ...]) -> tuple[bool, basetake.
     if found is None:
         return False, None
     branch, tip, state, head = found[0], found[4], load(found[7]), str(row[6])
-    run = dict(state.blamed).get(head)
-    if run is not None:
-        return True, basetake.Found(RED, run=run)
+    out = ended(state)
+    if head in out:
+        return True, basetake.Found(REFUSED if out[head] is None else RED, run=out[head])
     mine = any(each.request == row[0] and each.head == head for each in state.members)
     if state.phase == GREEN and mine and _stands(connection, branch, tip, state, _members(connection, state)):
         return True, None
@@ -438,23 +541,23 @@ def verdict(rows: Sequence[Sequence[Any]], head: str | None, files: Sequence[str
     for row in rows:
         if row[0] == head:
             newest.setdefault(str(row[1]), row)
-    ended = [(str(row[4]), int(row[2])) for row in newest.values() if row[3] == "completed"]
-    for conclusion, run in ended:
+    done = [(str(row[4]), int(row[2])) for row in newest.values() if row[3] == "completed"]
+    for conclusion, run in done:
         if conclusion == "failure":
             return Verdict(FAILED, run)
-    if any(conclusion not in ("success", "neutral") for conclusion, _run in ended):
+    if any(conclusion not in ("success", "neutral") for conclusion, _run in done):
         return Verdict(LOST)
-    return Verdict(PASSED if files and len(ended) == len(files) else OPEN)
+    return Verdict(PASSED) if files and len(done) == len(files) else Verdict(begun=bool(newest))
 
 
-def _tip(connection: Connection, base: Sequence[Any], now: datetime) -> str | None:
+def _tip(connection: Connection, base: Sequence[Any], now: datetime) -> tuple[str | None, bool]:
     """Where a new group begins: the newest head of the base, None while the push event of the hub's own last merge is
-    still on its way."""
+    still on its way; and whether that head is this merge."""
     keys = {"branch": base[0], "org": base[1], "repo": base[2], "base": base[3]}
     last = connection.execute(LAST, keys).fetchone()
     if last is not None and not last[2] and now - last[1] < timedelta(seconds=SEEN_SECONDS):
-        return None
-    return cast(str | None, base[4])
+        return None, False
+    return cast(str | None, base[4]), last is not None and last[0] == base[4]
 
 
 def _aged(connection: Connection, base: Sequence[Any], now: datetime) -> bool:
@@ -477,12 +580,16 @@ def look(connection: Connection, base: Sequence[Any], state: State, now: datetim
     asked = [each for each in (state.commit, base[4]) if each is not None]
     runs = connection.execute(RUNS, (base[5], asked, account, list(files), RUNS_READ)).fetchall() if asked else []
     group, of_base = verdict(runs, state.commit, files), verdict(runs, base[4], files)
-    red = group.word == FAILED or (state.broken is not None and state.broken == base[4])
+    if of_base.word in (OPEN, LOST) and state.proven is not None and state.proven == base[4]:
+        of_base = Verdict(PASSED)
+    red = group.word == FAILED or bool(state.unsure) or (state.broken is not None and state.broken == base[4])
     if red and of_base.word != FAILED and _aged(connection, base, now):  # only a red group asks who is the cause
         of_base = Verdict(FAILED)
+    tip, own = _tip(connection, base, now)
     seen = Seen(
         now,
-        tip=_tip(connection, base, now),
+        tip=tip,
+        own=own,
         stands=_stands(connection, base[0], base[4], state, found) if state.members else True,
         busy=any(each[1] == "running" for each in found),
         open=frozenset(each[0] for each in found if each[1] in ("queued", "running")),
@@ -528,11 +635,13 @@ def _build(pool: Pool, clock: Callable[[], datetime], base: Sequence[Any], state
     if after.phase == RUNNING:
         numbers = ",".join(str(each.number) for each in after.members)
         LOG.info("merging.check repo=%s commit=%s pulls=%s", order.repo, after.commit, numbers)
-    if found is not None and found.conflicts:  # GitHub knows a conflict the kept facts may not show yet
+    # GitHub knows a conflict or another head the kept facts may not show yet
+    stale = () if found is None else (*found.conflicts, *found.refused)
+    if stale:
         with pool.connection() as connection, connection.transaction():
-            for each in found.conflicts:
+            for each in stale:
                 connection.execute(REREAD, (clock(), base[6], each.number))
-        _due(pool, (each.request for each in found.conflicts))
+        _due(pool, (each.request for each in stale))
 
 
 def _step(pool: Pool, clock: Callable[[], datetime], base: Sequence[Any], builder: Builder) -> bool:
@@ -548,8 +657,8 @@ def _step(pool: Pool, clock: Callable[[], datetime], base: Sequence[Any], builde
         return False
     if kept.phase != settled.phase or kept.blamed != settled.blamed:
         LOG.info("merging.check repo=%s base=%s %s -> %s", base[2], base[3], kept.phase, settled.phase)
-    blamed = {head for head, _run in after.blamed}
-    due = [*moved, *(each.request for each in seen.waiting if each.head in blamed)]
+    out = ended(after)
+    due = [*moved, *(each.request for each in seen.waiting if each.head in out)]
     if after.phase == GREEN:
         due.extend(each.request for each in after.members)
     _due(pool, due)

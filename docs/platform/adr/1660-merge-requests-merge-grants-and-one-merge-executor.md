@@ -561,7 +561,8 @@ This holds in DFXswiss/agent first (`mergecheck.REPOSITORIES`); there it takes t
   The light checks of a head judge only what the head itself brings to the two lists of the release gate, and may be hours old; #5541 merged so and develop was red.
   Every other request waits `queued` with `merge_check`, and the guard of open pull requests wakes no session for it.
 - **One run for several**: the job `merging.check` merges up to 30 waiting requests, the oldest first, into the branch `merge-check/<base>` at the newest base it knows, and starts the light workflows there once.
-  A fresh group begins every six minutes at most, so the wait is bounded and the number of runs does not follow the number of pull requests.
+  A fresh group begins every six minutes at most, so the number of runs does not follow the number of pull requests.
+  The job looks at once when a request begins to wait, a run on the group or the base ended, or the base moved ([E-105](../KONZEPT.md#e-105)); its interval is the safety net.
   The branch is deleted and created, never moved by force, and its merges carry GitHub's mark that starts no workflow.
 - **Judged as the base judges**: on the branch of a group every reason of the two lists of the release gate fails the run, as on the base, at the time of the run and 45 minutes later (`scripts/list_checks.py --ahead`, `mergecheck.AHEAD_MINUTES`).
   So a row that gets too old before the base's own run ends shows before the merge.
@@ -569,16 +570,22 @@ This holds in DFXswiss/agent first (`mergecheck.REPOSITORIES`); there it takes t
 - **The result ends when the base moves**: the hub follows the heads of the base back to the commit the group began at (`hub.core_branch_head`).
   Only merges of the group's own members may lie between; any other head, a head it cannot follow back, or a member that ended without its merge voids the result, and the rest is checked again.
 - **Red**: the next group is the first half of the red one, and a green half merges.
-  A head is the cause only when it was red in a group and then alone, while the light checks of the base itself are green; then its request ends `refused` with `merge_check_red`, and the audit row names the run.
-  So a test that is red only sometimes holds nobody back at its first red run.
-  Where the base itself is red, no head is blamed: one group of all is tried, then each head alone, the newest first, so the repair merges.
+  A head is the cause only when it was red alone in two runs, while the light checks of the base itself are green; then its request ends `refused` with `merge_check_red`, and the audit row names the run.
+  So a test that is red only sometimes blames nobody for one red run, also not a head that was red before only beside another one.
+  A base that is exactly a group the check found green counts as green although its own run was cancelled or still goes on.
+  While the base has no result otherwise, such a head rests until the base has one or moves, and the others go on.
+- **A red base** blames no head: the waiting heads are tried together, so several renewals that are green only with each other merge, and then each alone, the newest first, so one repair merges beside heads that are red by themselves.
+  A head that comes later begins a new group of all, and 30 minutes after the last one everything is tried again, so a repair that was red by chance gets another run.
+  Two repairs that are green only together are not found while a third waiting head is red by itself; a person merges one of them then.
 - **A conflict inside a group** leaves that member out for the next group; one with the base itself has its facts built again, and the existing order for a conflict follows.
+- **A merge GitHub refuses** (`403`, `404`, `422`) leaves that member out and the others go on; after three builds its request ends `refused` with `github_refused`.
+  Any other answer, or a branch another process created anew meanwhile, fails the build, which is done again after a minute.
 - **Nobody is held who was not before**: a person's own request, on the platform or on GitHub, is never held by this rule, and neither is a release base.
   A merge by hand ends the result of a running group; replayed on the merges of seven days with half of them by hand, a request then waits 8 minutes as a rule and 21 minutes at most for nine of ten.
 - **What it does not see**: a merge by hand whose push event did not arrive when the write is sent, and the states between the merges of one group, of which only the last was checked.
   The heavy runs are not part of it.
 - **Kept** in `hub.core_branch.merge_check`, one value per base, without a table or an index of its own; each write names the value it was decided on, so two processes never build the same group.
-- **Load**: one statement every ten seconds while nothing waits, and about ten for a look at a base with a group.
+- **Load**: one statement every ten seconds and per announced change of a branch while nothing waits, and about ten for a look at a base with a group.
   A group costs at GitHub two calls for the branch, one per member and one per light workflow, and for each of the first ones a new token; the result is read from the mirror of GitHub's deliveries ([E-93](../KONZEPT.md#e-93)).
   A request that waits is left out of the executor's pass, so it costs none there.
 

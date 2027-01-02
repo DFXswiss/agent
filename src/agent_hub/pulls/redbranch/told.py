@@ -26,18 +26,22 @@ JOB = "pulls.red_branches"
 LISTS = "pulls.lists"
 """The signal in the hub process after the commit of a list of `develop` (`announce`): a row in it may be what a task
 waits for (`agent_hub.tasks.repair_starts`, ADR-5456)."""
+BRANCHES = "pulls.branches"
+"""The signal in the hub process after every announcement: the check of a merge result goes on with it
+(`agent_hub.merging.signals`)."""
 MARGIN = 0.1
 """Seconds a reminder wakes the job after its time, so that the pass does not come just before it."""
 HEADS: LiteralString = (
     "SELECT DISTINCT r.id FROM unnest(%s::bigint[], %s::text[], %s::text[]) AS a(github, owner, head)"
     " JOIN hub.core_repo r ON r.github_id = a.github AND lower(split_part(r.full_name, '/', 1)) = a.owner"
     " AND r.unlisted_at IS NULL"
-    " JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL AND (b.head_sha = a.head OR EXISTS"
+    " JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL AND (b.head_sha = a.head"
+    " OR b.merge_check ->> 'commit' = a.head OR EXISTS"
     " (SELECT 1 FROM hub.core_branch_head h WHERE h.branch_id = b.id AND h.head_sha = a.head))"
 )
 """The listed repositories with one of the commits as a head of a listed branch, also an earlier one - its merge may
-name a pull request of an open cause -, each commit by the repository and the GitHub owner that delivered it
-(`agent_hub.ghmirror.store`, "The binding")."""
+name a pull request of an open cause -, or as the merge result that is checked for it (`agent_hub.merging.mergecheck`),
+each commit by the repository and the GitHub owner that delivered it (`agent_hub.ghmirror.store`, "The binding")."""
 
 
 class Told:
@@ -108,6 +112,7 @@ def announce(repos: Iterable[UUID], *, lists: bool = False) -> None:
         return
     TOLD.tell(found)
     wake(JOB)
+    signals.emit(BRANCHES)
     if lists:
         signals.emit(LISTS)
 
@@ -116,6 +121,7 @@ def again() -> None:
     """Announcements of another process may have been lost: the job judges every branch at once."""
     TOLD.lose()
     wake(JOB)
+    signals.emit(BRANCHES)
     signals.emit(LISTS)
 
 

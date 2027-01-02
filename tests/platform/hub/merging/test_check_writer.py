@@ -29,6 +29,8 @@ class Provider:
         self.answers, self.refuse = list(answers), refuse
         self.sent: list[tuple[str, str, str, Any]] = []
         self.named = True
+        self.before: Any = TIP
+        """The newest commit of the branch, the first parent of the next merge."""
 
     def role(self, role: str) -> Any:
         def client(operation: str, repo: str, *, tenant: str) -> Any:
@@ -47,7 +49,10 @@ class Provider:
         answer = self.answers.pop(0) if self.answers else usual
         if isinstance(answer, DfxAppError):
             raise answer
-        made = {"sha": f"{len(self.sent):040x}"} if answer == 201 and self.named else None
+        made = None
+        if answer == 201 and self.named:
+            made = {"sha": f"{len(self.sent):040x}", "parents": [{"sha": self.before}, {"sha": "a" * 40}]}
+            self.before = made["sha"] if path.endswith("/merges") else self.before
         return SimpleNamespace(status=answer, data=made)
 
 
@@ -103,7 +108,24 @@ def test_a_conflict_leaves_its_member_out_and_only_the_first_one_conflicts_with_
     assert [call[0] for call in provider.sent].count("actions.dispatch") == 2
 
 
-@pytest.mark.parametrize("answers", [(409, 409, 409), (204, 204, 204)], ids=["all conflict", "all contained"])
+@pytest.mark.parametrize("status", [403, 404, 422])
+def test_a_member_github_refuses_is_left_out_and_the_others_are_built(status: int) -> None:
+    provider = Provider(204, 201, 201, status, 201)
+    first, second, third = MEMBERS
+    assert _build(provider) == Built(f"{5:040x}", (first, third), refused=(second,))
+    assert [call[0] for call in provider.sent].count("actions.dispatch") == 2
+
+
+def test_a_branch_another_process_created_anew_fails_the_build() -> None:
+    provider = Provider()
+    provider.before = "c" * 40
+    with pytest.raises(BuildFailed, match="branch_moved"):
+        _build(provider)
+
+
+@pytest.mark.parametrize(
+    "answers", [(409, 409, 409), (204, 204, 204), (404, 404, 404)], ids=["all conflict", "all contained", "all refused"]
+)
 def test_without_a_merge_no_workflow_starts(answers: tuple[int, ...]) -> None:
     provider = Provider(204, 201, *answers)
     assert _build(provider).commit is None
@@ -115,7 +137,7 @@ def test_without_a_merge_no_workflow_starts(answers: tuple[int, ...]) -> None:
     [
         ((403,), "github_403"),
         ((204, 422), "github_422"),
-        ((204, 201, 404), "github_404"),
+        ((204, 201, 401), "github_401"),
         ((204, 201, 201, 500), "github_500"),
         ((204, 201, 201, 201, 201, 422), "github_422"),
         ((204, DfxAppError("timeout")), "timeout"),

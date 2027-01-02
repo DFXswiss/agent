@@ -16,10 +16,13 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub import signals
 from agent_hub.merging import basetake, mergecheck, requests
+from agent_hub.merging import signals as merging_signals
 from agent_hub.merging.mergecheck import Built, Member, Order, Seen, State, Verdict
 from agent_hub.merging.policy import Pinned, Written
 from agent_hub.pulls import owner
+from agent_hub.pulls.redbranch import told
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import Writer, ask, grant, repo_id, set_pull
 from tests.platform.hub.merging.test_basetake import STEP, World, _audits, _ended, sha
@@ -50,6 +53,7 @@ class Checked(World):
         self.groups: list[tuple[int, ...]] = []
         self.content: dict[str, Content] = {}
         self.conflicting: frozenset[int] = frozenset()
+        self.refusing: frozenset[int] = frozenset()
         self.fails: str | None = None
         self.strict = True
         self.runs = itertools.count(1000)
@@ -94,14 +98,15 @@ class Checked(World):
         assert order.tip == self.tip
         if self.fails is not None:
             raise mergecheck.BuildFailed(self.fails)
-        merged = tuple(each for each in order.members if each.number not in self.conflicting)
+        merged = tuple(each for each in order.members if each.number not in self.conflicting | self.refusing)
         left = tuple(each for each in order.members if each.number in self.conflicting)
+        refused = tuple(each for each in order.members if each.number in self.refusing)
         if not merged:
-            return Built(None, (), left, left)
+            return Built(None, (), left, left, refused)
         commit = sha("group", len(self.groups))
         self.groups.append(tuple(each.number for each in merged))
         self.content[commit] = self.held | {each.number for each in merged}
-        return Built(commit, merged, left, left)
+        return Built(commit, merged, left, left, refused)
 
     def run(self, commit: str, conclusion: str | None = None, files: tuple[str, ...] = FILES) -> int:
         """The light runs of a commit end, by default as `broken` says; the ID of the first one."""
@@ -236,7 +241,8 @@ def test_two_that_are_red_together_the_first_merges_and_the_other_ends_with_its_
     assert world.groups[:3] == [(1, 2, 3, 4), (1, 2), (3,)]
     assert _ended(world, asked[3]) == ("refused", requests.CHECK_RED)
     [told] = [row for row in _audits(world) if row.get("check_run") is not None]
-    alone = sha("group", world.groups.index((3,)))
+    assert world.groups.count((3,)) == 2  # red alone twice, never for one red run
+    alone = sha("group", max(at for at, group in enumerate(world.groups) if group == (3,)))
     [(red,)] = world.desk.rows("SELECT max(id) FROM hub.gh_workflow_run WHERE head_sha = %s", alone)
     assert (told["event"], told["reason"], told["check_run"]) == ("refused", requests.CHECK_RED, red)
 
@@ -281,6 +287,70 @@ def test_where_the_base_is_red_the_repair_merges_and_nobody_is_blamed_for_it(che
     ends = world.finished(asked)
     assert ends == {1: "refused", 2: "merged", 3: "merged"}
     assert world.groups[:2] == [(1, 2, 3), (3,)]
+
+
+def test_two_renewals_that_come_one_after_the_other_merge_together(checkpoints: Checkpoints) -> None:
+    """The base is green only with both; before, each was tried alone once and none ever again."""
+    world = Checked(checkpoints, broken=lambda held: not {1, 2} <= held)
+    world.strict = False
+    first = world.behind(1)
+    for _ in range(5):
+        for commit in (world.kept.commit, world.tip):
+            if commit is not None:
+                world.run(commit)
+        world.turn()
+    assert (world.groups, world.kept.broken) == ([(1,)], world.tip)
+    world.open(2, "own2.py")
+    assert world.finished({**first, 2: world.request(2)}) == {1: "merged", 2: "merged"}
+    assert world.groups[-1] == (1, 2)
+
+
+def test_a_repair_that_was_red_by_chance_is_tried_again(checkpoints: Checkpoints) -> None:
+    world = Checked(checkpoints, broken=lambda held: 1 not in held)
+    asked = world.behind(1)
+    world.turn()
+    world.turn()
+    world.run(world.tip)
+    world.run(str(world.kept.commit), "failure")
+    world.turn()
+    assert world.kept.broken == world.tip
+    assert world.finished(asked) == {1: "merged"}
+    assert world.groups == [(1,), (1,)]
+
+
+def test_a_base_that_is_a_green_group_counts_as_green_before_its_own_run(checkpoints: Checkpoints) -> None:
+    """No run of the base ever ends, as where each merge cancels the one before; the cause is named all the same."""
+    world = Checked(checkpoints, broken=lambda held: 2 in held)
+    asked = world.behind(1, 2)
+    for _ in range(80):
+        if world.kept.commit is not None and world.kept.phase == mergecheck.RUNNING:
+            world.run(world.kept.commit)
+        world.turn()
+    assert _ended(world, asked[1]) == ("merged", None)
+    assert _ended(world, asked[2]) == ("refused", requests.CHECK_RED)
+
+
+def test_a_head_rests_while_the_base_has_no_result(checkpoints: Checkpoints) -> None:
+    world = Checked(checkpoints, broken=lambda held: 1 in held)
+    asked = world.behind(1)
+    for _ in range(80):
+        if world.kept.commit is not None:
+            world.run(world.kept.commit)
+        world.turn()
+    assert world.groups == [(1,), (1,)]  # and no run more for it
+    assert _ended(world, asked[1]) == ("queued", requests.CHECK_WAIT)
+    world.run(world.tip)
+    world.turn()
+    world.turn()
+    assert _ended(world, asked[1]) == ("refused", requests.CHECK_RED)
+
+
+def test_a_member_github_refuses_holds_nobody_back_and_ends(world: Checked) -> None:
+    world.refusing = frozenset({1})
+    asked = world.behind(1, 2, 3)
+    assert world.finished(asked) == {1: "refused", 2: "merged", 3: "merged"}
+    assert world.groups == [(2, 3)]
+    assert _ended(world, asked[1]) == ("refused", mergecheck.REFUSED)
 
 
 def test_a_member_that_conflicts_is_left_out_and_looked_at_anew(world: Checked) -> None:
@@ -379,6 +449,8 @@ def _seen(**values: Any) -> Seen:
 
 def test_the_kept_state_comes_back_and_one_out_of_form_counts_as_none() -> None:
     state = replace(RUNNING, suspects=(A.head,), broken=TIP, passed=(B.head,), blamed=((C.head, 7),))
+    state = replace(state, rest=NOW, alone=A.head, tried=(A.head, B.head), proven=NEXT)
+    state = replace(state, unsure=((B.head, TIP, 8),), refused=((C.head, 2),))
     assert mergecheck.load(mergecheck.dump(state)) == state
     for kept in (None, 7, {}, {**mergecheck.dump(state), "phase": "other"}, {**mergecheck.dump(state), "at": None}):
         assert mergecheck.load(kept) == State()
@@ -406,12 +478,13 @@ def test_what_the_newest_run_of_each_workflow_says() -> None:
     def said(*runs: tuple[str, int, str, str | None]) -> Verdict:
         return mergecheck.verdict([(TIP, *run) for run in runs], TIP, files)
 
-    assert said(("a", 1, "completed", "success")) == Verdict()
-    assert said(("a", 1, "completed", "success"), ("b", 2, "in_progress", None)) == Verdict()
+    begun = Verdict(begun=True)
+    assert said(("a", 1, "completed", "success")) == begun
+    assert said(("a", 1, "completed", "success"), ("b", 2, "in_progress", None)) == begun
     assert said(("a", 1, "completed", "success"), ("b", 2, "completed", "neutral")).word == mergecheck.PASSED
     assert said(("a", 1, "in_progress", None), ("b", 2, "completed", "failure")) == Verdict(mergecheck.FAILED, 2)
     assert said(("a", 1, "completed", "cancelled")).word == mergecheck.LOST
-    assert said(("a", 3, "in_progress", None), ("a", 1, "completed", "failure")) == Verdict()  # the newest one counts
+    assert said(("a", 3, "in_progress", None), ("a", 1, "completed", "failure")) == begun  # the newest one counts
     assert mergecheck.verdict([], None, ()) == Verdict()
 
 
@@ -425,6 +498,11 @@ def test_a_group_that_gets_no_end_is_dropped_after_its_time() -> None:
         state = replace(RUNNING, phase=phase)
         assert mergecheck.settle(state, _seen(now=NOW + timedelta(seconds=seconds - 1))) == state
         assert mergecheck.settle(state, _seen(now=NOW + timedelta(seconds=seconds))).phase == mergecheck.IDLE
+    # a run the hub knows may wait for its runner
+    waits = _seen(now=NOW + timedelta(seconds=mergecheck.RESULT_SECONDS), group=Verdict(begun=True))
+    assert mergecheck.settle(RUNNING, waits) == RUNNING
+    late_run = replace(waits, now=NOW + timedelta(seconds=mergecheck.RUN_SECONDS))
+    assert mergecheck.settle(RUNNING, late_run).phase == mergecheck.IDLE
 
 
 def test_a_member_that_merges_right_now_keeps_the_group() -> None:
@@ -433,18 +511,73 @@ def test_a_member_that_merges_right_now_keeps_the_group() -> None:
     assert mergecheck.settle(green, _seen(stands=False)).phase == mergecheck.IDLE
 
 
-def test_a_head_is_blamed_only_when_it_is_red_twice_and_the_base_is_green() -> None:
+def test_a_head_is_blamed_only_when_it_is_red_alone_twice_and_the_base_is_green() -> None:
+    red, green = Verdict(mergecheck.FAILED, 9), Verdict(mergecheck.PASSED)
+    alone = replace(RUNNING, members=(A,), suspects=(A.head, B.head))  # red in a group before
+    once = mergecheck.settle(alone, _seen(group=red, base=green))
+    assert (once.suspects, once.alone, once.blamed) == ((A.head,), A.head, ())
+    again = replace(alone, suspects=(A.head,), alone=A.head)
+    assert mergecheck.settle(again, _seen(group=red, base=green)).blamed == ((A.head, 9),)
+    assert mergecheck.settle(again, _seen(group=red, base=Verdict(mergecheck.FAILED))).blamed == ()
+
+
+@pytest.mark.parametrize("word", [mergecheck.OPEN, mergecheck.LOST])
+def test_a_head_red_twice_rests_until_the_base_has_a_result_or_moves(word: str) -> None:
+    again = replace(RUNNING, members=(A,), suspects=(A.head,), alone=A.head)
+    rests = mergecheck.settle(again, _seen(group=Verdict(mergecheck.FAILED, 9), base=Verdict(word)))
+    assert (rests.phase, rests.blamed, rests.unsure) == (mergecheck.IDLE, (), ((A.head, TIP, 9),))
+    later = _seen(now=NOW + timedelta(hours=1), waiting=(A, B), base=Verdict(word))
+    assert mergecheck.choose(mergecheck.settle(rests, later), later, "g").members == (B,)
+    assert mergecheck.settle(rests, _seen(base=Verdict(mergecheck.PASSED))).blamed == ((A.head, 9),)
+    for seen in (_seen(base=Verdict(mergecheck.FAILED)), _seen(tip=NEXT), _seen(tip=NEXT, base=later.base)):
+        settled = mergecheck.settle(rests, seen)
+        assert (settled.blamed, settled.unsure) == ((), ())
+    assert mergecheck.settle(rests, _seen(tip=None, base=Verdict(mergecheck.PASSED))) == rests
+
+
+def test_a_group_that_merged_proves_the_base_only_as_the_hubs_newest_merge() -> None:
+    green = replace(RUNNING, phase=mergecheck.GREEN)
+    done: dict[str, Any] = {"tip": NEXT, "open": frozenset()}
+    assert mergecheck.settle(green, _seen(**done, own=True)).proven == NEXT
+    assert mergecheck.settle(green, _seen(**done)).proven is None
+    assert mergecheck.settle(green, _seen(open=frozenset(), tip=None)) == green  # the push event is on its way
+
+
+def test_on_a_red_base_all_are_tried_together_then_each_alone_and_later_again() -> None:
     red = Verdict(mergecheck.FAILED, 9)
-    alone = replace(RUNNING, members=(A,))
-    once = mergecheck.settle(alone, _seen(group=red, base=Verdict(mergecheck.PASSED)))
-    assert (once.suspects, once.blamed) == ((A.head,), ())
-    again = replace(alone, suspects=(A.head,))
-    assert mergecheck.settle(again, _seen(group=red)) == again  # the base has no result yet
-    assert mergecheck.settle(again, _seen(group=red, base=Verdict(mergecheck.PASSED))).blamed == ((A.head, 9),)
-    for word in (mergecheck.FAILED, mergecheck.LOST):
-        assert mergecheck.settle(again, _seen(group=red, base=Verdict(word))).blamed == ()
-    late = NOW + timedelta(seconds=mergecheck.BASE_SECONDS)
-    assert mergecheck.settle(again, _seen(now=late, group=red)).phase == mergecheck.IDLE
+    state = State(broken=TIP, tried=_all(A, B), hold=NOW)
+    seen = _seen(waiting=(A, B), base=red)
+    order = []
+    for _ in range(2):
+        state = mergecheck.choose(state, seen, "g")
+        order.append(state.members)
+        state = mergecheck.settle(replace(state, phase=mergecheck.RUNNING), replace(seen, group=red))
+    assert order == [(B,), (A,)]
+    assert mergecheck.choose(state, seen, "g") == state
+    came = mergecheck.choose(state, replace(seen, waiting=(A, B, C)), "g")
+    assert (came.members, came.tried) == ((A, B, C), _all(A, B, C))
+    pause = NOW + timedelta(seconds=mergecheck.PAUSE_SECONDS)
+    later = mergecheck.choose(state, replace(seen, now=pause), "g")
+    assert (later.members, later.passed) == ((A, B), ())
+
+
+def _all(*members: Member) -> tuple[str, ...]:
+    return tuple(each.head for each in members)
+
+
+def test_what_a_build_leaves_behind() -> None:
+    building = replace(RUNNING, phase=mergecheck.BUILDING, suspects=(A.head, B.head))
+    failed = mergecheck.built(building, None, NOW)
+    soon, rested = (_seen(now=NOW + timedelta(seconds=seconds), waiting=(A, B)) for seconds in (59, 60))
+    assert mergecheck.choose(failed, soon, "g") == failed
+    assert mergecheck.choose(failed, rested, "g").members == (A,)  # the search goes on
+    state = building
+    for count in range(1, mergecheck.REFUSED_MOST + 1):
+        state = mergecheck.built(state, Built("c" * 40, (B,), refused=(A,)), NOW)
+        assert state.refused == ((A.head, count),)
+        assert (A.head in mergecheck.ended(state)) is (count == mergecheck.REFUSED_MOST)
+    assert mergecheck.choose(replace(State(), refused=state.refused), rested, "g").members == (B,)
+    assert mergecheck.built(state, Built("c" * 40, (A, B)), NOW).refused == ()
 
 
 def test_a_fresh_group_waits_for_its_time_and_the_search_does_not() -> None:
@@ -462,6 +595,23 @@ def test_a_fresh_group_waits_for_its_time_and_the_search_does_not() -> None:
 def test_a_group_has_a_most_of_members() -> None:
     many = tuple(Member(UUID(int=number), number, f"{number:040x}") for number in range(1, 90))
     assert mergecheck.choose(State(), _seen(waiting=many), "g").members == many[: mergecheck.MOST]
+
+
+def test_an_event_of_a_branch_wakes_the_check_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The mirror announces the end of a run and a moved base (`told`); no interval is waited for (KONZEPT E-105)."""
+    woken: list[str] = []
+    monkeypatch.setattr(merging_signals, "wake", woken.append)
+    monkeypatch.setattr(told, "wake", lambda _job: True)
+    monkeypatch.setattr(told, "TOLD", told.Told())
+    signals.configure(merging_signals.SUBSCRIBERS)
+    try:
+        told.announce([])
+        assert woken == []
+        told.announce([A.request])
+        told.again()
+    finally:
+        signals.configure()
+    assert woken == [mergecheck.CHECK_JOB] * 2
 
 
 def test_the_rule_reaches_only_its_repositories() -> None:

@@ -8,7 +8,13 @@ a group costs exactly the runs the hub starts. Its name stays the same: a new st
 it, and the caches of the checks are found again.
 
 GitHub answers a merge with `201` and its commit, `204` where the branch contains the head already, and `409` for a
-conflict: that member is left out. Any other answer fails the build (`BuildFailed`); nothing of it reaches a base."""
+conflict: that member is left out. So is one whose merge GitHub refuses by itself (`REFUSALS`), for example because its
+head is gone: the calls for the branch right before had the same rights, and a rate limit is an error of the provider.
+Any other answer fails the build (`BuildFailed`); nothing of it reaches a base.
+
+Each merge has to stand on the commit before it, the first one on the base. Another process may have created the branch
+anew meanwhile (a build over `mergecheck.BUILD_SECONDS`); then the commit is not what this group is, and the build
+fails."""
 
 from __future__ import annotations
 
@@ -22,6 +28,8 @@ from agent_hub.dfx_app.provider import DfxAppError
 from agent_hub.merging.mergecheck import Builder, BuildFailed, Built, Member, Order
 
 ROLE, OPERATION, START = "coordinator", "merge.check", "actions.dispatch"
+REFUSALS = (403, 404, 422)
+"""GitHub's answers that refuse the merge of one member."""
 
 
 def builder(source: Callable[[], Any], scope: github_access.Scope) -> Builder:
@@ -62,9 +70,13 @@ def _merged(client: Any, order: Order) -> Built:
     members: list[Member] = []
     left: list[Member] = []
     conflicts: list[Member] = []
+    refused: list[Member] = []
     for each in order.members:
         body = {"base": branch, "head": each.head, "commit_message": message_of(each.number)}
-        answer = _sent(client.request("POST", f"{at}/merges", json=body), 201, 204, 409)
+        answer = _sent(client.request("POST", f"{at}/merges", json=body), 201, 204, 409, *REFUSALS)
+        if int(answer.status) in REFUSALS:
+            refused.append(each)
+            continue
         if int(answer.status) == 409:
             left.append(each)
             if commit is None:
@@ -72,11 +84,19 @@ def _merged(client: Any, order: Order) -> Built:
             continue
         members.append(each)
         if int(answer.status) == 201:
-            made = answer.data.get("sha") if isinstance(answer.data, dict) else None
-            if not isinstance(made, str):
-                raise BuildFailed("invalid_answer")
-            commit = made
-    return Built(commit, tuple(members), tuple(left), tuple(conflicts))
+            commit = _made(answer.data, order.tip if commit is None else commit)
+    return Built(commit, tuple(members), tuple(left), tuple(conflicts), tuple(refused))
+
+
+def _made(data: Any, before: str) -> str:
+    """The commit of a merge, which has to stand on `before` (module docstring)."""
+    made = data.get("sha") if isinstance(data, dict) else None
+    parents = data.get("parents") if isinstance(data, dict) else None
+    if not isinstance(made, str) or not isinstance(parents, list) or not parents or not isinstance(parents[0], dict):
+        raise BuildFailed("invalid_answer")
+    if parents[0].get("sha") != before:
+        raise BuildFailed("branch_moved")
+    return made
 
 
 def _start(client: Any, order: Order, commit: str) -> None:
