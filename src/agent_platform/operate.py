@@ -329,7 +329,10 @@ class Talk:
                 self.key = str((await self.ask(Step("key", {})))["key"])
             arguments["secret"] = seal_secret(self.key, self.secrets[step.item, step.item_field])
         message: dict[str, Any] = {"tool": step.tool, "arguments": arguments}
-        contents = [path.read_bytes() for path in step.files]
+        try:
+            contents = [path.read_bytes() for path in step.files]
+        except OSError:
+            raise _wrong("file_unreadable") from None
         if contents:
             message["files"] = [
                 {"name": name, "bytes": len(data)} for name, data in zip(arguments["paths"], contents, strict=True)

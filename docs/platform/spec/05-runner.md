@@ -5316,7 +5316,7 @@ The owner and an active agent of the owner get the same answer (ADR-106 §3b; th
 check, the open platform browser of a session whose task owner the requester is, or the assigned dedicated Mac of such
 a session, 17-dedicated-mac.md §3) is `failed no_screen`.
 Otherwise:
-`workvm-vnc start` with a one-time password (`failed` with `screen_gone`, `screen_unreachable` or `screen_not_started` when it does not start; starting and stopping one screen never overlap), response
+`workvm-vnc start` with a one-time password (`failed` with `screen_gone`, `screen_unreachable`, `screen_not_started` or, for any other cause, `upstream_error` when it does not start; starting and stopping one screen never overlap), response
 `{step:"vnc", key, password, idle_seconds}`, the device's end of the tunnel (`GET /v1/device/vnc/{request}`, signed
 like the device WebSocket), after `{"type":"paired"}` the records joined with `workvm-vnc connect`
 (`vnc/tunnel.py`: AES-256-GCM per direction, the record number as nonce).

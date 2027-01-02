@@ -232,6 +232,10 @@ def test_files_go_through_the_tunnel(tool: Tool, device: Device, session: str, t
     assert (tmp_path / "r.pdf").read_bytes() == b"PDF"
     code, found = act(tool, session, "upload", "--target", "e1", "--file", str(tmp_path / "missing"))
     assert (found["error"], found["reason"]) == ("invalid_argument", "file_unreadable")
+    (tmp_path / "folder").mkdir()  # it is there when the steps are checked and cannot be read when it is sent
+    code, found = act(tool, session, "upload", "--target", "e1", "--file", str(tmp_path / "folder"))
+    assert (code, found["error"], found["reason"]) == (1, "invalid_argument", "file_unreadable")
+    assert len(device.steps) == 3
 
 
 def test_several_steps_are_one_conversation(

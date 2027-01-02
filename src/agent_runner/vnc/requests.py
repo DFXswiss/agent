@@ -29,9 +29,9 @@ the browser session ended), after `idle` seconds without input (`idle`; by defau
 end, `usable`). The VNC server is stopped on every path, one command of a screen after the other and never by the
 request a newer one of the same screen replaced (`Screens.start`, `Screens.stop`); the final response
 `{step: "done", reason}` names why. A server that does not start is `failed` with its cause: `screen_gone` (the
-sandbox's display is gone), `screen_unreachable` (the sandbox does not answer) or `screen_not_started` (the VNC server
-failed). Meanwhile the platform browser of a session stays open and the session does not act in it (`Offer.hold`,
-ADR-106 section 4a).
+sandbox's display is gone), `screen_unreachable` (the sandbox does not answer), `screen_not_started` (the VNC server
+failed) or `upstream_error` (any other cause, `failure_code`). Meanwhile the platform browser of a session stays open
+and the session does not act in it (`Offer.hold`, ADR-106 section 4a).
 """
 
 from __future__ import annotations
@@ -48,6 +48,7 @@ from websockets.exceptions import ConnectionClosed, WebSocketException
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.mac.screen import mac_offer
 from agent_runner.requests.service import Flow
+from agent_runner.requests.shape import CODES
 from agent_runner.sessions import records
 from agent_runner.sync.ws import websocket_connect
 from agent_runner.vnc.screen import ScreenError, VmScreen, one_time_password
@@ -70,6 +71,12 @@ MARGIN_SECONDS = 5.0
 """The end of a request's time that no connection uses: the VNC server stops and the final response goes out in it."""
 JOIN_PAUSES = (1.0, 3.0)
 """Seconds before the second and the third try to join the tunnel at the hub (`hub_end`)."""
+CAUSES = {
+    "mac_screen_failed": "screen_not_started",
+    "docker_timeout": "screen_unreachable",
+    "docker_unavailable": "screen_unreachable",
+}
+"""The failure code of a cause that a screen names in a word of its own (`failure_code`)."""
 CLOSED = {"idle": "idle"}
 """Why `splice` ended, as the final response names it (everything else: the viewer or the server closed it)."""
 
@@ -282,6 +289,13 @@ async def vnc_open(flow: Flow) -> None:
         await _offered(flow, offer, watch, opts)
 
 
+def failure_code(reason: str) -> str:
+    """The code of the contract for why a screen did not start: a dedicated Mac and a login container have words of
+    their own (`CAUSES`), and one that no code stands for is `upstream_error`. The log keeps the word itself."""
+    code = CAUSES.get(reason, reason)
+    return code if code in CODES else "upstream_error"
+
+
 async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptions) -> None:
     """Start the screen's VNC server, answer the requester and serve the connection until it ends."""
     password, key = one_time_password(), new_key()
@@ -297,7 +311,7 @@ async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptio
         reason = await serve(flow, offer, key, opts)
     except ScreenError as error:
         _line(flow, f"start_failed reason={error.reason}")
-        await _fail(flow, error.reason)
+        await _fail(flow, failure_code(error.reason))
         return
     finally:
         if watcher is not None:

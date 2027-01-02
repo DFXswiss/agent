@@ -15,6 +15,8 @@ import pytest
 from websockets.exceptions import ConnectionClosed
 
 from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.login.container import DockerError, login_screen
+from agent_runner.mac.screen import MacScreen
 from agent_runner.requests.service import EXPIRY_S
 from agent_runner.vnc import requests as vnc_requests
 from agent_runner.vnc.requests import VncOptions, WsSocket, target, vnc_open
@@ -118,6 +120,47 @@ def test_no_screen_of_the_owner_is_no_screen_and_a_server_that_does_not_start_fa
         await vnc_open(broken)  # type: ignore[arg-type]
         assert broken.responses == [({"step": "failed", "code": "screen_not_started"}, True)]
         assert "runner.vnc start_failed reason=screen_not_started" in broken.log()
+
+    run(main)
+
+
+@pytest.mark.parametrize(
+    ("reason", "code"),
+    [
+        ("docker_timeout", "screen_unreachable"),
+        ("docker_unavailable", "screen_unreachable"),
+        ("docker_output", "upstream_error"),
+    ],
+)
+def test_a_login_container_that_starts_no_screen_is_answered_with_a_code_of_the_contract(
+    reason: str, code: str
+) -> None:
+    async def call(*_args: Any, **_options: Any) -> Any:
+        raise DockerError(reason)
+
+    async def main() -> None:
+        flow = FakeFlow({"kind": "login", "id": LOGIN})
+        screens_for(flow.context).offer("login", LOGIN, "alice", login_screen(call, call, "box"))
+        await vnc_open(flow)  # type: ignore[arg-type]
+        assert flow.responses == [({"step": "failed", "code": code}, True)]
+        assert f"runner.vnc start_failed reason={reason}" in flow.log()
+
+    run(main)
+
+
+def test_a_dedicated_mac_that_starts_no_screen_is_answered_with_a_code_of_the_contract() -> None:
+    async def shell(*_args: Any, **_options: Any) -> ShellResult:
+        return ShellResult(1, b"", False)
+
+    async def spawn(_argv: list[str]) -> Any:
+        raise AssertionError("no connection without a server")
+
+    async def main() -> None:
+        flow = FakeFlow({"kind": "login", "id": LOGIN})
+        screens_for(flow.context).offer("login", LOGIN, "alice", MacScreen(shell, list, spawn))
+        await vnc_open(flow)  # type: ignore[arg-type]
+        assert flow.responses == [({"step": "failed", "code": "screen_not_started"}, True)]
+        assert "runner.vnc start_failed reason=mac_screen_failed" in flow.log()
 
     run(main)
 
