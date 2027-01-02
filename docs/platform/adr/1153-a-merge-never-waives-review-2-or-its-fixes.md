@@ -12,6 +12,7 @@ Amended on 2026-12-27 (decision of the owner): a merge blocker any review record
 Amended by [ADR-3374](3374-a-new-ignore-of-a-test-row-names-its-repair-task.md) (2026-12-27): the setting of a repository and target branch also says whether an ignored test run must name its repair (`repair_ignores`).
 Amended by [ADR-3478](3478-review-1-then-the-light-checks-then-the-heavy-runs.md) (2026-12-28): the setting also says whether a repository owes the verified verdict on its heavy test rows (`verified_rows`).
 Amended by [ADR-3826](3826-the-hub-judges-the-database-change-notice.md) (amendment of 2026-12-28): the setting of a repository and target branch also says whether the hub judges the database change notice itself (`database_notice`).
+Amended by [ADR-1660](1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4 (amendment of 2027-01-02): it also says whether the light checks run on the merge result before the hub merges (`merge_result`).
 Amended on 2026-12-27: the setting also names the bases `main` whose releases wait for their release gate ([amendment](#amendment-2026-12-27-a-release-waits-for-its-gate-by-the-setting)).
 Amended on 2026-12-28: only the setting names them, no constant of the code ([amendment](#amendment-2026-12-28-no-constant-names-a-release-gate)).
 Amended on 2026-12-28 by [ADR-3726](3726-what-a-person-may-do-on-github-works-on-the-platform.md): a person may merge past a missing review or check through their own GitHub account ([amendment](#amendment-2026-12-28-a-persons-own-merge)).

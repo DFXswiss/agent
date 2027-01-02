@@ -201,7 +201,7 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   An admin's finished draft that stays a draft then has `off`, a person's draft hold or another reason its page names; a session still at work holds nothing.
   Which reviews Ready and the merge need is in `docs/a38.md`, "Which reviews Ready and a merge need", alone.
   A merge request whose head got a merge blocker after its assessment ends `assessment_failed` with the blocker `merge_blockers`.
-  An admin of the organization reads and changes the setting on the page "When the hub merges" (`/o/:org/settings/merge-rules`) or with `agent-platform repo merge-rule list --org <org_id>` and `repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both [--pulls all|admins] [--repair-ignores on|off] [--verified-rows on|off] [--database-notice on|off]`.
+  An admin of the organization reads and changes the setting on the page "When the hub merges" (`/o/:org/settings/merge-rules`) or with `agent-platform repo merge-rule list --org <org_id>` and `repo merge-rule set --org <org_id> --repo <owner/name> --merge-after review1|both [--pulls all|admins] [--repair-ignores on|off] [--verified-rows on|off] [--database-notice on|off] [--merge-result on|off]`.
   It counts with the hub's next decision, needs no deploy, and each change is the audit row `org.merge_rule` with the values before and after.
   For one pull request or one task an admin releases the same with `agent-platform pr merge-after --pr <owner/name>#<n> review1` or `agent-platform task merge-after --task <task_id> review1`, and takes it back with `inherit` (ADR-1153, amendment of 2026-12-30).
   Without a value both show what holds, on which level, who set it and when; the audit rows are `pr.merge_release` and `task.merge_release`.
@@ -213,6 +213,9 @@ A head in no class waits `not_eligible`, and the pull request shows why ("Auto-m
   In DFXswiss/agent that person enters the full SHA of the head in the input `head`, which the form requires.
   A session cannot; it brings the moved base in with a clean merge instead, and the hub starts the workflow at the new head.
   With `--database-notice on` the hub judges the database change notice of a pull request into that base itself and holds a head whose text lacks the line; a pull request into another base of that repository passes it ([ADR-3826](../adr/3826-the-hub-judges-the-database-change-notice.md), amendment of 2026-12-28); it counts with the next build of the facts as well.
+  With `--merge-result on` the hub merges one of its own requests into that base only once the light checks were green on the merge result ([ADR-1660](../adr/1660-merge-requests-merge-grants-and-one-merge-executor.md) section 4, "The merge result is checked"); a request waits for that with `merge_check`.
+  It counts with the next decision, `off` too: the requests that wait for the check then go on without it within seconds.
+  It is refused for `main` and for a repository without a light workflow the hub starts (`agent_hub.coordinator.light`), and a merge a person asks for is never held by it.
   For `main` the setting only adds a condition: with `--base main --merge-after release_gate` the hub merges a release only once the status `release gate` passed on its head, from the next build of its facts on, and `both` takes that back (ADR-1153, amendment of 2026-12-27).
   The check run `agent/approval` a device wrote on a head before the change is judged again on that pull request's next event or within an hour.
   Marking it ready needs the organization's coordinator-role writer (`ready_writer_unavailable` below); without one every finished draft stays a draft.

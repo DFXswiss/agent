@@ -1,6 +1,7 @@
 """U-HUB-merging (timing, ADR-1191 section 6): every statement of the check of the merge result (ADR-1660 section 4)
 stays below the maximum on the volume of the executor's job (`test_merging_timing.VOLUME`, `JOB_VOLUME`), with
-200 requests that wait for the check, the 20,000 heads of a base and 60,000 workflow runs of its repository."""
+200 requests that wait for the check, the 20,000 heads of a base, 60,000 workflow runs of its repository and the merge
+rules of 50,000 other organizations."""
 
 from __future__ import annotations
 
@@ -26,7 +27,11 @@ HEADS, CALLS = 20000, 50
 ROWS = 2000
 """The rows of the lists of the base, none of them too old, so every one is read."""
 FILES = [".github/workflows/platform-pr-check.yml", ".github/workflows/platform-static.yml"]
+RULES = 50000
 OWN = f"""
+INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, merge_result, set_at)
+SELECT CASE n WHEN 0 THEN %(org)s::uuid ELSE gen_random_uuid() END, 'dfxswiss/agent', 'develop', 'both', 'all', true,
+  %(now)s FROM generate_series(0, {RULES}) n ON CONFLICT (org_id, repo, base) DO UPDATE SET merge_result = true;
 INSERT INTO hub.merge_request (id, org_id, wg_id, repo, number, base, head_sha, actor_kind, origin, policy_version,
   idempotency_key, state, reason, created_at, updated_at, looked_at)
 SELECT {V7}, %(org)s, %(wg)s, 'dfxswiss/agent', n, 'develop', repeat('b', 40), 'hub', 'auto_merge', 'v1',
@@ -73,11 +78,10 @@ def test_every_statement_of_the_merge_check_stays_below_the_maximum(
     for statement in [*volume.JOB_VOLUME.split(";"), *OWN.split(";")]:
         owner.execute(statement, values if "%(" in statement else None)
     seeded = ("hub.core_branch", "hub.core_branch_head", "hub.core_list_row", "hub.gh_workflow_run")
-    quiet(migrated_db, *volume.SEEDED, *seeded)
-    repos = {"repos": list(mergecheck.REPOSITORIES)}
+    quiet(migrated_db, *volume.SEEDED, *seeded, "hub.core_merge_rule")
     names = {"org": org, "repo": "dfxswiss/agent", "base": "develop"}
     with hub.pool.connection() as connection:
-        base = connection.execute(mergecheck.ONE, {**names, **repos}).fetchone()
+        base = connection.execute(mergecheck.ONE, names).fetchone()
         assert base is not None
         asked = {**names, "repo_id": base[6], "limit": mergecheck.WAITING_READ}
         waiting = connection.execute(mergecheck.WAITING, asked).fetchall()
@@ -93,8 +97,8 @@ def test_every_statement_of_the_merge_check_stays_below_the_maximum(
         )
         way = {"branch": base[0], "head": _sha(HEADS), "base": _sha(1), "steps": mergecheck.MOST}
         statements: dict[str, tuple[Any, Any]] = {
-            "ONE": (mergecheck.ONE, {**names, **repos}),
-            "BASES": (mergecheck.BASES, repos),
+            "ONE": (mergecheck.ONE, names),
+            "BASES": (mergecheck.BASES, None),
             "WAITING": (mergecheck.WAITING, asked),
             "FROZEN": (mergecheck.FROZEN, (org,)),
             "MEMBERS": (mergecheck.MEMBERS, (idents[: mergecheck.MOST],)),

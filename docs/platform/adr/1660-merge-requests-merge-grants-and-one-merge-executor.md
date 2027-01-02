@@ -561,8 +561,13 @@ What existed before this decision:
 **The merge result is checked** (`agent_hub.merging.mergecheck`, amended on 2027-01-02 with #5748).
 Two pull requests can each be green and turn the base red together: their light checks never saw each other.
 So the hub's own automatic requests merge only where the light checks were green on the content the base will have.
-This holds in DFXswiss/agent first (`mergecheck.REPOSITORIES`); there it takes the place of the base merge above, so nothing is merged into the head and no new head has to be checked.
+Where this holds, it takes the place of the base merge above, so nothing is merged into the head and no new head has to be checked.
 
+- **Where it holds is a setting**: the field `merge_result` of the organization's merge rule per repository and base ([ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md), `hub.core_merge_rule`), no constant of the code and no feature switch.
+  It is false without a row, kept by a save that does not name it, refused for `main`, audited in `org.merge_rule` with the values before and after, and set by an admin on the page "When the hub merges" or with `agent-platform repo merge-rule set --merge-result on|off`; `staging` takes no rule at all.
+  The migration `20270102130500_merge_rule_merge_result` sets it for `develop` of DFXswiss/agent.
+  The executor and the job read it with every decision, so a change counts at once; where it is off now, the group ends and the requests that wait for it go on under the base merge above.
+  A repository without a light workflow the hub knows (`agent_hub.coordinator.light`) has nothing that could turn green: a save that turns it on there is refused, and a stored value counts as off, so no request waits without an end.
 - **When a request merges**: it is in a group whose merge result was green, also when its head contains the newest base.
   The light checks of a head judge only what the head itself brings to the two lists of the release gate, and may be hours old; #5541 merged so and develop was red.
   Every other request waits `queued` with `merge_check`, and the guard of open pull requests wakes no session for it.

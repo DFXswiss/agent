@@ -17,6 +17,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub import signals
+from agent_hub.coordinator import light
 from agent_hub.merging import basetake, mergecheck, requests
 from agent_hub.merging import signals as merging_signals
 from agent_hub.merging.mergecheck import Built, Member, Order, Seen, State, Verdict
@@ -28,6 +29,7 @@ from tests.platform.hub.merging.support import Writer, ask, grant, repo_id, set_
 from tests.platform.hub.merging.test_basetake import STEP, World, _audits, _ended, sha
 
 GITHUB = 4242
+REPO = "dfxswiss/agent"
 FILES = ("platform-pr-check.yml", "platform-static.yml")
 Content = frozenset[int]
 
@@ -47,7 +49,14 @@ class Merger(Writer):
 class Checked(World):
     """The world of the merge check (module docstring)."""
 
-    def __init__(self, checkpoints: Checkpoints, broken: Callable[[Content], bool] = lambda _held: False) -> None:
+    def __init__(
+        self,
+        checkpoints: Checkpoints,
+        broken: Callable[[Content], bool] = lambda _held: False,
+        *,
+        setting: bool | None = True,
+    ) -> None:
+        """`setting` is `merge_result` of the merge rule of the base, None without a rule."""
         self.broken = broken
         self.held: Content = frozenset()
         self.groups: list[tuple[int, ...]] = []
@@ -63,6 +72,17 @@ class Checked(World):
         self._head(self.tip, None)
         self.content[self.tip] = self.held
         mergecheck.BUILDER[0] = self.builder
+        if setting is not None:
+            self.rule(on=setting)
+
+    def rule(self, *, on: bool, repo: str = REPO, base: str = "develop") -> None:
+        """The setting of the organization, as an admin's save stores it."""
+        self.desk.execute(
+            "INSERT INTO hub.core_merge_rule (org_id, repo, base, merge_after, pulls, merge_result, set_at)"
+            " VALUES (%s, %s, %s, 'both', 'all', %s, now()) ON CONFLICT (org_id, repo, base) DO UPDATE"
+            " SET merge_result = EXCLUDED.merge_result, set_at = EXCLUDED.set_at",
+            *(self.desk.org, repo, base, on),
+        )
 
     def _head(self, tip: str, before: str | None) -> None:
         self.desk.execute(
@@ -405,6 +425,54 @@ def test_without_a_builder_the_base_rule_alone_holds(world: Checked) -> None:
     assert _ended(world, asked[1]) == ("merged", None)  # no common file (`basetake`)
 
 
+def test_the_rule_reaches_only_a_base_whose_setting_is_on(world: Checked) -> None:
+    def reached(base: str = "develop", org: object = None) -> bool:
+        row = (None, org or world.desk.org, None, REPO, None, base)
+        with world.hub.pool.connection() as connection:
+            return mergecheck.covers(connection, row) is not None
+
+    assert (reached(), reached("next"), reached(org=UUID(int=1))) == (True, False, False)
+    world.rule(on=False)
+    assert not reached()
+
+
+@pytest.mark.parametrize("setting", [None, False], ids=["no rule", "off"])
+def test_where_the_setting_is_off_the_base_rule_alone_holds(checkpoints: Checkpoints, setting: bool | None) -> None:
+    world = Checked(checkpoints, setting=setting)
+    asked = world.behind(1)
+    world.turn()
+    assert _ended(world, asked[1]) == ("merged", None)  # no common file (`basetake`)
+    assert (world.groups, world.kept) == ([], State())
+
+
+def test_a_setting_turned_off_ends_the_group_and_whoever_waits_goes_on(world: Checked) -> None:
+    """Red before the job looked at a base whose setting is off: both waited for half an hour."""
+    asked = world.behind(1, 2)
+    world.turn()
+    world.turn()
+    assert world.kept.phase == mergecheck.RUNNING
+    world.rule(on=False)
+    world.turn()
+    assert world.kept.phase == mergecheck.IDLE
+    for _ in range(5):
+        world.turn()
+    assert {_ended(world, ident) for ident in asked.values()} == {("merged", None)}
+    assert len(world.groups) == 1
+
+
+def test_a_repository_without_a_known_light_workflow_is_never_stuck(
+    world: Checked, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The setting is on, but nothing could turn green: it counts as off, also for a request that waits already."""
+    asked = world.behind(1)
+    world.turn()
+    assert _ended(world, asked[1]) == ("queued", requests.CHECK_WAIT)
+    monkeypatch.setattr(light, "LIGHT", {})
+    for _ in range(3):
+        world.turn()
+    assert _ended(world, asked[1]) == ("merged", None)
+
+
 def test_a_freeze_builds_nothing(world: Checked) -> None:
     asked = world.behind(1)
     world.turn()
@@ -614,10 +682,17 @@ def test_an_event_of_a_branch_wakes_the_check_at_once(monkeypatch: pytest.Monkey
     assert woken == [mergecheck.CHECK_JOB] * 2
 
 
-def test_the_rule_reaches_only_its_repositories() -> None:
-    row: tuple[Any, ...] = (None, None, None, "DFXswiss/agent")
-    assert not mergecheck.covers(row)
+class NoDatabase:
+    """A connection that answers no statement."""
+
+    def execute(self, *_args: object) -> None:
+        raise AssertionError("no statement is asked here")
+
+
+def test_without_a_builder_or_a_light_workflow_the_rule_asks_nothing() -> None:
+    nowhere: Any = NoDatabase()
+    row: tuple[Any, ...] = (None, None, None, REPO, None, "develop")
+    assert mergecheck.covers(nowhere, row) is None
     mergecheck.BUILDER[0] = lambda _order: Built(None, ())
-    assert mergecheck.covers(row)
-    assert not mergecheck.covers((None, None, None, "dfxswiss/app"))
+    assert mergecheck.covers(nowhere, (None, None, None, "dfxswiss/api", None, "develop")) is None
     assert requests.CHECK_WAIT not in basetake.WAITS  # its waits are bounded by other times

@@ -6,6 +6,12 @@ merges only as a member of a group whose merge result was green while nothing bu
 (`stands`), also where its head contains the newest base. Every other one waits with `WAIT`, and here a base merge into
 the head (`basetake`) is never needed.
 
+**Where it holds** (`covers`, `BASES`) is a setting: the field `merge_result` of the organization's merge rule of the
+repository and base (`automerge.mergerules`), read with every decision, so a change counts at once. Elsewhere
+`basetake` alone holds. A repository without a light workflow the hub knows (`light.workflows_of`) has nothing that
+could turn green: there the setting counts as off, and no save turns it on. Once it is off, the group of the base ends
+and whoever waits is due at once (`_release`).
+
 **As the base judges** (`AHEAD_MINUTES`). On the branch of a group the workflow judges the two lists of the release gate
 in the mode of the base, where every reason counts, at the time of the run and that much later. So a row that gets too
 old before the base's own run ends shows before the merge.
@@ -31,11 +37,12 @@ themselves. A head that comes later begins a new group of all, and after `PAUSE_
 repairs that are green only together are not found while a third waiting head is red by itself.
 A base with a row that is too old counts as red although its last run was green (`AGED`): time alone did that.
 
-**A merge GitHub refuses** (`refused`) leaves that member out and the others go on; its request ends with `REFUSED` after
-`REFUSED_MOST` builds.
+**A merge GitHub refuses** (`refused`) leaves that member out and the others go on; its request ends with `REFUSED`
+after `REFUSED_MOST` builds.
 
-**Begun by events** (KONZEPT E-105): a request that begins to wait, the end of a run on the group or the base, and a base
-that moved wake the job at once (`merging.signals`); its interval is the safety net and the clock of the times below.
+**Begun by events** (KONZEPT E-105): a request that begins to wait, the end of a run on the group or the base, and a
+base that moved wake the job at once (`merging.signals`); its interval is the safety net and the clock of the times
+below.
 
 **Kept** in `hub.core_branch.merge_check`, one value per base, changed only from the value it was read as (`_keep`), so
 two processes never build the same group. A build that never ended, a run that never began or never ended, and a green
@@ -75,8 +82,6 @@ RED = requests.CHECK_RED
 REFUSED = "github_refused"
 """The end of a request whose merge into the group GitHub refused `REFUSED_MOST` times, as of one into the base."""
 REFUSED_MOST = 3
-REPOSITORIES = ("dfxswiss/agent",)
-"""The repositories whose merge result is checked, in lower case; `light.LIGHT` names the workflows of each."""
 MOST = 30
 """The members of one group at most."""
 SPACING_SECONDS = 360
@@ -413,18 +418,21 @@ def between(way: Sequence[Sequence[Any]], base: str) -> list[str] | None:
 
 
 _BASE: LiteralString = (
-    "SELECT b.id, r.org_id, r.full_name, b.name, b.head_sha, r.github_id, r.id, b.merge_check"
+    "SELECT b.id, r.org_id, r.full_name, b.name, b.head_sha, r.github_id, r.id, b.merge_check, mr.merge_result"
     " FROM hub.core_repo r JOIN hub.core_branch b ON b.repo_id = r.id AND b.unlisted_at IS NULL"
+    " JOIN hub.core_merge_rule mr ON mr.org_id = r.org_id AND mr.repo = lower(r.full_name) AND mr.base = b.name"
+    " WHERE r.unlisted_at IS NULL AND r.coordinated"
 )
-_COVERED: LiteralString = " r.full_name = ANY(%(repos)s) AND r.unlisted_at IS NULL AND r.coordinated"
-ONE = _BASE + " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND b.name = %(base)s AND" + _COVERED
-"""The base of one request, by the unique names of the repository and the branch."""
+"""The listed bases that have a merge rule, each with what the rule says now, by the primary key of the rule."""
+ONE = _BASE + " AND r.org_id = %(org)s AND r.full_name = %(repo)s AND b.name = %(base)s AND mr.merge_result"
+"""The base of one request where the setting is on, by the unique names of the repository and the branch."""
 BASES = (
-    _BASE + " WHERE" + _COVERED + " AND (COALESCE(b.merge_check ->> 'phase', '" + IDLE + "') <> '" + IDLE + "'"
+    _BASE + " AND (COALESCE(b.merge_check ->> 'phase', '" + IDLE + "') <> '" + IDLE + "'"
     " OR EXISTS (SELECT 1 FROM hub.merge_request q WHERE q.org_id = r.org_id AND q.repo = r.full_name"
     " AND q.base = b.name AND q.state = 'queued' AND q.reason = '" + WAIT + "'))"
 )
-"""The bases with a group or a waiting request: the one statement of a pass without work."""
+"""The bases with a group or a waiting request: the one statement of a pass without work. Also those whose setting is
+off now: no rule is ever deleted, so a base that was checked before still has its row (`_release`)."""
 WAITING: LiteralString = (
     "SELECT q.id, q.number, q.head_sha, EXISTS (SELECT 1 FROM hub.core_pull p WHERE p.repo_id = %(repo_id)s"
     " AND p.number = q.number AND p.state = 'open' AND NOT p.draft AND p.head_sha = q.head_sha AND p.base = q.base)"
@@ -486,9 +494,20 @@ def left_out(now: LiteralString) -> LiteralString:
     )
 
 
-def covers(row: tuple[Any, ...]) -> bool:
-    """Whether the rule reaches a request the base rules reach (`basetake.applies`), without a statement."""
-    return BUILDER[0] is not None and str(row[3]).lower() in REPOSITORIES
+def covers(connection: Connection, row: tuple[Any, ...]) -> tuple[Any, ...] | None:
+    """The base (`ONE`) of a request the base rules reach (`basetake.applies`) while its merge result is checked, else
+    None (module docstring, "Where it holds"). One statement, and none without a builder or a known light workflow."""
+    if BUILDER[0] is None or not light.workflows_of(str(row[3])):
+        return None
+    return connection.execute(ONE, {"org": row[1], "repo": row[3], "base": row[5]}).fetchone()
+
+
+def merged(pool: Pool, row: tuple[Any, ...]) -> None:
+    """A claimed request merged: where its merge result is checked, the next member of its group follows at once."""
+    with pool.connection() as connection:
+        base = covers(connection, row)
+    if base is not None:
+        wake(basewait.EXECUTE_JOB)
 
 
 def _stands(
@@ -512,10 +531,9 @@ def _members(connection: Connection, state: State) -> list[tuple[Any, ...]]:
 
 
 def judge(connection: Connection, row: tuple[Any, ...]) -> tuple[bool, basetake.Found | None]:
-    """Whether the rule holds for the claimed request (the hub lists its base), and what holds it back before its merge
-    write; None when the merge follows."""
-    keys = {"org": row[1], "repo": row[3], "base": row[5], "repos": list(REPOSITORIES)}
-    found = connection.execute(ONE, keys).fetchone()
+    """Whether the rule holds for the claimed request (`covers`), and what holds it back before its merge write; None
+    when the merge follows."""
+    found = covers(connection, row)
     if found is None:
         return False, None
     branch, tip, state, head = found[0], found[4], load(found[7]), str(row[6])
@@ -531,7 +549,7 @@ def judge(connection: Connection, row: tuple[Any, ...]) -> tuple[bool, basetake.
 def holds(connection: Connection, row: tuple[Any, ...], now: datetime) -> basetake.Found | None:
     """What the base holds back of a claimed request before its merge write: this rule where the merge result is
     checked, else the merge of the base into the head (`basetake.judge`)."""
-    checked, found = judge(connection, row) if covers(row) else (False, None)
+    checked, found = judge(connection, row)
     return found if checked else basetake.judge(connection, row, now)
 
 
@@ -644,8 +662,24 @@ def _build(pool: Pool, clock: Callable[[], datetime], base: Sequence[Any], state
         _due(pool, (each.request for each in stale))
 
 
+def _release(pool: Pool, base: Sequence[Any]) -> bool:
+    """The setting of the base is off now: its group ends, and whoever waits is due, so the merge of the base into the
+    head decides alone (`holds`). Whether the state changed."""
+    after = _idle(load(base[7]))
+    changed = base[7] is not None and dump(after) != base[7]
+    if changed and not _keep(pool, base[0], base[7], after):
+        return False
+    keys = {"repo_id": base[6], "org": base[1], "repo": base[2], "base": base[3], "limit": WAITING_READ}
+    with pool.connection() as connection:
+        rows = connection.execute(WAITING, keys).fetchall()
+    _due(pool, (row[0] for row in rows))
+    return changed
+
+
 def _step(pool: Pool, clock: Callable[[], datetime], base: Sequence[Any], builder: Builder) -> bool:
     """One look at a base: settle its group, make due whoever may go on, build the next one. Whether it changed."""
+    if not (base[8] and light.workflows_of(str(base[2]))):
+        return _release(pool, base)
     kept = load(base[7])
     now = clock()
     with pool.connection() as connection, connection.transaction():
@@ -674,7 +708,7 @@ def run_pass(pool: Pool, clock: Callable[[], datetime]) -> int:
     if builder is None:
         return 0
     with pool.connection() as connection:
-        bases = connection.execute(BASES, {"repos": list(REPOSITORIES)}).fetchall()
+        bases = connection.execute(BASES).fetchall()
     changed = 0
     for base in bases:
         try:

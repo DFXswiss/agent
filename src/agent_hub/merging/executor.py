@@ -114,9 +114,10 @@
   Right before that send everything is checked again, as before a merge write (`_take_lost`). A request that waits here
   takes no pass from the others of its base (`_goes_on`), and its wait ends after `basetake.HELD_SECONDS` also during a
   freeze or without a writer (`_settle_overdue`).
-- **The merge result is checked** (`_based`, `agent_hub.merging.mergecheck`, ADR-1660 section 4): in the repositories it
-  names this takes the place of the rule before. A request merges only where the light checks were green on what the
-  base will have; else it waits `queued` without an attempt for the job `merging.check`, which checks several together.
+- **The merge result is checked** (`_based`, `agent_hub.merging.mergecheck`, ADR-1660 section 4): where the merge rule
+  of the base says so this takes the place of the rule before. A request merges only where the light checks were green
+  on what the base will have; else it waits `queued` without an attempt for the job `merging.check`, which checks
+  several together.
 - **In the merge queue** (ADR-1471): a base that requires GitHub's merge queue refuses the direct write; the writer
   enqueues the pinned head, and the request waits `queued` with the reason `enqueued` and `enqueued_at`, without an
   attempt (also an enqueue whose answer was lost: GitHub may hold it). It is looked at again at most every
@@ -2474,7 +2475,7 @@ def run_pass(
             finally:  # every claimed request, also one whose run failed after its end was committed
                 requests.note_ended(pool, claimed[ID])
             if not _goes_on(claimed, ended):
-                if ended == "merged" and mergecheck.covers(claimed):
-                    wake(basewait.EXECUTE_JOB)  # the next member of its group follows at once
+                if ended == "merged":
+                    mergecheck.merged(pool, claimed)
                 break
     return moved
