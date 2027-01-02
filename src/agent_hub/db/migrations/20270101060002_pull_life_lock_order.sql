@@ -1,4 +1,4 @@
--- 20270101060005_pull_life_lock_order: the table of when a pull request was open joins the locks the pending migrations take together (ADR-1516 section 18)
+-- 20270101060002_pull_life_lock_order: the table of when a pull request was open joins the locks the pending migrations take together (ADR-1516 section 18)
 -- requires: 0001_hub
 -- requires: 0019_session_context
 -- requires: 0021_task_attention
