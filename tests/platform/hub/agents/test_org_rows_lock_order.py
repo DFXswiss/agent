@@ -51,18 +51,19 @@ def _conversion(world: World, drafts: list[OrgDraft]) -> tuple[uuid.UUID, Callab
 
 
 def _until_blocked(hub: HubHarness, holder: int) -> None:
-    """Wait until another backend waits for a lock the backend `holder` holds."""
+    """Wait until another backend waits for a lock the backend `holder` holds; each look is a transaction of its own,
+    for `pg_stat_activity` stays as first read within one."""
     deadline = time.monotonic() + 10
-    with hub.pool.connection() as watch:
-        while time.monotonic() < deadline:
+    while time.monotonic() < deadline:
+        with hub.pool.connection() as watch:
             found = watch.execute(
                 "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database()"
                 " AND %s = ANY(pg_blocking_pids(pid))",
                 (holder,),
             ).fetchone()
-            if found is not None and found[0]:
-                return
-            time.sleep(0.01)
+        if found is not None and found[0]:
+            return
+        time.sleep(0.01)
     pytest.fail("the route never waited for the organization's row")
 
 
