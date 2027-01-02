@@ -516,7 +516,7 @@ class VmManager:
         # Workgroup VMs whose instance was found missing, waiting for their fresh successor (`rebuild_pass`).
         self._rebuild: dict[str, VmRow] = {}
         # Stopped outdated VM -> the last refusal of its replacement at a session start, logged once per change.
-        self._refused: dict[str, str] = {}
+        self._unreplaced: dict[str, str] = {}
         self._implausible = False  # the last listing of `missing_pass` was not believed (logged once)
         self._arp_re = re.compile("^" + re.escape(env.lima.prefix) + r"arp-[0-9a-f]{8}$")
         self.golden_switch = GoldenSwitch(self)
@@ -1560,7 +1560,9 @@ class VmManager:
 
         `vm.golden_replaced` is logged once the VM is replaced, never before: a refusal is `vm.golden_replace_failed`
         alone. A start refused for room is tried again every `SLOT_WAIT_STEP_S` and by every later attempt, so the same
-        refusal of a VM is logged once until its reason changes or the VM is replaced (`_refused`, PR-5895)."""
+        refusal of a VM is logged once until its reason changes or the VM is replaced (`_unreplaced`, PR-5895). A
+        failure after the VM was deleted for its successor (`_in_freed_room`) is raised: nothing is left to restart,
+        and the next attempt makes a new VM."""
         env = self.env
         if golden is None or row.golden_version == golden.version:
             return await self._restart(row, evict=evict)
@@ -1570,15 +1572,18 @@ class VmManager:
             )
         except RunnerError as exc:
             full, reason = exc.code == "capacity_exhausted", exc.name or "none"
-            if not full or self._refused.get(row.id) != reason:
+            if not full or self._unreplaced.get(row.id) != reason:
                 env.log("vm.golden_replace_failed", {"vm_id": row.id, "code": exc.code, "reason": reason})
+            left = await records.get(env.db, row.id)
+            if left is None or left.state == "deleted":
+                raise
             if full:
-                self._refused[row.id] = reason
+                self._unreplaced[row.id] = reason
                 # the restart needs the same slot the replacement was refused (`_take_slot`): a second check would only
                 # refuse again at once; a passing peak is waited for by `ensure_vm` (Release 44)
                 raise
             # a failed clone: the session goes on on the old golden; the switch tries again later
-            self._refused.pop(row.id, None)
+            self._unreplaced.pop(row.id, None)
             return await self._restart(row, evict=evict)
         env.log("vm.golden_replaced", {"vm_id": row.id, "golden_version": golden.version})
         return new
@@ -2292,7 +2297,7 @@ class VmManager:
     def _forget(self, vm_id: str) -> None:
         self._failures.pop(vm_id, None)
         self._recovered.discard(vm_id)
-        self._refused.pop(vm_id, None)
+        self._unreplaced.pop(vm_id, None)
 
     # -- periodic passes ---------------------------------------------------------------------------------------
 

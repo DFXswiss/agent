@@ -93,6 +93,56 @@ def test_a_start_only_the_disk_refuses_makes_its_vm_in_the_room_of_the_old_one(h
     assert named(harness, "vm.golden_replace_failed") == []
 
 
+def test_a_start_that_fails_in_the_freed_room_never_restarts_the_deleted_vm(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    harness.session(old.id, WG_A, "suspended")
+    started: list[str] = []
+    failing = [True]
+
+    def broken(argv: list[str]) -> None:
+        if argv[0] == "start":
+            started.append(argv[-1])
+            if failing[0]:
+                harness.fake.fail["start"] = (1, "", "boom\n")
+
+    harness.fake.hook = broken
+
+    async def body(manager: VmManager) -> VmRow:
+        wire(manager, Checkpoints(harness))
+        full_while_it_exists(harness, manager, old)
+        with pytest.raises(RunnerError) as failed:
+            await manager.ensure_vm(ORG, WG_A, prefer=[])
+        assert failed.value.code == "vm_start_failed"
+        failing[0] = False
+        return await manager.ensure_vm(ORG, WG_A, prefer=[])  # the next attempt needs no replacement any more
+
+    new = harness.run(body)
+    assert old.lima_name not in started
+    assert (new.golden_version, new.state) == ("g2", "running")
+    assert [row["id"] for row in harness.live()] == [new.id]
+
+
+def test_a_refused_slot_is_recorded_as_a_refusal(harness: Harness) -> None:
+    old = outdated_stopped(harness)
+    harness.session(old.id, WG_A, "suspended")
+    harness.physical_mib = 32768 + 8400  # one slot, taken by a working session of the other workgroup
+
+    async def body(manager: VmManager) -> str | None:
+        wire(manager, Checkpoints(harness))
+        other = await manager.ensure_vm(ORG, WG_B)
+        harness.session(other.id, WG_B, "working")
+        golden = await records.ready_golden(manager.env.db)
+        with pytest.raises(RunnerError) as refused:
+            await manager._from_stopped(old, golden, cpus=4)
+        assert refused.value.code == "capacity_exhausted"
+        return refused.value.name
+
+    reason = harness.run(body)
+    assert [fields["reason"] for fields in named(harness, "vm.golden_replace_failed")] == [reason]
+    assert named(harness, "vm.golden_replaced") == []
+    assert old.id in [row["id"] for row in harness.live()]
+
+
 def test_a_held_vm_is_not_deleted_for_the_disk(harness: Harness) -> None:
     old = outdated_stopped(harness)
     hook = Checkpoints(harness)
