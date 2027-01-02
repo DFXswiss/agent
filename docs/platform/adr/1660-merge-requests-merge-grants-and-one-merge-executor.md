@@ -124,6 +124,8 @@ What existed before this decision:
 - The executor runs on the hub only (E-88), outside every request, in passes.
 - It serializes per base: at most one request of an organization's repository and base is `running` (a partial unique index), and a pass claims the oldest queued request of a base under a transaction-scoped advisory lock with `FOR UPDATE SKIP LOCKED`, so two hub processes never run two merges into one base.
 - A pass takes the bases with the oldest queued request first and leaves out the bases of a frozen organization and the bases with a running request, so no base starves and no tenant blocks another.
+- Since #5968 a pass carries up to three bases beside each other (`beside.WORKERS`), so a merge that GitHub answers slowly holds up no request of another base; the requests of one base stay one after the other.
+  While a base is still being carried, a wake of the job has the pass read the due bases again for the free places, for 30 seconds from its begin (`beside.PASS_SECONDS`); then it ends with what it began, and the next pass follows.
 - An error of one request never stops the pass: the request stays `running` until its lease returns it to the queue.
 - A claim holds a lease (`lease_until`, 120 s) and a fencing token (`claim_id`); every later write of the claim matches the token, so a worker whose lease ran out and whose request another worker claimed again writes nothing.
 - A running request whose lease ran out returns to `queued` with one more attempt.

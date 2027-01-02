@@ -12,7 +12,7 @@ import httpx
 import pytest
 
 from agent_hub import github_access
-from agent_hub.merging import executor, policy
+from agent_hub.merging import beside, executor, policy
 from agent_hub.merging.github_writer import AppWriter
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.merging.support import Engine, Writer, ask, grant, pull, repo_id
@@ -166,11 +166,13 @@ def test_an_enqueued_request_outside_the_scope_waits_while_unknown_and_is_ended_
 
 
 def test_bases_full_of_out_of_scope_requests_never_starve_a_valid_base(
-    checkpoints: Checkpoints, caplog: pytest.LogCaptureFixture
+    checkpoints: Checkpoints, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`BASES_PER_PASS` bases each hold an enqueued request outside the known scope, all looked at before the one
     valid request was made, so they take every place of the first pass: that pass ends each of them `refused`
-    (`not_found`) without an exception, and the valid request is merged by the next pass."""
+    (`not_found`) without an exception, and the valid request is merged by the next pass. Each pass reads the due bases
+    once here; that a woken pass reads them again is for `test_beside`."""
+    monkeypatch.setattr(beside, "PASS_SECONDS", 0.0)
     engine, fake = Engine(), Writer(answer="enqueued")
     policy.configure(assessor=engine)  # the requests are pinned to the engine's version
     person = checkpoints.scene.writer
