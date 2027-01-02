@@ -1566,6 +1566,49 @@ def test_a_find_that_an_event_names_is_decided_once(monkeypatch: pytest.MonkeyPa
     assert decided == [*range(1, ahead + 1), 200, named, 403 - named]
 
 
+@pytest.mark.parametrize("fails", [1, 9], ids=["fails once", "keeps failing"])
+@pytest.mark.parametrize("named", [201, 202], ids=["the one whose turn it is", "a later one"])
+@pytest.mark.parametrize("ahead", [1, 2, 0], ids=["at their turn", "in the tail", "between the turns of the batch"])
+def test_a_find_whose_named_decision_failed_keeps_its_own_turn(
+    monkeypatch: pytest.MonkeyPatch, ahead: int, named: int, fails: int
+) -> None:
+    """Review of #5722. A look finds three pull requests; while the first is decided, an event names another one of
+    them, whose decision fails then. Its own turn decides it once more, and no more often when that fails too. Red
+    before: the failed decision took the find out, so its marked view waited for the cycle."""
+    job, decided = Simulated(monkeypatch), list[int]()
+    job.read, job.ages_at = 0.0, 0.05 if ahead else 0.15  # during the first decision, also after the look of the batch
+
+    def look(_pool: Any, _now: Any) -> tuple[int, list[tuple[UUID, int]]]:
+        aged = job.at > job.ages_at and not job.marks
+        job.spend(0.1)
+        job.marks += [job.at] if aged else []
+        return int(aged), [(REPO_ID, number) for number in (200, 201, 202)] if aged else []
+
+    def one(_connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, **_told: Any) -> str:
+        decided.append(number)
+        job.spend(0.1)
+        if number == 200:
+            decide.again(REPO_ID, named)
+        if number == named and decided.count(named) <= fails:
+            raise RuntimeError("the transaction failed")
+        return "wait"
+
+    monkeypatch.setattr(decide, "age", look)
+    monkeypatch.setattr(decide, "decide_switched", one)
+    job.pool.next_built, decide._KNOWN[0], decide._AGES[:] = job.built(), True, [job.ages_at]
+    decide._BATCH_AT[0], decide._LOOKED[0] = decide.INTERVAL_SECONDS if ahead else 0.0, (0.0, NOW)
+    job.pool.opened = [] if ahead else [(REPO_ID, number) for number in range(1, 7)]
+    for number in range(1, ahead + 1):
+        decide.again(REPO_ID, number)
+    work = decide._Pass(job.context)
+    monkeypatch.setattr(decide, "_Pass", lambda _context: work)
+    counted = decide.run(job.context)
+    print(f"{named} named while 200 is decided, fails {fails} times at most: decided {decided}")
+    assert [number for number in decided if number >= 200] == [200, named, 201, 202]
+    assert counted["failed"] == min(fails, 2)
+    assert not work.undecided, "nothing is kept after its own turn"
+
+
 @pytest.mark.parametrize("wake", ["named", "outdated"])
 @pytest.mark.parametrize("fails", ["look", "read"])
 def test_no_wake_brings_a_retry_forward(monkeypatch: pytest.MonkeyPatch, fails: str, wake: str) -> None:
