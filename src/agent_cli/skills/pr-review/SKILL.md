@@ -149,7 +149,7 @@ no rules document changed together with a file that is no rules document, every 
 `docs/ci-runner-budget.md` updated with every change of the automatic jobs or
 their measured figures, and `docs/ci-workflows.md` updated with every workflow
 or platform check added, removed or renamed and every change of what starts
-one, its runtimes measured or `—`, never estimated.
+one, its times measured or `not measured`, never estimated.
 A violation is a finding.
 The title and text of the pull request, as they stand on GitHub at the reviewed
 head, are part of the change: a title or text that breaks the repository's

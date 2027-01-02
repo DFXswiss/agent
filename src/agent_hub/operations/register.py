@@ -274,7 +274,7 @@ from agent_hub import compat
 from agent_hub.agents import choice, combinations, implementer, pinning, programs, review2_fallback, review_child
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK, WAIT_AUDIT_LOCK
-from agent_hub.audit.recorder import unchanged
+from agent_hub.audit.recorder import deferred, unchanged
 from agent_hub.auth.fields import B64u32, B64u64, ModelId, Strict, Uuid7
 from agent_hub.capacity import marks
 from agent_hub.central import store as central
@@ -331,7 +331,7 @@ from agent_hub.operations import (
     reviews,
 )
 from agent_hub.operations.children import Parent
-from agent_hub.operations.steps import OperationRef, add_transition, audit_step, on_behalf_of
+from agent_hub.operations.steps import OperationRef, add_transition, audit_step, carries, on_behalf_of
 from agent_hub.operations.types import (
     FEATURE_TYPES,
     HUMAN_TYPES,
@@ -368,6 +368,8 @@ PARAMS_KIND = "operation.params"
 GITHUB_PREFIX = "github."
 IDENTITY_FREE = frozenset({"github.request_connection", "github.list_identities", rulesops.TYPE})
 """The `github.*` types that act with no identity (no backstop for them, H2a)."""
+REPLAY_FIELDS = 15
+"""The columns of `REPLAY_AUDIT`."""
 REPLAY_AUDIT = (
     "SELECT detail->>'local_check', detail->>'review_record', detail->>'task_todo', detail->>'task_todo_refused',"
     " detail->>'local_ci_record', detail->>'notice_record', detail->>'release_record', detail->>'review_ended',"
@@ -375,9 +377,11 @@ REPLAY_AUDIT = (
     " detail->>'review_record_moved', detail->>'rules_release', detail->>'rules_released_at',"
     " detail->>'rules_release_refused'"
     " FROM hub.audit WHERE org_id = %s AND target_id = %s AND seq > 0 AND task_id = %s AND target_kind = 'operation'"
+    " AND action IN ('operation.accepted', 'operation.rejected', 'operation.denied', 'operation.duplicate')"
     " ORDER BY (- seq) DESC LIMIT 1"
 )
-"""The first audit row of an operation, which keeps the `local_check` of its registration, the record it decided under
+"""The audit row of an operation's decision (none for most accepted ones, `_audited`), which keeps the `local_check` of
+its registration, the record it decided under
 the record's field (`review_record`, then from the fifth column on every other field of `review_records.ANSWERS` in its
 order; a row keeps at most one of them), of a to-do operation the digest of its clear field and whether its work was
 refused (`_replay`, #2328), whether check H3b ended its review comment (`review_ended`,
@@ -873,6 +877,15 @@ def _one(connection: Connection, query: str, params: tuple[object, ...]) -> tupl
     return cast(tuple[Any, ...], connection.execute(query, params).fetchone())
 
 
+def _audited(connection: Connection, org: UUID, request: RegistrationRequest, *, accepted: bool) -> tuple[Any, ...]:
+    """What the audit row of the operation's decision keeps (`REPLAY_AUDIT`). An accepted operation without such a row
+    passed the local check and decided nothing else (`steps.carries`): only an acceptance leaves none."""
+    found = connection.execute(REPLAY_AUDIT, (org, request.operation_id, request.task_id)).fetchone()
+    if found is None and accepted:
+        return ("passed", *(None,) * (REPLAY_FIELDS - 1))
+    return cast(tuple[Any, ...], found)
+
+
 def _text(value: UUID | None) -> str | None:
     return None if value is None else str(value)
 
@@ -905,7 +918,7 @@ def _replay(
         "SELECT state, error_code FROM hub.operation_transition WHERE operation_id = %s AND seq = %s",
         (operation, DECISION_SEQ),
     )
-    audited = _one(connection, REPLAY_AUDIT, (row[14], request.operation_id, request.task_id))
+    audited = _audited(connection, row[14], request, accepted=decision[0] == "accepted")
     dedupe_given = (None, None) if request.dedupe is None else (request.dedupe.epoch, request.dedupe.tag)
     stored = (
         str(row[0]),
@@ -2509,6 +2522,19 @@ def _audit_decision(
         worked = _todo_work(connection, request, task, parent=parent, person=person, now=now, switches=switches)
         if request.rules_release is not None:
             released = rulesops.order(connection, _asker(task), request.rules_release, session=parent.id, now=now)
+    digest = todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None
+    kept_release = rulesops.kept(request.rules_release, released)
+    if not carries(
+        state,
+        record=record.outcome,
+        record_notes=record.notes,
+        task_todo=digest,
+        task_todo_refused=todo_ops.refused(worked),
+        rules_release=kept_release,
+        review_ended=review_ended,
+    ):
+        deferred()  # its one audit row is the row of its end, which names the acceptance (`operations.steps`)
+        return person, worked, released
     audit_step(
         connection,
         ref,
@@ -2523,9 +2549,9 @@ def _audit_decision(
         # every kind keeps its outcome under the field of its record (`review_records.Decision.field`)
         record=None if record.outcome is None else (record.field, record.outcome),
         record_notes=record.notes,
-        task_todo=todo_ops.fingerprint(request.type, request.task_todo) if state == "accepted" else None,
+        task_todo=digest,
         task_todo_refused=todo_ops.refused(worked),
-        rules_release=rulesops.kept(request.rules_release, released),
+        rules_release=kept_release,
         review_ended=review_ended,
     )
     return person, worked, released

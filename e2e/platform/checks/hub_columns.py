@@ -709,6 +709,7 @@ core_branch_rule: corepulls | id:uuid org_id:uuid repo:code tests_check:clear ti
   carriers:clear ignored_checks:clear stuck_minutes:number lists_after_checks:flag set_at:time
 core_check: corepulls | id:uuid org_id:uuid repo_id:uuid head_sha:code kind:code workflow:clear name:clear status:code
   conclusion:code github_id:number started_at:time completed_at:time updated_at:time heavy:flag read_at:time
+  counted_at:time known_at:time paired_at:time
 core_default_answer: corepulls | org_id:uuid repo_id:uuid base:code wanted_at:time number:number cycle:number
   asked_at:time contained_at:time due_at:time named_at:time
 core_default_head: corepulls | id:number org_id:uuid repo_id:uuid branch:clear sha:code line:number at:time read:flag
@@ -749,6 +750,7 @@ core_pull_ignore: corepulls | id:uuid org_id:uuid user_id:uuid core_pull_id:uuid
 core_pull_intent: corepulls | id:uuid org_id:uuid repo_id:uuid number:number head_sha:code kind:code key:code mode:code
   detail:clear recorded_at:time
 core_pull_intent_run: corepulls | id:uuid org_id:uuid key:code outcome:code ran_at:time
+core_pull_awaited: corepulls | repo_id:uuid number:number org_id:uuid head_sha:code runs:json unordered:flag at:time
 core_pull_acts: corepulls | pull_id:uuid org_id:uuid state:code head_sha:code author_id:number acts:json changed_at:time
 core_pull_merge_after: corepulls | pull_id:uuid org_id:uuid level:code releasable:flag release:json stored_at:time
 core_pull_next: corepulls | pull_id:uuid org_id:uuid wgs:uuids work:json outside:json changed_at:time
@@ -1203,6 +1205,7 @@ report_topic: tasks | topic_id:uuid wg_id:uuid bucket:time created:number resolv
 report_worklog: tasks | worklog_id:uuid sprint_id:uuid wg_id:uuid
 request_binding: operations | request_id:uuid credential_id:uuid
 request_picture: operations | request_id:uuid frame:number after_seq:number envelope:json@ciphertext received_at:time
+sign_in_place: operations | device_id:uuid id:uuid kind:code since:time admitted_at:time place:number seen_at:time
 resolution: workflows | id:uuid org_id:uuid position:number created_by:uuid created_at:time archived_at:time
 review2_fallback: tasks | id:uuid task_id:uuid program:code preferred:code model:code reason:code operation_id:uuid
   created_at:time
@@ -1229,6 +1232,8 @@ task_figure: metrics | task_id:uuid wg_id:uuid tokens:number value_micro_usd:num
   memory_peak_bytes:number runtime_ms:number equivalent_micro_usd:number
 model_name: tasks | model_id:word label:clear
 org_model_list: tasks | org_id:uuid user_id:uuid listed:json due_at:time computed_at:time access_keys:json
+  joined_seq:number failed_at:time
+org_model_list_alive: tasks | only_row:flag since:time alive_at:time
 session_open_count: tasks | wg_id:uuid vm_id:code sessions:number
 session_open_delta: tasks | id:number wg_id:uuid vm_id:code sessions:number
 step_confirmation: auth | id:uuid user_id:uuid agent_id:uuid method:code route:clear target:clear request_sha256:bytes

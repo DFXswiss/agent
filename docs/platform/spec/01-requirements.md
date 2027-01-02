@@ -1932,6 +1932,24 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Rule (short): The rules documents of a repository (every file in the top-level `rules/`, `CONTRIBUTING.md`, `REVIEW.md`, `AGENTS.md`) change only in a pull request that changes no file that is no rules document, and each such pull request needs an admin's release of exactly its head; there is no general release.
   - Status: built
   - Where: `docs/a38.md` ("Rules documents"); the hub's reasons `rules_mixed` and `rules_release` (pull request #4767)
+- ID: E-109
+  - Ref: [E-109](../KONZEPT.md#e-109)
+  - Rule (short): An agent gets a job, does it and is ended by the hub; its conversation and its result lie in an archive at the hub, nothing is paused, the runner device is left as it was before the agent started, and a follow-up starts a new agent from the archive.
+    The rule holds for every agent, a subagent and a main session alike.
+  - Status: offen
+  - Where: [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (the readings, the ten ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-112
+  - Ref: [E-112](../KONZEPT.md#e-112)
+  - Rule (short): A test VM and a work VM are deleted completely when their work has ended; a work VM its session expressly ordered kept is stored centrally and opens again on any device; context, history and local files of every agent session are synchronized to the central store automatically and always.
+    Git data lies in the Git mirror, and nothing is stored twice.
+  - Status: offen
+  - Where: [ADR-5898](../adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md) (the readings, the ten ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
+- ID: E-113
+  - Ref: [E-113](../KONZEPT.md#e-113)
+  - Rule (short): The software on the operating system of a runner device creates, starts, stops and deletes Lima VMs on the hub's order and reports them; it never chooses the VM of a session, never judges the room of a VM for a session and never admits, refuses, defers or moves a session.
+    The hub names the VM in every order, the software inside the VM manages its sessions, and for want of room a device refuses only the start of a VM for which memory or disk is short (the licence limit of macOS VMs and the CPU answer for a VM that is no session VM stay as limits of the VM); an incomplete order and one that fails the checks against a dishonest hub are refused as such.
+  - Status: offen
+  - Where: [ADR-5880](../adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md) (the boundary, the six ordered steps, the open points); the built state is in [KONZEPT part D](../KONZEPT.md#d-offen)
 
 ## R-P Assignment guardrails (`PROJECT.md`)
 

@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { bodyJson } from '../../src/core/encoding/json';
 import { sealResponse } from '../../src/core/crypto/request';
 import { HubError } from '../../src/core/net/signedFetch';
-import { noteResponse } from '../../src/core/store/slices/requests';
+import { notePlace, noteResponse } from '../../src/core/store/slices/requests';
 import { SubscriptionManager } from '../../src/ui/subscriptions/SubscriptionManager';
 import { SubscriptionsAllScreen } from '../../src/ui/screens/subscriptions/SubscriptionsAllScreen';
 import { setPhase } from '../../src/core/store/slices/session';
@@ -25,6 +25,7 @@ interface Sent {
   body: unknown;
   bodies: { body: unknown; final: boolean }[];
   tick: number;
+  waits: { since: string; place: number } | null;
 }
 
 function device(t: CredWorld) {
@@ -33,7 +34,7 @@ function device(t: CredWorld) {
   t.client.on('POST /v1/device-requests', (posted) => {
     if (refuse !== null) throw refuse;
     const header = (posted as { envelope: { header: { id: string; kind: string } } }).envelope.header;
-    const request: Sent = { id: header.id, body: posted, bodies: [], tick: 0 };
+    const request: Sent = { id: header.id, body: posted, bodies: [], tick: 0, waits: null };
     sent.push(request);
     t.client.on(`GET /v1/device-requests/${header.id}`, async () => {
       const responses = [];
@@ -66,17 +67,23 @@ function device(t: CredWorld) {
         created_at: '2026-11-21T12:00:00.000Z',
         expires_at: '2026-11-21T12:15:00.000Z',
         responses,
+        waits: request.waits,
       };
     });
     return { request_id: header.id, state: 'pending' };
   });
+  const queue = async (index: number, place: number) => {
+    const request = sent[index]!;
+    request.waits = place === 0 ? null : { since: '2026-11-21T12:00:00.000Z', place };
+    await act(async () => notePlace(t.store, request.id, place));
+  };
   const respond = async (index: number, answer: unknown, final = false) => {
     const request = sent[index]!;
     request.bodies.push({ body: answer, final });
     request.tick += 1;
     await act(async () => noteResponse(t.store, request.id, request.tick));
   };
-  return { sent, respond, refuse: (error: HubError | null) => (refuse = error) };
+  return { sent, respond, queue, refuse: (error: HubError | null) => (refuse = error) };
 }
 
 async function page(
@@ -149,6 +156,24 @@ describe('SubscriptionManager', () => {
     const failed = await screen.findByTestId('claude.failed');
     expect(failed).toHaveTextContent(words);
     expect(failed).not.toHaveTextContent(own);
+  });
+
+  it.each([
+    ['en', 'Place 2 in the queue'],
+    ['de', 'Platz 2 in der Warteschlange'],
+  ] as const)('shows the place of a login that waits for memory on its device (%s)', async (locale, words) => {
+    const { d } = await page({ locale });
+    fireEvent.click(await screen.findByTestId('submanage.add'));
+    fireEvent.click(screen.getByTestId('subadd.start'));
+    await screen.findByTestId('claude.waiting');
+    await d.queue(0, 2);
+    expect(await screen.findByTestId('claude.queued')).toHaveTextContent(words);
+    expect(screen.queryByTestId('claude.waiting')).toBeNull();
+    await d.queue(0, 1);
+    await waitFor(() => expect(screen.getByTestId('claude.queued')).toHaveAttribute('data-place', '1'));
+    await d.queue(0, 0);
+    expect(await screen.findByTestId('claude.waiting')).toBeVisible();
+    expect(screen.queryByTestId('claude.queued')).toBeNull();
   });
 
   it('names a missing login program when the only device has none (2026-12-07)', async () => {

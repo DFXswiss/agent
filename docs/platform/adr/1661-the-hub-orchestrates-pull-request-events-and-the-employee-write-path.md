@@ -581,6 +581,8 @@ Since #3542 it also lists since when, until when and after which wait the planne
     It agrees only where the rows prove that at least one run that followed is the pull request's own (#3633).
     The runs it asks for are those it could select when it was sent: the hub takes those that had ended red by its claim, any other path those that had begun by the record (`parity._selected`).
     Since #4916 a `ci_rerun` keeps the IDs of the runs the triage named when it was planned (detail `runs`, `plan.RERUNS`), and only those are asked for.
+    A re-run of more than 40 runs (`plan.RERUNS_LIMIT`) keeps no ID at all, never a part of them.
+    The comparison then asks for every red run that re-run could select, as for one recorded without IDs.
     Another red run, such as the failure of an older head, counts only where an attempt of it followed, since the hub also takes one the triage named only at the claim.
     Before, the comparison asked for every red run, although the hub re-runs only the named ones since #4882; a re-run recorded without IDs is still judged so.
     Where the triage named only later attempts the list is empty, and the re-run asks for no run.
