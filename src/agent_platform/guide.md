@@ -3786,6 +3786,7 @@ No step of it ever holds your command.
 One your user must confirm (`upkeep.credentials` with `reason: confirmation_required`) is reported at once: ask your user to confirm it in the web (Settings, "Confirmations", with the passkey) before its `expires_at`.
 The next command that writes before then, also `status`, completes it; while it is open no further command asks your user again, and after it expired the next one does.
 `credentials rotate` asks for the same change and waits for the decision.
+A change whose request is over 1 MiB is not kept, so no later command completes it: its `next` then names `agent-platform credentials rotate` as the way.
 If a key change is owed that
 your user may not make, the tool does not write there (`rotation_pending`) until an admin (or a writer of the
 workgroup) has made it, in a browser or with an agent: nothing new reaches the member who left.

@@ -157,24 +157,42 @@ def test_a_lost_answer_keeps_the_memory_and_every_other_one_ends_it(home: Home) 
         assert (KEY in home.load_steps()["steps"]) is kept
 
 
-def test_each_request_has_its_own_memory(home: Home) -> None:
-    client = Client(required(), {"ok": 1}, required("0193d5c4-8f00-7000-8000-000000000003"))
+LOG = "/v1/orgs/0193d5c4-8f00-7000-8000-000000000009/log"
+"""A path that takes bodies of both kinds: an entry that is a step of the person, and one that is none."""
+
+
+def test_another_body_to_the_same_path_is_still_sent(home: Home, capsys: pytest.CaptureFixture[str]) -> None:
+    """An open confirmation of one entry holds back no other entry, and the same entry meets it at the hub."""
+    client = Client(required(), {"ok": 1}, required())
+    found = memory(home, client)
+    asked = refusal(found, {"entry": "gated"}, LOG)
+    assert asked.fields["next"] == stepmemory.NEXT + stepmemory.NEXT_AGAIN
+    assert f"POST {LOG} waits for your user until" in capsys.readouterr().err
+    assert found.send("POST", LOG, {"entry": "free"}) == {"ok": 1}
+    assert refusal(found, {"entry": "gated"}, LOG).fields["confirmation_id"] == IDENT
+    assert [body for _method, _path, body in client.sent] == [{"entry": "gated"}, {"entry": "free"}, {"entry": "gated"}]
+    assert (client.looks, home.load_steps()) == (0, {})
+
+
+def test_a_write_outside_the_memory_fails_as_the_hub_answers(home: Home) -> None:
+    found = memory(home, Client(hub.declined(), hub.refused("version_conflict", 409)))
+    assert refusal(found, None, LOG).fields["next"] == stepmemory.NEXT_DECLINED
+    conflict = refusal(found, None, LOG)
+    assert conflict.to_json() == hub.refused("version_conflict", 409).to_json()
+
+
+def test_another_write_leaves_the_memory_of_the_rotation(home: Home) -> None:
+    client = Client(required(), {"ok": 1})
     found = memory(home, client)
     refusal(found)
     assert found.send("DELETE", ROTATE, None) == {"ok": 1}
-    assert refusal(found, None, "/v1/me/agents?x=1").fields["confirmation_id"] != IDENT
-    refusal(found, None, "/v1/me/agents?x=2")
-    assert len(client.sent) == 3
-    assert set(home.load_steps()["steps"]) == {KEY, "POST /v1/me/agents"}
+    assert set(home.load_steps()["steps"]) == {KEY}
 
 
-def test_only_the_rotation_keeps_its_exact_body(home: Home) -> None:
-    client = Client(required(), required("0193d5c4-8f00-7000-8000-000000000003"))
+def test_the_rotation_keeps_its_exact_body(home: Home) -> None:
+    client = Client(required())
     found = memory(home, client)
-    refusal(found)
-    refusal(found, {"a": 1}, "/v1/me/agents")
-    steps = home.load_steps()["steps"]
-    assert "body" not in steps["POST /v1/me/agents"]
+    assert refusal(found).fields["next"] == stepmemory.NEXT + stepmemory.NEXT_KEPT
     assert found.confirmed("POST", ROTATE) is None  # still open
     client.state = "confirmed"
     kept = memory(home, client).confirmed("POST", ROTATE)
@@ -185,7 +203,11 @@ def test_only_the_rotation_keeps_its_exact_body(home: Home) -> None:
 def test_a_body_over_the_limit_is_not_kept(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(stepmemory, "BODY_MAX", len(encode_body(BODY)) - 1)
     client = Client(required())
-    refusal(memory(home, client))
+    for _ in range(2):  # fresh, then held back: no later command completes it, so the one that waits is named
+        told = str(refusal(memory(home, client)).fields["next"])
+        assert told == stepmemory.NEXT + stepmemory.NEXT_NOT_KEPT
+        assert "agent-platform credentials rotate" in told
+    assert len(client.sent) == 1
     client.state = "confirmed"
     assert memory(home, client).confirmed("POST", ROTATE) is None
     assert home.load_steps()["steps"][KEY]["confirmation_id"] == IDENT

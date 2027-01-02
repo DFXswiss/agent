@@ -5,22 +5,26 @@ Within `Account.unattended` every write goes through `StepMemory.send`. The act 
 
 - a `403 confirmation_required` is the write's failure at once; nobody waits for the person (`AgentClient.call` waits
   only for a command whose own act is the step);
-- the confirmation is remembered per request (method and route path) in `steps.json` of the pairing's home: its ID, its
-  `expires_at` and the local time it was stored. While it is open, no further command of this pairing sends that
-  request again, whatever its body: the step fails with the remembered refusal, in the same form as a fresh one. A
-  declined one fails as declined until it expires. Its state is the hub's (`AgentClient.confirmation_state`);
+- the confirmation of a step of `KEPT`, whose body differs at every attempt, is remembered per method and route path in
+  `steps.json` of the pairing's home: its ID, its `expires_at` and the local time it was stored. While it is open, no
+  further command of this pairing sends that request again, whatever its body: the step fails with the remembered
+  refusal, in the same form as a fresh one. A declined one fails as declined until it expires. Its state is the hub's
+  (`AgentClient.confirmation_state`);
 - it is forgotten, and the request is sent as if there were none, when it is used, expired or unknown to the hub, and
   by the local clock alone once its `expires_at` passed, once it is `TTL` old, or when it was stored in the local
   future. So no clock, however wrong, suppresses a step for longer than the confirmation may live;
-- the exact body is kept for the steps of `KEPT` alone, whose body differs at every attempt: the caller sends it once
-  the person confirmed it (`confirmed`, `credkey._attempt`). Such a body holds wraps and sealed records, no plain key.
-  One over `BODY_MAX` is not kept; its step asks again.
+- the exact body is kept with it: the caller sends it once the person confirmed it (`confirmed`, `credkey._attempt`).
+  Such a body holds wraps and sealed records, no plain key. One over `BODY_MAX` is not kept: no later command completes
+  that step, and its `next` names the command that waits for the decision;
+- every other write is always sent. The hub binds a confirmation to the exact body, so it answers the same request with
+  the confirmation that is open already, and another body to the same path is another request.
 
-The check and the request hold a lock of the home (`steps.lock`, `held`), so of several processes that share a pairing
-one asks and the others find what it stored. Nothing else runs under the lock, and a process waits at most
-`LOCK_WAIT_S` for it; then, and where the home takes no lock, it goes on without: one confirmation too many is better
-than a command that hangs or a key change that is never asked for. For the same reason a `steps.json` that does not
-read counts as empty.
+The check and the request of a step of `KEPT` hold a lock of the home (`steps.lock`, `held`), so of several processes
+that share a pairing one asks and the others find what it stored. The rotation also decides and builds its body under
+the lock: it reads the wraps and the confirmation's state and seals the wraps and records (`credkey._attempt`). The
+command never runs under it. A process waits at most `LOCK_WAIT_S` for it; then, and where the home takes no lock, it
+goes on without: one confirmation too many is better than a command that hangs or a key change that is never asked for.
+For the same reason a `steps.json` that does not read counts as empty.
 """
 
 from __future__ import annotations
@@ -45,7 +49,7 @@ from agent_runner.sync.http import encode_body
 
 ROTATE = "/v1/me/credentials/rotate"
 KEPT = frozenset({f"POST {ROTATE}"})
-"""The steps whose refused body is kept (module docstring)."""
+"""The steps whose confirmation is remembered, with the refused body (module docstring)."""
 TTL = timedelta(seconds=300)
 """How long a confirmation lives at the hub (`agent_hub.stepconfirm.gate.TTL`)."""
 BODY_MAX = 1024 * 1024
@@ -55,13 +59,18 @@ LOCK_POLL_S = 0.05
 WHERE = 'in the web client (Settings, "Confirmations", with the passkey) before `expires_at`'
 NEXT = (
     "Only this step of the tool's own upkeep waits for your user; the command itself went on without it, so do not "
-    f"repeat the command for it. Ask your user to confirm the step {WHERE}; "
+    "repeat the command for it. "
 )
 NEXT_KEPT = (
-    "the next command that writes before then, also `agent-platform status`, completes it. Later, run `agent-platform "
-    "credentials rotate`, which waits for the decision."
+    f"Ask your user to confirm the step {WHERE}; the next command that writes before then, also `agent-platform "
+    "status`, completes it. Later, run `agent-platform credentials rotate`, which waits for the decision."
 )
-NEXT_AGAIN = "the next command that writes takes the step again."
+NEXT_NOT_KEPT = (
+    "Its request is too large to be kept for a later command, so confirming it now completes nothing: run "
+    "`agent-platform credentials rotate` when your user is there, which asks for a confirmation of its own and waits "
+    "for the decision."
+)
+NEXT_AGAIN = f"Ask your user to confirm the step {WHERE}; the next command that writes takes the step again."
 NEXT_DECLINED = (
     "Your user declined this step of the tool's own upkeep; the command itself went on without it, so do not repeat "
     "the command for it. While the step is owed, a later command asks again after this confirmation expired."
@@ -180,6 +189,15 @@ class StepMemory:
     def send(self, method: str, path: str, body: object | None) -> dict[str, Any]:
         """One write of the upkeep: the hub's answer, or its failure at once (module docstring)."""
         key = _key(method, path)
+        if key not in KEPT:
+            try:
+                return self._send(method, path, body)
+            except PlatformError as error:
+                if error.fields.get("reason") == "confirmation_required":
+                    self._asked(key, error, NEXT_AGAIN)
+                elif error.fields.get("reason") == "confirmation_declined":
+                    error.fields["next"] = NEXT_DECLINED
+                raise
         with self.held():
             held_back = self._held_back(key)
             if held_back is not None:  # not sent, and in the ledger like the refusal it repeats
@@ -190,9 +208,9 @@ class StepMemory:
             except PlatformError as error:
                 reason = error.fields.get("reason")
                 if reason == "confirmation_required":
-                    self._remember(key, error, body)
-                    raise self._asked(key, error) from None
-                if reason == "confirmation_declined":  # an older hub names a decline only here: kept until it expires
+                    kept = self._remember(key, error, body)
+                    self._asked(key, error, NEXT_KEPT if kept else NEXT_NOT_KEPT)
+                elif reason == "confirmation_declined":  # an older hub names a decline only here: kept until it expires
                     error.fields["next"] = NEXT_DECLINED
                 elif not unanswered(error):  # a lost answer: the next command reads what became of the confirmation
                     self._store(key, None)
@@ -206,7 +224,8 @@ class StepMemory:
         state = None if known is None else self._state(known)
         if known is not None and state == OPEN:
             named = {name: known[name] for name in ("confirmation_id", "expires_at")}
-            return self._asked(key, refused("confirmation_required", 403, None, named))
+            error = refused("confirmation_required", 403, None, named)
+            return self._asked(key, error, NEXT_KEPT if "body" in known else NEXT_NOT_KEPT)
         return self._declined() if state == DECLINED else None
 
     def _send(self, method: str, path: str, body: object | None) -> dict[str, Any]:
@@ -217,20 +236,20 @@ class StepMemory:
         finally:
             self._client.wait_confirmation = before
 
-    def _remember(self, key: str, error: PlatformError, body: object | None) -> None:
+    def _remember(self, key: str, error: PlatformError, body: object | None) -> bool:
+        """Remember the confirmation `error` names; whether a later command may send the body again."""
+        sent = encode_body(body)
+        fits = len(sent) <= BODY_MAX
         ident, expires = error.fields.get("confirmation_id"), error.fields.get("expires_at")
-        if ident is None or expires is None:
-            return
-        entry = {"confirmation_id": ident, "expires_at": expires, "stored_at": format_time(datetime.now(UTC))}
-        sent = encode_body(body) if key in KEPT else b""
-        if 0 < len(sent) <= BODY_MAX:
-            entry["body"] = sent.decode("utf-8")
-        self._store(key, entry)
+        if ident is not None and expires is not None:
+            entry = {"confirmation_id": ident, "expires_at": expires, "stored_at": format_time(datetime.now(UTC))}
+            self._store(key, {**entry, "body": sent.decode("utf-8")} if fits else entry)
+        return fits
 
     @staticmethod
-    def _asked(key: str, error: PlatformError) -> PlatformError:
-        """`error` with the next step of an upkeep step, which it also names on stderr."""
-        error.fields["next"] = NEXT + (NEXT_KEPT if key in KEPT else NEXT_AGAIN)
+    def _asked(key: str, error: PlatformError, how: str) -> PlatformError:
+        """`error` with the next step of an upkeep step (`how` it is completed), which it also names on stderr."""
+        error.fields["next"] = NEXT + how
         until = error.fields.get("expires_at", "it expires")
         print(f"agent-platform: {key} waits for your user until {until}. {error.fields['next']}", file=sys.stderr)
         return error

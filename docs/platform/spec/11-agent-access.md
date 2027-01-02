@@ -1446,9 +1446,10 @@ A scope whose rotation is still owed is never sealed under (`rotation_pending`).
 The result
 names what was done under `upkeep` (only when something was done or failed), and a step that failed also stands in `refused` (`partly_refused`).
 No step holds the command (ADR-5858): a `403 confirmation_required` is the step's failure at once, and the command runs.
-The pairing remembers that confirmation in `steps.json` (`agent_platform/stepmemory.py`); while it is open no further command sends the request, under a lock of the home that several sessions share.
+The pairing remembers the confirmation of a `CK` rotation, whose body differs at every attempt, in `steps.json` (`agent_platform/stepmemory.py`); while it is open no further command sends the request, under a lock of the home that several sessions share.
+Every other upkeep write is always sent, and the hub answers the same body with the confirmation that is open already.
 The memory ends with the confirmation, by the local clock after five minutes at the latest.
-A confirmed rotation takes effect with the next such command, which sends the kept body when it would make the same rotation.
+A confirmed rotation takes effect with the next such command, which sends the kept body when it would make the same rotation; a body over 1 MiB is not kept, and that rotation needs `credentials rotate`.
 A rotation another client made settles a loss within the five-minute margin of the epoch start when the lost device is not among the `cred_holders` of exactly that epoch.
 In the `CK` check an org whose log does
 not verify entitles nobody; an org whose log the hub refuses makes the check wait (`reason: org_log_unavailable`); a

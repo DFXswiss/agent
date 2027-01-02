@@ -2916,6 +2916,10 @@
       "tests/platform/tool/test_reports.py",
       "tests/platform/hub/reports/test_tool_pages.py"
     ],
+    "src/agent_platform/stepmemory.py": [
+      "tests/platform/tool/test_stepmemory.py",
+      "tests/platform/tool/test_upkeep_confirmation.py"
+    ],
     "src/agent_platform/viewcheck.py": [
       "tests/platform/tool/test_viewcheck.py"
     ],

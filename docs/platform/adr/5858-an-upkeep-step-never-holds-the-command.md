@@ -46,17 +46,20 @@ The check counted a loss as owed while it was not at least 300 seconds older tha
 
 ### 3. One open confirmation per owed step
 
-- The pairing remembers the confirmation of a refused upkeep step in `steps.json` of its home, per method and route path.
+- The pairing remembers the confirmation of a refused rotation of the credential key in `steps.json` of its home, by method and route path, because every attempt has another body.
   While the hub says it is open, no further command sends that request; the step fails with the same refusal.
+- Every other upkeep write is always sent.
+  The hub binds a confirmation to the exact body, so the same request meets the confirmation that is open already, and a write with another body to the same path is never held back.
 - The memory ends with the confirmation by the hub's state.
   By the local clock it ends at `expires_at`, 300 seconds after it was stored, and when it was stored in the future, so a wrong clock never suppresses a step for longer than a confirmation lives.
 - The check and the request hold a file lock of the home, so several sessions that share a pairing leave one confirmation.
-  The lock is never held around the command.
+  The rotation also reads the wraps and the confirmation's state and seals its body under that lock, which is never held around the command.
   A process waits at most 10 seconds for it and then goes on without: one confirmation too many is better than a command that hangs.
 - The exact body of a refused rotation is kept, so a confirmation the person gave is not lost.
   The next check sends it only when it would make the same rotation itself: a rotation is still owed, and the epoch, the recipients the verified logs entitle now and the signatures of the replaced records are the same.
   It is no second path: every check of a rotation runs before it, and only the key material is the one the person confirmed.
-  The body holds wraps and sealed records and no plain key; its file has the mode `0600` and is limited to 1 MiB.
+  The body holds wraps and sealed records and no plain key; its file has the mode `0600`.
+  A body over 1 MiB is not kept, so no later command completes that rotation; the step's `next` then names `credentials rotate`.
 - `credentials rotate` ignores the memory.
 
 ### 4. A rotation another client made settles the loss
@@ -100,5 +103,5 @@ The evidence is read with every check and costs no request of its own, so a devi
 
 ## Consequences
 
-- A confirmation the person gives to an upkeep step takes effect with the next command that writes before it expires.
+- A confirmation the person gives to an upkeep step takes effect with the next command that writes before it expires; a rotation over 1 MiB needs `credentials rotate`.
 - The web client keeps its rule for the epoch start; it remembers the losses it handled itself.

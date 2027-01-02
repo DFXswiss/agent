@@ -732,7 +732,10 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
     ("hub_refused", "confirmation_required"): (
         "This is a step of the person (ADR-1750), and nobody confirmed it while the command waited: run the command "
         'again when your user is there to confirm it in the web client (Settings, "Confirmations", with the passkey); '
-        "the command waits for the decision. A confirmation holds for one request only, so one given after the command "
+        "the command waits for the decision. A confirmation holds for exactly one request: a command that sends the "
+        "same request again (`passkey remove`, `agents revoke --id`, a release of the vault or of a mailbox) uses one "
+        "given before its `expires_at` at once, also after the first command ended; one that seals or signs anew, such "
+        "as `credentials rotate` or `deploy sign`, sends a new request each time, so a confirmation given after it "
         "ended completes nothing. `agent-platform confirmations list` shows the open ones."
     ),
     ("hub_refused", "confirmation_declined"): (
