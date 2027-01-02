@@ -129,6 +129,12 @@ MODEL_ENV_KEYS = frozenset(
 # Opus and Sonnet choice (`decisions.default_models`), passed by the runner unchanged and applied only when sent
 # (decisions/CLI-355.md decision 9); a model passed by ID is not touched by them.
 DEFAULT_MODEL_KEYS = frozenset({"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL"})
+COMPACT_VARIABLES: dict[Agent, str] = {
+    "claude": "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+    "agy": "AGY_CLI_AUTO_COMPACT_OVERRIDE",
+}
+"""The variable each program reads the tokens of an earlier compaction from (ADR-5798); the second program reads them
+from its configuration (``codex_runtime.config_text``). Set only when the start names them."""
 SESSION_ENV = (("TERM", "xterm-256color"), ("LANG", "C.UTF-8"), ("PATH", "/usr/bin:/bin"))
 
 SWAP_MAX = "MemorySwapMax=512M"
@@ -188,6 +194,8 @@ class SessionSpec:
     codex: str = CODEX_BINARY
     agy: str = AGY_BINARY
     launcher: str = LAUNCHER
+    compact_tokens: int | None = None
+    """The tokens of context at which the program compacts early (``COMPACT_VARIABLES``), None for its own default."""
     terminal: bool = False
     """The unit of the second program's terminal client instead of the session's own (``terminal_command``)."""
 
@@ -328,6 +336,9 @@ def environment(spec: SessionSpec) -> list[tuple[str, str]]:
     else:
         # ADR-1027: API-key mode towards the gateway, the session token as the key; never a provider key
         env.update(GOOGLE_GEMINI_BASE_URL=AGY_GATEWAY, GEMINI_API_KEY=spec.token)
+    variable = COMPACT_VARIABLES.get(spec.agent)
+    if spec.compact_tokens is not None and variable is not None:
+        env[variable] = str(spec.compact_tokens)
     return sorted(env.items())
 
 

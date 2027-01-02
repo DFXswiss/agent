@@ -145,6 +145,12 @@
           },
           "required": [],
           "additionalProperties": false
+        },
+        "compact_tokens": {
+          "type": "integer",
+          "minimum": 100000,
+          "maximum": 10000000,
+          "description": "at how many tokens of context the agent program compacts the conversation (ADR-5798): CLAUDE_CODE_AUTO_COMPACT_WINDOW of the first program, model_auto_compact_token_limit in the configuration of the second and AGY_CLI_AUTO_COMPACT_OVERRIDE of the third; absent: the program's own default. Only to a guest with the change EARLY-COMPACTION"
         }
       },
       "required": [

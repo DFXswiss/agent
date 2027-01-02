@@ -328,6 +328,19 @@ def child_program(env: Any, child: str) -> tuple[str, Program] | None:
     return None
 
 
+def child_compact_tokens(env: Any, child: str) -> int | None:
+    """At how many tokens a child this device starts compacts (ADR-5798): what its registration answer named, else - once
+    the device state lists the child, which drops the remembered value - its entry; None without either and for an entry
+    that is malformed."""
+    named = orders.remembered_compact_tokens(env.context, child)
+    entry = listed(env, child) if named is None else None
+    if entry is None:
+        return named
+    with contextlib.suppress(ValueError):
+        return next((found.compact_tokens for found in desired_sessions({"sessions": [entry]})), None)
+    return None
+
+
 @dataclass(frozen=True)
 class ChildSpec:
     """What the platform asked for: the operation, the parent, purpose and prompt. Not the parent's VM: the child is
@@ -460,6 +473,7 @@ class Subagents:
             desired = listed_model(self.env, desired)
         # the agent program the hub named for the child, with its model (ADR-1027); none: the first program
         desired = with_program(desired, child_program(self.env, child))
+        desired = replace(desired, compact_tokens=child_compact_tokens(self.env, child))
         if ctx.resumed and order is None and decided is None:
             # the daemon restarted before the start: what the registration answer named is gone with its memory, and
             # the child's entry of the device state names it (`_named_again`)

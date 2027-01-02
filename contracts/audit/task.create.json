@@ -73,6 +73,10 @@
       "$ref": "../common.json#/$defs/task_handling",
       "description": "how the task is handled, when the request named it (ADR-1012 section 1); absent otherwise"
     },
+    "early_compaction": {
+      "type": "boolean",
+      "description": "whether the task's sessions compact their conversation early, when the request named it (ADR-5798); absent otherwise"
+    },
     "todos": {
       "type": "integer",
       "minimum": 1,

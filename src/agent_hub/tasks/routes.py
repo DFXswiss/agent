@@ -176,6 +176,9 @@ class CreateTaskRequest(BaseModel):
     handling: str | None = None
     """How the task is handled (ADR-1012 section 1, feature `task_handling`); omitted: by the rule of the service.
     Null is no handling."""
+    early_compaction: StrictBool | None = None
+    """Whether the task's sessions compact their conversation early (ADR-5798, `agent_hub.sessions.compaction`);
+    omitted: they do. Null is no choice."""
     agent_program: Any = None
     provider_family: Any = None
     access_kind: Any = None
@@ -328,7 +331,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, payload: di
             raise HubError("request_invalid", detail={"pointers": ["/placement/vm_id"]})
         requested = (body_id(body.placement.device_id, "/placement/device_id"), vm)
     identity = None if body.github_identity is None else body_id(body.github_identity, "/github_identity")
-    for name in ("model_id", "handling", "release_request", "release_review"):
+    for name in ("model_id", "handling", "early_compaction", "release_request", "release_review"):
         if name in body.model_fields_set and getattr(body, name) is None:
             raise HubError("request_invalid", detail={"pointers": [f"/{name}"]})
     combination = body.combination()
@@ -354,6 +357,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, payload: di
         model_id=body.model_id,
         imported=body.imported,
         handling=body.handling,
+        early_compaction=body.early_compaction,
         combination=combination,
         todos=body.order_todos(),
         release_request=body.release_request,

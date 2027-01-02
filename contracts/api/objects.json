@@ -386,6 +386,47 @@
           "$ref": "../common.json#/$defs/task_handling",
           "description": "how the task is handled (ADR-1012 section 1); absent from older hubs"
         },
+        "compaction": {
+          "type": "object",
+          "description": "the earlier compaction of the conversation (ADR-5798), by the hub's one rule; absent from older hubs",
+          "properties": {
+            "chosen": {
+              "type": "boolean",
+              "description": "the choice stored when the task was opened; it holds for the main session and for every subagent whose request names no choice of its own"
+            },
+            "early": {
+              "type": "boolean",
+              "description": "whether the task's main session compacts early; a change takes effect when its agent program starts the next time"
+            },
+            "tokens": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 100000,
+              "maximum": 10000000,
+              "description": "at how many tokens of context it does; null while it does not"
+            },
+            "reason": {
+              "enum": [
+                "hosted",
+                "handling",
+                "mode",
+                "choice",
+                "window",
+                null
+              ],
+              "description": "why it does not: the task is the hosted orchestrator (hosted), has the handling orchestrator (handling) or the working mode coordinator (mode) - an orchestrator never compacts early -, the choice is off (choice), or the window of its model is not larger than the threshold (window); null while it does"
+            }
+          },
+          "required": [
+            "chosen",
+            "early",
+            "tokens",
+            "reason"
+          ],
+          "additionalProperties": false
+        },
         "agent_profile": {
           "anyOf": [
             {

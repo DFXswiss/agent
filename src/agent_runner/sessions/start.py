@@ -158,6 +158,9 @@ DEFAULT_MODELS = guest_features.Change("CLI-355-default-models")
 """The guest change that takes the first program's two default-model variables on `subscription` and `api_key` access
 (decisions/CLI-355.md decision 9); an older guest refuses them, and its golden's program still picks the models the hub
 names by itself."""
+EARLY_COMPACTION = guest_features.Change("EARLY-COMPACTION")
+"""The guest change that takes at how many tokens a session compacts (`model.compact_tokens`, ADR-5798); an older guest
+refuses the field."""
 DEFAULT_MODEL_ACCESS = frozenset({"subscription", "api_key"})
 """The access kinds whose sessions run the first program's own default models; the platform access sets every model
 slot to its chosen model instead (05-runner.md section 10.3)."""
@@ -237,8 +240,17 @@ async def model_body(env: Any, desired: Desired, choice: selection.Choice, vm_id
     (`DEFAULT_MODELS`, a VM of an older golden) gets none and is logged `default_models_unsupported`: its contract
     refuses them, and its program is the older pin, which picks its own default. A guest that takes them gets them only
     when it knows both models by the hub's rule; a default model it does not know fails the start visibly (the two
-    variables count only together, decision 9)."""
+    variables count only together, decision 9).
+
+    `compact_tokens` is the hub's decision at how many tokens the session compacts (`Desired.compact_tokens`, ADR-5798),
+    passed unchanged for every program and access. A guest without the change `EARLY-COMPACTION` gets none and is logged
+    `early_compaction_unsupported`: its session starts as before and compacts when the window of its model is full."""
     body: dict[str, Any] = {"access": choice.access, "model_id": choice.model_id, "env": dict(choice.env)}
+    if desired.compact_tokens is not None:
+        if await guest_features.current_guest(env.db, vm_id, EARLY_COMPACTION):
+            body["compact_tokens"] = desired.compact_tokens
+        else:
+            env.line(f"early_compaction_unsupported session_id={desired.session_id} vm_id={vm_id}")
     if not _first_on_credential(desired, choice):
         return body
     # the hub's decisions first, for every guest: without them the start fails visibly, also on a VM of an older golden

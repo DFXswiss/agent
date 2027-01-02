@@ -758,6 +758,7 @@ TYPES: Mapping[str, TypeRules] = {
             "github_identity": UUID,
             "profile": PROFILE,
             "pull_request": _pull_request,
+            "early_compaction": BOOL,
         },
         ("purpose", "prompt"),
     ),

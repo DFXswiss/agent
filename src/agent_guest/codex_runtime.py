@@ -161,6 +161,7 @@ def config_text(
     *,
     profile: Mapping[str, Any] | None = None,
     orchestrator: bool = False,
+    compact_tokens: int | None = None,
 ) -> str:
     """Fixed app-server configuration; contains no credential or request input.
 
@@ -183,11 +184,14 @@ def config_text(
     2026-12-13). ``catalog``: the read-only path of the session's model catalog (``catalog_text``), None for a session
     without a model of the hub (the program then offers no file edit); ``model_id``: the session's model, also the
     model of a review (``review_model``) - no side model of the program's own catalog reaches the gateway.
+    ``compact_tokens``: the tokens of context at which the program compacts early (``model_auto_compact_token_limit``,
+    ADR-5798), None for the program's own default.
     """
 
     features = "".join(f"{name} = false\n" for name in DISABLED_FEATURES)
     catalog_line = "" if catalog is None else f"model_catalog_json = {json.dumps(catalog)}\n"
     review_line = "" if model_id is None else f"review_model = {json.dumps(model_id)}\n"
+    compact_line = "" if compact_tokens is None else f"model_auto_compact_token_limit = {compact_tokens}\n"
     second = (
         ""
         if not orchestrator
@@ -206,6 +210,7 @@ def config_text(
         'model_provider = "agent-gateway"\n'
         f"{catalog_line}"
         f"{review_line}"
+        f"{compact_line}"
         'approvals_reviewer = "user"\n'
         'web_search = "disabled"\n'
         "check_for_update_on_startup = false\n"

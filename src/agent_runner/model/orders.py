@@ -342,6 +342,8 @@ class Memory:
     programs: dict[str, tuple[str, Any]] = field(default_factory=dict)
     """The agent program the registration answer named for a child, with the hub's decision for it (`child_program`,
     ADR-1027; a `sessions.desired.Program`)."""
+    compact_tokens: dict[str, int] = field(default_factory=dict)
+    """At how many tokens the registration answer said a child compacts (`child_compact_tokens`, ADR-5798)."""
 
 
 def memory(context: Any) -> Memory:
@@ -404,6 +406,23 @@ def remembered_program(context: Any, session_id: str) -> tuple[str, Any] | None:
     return None if context is None else memory(context).programs.get(session_id)
 
 
+def remember_compact_tokens(context: Any, session_id: str, tokens: int) -> None:
+    """Keep at how many tokens the registration answer said a child compacts (`child_compact_tokens`, ADR-5798), as
+    `remember_cpus` keeps its size."""
+    if context is None:
+        return
+    found = memory(context).compact_tokens
+    found.pop(session_id, None)
+    found[session_id] = tokens
+    while len(found) > MAX_CHILDREN:
+        del found[next(iter(found))]
+
+
+def remembered_compact_tokens(context: Any, session_id: str) -> int | None:
+    """What `remember_compact_tokens` kept for the child, None without it."""
+    return None if context is None else memory(context).compact_tokens.get(session_id)
+
+
 def remembered(context: Any, session_id: str) -> Order | None:
     """The order a registration answer named for the child, None without one."""
     return None if context is None else memory(context).children.get(session_id)
@@ -422,6 +441,7 @@ def drop(context: Any, session_id: str) -> None:
         memory(context).models.pop(session_id, None)
         memory(context).cpus.pop(session_id, None)
         memory(context).programs.pop(session_id, None)
+        memory(context).compact_tokens.pop(session_id, None)
 
 
 def _entries(desired: Mapping[str, Any] | None) -> set[str]:
@@ -446,8 +466,9 @@ def forget(context: Any, keep: set[str], desired: Mapping[str, Any] | None = Non
         del found.children[stale]
         found.models.pop(stale, None)
     # the size of a child's new VM (ADR-1085, kept until the device state lists the child): the listed entry's
-    # `vm_cpus` counts from then on, and a child that ended starts no VM any more; its agent program alike (ADR-1027)
-    for kept_child in (found.cpus, found.programs):
+    # `vm_cpus` counts from then on, and a child that ended starts no VM any more; its agent program (ADR-1027)
+    # and the tokens of its compaction (ADR-5798) alike
+    for kept_child in (found.cpus, found.programs, found.compact_tokens):
         for stale in [session for session in kept_child if session in listed_now or session in ended]:
             del kept_child[stale]
     for kept in (found.reported, found.held, found.refusals, found.versions):

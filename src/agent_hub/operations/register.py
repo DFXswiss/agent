@@ -354,6 +354,7 @@ from agent_hub.profiles.device_state import device_json
 from agent_hub.records import contained, notes, outside, outside_hold, review
 from agent_hub.records import operations as todo_ops
 from agent_hub.scheduler import settings
+from agent_hub.sessions import compaction
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, lock_tasks, settle
@@ -462,6 +463,9 @@ class RegistrationRequest(Strict):
     child_model: ModelId | None = None
     """For `subagent.request`: the model the request asked for (ADR-818 section 5); the hub decides the child's access
     for it as a required model."""
+    child_compaction: Literal["task", "on", "off"] | None = None
+    """For `subagent.request`: the earlier compaction its order named, or `task` for none (ADR-5798); a runner that names
+    it reads `child_compact_tokens` of the answer."""
     person_request: requests.PersonRequest | None = None
     task_capture: repairs.TaskCapture | None = None
     """For a `task.capture` that passed the local checks: the ignored entry and who repairs it - a new task with its
@@ -721,7 +725,9 @@ def _answer(
     workgroup's `session_vm_cpus`, ADR-1085) only with `with_cpus`: for a device whose runner announced `vm.cpus`;
     `child_program` (the agent program of a child of another program than the first one that this device starts,
     `_child_program`, ADR-1027), with whose model `child_model` then agrees, only with
-    `with_program`: for a device whose runner announced `child.program`; the error code in the form the device reads
+    `with_program`: for a device whose runner announced `child.program`; `child_compact_tokens` (at how many tokens the
+    child compacts early, `_child_compaction`, ADR-5798) only for a registration that named `child_compaction`, as an
+    older runner never does and would refuse the field; the error code in the form the device reads
     (`compat.device_code`: `runner_outdated` only with `knows_outdated`, for a device whose runner announced
     `code.runner_outdated`, else the code that device read for the refusal of `request` before)."""
     body: dict[str, Any] = {"state": state}
@@ -754,6 +760,8 @@ def _answer(
             body["child_vm_cpus"] = _child_vm_cpus(connection, child)
         if with_program and "child_elsewhere" not in body:
             body.update(_child_program(connection, child, with_model=with_access))
+        if request is not None and request.child_compaction is not None and "child_elsewhere" not in body:
+            body.update(_child_compaction(connection, child))
     return body
 
 
@@ -783,6 +791,25 @@ def _child_program(connection: Connection, child: UUID, *, with_model: bool) -> 
         named = decision["model_id"]
         found["child_model"] = {"model_id": named, "required": named is not None}
     return found
+
+
+CHILD_COMPACTION_SQL = (
+    f"SELECT {compaction.FACTS} FROM hub.session s JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s"
+)
+"""What the one rule of the earlier compaction reads of a child (`compaction.decide`); probes of primary keys."""
+
+
+def _child_compaction(connection: Connection, child: UUID) -> dict[str, int]:
+    """`child_compact_tokens` of a child this device starts: what its entry of the next device state names as
+    `compact_tokens`, by the same rule and for the same model; empty for a child that does not compact early."""
+    program, family, models, kind = _one(connection, CHILD_PROGRAM_SQL, (child,))
+    model = access.model_of(connection, child)["model_id"]
+    if programs.PROGRAM_TOOLS.get(program) is not None:
+        model = programs.session_model(family, *models, kind=kind)
+    known = settings.access()
+    window = compaction.window_of(None if known is None else known.catalog, model)
+    found = compaction.of_row(_one(connection, CHILD_COMPACTION_SQL, (child,))[0], window)
+    return {} if found.tokens is None else {compaction.ANSWER: found.tokens}
 
 
 def _child_vm_cpus(connection: Connection, child: UUID) -> int:
@@ -2834,6 +2861,7 @@ def _register(
             # ADR-1882: a review child of the accepted second program gets its own combination before its access, as
             # does a subagent the hub chose the other program for (`_place_chosen`)
             combination=_review_child(connection, request, task),
+            early_compaction=compaction.ordered(request.child_compaction),
         )
         # only for the decision written: a hand-over the hub could not route was accepted when the child's device was
         # chosen and is written `rejected` with `params_lost` (step 5), and then no child exists

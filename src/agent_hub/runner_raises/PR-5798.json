@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner reads past compact_tokens of a session of the device state and names no child_compaction, so its sessions compact only when the window of their model is full, whatever the hub decided"}

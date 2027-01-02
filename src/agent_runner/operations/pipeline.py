@@ -682,7 +682,7 @@ class Pipeline:
         if any(name not in found.dedupe for name in NEEDS_PRECHECK.get(op.type, ())):
             raise CheckFailed("unknown_type", message="The operation type is not enabled on this device.")
         noted = await register.attribution(env.context, session, op, params)
-        asked = self._child_model(op, params)
+        asked = {**self._child_model(op, params), **self._child_compaction(op, params)}
         return {"params": params, "dedupe": dict(found.dedupe), "data": {**profiled, **noted, **asked, **found.data}}
 
     async def _checks(self, op: Operation) -> tuple[Operation, dict[str, Any] | None, dict[str, Any]] | None:
@@ -1270,6 +1270,16 @@ class Pipeline:
             return {}
         return {"child_model": model} if orders.obeys(self.env.desired) else {}
 
+    def _child_compaction(self, op: Operation, params: Mapping[str, Any]) -> dict[str, str]:
+        """`child_compaction` of the registration of a `subagent.request` (ADR-5798), only towards a hub that says it
+        takes it: what the request named, `task` for none - the answer then names at how many tokens the child compacts;
+        empty otherwise."""
+        desired = self.env.desired
+        if op.type != "subagent.request" or desired is None or desired.get(register.CHILD_COMPACTION) is not True:
+            return {}
+        named = params.get("early_compaction")
+        return {register.CHILD_COMPACTION: "task" if named is None else "on" if named else "off"}
+
     async def _decide(self, op: Operation, decision: register.Decision) -> Operation:
         local = self._local_error(op)
         if local is not None and decision.state in ("accepted", "duplicate"):
@@ -1300,6 +1310,11 @@ class Pipeline:
             if decision.child_session_id is not None and decision.child_program is not None:
                 # ADR-1027: the child's agent program, until a device state lists it with its `agent_program`
                 orders.remember_program(self.env.context, decision.child_session_id, decision.child_program)
+            if decision.child_session_id is not None and decision.child_compact_tokens is not None:
+                # ADR-5798: at how many tokens the child compacts, until a device state lists it with its own
+                orders.remember_compact_tokens(
+                    self.env.context, decision.child_session_id, decision.child_compact_tokens
+                )
             return await self._reload(op.id)
         if decision.state == "duplicate":
             async with self.env.transaction() as conn:

@@ -99,6 +99,8 @@ FACTS: dict[str, Fact] = {
     "triggered_by": Fact(OPTIONAL, "ADR-083"),
     "child_profile": Fact(OPTIONAL, "ADR-094"),
     "child_model": Fact(OPTIONAL, "ADR-818"),
+    # ADR-5798: without it the child follows its task's choice, and its runner starts it as before
+    "child_compaction": Fact(OPTIONAL, "ADR-5798"),
     "person_request": Fact(WITH_TYPE, "ADR-351"),
     "task_capture": Fact(WITH_TYPE, "ADR-2778"),
     "milestone_query": Fact(WITH_TYPE, "ADR-1049"),

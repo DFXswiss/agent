@@ -214,6 +214,7 @@ def desired_of(env: SessionEnv, session: LocalSession) -> Desired:
         model_required=required,
         # a child the hub does not list yet: the order its registration answer named (ADR-818 section 5)
         access=orders.remembered(env.context, session.id),
+        compact_tokens=orders.remembered_compact_tokens(env.context, session.id),
     )
     # and the agent program that answer named, with its model (ADR-1027)
     return with_program(found, orders.remembered_program(env.context, session.id))
