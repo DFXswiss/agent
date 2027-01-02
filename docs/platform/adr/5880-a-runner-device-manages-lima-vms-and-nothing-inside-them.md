@@ -36,6 +36,10 @@ Read on 2027-01-02, on `develop` 170e69b4 and in the logs of production runner d
   The hub asks for the memory of the VM; the device's check adds a host share of 208 MiB per VM (`VM_HOST_MIB`, `src/agent_runner/vm/capacity.py`) and the VMs it is creating at that moment.
   Production devices refused starts the hub had placed on them, for memory (`need_mib=8400` for a VM of 8192 MiB) and for disk, and one refusal repeated in the log with unchanged figures.
   Which part of these refusals the different calculation causes and which part the age of the last report was not measured.
+- The device refuses a placed start for three more reasons of its own (`src/agent_runner/vm/lifecycle.py`).
+  It ranks the requests that compete on it and turns one away for its turn (`turn`, item SE-02 of package WP-LOAD).
+  It gives up after 30 seconds behind another start of the same workgroup (`workgroup_busy`, item VM-60, which the inventory lists as staying).
+  It refuses when no image is ready (`golden`).
 
 The effect is the one the inventory describes for each of these items: two devices with the same orders act differently, and the hub's picture of where sessions run and how full a VM is does not match the devices.
 
@@ -100,6 +104,8 @@ Each step is a pull request of its own or several, and none is built behind a fe
 5. **One calculation for the start of a VM.**
    The hub's check for a new VM uses the figures of the device's refusal (section 4, last point), and the refusal carries the order and the figures.
    The hub stores each refusal and shows it with its cause.
+   The three other refusals of a placed start leave the device in this step: the hub orders the starts on a device one after the other instead of the device ranking them (`turn`) and timing one out (`workgroup_busy`), and it orders a start only onto a device that reported a ready image (`golden`).
+   Item VM-60 of the inventory changes its verdict from staying to moving in the same pull request.
 6. **The guard.**
    The entries of these items leave the allow-lists in `tests/platform/runner_decisions/` (the files of WP-01, WP-06 and WP-07), and each `ceiling` falls by the same count; `tests/platform/test_runner_decisions.py` reads them.
    A test proves for every calling place that the device takes the named VM and no other, and that an order without a VM is refused.
