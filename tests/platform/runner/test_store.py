@@ -1025,14 +1025,14 @@ def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: s
 
 
 def test_the_rest_commits_migration_corrects_what_no_branch_names(runner_dsn: str, tmp_path: Path) -> None:
-    """`20270101185200_rest_commits` (ADR-4681 section 8): the runner before recorded a checkout by ID as pushed, also
+    """`20270102005317_rest_commits` (ADR-4681 section 8): the runner before recorded a checkout by ID as pushed, also
     of a commit it had made and never pushed, and answered `git` for it. A session whose VM is gone is never checked
     again, so its answer is corrected from the rows; one with a VM is checked again. A main session the runner ended in
     the middle of its turn had no rest at all: it rests now, and nothing is known of its workspace."""
     early = tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
-        if path.name < "20270101185200_":
+        if path.name < "20270102005317_":
             (early / path.name).write_bytes(path.read_bytes())
     migrate(runner_dsn, early)
     own, pushed, foreign = "1" * 40, "2" * 40, "3" * 40
