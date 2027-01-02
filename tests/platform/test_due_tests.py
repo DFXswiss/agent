@@ -158,7 +158,8 @@ def test_every_test_passed_and_the_command_failed_is_a_failure(
     ("source", "why"),
     [
         (TESTS + "def test_skips(): pytest.skip('no')\n", "tests/test_a.py::test_skips is missing or skipped"),
-        (TESTS + "raise OSError\n", "its tests cannot be listed (exit code 2)"),
+        # pytest ends with 4, not 2, where the command names tests of the broken file: this run shares it with another one
+        (TESTS + "raise OSError\n", "its tests cannot be listed (exit code 4)"),
         ("import pytest\npytestmark = pytest.mark.skip\ndef test_device(): ...\n", "no test of it ran"),
     ],
 )
