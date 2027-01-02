@@ -30,8 +30,8 @@ the checks run on the head's code, and the merge gate requires each of them (ste
   request that corrects it. A larger value was never valid and makes the document invalid with a status that names the
   limit (`TIMEOUT_TOO_LONG`).
 - `kind`: `light` or `heavy` (default `heavy`, the safe choice: a check that does not say it is light never runs).
-  Light is format, lint, types, build and unit tests without a service, database, browser or Docker build, normally
-  under about five minutes, and the check of the rows that record the heavy runs; everything else is heavy. The
+  Light is format, lint, types, build and unit tests without a service, database, browser or Docker build, a run
+  of at most 3 minutes (ADR-3816), and the check of the rows that record the heavy runs; everything else is heavy. The
   controller starts a head's light checks by itself while its pull request is not a draft or carries the label `ci`,
   once the head's Review 1 comment exists (ADR-902). It never starts a heavy check, neither by itself nor on an order
   (ADR-4552): a heavy entry is still read, so a base branch that holds one keeps its light checks. The merge gate

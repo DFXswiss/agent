@@ -164,7 +164,8 @@ def test_a_change_marks_whom_it_moves_and_the_job_counts_it(
         with desk.hub.pool.connection() as connection, connection.transaction():
             connection.execute(statement, values)
             assert list(listener.notifies(timeout=0.05)) == []  # not before the commit
-        woken = [found.payload for found in listener.notifies(timeout=0.2)]
+        # other jobs have triggers on these tables too
+        woken = [found.payload for found in listener.notifies(timeout=0.2) if found.payload == totals.JOB]
     assert woken == ([totals.JOB] if expected else [])
     assert marks(page) == {(ids.get(person or ""), ids.get(org or "")) for person, org in expected}
     settle(page)

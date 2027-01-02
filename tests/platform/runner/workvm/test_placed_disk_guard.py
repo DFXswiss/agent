@@ -79,6 +79,49 @@ def test_whoever_deletes_a_disk_without_a_proof_leaves_it(world: World, state: s
     world.run(body)
 
 
+@pytest.mark.parametrize("state", ["stopped", "running"])
+def test_a_disk_whose_proof_goes_before_the_mark_stays(
+    world: World, monkeypatch: pytest.MonkeyPatch, state: str
+) -> None:
+    """The deletion read a proof, and before it marks the row a start of the placement takes that proof away: the real
+    claim finds another row than the one it was judged by, so the VM is not marked and its disk stays."""
+
+    async def body(vms: WorkVms) -> None:
+        reports = Reports()
+        if state == "stopped":
+            target, vm = await stopped(vms, reports)
+        else:
+            vms.reconciled = True
+            target = carrier(vms, reports)
+            # the hub's `running` takes the proof away as well: the first one is stored, and no renewal hears another
+            target.report_seconds = 60.0
+            vm = await started(target, reports)
+            await until(lambda: any("runner.workvm placed_started " in line for line in world.logs))
+        db, claim = vms.deps.db, records.claim_placed
+        await records.prove(db, vm.id, records.UNSTARTED)
+        reason = await records.delete_reason(db, vm.id)
+        answers: list[bool] = []
+
+        async def late(*args: Any) -> bool:
+            assert await records.starts(db, vm.id, SECOND)
+            answers.append(await claim(*args))
+            return answers[-1]
+
+        with monkeypatch.context() as patched:
+            patched.setattr(records, "claim_placed", late)
+            assert not await vms.delete(await row(vms, vm), reason="released")
+        assert answers == [False]
+        found = await row(vms, vm)
+        assert (found.state, found.disk_proof, found.started_attempt) == (state, None, SECOND)
+        assert await records.delete_reason(db, vm.id) == reason
+        assert len(world.instances) == 1
+        assert f"runner.workvm disk_held workvm_id={vm.id} reason=released" in world.logs
+        await told(target)
+        await nothing_left(world, target, vm)
+
+    world.run(body)
+
+
 def test_what_the_hub_says_of_a_disk_is_kept_with_its_attempt(world: World) -> None:
     """An order may be older than a start whose answer was lost: it brings no time back, also not for a later attempt,
     which a runner of before the column may have started (a rollback). A word on an attempt before the last start says

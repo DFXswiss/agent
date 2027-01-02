@@ -1154,7 +1154,8 @@ No device reads or writes GitHub for it: the hub reads in the background and wri
   A pass that only looks again for a locked or failed row counts as a timed one for every other row (#5711).
   A wake within two seconds after that pass (`outside_merge.WAKE_SECONDS`) may belong to such a row or to another change, so the line then says that it is in doubt (`outside_merge.IN_DOUBT`); a later one belongs to another change.
   Without a wake the row is judged only once these two seconds are over, by the next pass then.
-  The pass that finds the row logs it at once as well (`outside_merge.SEEN`), so a restart of the hub before the judgement loses no find: that line then stands without a second one.
+  The pass that finds the row logs it at once as well (`outside_merge.SEEN`), a row it writes before that transaction commits; so a restart of the hub or a failure later in the pass loses no row it wrote, and after a restart that line stands without a second one.
+  A row counts once per transaction that writes it, also when one change ended its hold and changed who can merge it.
   A pass that lists a repository or takes it off the list wakes the job too, because that decides which `off` counts (`agent_hub.pulls.sync`).
   The hold `held:not_admin` ends the same way once the person is an admin or a merge owner, without a build and also while the pull request is not ready (`outside_follow.ADMIT`).
   A hold from before these two parts were kept apart is judged again once from the facts of its row, without a read of GitHub (`outside_merge.judge_again`, migration `20270101062000_pull_record_pull_judged_again`); one of a pull request closed at the upgrade once it is reopened.

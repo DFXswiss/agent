@@ -67,7 +67,7 @@ def _refused(scene: Reports, timer: Timer) -> list[tuple[str, float]]:
 
 
 @pytest.mark.timing
-def test_the_read_of_a_ci_controller_and_its_statement_stay_below_100_ms(
+def test_the_read_of_a_ci_controller_and_its_statement_stay_below_the_maximum(
     scene: Reports, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     for kind in limits.PER_MINUTE:  # the test measures the route, not the rate limits of one client
