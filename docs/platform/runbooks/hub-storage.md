@@ -324,40 +324,46 @@ AGENT_HUB_OWNER_DATABASE=… agent-hub storage-reclaim --plain          # withou
 ### The event table without the long lock
 
 ```sh
-AGENT_HUB_OWNER_DATABASE=… agent-hub storage-swap              # copy, check and exchange hub.event beside the running hub
-AGENT_HUB_OWNER_DATABASE=… agent-hub storage-swap --drop-old   # remove the exchanged table: only now the space is free
-AGENT_HUB_OWNER_DATABASE=… agent-hub storage-swap --abort      # remove what an interrupted run left
+export AGENT_HUB_OWNER_DATABASE=… AGENT_HUB_DATA_VOLUME_DIR=…
+agent-hub storage-swap              # copy, check and exchange hub.event beside the running hub
+agent-hub storage-swap --check-old  # compare the exchanged table with the new one
+agent-hub storage-swap --drop-old   # compare, then remove the exchanged table: only now the space is free
+agent-hub storage-swap --abort      # remove what an interrupted run left
 ```
 
 - It writes the same fresh copy as `VACUUM FULL`, but the hub reads and appends meanwhile (`agent_hub.storage.swap`).
-- **Left out of the copy** are the events the retention may remove at once: those its rules in the database name as expired and the audit job has counted ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
-  The command has no rule of its own, and it books these events in `hub.event_pruned` like the retention does.
+- **Left out of the copy** is what the retention `hub.prune_events_onward` removes up to one place in the order the events were stored ([ADR-3022](../adr/3022-what-the-hub-stops-keeping.md)).
+  The exchange moves the retention's place `hub.event_expiry_cursor` there and books these events in `hub.event_pruned`, all in one transaction.
+  The command has no rule of its own; **without that place in the database it leaves out nothing**, so the table shrinks only by the space it does not use.
   `rows` and `swapped` name their number as `left_out`; the exchanged table still holds them until `--drop-old`, which removes them for good.
-- **Run it at a quiet time.**
-  The copy holds no lock but loads the disk: in the trial about 38 calls of the hub took more than 100 ms, the slowest 904 ms.
-  When the hub answers slowly, end the run with Ctrl-C and start it again with a longer pause between its steps, for example `--pause-ms 200` (default 20).
-- **How long:** the trial took 2 minutes for 10 GB.
-  A slower disk, a longer pause and the hub's own load make it longer, so plan an hour for a table of some tens of GB; `start` names its size in bytes.
-- The table is locked twice for a moment: when the run begins, to note every later change, and for the exchange.
-  A lock that is not granted within `--lock-timeout-ms` (default 200) is given up and asked for again a second later, up to `--attempts` times (default 60).
-  An attempt whose locks and work between them take more than twice that time is given up as well.
-- A vacuum of the table is awaited up to 5 s per attempt, and no request of the hub waits meanwhile; PostgreSQL ends an automatic one after about a second.
-  Only a vacuum started by hand, or one against the wraparound of transaction IDs, can outlast the attempts: run the command again after it.
-- Before the exchange every row of the copy is compared with its row in `hub.event`, and every row that is missing must be one the rules name; a difference ends the run and leaves `hub.event` as it was.
 - **Room:** up to the size of `hub.event` with its indexes, until `--drop-old`.
-  With `AGENT_HUB_DATA_VOLUME_DIR` set the command refuses to start unless that and 10 GiB are free, and also when that directory cannot be measured (exit 2).
-  Without it `start` shows `"free":null` and nothing is checked: compare the free space with `bytes` yourself first.
-- **Start it after the nightly backup and run `--drop-old` before the next one**: a dump of the whole database holds the second copy too.
-  A backup that runs during the exchange holds a lock on `hub.event`, so the command gives up after its attempts.
-- Exit 1 names the reason on stderr; `hub.event` is as it was and the copy is removed again.
-  **When the message names `--abort`, the copy could not be removed**, for example because a backup still reads the table: the step `left` says the same.
-  Then run `--abort` once that reader is gone, because the copy takes its space and every event is noted in a growing log until then.
-  After a lost connection or a killed process the copy and its trigger stay as well, without a message: run `--abort`; it says `"removed":false` when nothing was left.
+  The command measures the free space of `AGENT_HUB_DATA_VOLUME_DIR`, a directory on the volume of the database (section 7), and starts only when that size and 10 GiB are free.
+  Without the variable, or when the directory cannot be measured, it does not start (exit 2).
+- **Run it at a quiet time, after the nightly backup, and run `--drop-old` before the next one.**
+  A dump of the whole database holds the second copy too, and a backup that runs during the exchange keeps its lock on `hub.event`, so the command gives up after its attempts.
+  Run no `storage-cleanup --class` for events between the exchange and `--drop-old`: the comparison knows only the rules of the retention.
+- **Load:** the copy competes with the hub for the disk, so it writes at most `--megabytes-per-second` (default 16, log and indexes included) and rests after every piece of work.
+  Without that limit it saturated the disk of the trial, and single appends took up to 16.7 s; with it the slowest of 53,309 appends took 295 ms (10 GB, 4 million events, a busy hub beside it).
+  `--pause-ms` adds a fixed rest after every batch; raise it, or lower the limit, when the monitoring shows slow requests during the copy.
+- **Duration:** about 75 seconds per GB of `hub.event` with its indexes at the default limit, so 40 GB take about 50 minutes; waiting for a vacuum comes on top.
+  This is computed from the trial; the steps `rows`, `index` and `check` show the progress of the real run.
+- **Locks:** the table is locked twice for a moment: when the run begins, to note every later change, and for the exchange.
+  A lock that is not granted within `--lock-timeout-ms` (default and maximum 150) is given up and asked for again a second later, up to `--attempts` times (default 60).
+  An attempt takes at most twice that time, its work included, so no request of the hub waits longer than 300 ms for it.
+- **A vacuum of the table is awaited and never ended**, for up to `--vacuum-wait-minutes` (default 360).
+  The finished copy and its log stay and follow the table; no request of the hub waits meanwhile.
+  The step `vacuum` names the worker and how long the run has waited, once a minute.
+- Before the exchange every row of the copy is compared with its row in `hub.event`, and every row that is missing must be one the rules name; a difference ends the run and leaves `hub.event` as it was.
 - The output is one JSON line per step; `swapped` names how long the appends and the reads waited, in seconds.
-  `retention` follows where the retention keeps its place in the events: it looked past the rows left out.
-  Until then, some minutes, a page may miss old tool records without the note that they are no longer stored.
-- **Before `--drop-old`, which cannot be undone:** the run ended with exit 0 and a line `swapped`, an old and a new task show their messages in the browser, and a new message arrives in a running task.
-  If one of these fails, leave the old table in place: it holds every event of before the exchange.
+- **Exit 1** names the reason on stderr; `hub.event` is as it was and the copy is removed again.
+  When the message goes on with `not removed`, for example because a backup still reads the table, it names what is left: the copy, its trigger and its log.
+  Then run `--abort` as soon as that reader is gone, because the copy takes its space and every event is noted in the growing log until then.
+  A process that was killed leaves them without a message: run `--abort` as well; it says `"removed":false` when nothing was left.
+- **`--drop-old` cannot be undone, so it compares the two tables first** and refuses while they disagree (exit 1, the old table stays).
+  Every event of the old table must be in the new one or be one the retention's rules name.
+  In every scope the events of the new table and those booked as removed must be all positions from 1 to the newest.
+  `compare` names the scopes, the events of both tables, `gone_by_rule`, and `newest_gone`, the scopes whose newest event is among these.
+  Before it, open an old and a new task in the browser: both show their messages, and a new message arrives in a running task.
 - After `swapped` the old table is only a second copy: new events are in `hub.event` alone, so never move it back.
 
 ## 5. The growth alert
