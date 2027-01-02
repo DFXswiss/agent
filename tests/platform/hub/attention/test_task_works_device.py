@@ -326,11 +326,21 @@ def test_the_comparison_corrects_a_task_whose_signal_is_still_queued_and_the_sub
 ) -> None:
     """A healthy signal can still wait in the queue of the notification worker when the comparison of the job wins the
     audit lock: the comparison corrects the task and logs a lag, whose line names both causes and claims no proven
-    loss. The queued work then runs, reads the task and finds nothing left to store."""
+    loss. The queued work then runs, reads the task and finds nothing left to store: the transitions are counted
+    before the worker is released, so no write of the subscriber escapes, and its `settle_all` corrects no task."""
     task, _operation = _resting_with_operation(situation)
     context = situation.hub.app.state.hub
     device = UUID(situation.scene.device.id)
     seen = _batches(monkeypatch, session_signals)
+    corrected: list[list[UUID]] = []
+    recorded = session_signals.settle_all
+
+    def kept(*call: Any) -> list[UUID]:
+        found: list[UUID] = recorded(*call)
+        corrected.append(found)
+        return found
+
+    monkeypatch.setattr(session_signals, "settle_all", kept)
     gate = threading.Event()
 
     def busy(_context: Any) -> None:
@@ -345,15 +355,16 @@ def test_the_comparison_corrects_a_task_whose_signal_is_still_queued_and_the_sub
             assert operation_jobs.settle_lagging(context) == 1
         assert _state(situation, task) == SILENT
         assert seen == []  # the subscriber has not run yet
+        before = _last_transition(situation, task)  # read while the worker is still held: nothing of it is missed
     finally:
         gate.set()
     (line,) = _lagging_lines(caplog)
     assert f"tasks={task}:" in line
     assert "the signal of the change was still queued or the event path lost it" in line
     assert "defect" not in line
-    before = _last_transition(situation, task)
     notification_signals.wait()
     assert seen == [[task]]
+    assert corrected == [[]]  # the subscriber read the task and corrected nothing
     assert session_signals._pending == set()
     assert _stored_after(situation, task, before) == []
     assert _state(situation, task) == SILENT
