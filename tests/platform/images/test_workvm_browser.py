@@ -762,6 +762,8 @@ console.log(JSON.stringify(JSON.parse(process.argv[2]).map(([held, value]) => ho
         ("+", "0", False),
         ("zoe", "zo\u00eb", True),
         ("\u2022" * 8, "Value-42", True),
+        ("\u2022" * 7, "Value-42", False),
+        ("\u2022\u2022\u2022\u2022\u2022 42", "Value-42", True),
         ("\u2022\u2022\u2022\u20225678", "12345678", True),
         ("\u2022\u20225678", "12345678", False),
         ("\u2022\u2022-", "123", False),

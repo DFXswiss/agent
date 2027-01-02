@@ -468,16 +468,16 @@ function holdsEach(held, value) {
   const left = new Map();
   for (const char of has) left.set(char, (left.get(char) || 0) + 1);
   const inner = between(asked);
-  let [lost, replaced] = [0, false];
+  let [lost, replaced] = [0, 0];
   for (const [at, char] of asked.entries()) {
     const count = left.get(char) || 0;
     if (count > 0) left.set(char, count - 1);
-    else if (inner.has(at)) replaced = replaced || !/\s/.test(char);
-    else lost += 1;
+    else if (!inner.has(at)) lost += 1;
+    else if (!/\s/.test(char)) replaced += 1;
   }
   let dots = 0;
   for (const [char, count] of left) if (DOT_RE.test(char)) dots += count;
-  return lost <= dots && (!replaced || between(has).size >= inner.size);
+  return lost + replaced <= dots || (lost <= dots && between(has).size >= inner.size);
 }
 
 // whether `held` is the whole of `value` in another writing (13-work-vm.md section 13.4a)
