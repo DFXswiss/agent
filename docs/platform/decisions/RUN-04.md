@@ -125,19 +125,13 @@ a start transition waits at most for the current page's commit.
     session (`not_found`) ⇒ `stopped` at once; an unreachable guest or another refusal leaves `stopping` for the next
     reconcile run.
     The `session.control` hint and interrupt/suspend are RUN-05.
-24. `VmManager.on_unreachable` (VM-02 health pass) never fails a `suspended` session of the VM; it shares its code with a lost VM (HOT-38, `SessionService._vm_away`) and differs from it only in a `working` main session and an `idle` child.
-    Each session is decided on the state read under its row lock, so a prompt the journal reports accepted meanwhile counts as a running turn.
-    A `suspended` session and one being resumed, of any depth, are left as they are.
-    An `idle` main session becomes `suspended` with the reason `vm_lost`.
-    A `working` main session fails `guest_unreachable`, and the hub repeats its turn in a new session.
-    It is not suspended like one of a lost VM: the hub repeats a turn only once its session failed, and a VM that stays stopped has no guest that reports the failure later, so the instruction would stay unanswered.
-    An `idle` child fails `guest_unreachable` too, while a lost VM leaves it as it is: its agent ends with the VM, and on a VM that stays stopped it could take no instruction, be suspended or end.
-    A session still starting, one that is `stopping` and a child at work fail `guest_unreachable` as well.
-    The reason `vm_lost` is used for both cases, because the hub knows exactly the reasons of `agent_hub.sessions.derive.CUT_REASONS` as a pause by the platform.
+24. `VmManager.on_unreachable` (VM-02 health pass) leaves a `suspended` session of the VM and one being resumed, of any depth, as they are.
+    Every other session of the VM that has not ended fails `guest_unreachable`, also an `idle` one.
+    Each session is decided on the state read under its row lock.
+    An `idle` session is not spared, because its agent ends with the VM: the guest of the VM that runs again would report it `failed` with `agent_exited` anyway.
+    Suspending it would also risk its next turn: the hub repeats a turn only once its session failed, so a prompt reported accepted after the suspension would stay unanswered when the VM stays stopped.
     The VM is stopped and started again with its own disk, so a session its guest had suspended is still `suspended` there and its next prompt or instruction resumes it on that VM.
-    The `idle` main session suspended here, whose agent ran when the VM stopped, is reported `failed` with `agent_exited` by the guest of the VM that runs again.
-    The task's next prompt then starts a main session from its newest context checkpoint.
-    A VM that stays `stopped` (a second failure, no room for the restart) reports nothing; the next prompt or instruction of a session of it starts it again, and the two cases above follow.
+    A VM that stays `stopped` (a second failure, no room for the restart) is started again by the next prompt or instruction of a suspended session of it.
     Without room for any VM that resume fails `capacity_exhausted`: the hub places the next attempt of a main session with the prompt, and a child ends with it.
     A VM whose restart failed is set aside and never started again (HOT-34): the next prompt of a main session of it continues on another VM from the newest checkpoint, and a suspended child of it fails `vm_start_failed` at its next instruction, because its conversation exists only there.
     `touch(vm_id)` is called once per successful start; the idle stop of VM-02 already counts active session states

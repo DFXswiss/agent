@@ -333,11 +333,11 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-16  The device decides whether sessions of a lost or stopped VM are suspended or failed
-- where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `_vm_away`, `vms_lost`, `vms_stopped` (302-379)
+- where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (291-368)
 - names: agent_runner.sessions.service:SessionService.vm_unreachable, agent_runner.sessions.service:SessionService.vm_lost, agent_runner.sessions.service:SessionService.vms_lost, agent_runner.sessions.service:SessionService.vms_stopped, agent_runner.sessions.service:RESTING, agent_runner.sessions.service:STRANDED, agent_runner.sessions.service:STRANDED_START,
-  agent_runner.sessions.service:DEVICE_RESTART, agent_runner.sessions.service:VM_LOST, agent_runner.sessions.service:SessionService._vm_away
+  agent_runner.sessions.service:DEVICE_RESTART, agent_runner.sessions.service:VM_LOST
 - kind: fallback, policy-check
-- decides: the fate of each session when its VM is unreachable, gone or found stopped: left as it is (a session that rests), `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth; an unreachable VM differs from a lost one in a working main session (failed, not suspended) and an idle child (failed, not left as it is).
+- decides: the fate of each session when its VM is unreachable, gone or found stopped: left as it is (a session that rests), `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth; on an unreachable VM every session fails that is not suspended or being resumed.
 - inputs: VM rows after the VM reconciliation, session state and depth.
 - hub knows today: the resulting transitions; its state machine (`src/agent_hub/sessions/derive.py`) accepts them and `src/agent_hub/sessions/recovery.py` and the failover area act on them.
 - two devices differ: the same VM loss suspends a session on one release and fails it on another; whether work continues from a checkpoint or restarts depends on the device.

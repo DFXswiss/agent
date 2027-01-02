@@ -1189,8 +1189,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: fallback, policy-check
-  - Where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `_vm_away`, `vms_lost`, `vms_stopped` (302-379)
-  - Decides: the fate of each session when its VM is unreachable, gone or found stopped: left as it is (a session that rests), `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth; an unreachable VM differs from a lost one in a working main session (failed, not suspended) and an idle child (failed, not left as it is).
+  - Where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (291-368)
+  - Decides: the fate of each session when its VM is unreachable, gone or found stopped: left as it is (a session that rests), `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth; on an unreachable VM every session fails that is not suspended or being resumed.
   - Package: WP-06
 - ID: SE-35
   - Risk: high
@@ -2871,7 +2871,7 @@ covers that.
   - Verdict: moves
   - Kind: measure-decide, retry-policy, local-state
   - Where: `src/agent_runner/vm/lifecycle.py` `VmManager.health_pass` (2336), `_unhealthy` (2396); `src/agent_runner/vm/tasks.py` (69)
-  - Decides: after three failed probes (5 s apart) the VM's sessions are handed to the session area (SE-16: a suspended or resuming session is left as it is, an idle main session is suspended and every other one fails `guest_unreachable`) and the VM restarted once; a second time it is stopped.
+  - Decides: after three failed probes (5 s apart) the VM's sessions are handed to the session area (SE-16: a suspended or resuming session is left as it is, every other one fails `guest_unreachable`) and the VM restarted once; a second time it is stopped.
   - Package: WP-01
 - ID: VM-27
   - Risk: medium

@@ -179,9 +179,9 @@ def test_a_missing_instance_found_by_the_probe_lets_the_sessions_continue(rig: R
 
 def test_a_guest_that_answers_no_more_restarts_the_vm_and_fails_no_suspended_session(rig: Rig, harness: Any) -> None:
     """2027-01-01: the health probe fails while Lima still knows the instance - the real `vm_unreachable` of the
-    session area leaves the suspended session alone, suspends the idle main session and fails the working one (the hub
-    repeats its turn) and the one still starting; the VM is stopped and started again, never deleted, and the real
-    `Resumer` continues the suspended session on that same VM."""
+    session area leaves the suspended session alone and fails the idle one, the working one and the one still
+    starting; the VM is stopped and started again, never deleted, and the real `Resumer` continues the suspended
+    session on that same VM."""
 
     async def body(env: Any, found: Any, manager: VmManager, starter: Starter) -> None:
         wired(found, manager, env)
@@ -200,11 +200,10 @@ def test_a_guest_that_answers_no_more_restarts_the_vm_and_fails_no_suspended_ses
         harness.fake.farm.halt(row.lima_name)  # the guest stops answering; Lima still knows the instance
         for _ in range(UNHEALTHY_LIMIT):
             await manager.health_pass()
-        assert [await state_of(env, sid) for sid in ids] == ["suspended", "suspended", "failed", "failed"]
-        assert len(await found.transitions(ids[0])) == rested  # nothing was reported of the session that rested
-        assert (await found.transitions(ids[1]))[-1] == ("suspended", "vm_lost")
-        assert (await found.transitions(ids[2]))[-1] == ("failed", "guest_unreachable")
-        assert (await found.transitions(ids[3]))[-1] == ("failed", "guest_unreachable")
+        assert [await state_of(env, sid) for sid in ids] == ["suspended", "failed", "failed", "failed"]
+        assert len(await found.transitions(ids[0])) == rested  # nothing was reported of the suspended session
+        for sid in ids[1:]:
+            assert (await found.transitions(sid))[-1] == ("failed", "guest_unreachable")
         again = await vm_records.get(env.pool, vm_id)
         assert again is not None
         assert again.state == "running"
@@ -223,9 +222,9 @@ def test_a_guest_that_answers_no_more_restarts_the_vm_and_fails_no_suspended_ses
 
 def test_a_vm_left_stopped_after_a_second_failure_leaves_no_turn_waiting(rig: Rig, harness: Any) -> None:
     """The guest fails its probes again after the one restart, so the VM stays stopped and no guest reports anything of
-    its sessions any more: the working main session has failed already (the hub repeats its turn), the idle one is
-    suspended, the suspended main session and the suspended child are as they were, and the child's next instruction
-    starts the stopped VM again, where both are resumed."""
+    its sessions any more: the working main session and the idle one have failed already (the hub repeats a turn), the
+    suspended main session and the suspended child are as they were, and the child's next instruction starts the
+    stopped VM again, where both are resumed."""
 
     async def body(env: Any, found: Any, manager: VmManager, starter: Starter) -> None:
         wired(found, manager, env)
@@ -260,11 +259,11 @@ def test_a_vm_left_stopped_after_a_second_failure_leaves_no_turn_waiting(rig: Ri
         assert stopped.state == "stopped"
         assert ("vm.unhealthy_stopped", {"vm_id": vm_id}) in harness.logs
         assert [name for name, _ in harness.logs].count("vm.unhealthy_restart") == 1
-        assert [await state_of(env, sid) for sid in ids] == ["suspended", "suspended", "failed", "suspended"]
+        assert [await state_of(env, sid) for sid in ids] == ["suspended", "failed", "failed", "suspended"]
         for rested in (ids[0], ids[3]):
             assert len(await found.transitions(rested)) == before[rested]
-        assert (await found.transitions(ids[1]))[before[ids[1]] :] == [("suspended", "vm_lost")]
-        assert (await found.transitions(ids[2]))[before[ids[2]] :] == [("failed", "guest_unreachable")]
+        for ran in ids[1:3]:
+            assert (await found.transitions(ran))[before[ran] :] == [("failed", "guest_unreachable")]
         # the hub lists the suspended sessions with their access orders: the resume provisions that order
         child = desired(4, state="suspended", depth=1, parent_session_id=ids[0])
         found.session_env.desired = deciding({"sessions": [wire(desired(1, state="suspended")), wire(child)]})
