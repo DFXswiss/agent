@@ -87,7 +87,7 @@ def test_a_second_reading_command_asks_only_for_what_can_have_changed(shown: Sho
 def test_a_longer_log_is_read_from_the_kept_entries_on(shown: Shown, hub: HubFake, account: User) -> None:
     org = next(org for org in hub.orgs.values() if shown.wg in org.log.state.workgroups)
     last = org.log.head.seq
-    code, made = shown.tool.run("wg", "create", "--org", org.id, "--name", "Second")
+    code, made = shown.tool.run("wg", "create", "--session-vm-cpus", "4", "--org", org.id, "--name", "Second")
     assert code == 0, made
     found = logs(asked(hub, shown.show))
     assert [query.get("after") for query in found] == [str(last)]
