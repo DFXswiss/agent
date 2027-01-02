@@ -12,7 +12,7 @@ import pytest
 
 from agent_runner.ci.area import Owner
 from agent_runner.ci.link import LinkRefused
-from agent_runner.ci.links import TARGET, HubPulls
+from agent_runner.ci.links import DENIED_S, TARGET, HubPulls
 from agent_runner.crypto import context as crypto
 from agent_runner.orgs.keys import store_scope_key
 from agent_runner.sync.http import HubRefusal, HubTransportError
@@ -320,6 +320,55 @@ def test_a_creation_two_hub_versions_disagree_on_waits_for_the_newer_one(world: 
         assert await pulls.find(REPO, 7) == Owner(ORG, WG, PR_TASK, PR_SESSION)
 
     _run(world, body)
+
+
+@pytest.mark.parametrize("first", ["both hubs", "the newer hub"])
+def test_a_lookup_only_older_hubs_answer_overrules_no_newer_one(world: World, first: str) -> None:
+    """A rolling start: the newer hub said that the session only adopted the pull request, beside an older one or alone,
+    and then only the older one answers, which takes the creation of an older pull request of the number for this one's.
+    The same head stays undecided until the newer hub answers again; a promotion it names counts at once, and its denial
+    ends after `DENIED_S`, where the hub was set back. Another pull request of the session is not touched."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        now = [0.0]
+        pulls.clock = lambda: now[0]
+        owner = Owner(ORG, WG, PR_TASK, PR_SESSION)
+        older: dict[str, Any] = {"opened_as": "created"}
+        newer: dict[str, Any] = {"opened_as": "adopted", "opened_as_by_id": True}
+
+        def answers(adoption: dict[str, Any], work: dict[str, Any]) -> None:
+            hub.link(OLD_KEY, WG, 1, adopted=True, **adoption)
+            hub.link(NEW_KEY, WG, 2, **work)
+
+        async def undecided() -> None:
+            with pytest.raises(LinkRefused, match="hub_unavailable"):
+                await pulls.find(REPO, 7)
+
+        if first == "both hubs":
+            answers(older, newer)
+            await undecided()
+        else:
+            answers(newer, newer)
+            assert await pulls.find(REPO, 7) is None
+        answers(older, older)
+        await undecided()
+        hub.link(NEW_KEY, WG, 2, number=8, **older)
+        assert await pulls.find(REPO, 8) == owner
+        answers(newer, newer)
+        assert await pulls.find(REPO, 7) is None
+        answers(older, older)
+        now[0] += DENIED_S - 1
+        await undecided()
+        now[0] += 1
+        assert await pulls.find(REPO, 7) == owner
+        answers(newer, newer)
+        assert await pulls.find(REPO, 7) is None
+        answers(older, {**newer, "opened_as": "created"})
+        assert await pulls.find(REPO, 7) == owner
+        answers(older, older)
+        assert await pulls.find(REPO, 7) == owner
+
+    _run(world, body, (ORG, WG))
 
 
 def test_a_link_from_before_the_rows_counts_beside_later_work(world: World) -> None:

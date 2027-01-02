@@ -37,16 +37,19 @@ move a link. `HubPulls.find(repo, number, org_id)` reads that link back on any d
 `LinkRefused("hub_unavailable")`, so the controller asks again on its next poll instead of refusing the pull request.
 The creating device registers its link a few seconds after the operation, later after a hub outage (with backoff), so
 "no link" is not final at once: the controller asks again on every poll for `ci.bounds.LINK_WAIT_S` after the pull
-request was opened and refuses only then (spec 16 section 18.6). Nothing is kept between lookups: the session that
+request was opened and refuses only then (spec 16 section 18.6). No link is kept between lookups: the session that
 registered a link may seal its body again (an adopted pull request, CI-02), so every lookup reads the links anew; the
-controller asks once per head. Log lines carry IDs and codes only, never the repository.
+controller asks once per head. Only that a newer hub said that a session did not create the pull request is kept for
+`DENIED_S`, so a later lookup that only older hubs answer does not take their `created` for it. Log lines carry IDs and
+codes only, never the repository.
 """
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable
-from dataclasses import dataclass
+import time
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, field
 from typing import Any, Protocol, cast
 
 from agent_runner.ci.area import Owner
@@ -59,6 +62,9 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 TARGET = "/v1/device/pr-links/{wg}/{epoch}/{tag}"
 ASKED_AT_ONCE = 8
 """The links of one lookup asked at the hub at the same time."""
+DENIED_S = 3600.0
+"""How long the answer of a hub that regards GitHub's ID that a session did not create a pull request outweighs
+`created` of one that does not: longer than a rolling start, and it ends by itself where the hub was set back."""
 
 
 class _Adopted(Exception):
@@ -87,6 +93,9 @@ class HubPulls:
     storage_key: bytes
     book: Book
     log: Callable[[str], None]
+    clock: Callable[[], float] = time.monotonic
+    denied: dict[tuple[tuple[str, int], object], float] = field(default_factory=dict)
+    """When a hub that regards GitHub's ID last said of a pull request's session that it did not create it (`_sure`)."""
 
     async def _keys(self, wg: str) -> list[tuple[int, bytes]]:
         async with self.db.connection() as conn:
@@ -134,6 +143,20 @@ class HubPulls:
             raise _Adopted(session)
         return Owner(org, wg, task, session)
 
+    def _sure(self, pull: tuple[str, int], said: Iterable[tuple[object, object, bool]]) -> set[object]:
+        """The sessions a hub that regards GitHub's ID of the pull request spoke of, by the answers of this lookup or as
+        no creator within `DENIED_S` before it (`denied`): `created` of another hub alone decides nothing for them."""
+        now = self.clock()
+        self.denied = {key: at for key, at in self.denied.items() if now - at < DENIED_S}
+        answers = [(session, opened_as) for session, opened_as, by_id in said if by_id]
+        creators = {session for session, opened_as in answers if opened_as == "created"}
+        for session, _opened_as in answers:
+            if session in creators:
+                self.denied.pop((pull, session), None)
+            else:
+                self.denied[pull, session] = now
+        return {session for session, _opened_as in answers} | {session for of, session in self.denied if of == pull}
+
     async def find(self, repo: str, number: int, org_id: str | None = None) -> Owner | None:
         """The owner of pull request `number` of `repo` that a session of the workgroup created (module docstring);
         with `org_id` only the workgroups of that organization are asked."""
@@ -163,7 +186,7 @@ class HubPulls:
         named = {session for session, _opened_as, _by_id in said}
         # a hub that regards GitHub's ID of the pull request outweighs one that does not say so: that one may take the
         # creation of an older pull request of the number for this one's
-        sure = {session for session, _opened_as, by_id in said if by_id}
+        sure = self._sure(pull, said)
         created = {
             session for session, opened_as, by_id in said if opened_as == "created" and (by_id or session not in sure)
         }

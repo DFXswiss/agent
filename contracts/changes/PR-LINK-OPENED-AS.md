@@ -30,6 +30,9 @@ The sealed body says only whether the session adopted it, so the link alone does
     Where that alone keeps the session from being the creator, nothing is decided: the lookup ends as one the hub did
     not answer, and the controller asks again on its next tick, whatever the age of the pull request.
     Once a newer process answers both links, the session is the creator or not by its answer.
+    The runner keeps for one hour (`ci.links.DENIED_S`) that a newer process did not name the session as the creator, so
+    a later lookup that only older ones answer decides nothing either; after that hour their answer counts as before,
+    which is the case of a hub that was set back.
 - The raise `PR-5816` asks for a runner that reads `opened_as_by_id`.
 - The raise `PR-5745` (`runner_raises`) asks for a runner that reads the field: an older one reads past it.
 

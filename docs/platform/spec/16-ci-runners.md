@@ -3071,13 +3071,15 @@ session where an older hub process gave this one.
 where no answer of one that does names the session.
 Where that alone decides, the lookup ends as one the hub did not answer, so the head is neither attributed nor refused
 until the newer hub answers both links.
+The runner keeps the newer hub's answer that a session is not the creator for one hour, so a lookup in between that only
+older hubs answer decides nothing either.
 The link of another session that created the pull request still counts (after a key rotation, creator and adopter lie
 under different epochs).
 Until the device that adopted the
 pull request runs this version against an updated hub, its older link still counts.
 The owner is the workgroup's
 organization (verified logs), the workgroup, the task and the session.
-Nothing is kept between lookups: the registering session may seal a link's body again (an adopted pull
+No link is kept between lookups: the registering session may seal a link's body again (an adopted pull
 request), so every lookup reads the links anew.
 A hub that does not answer is
 `hub_unavailable`: the controller asks again on its next poll and refuses nothing.
