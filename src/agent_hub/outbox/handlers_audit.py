@@ -21,24 +21,29 @@ A read row (`read.*`, a session's read of the platform such as `read.session.get
 windows of ADR-063 section 3 like a read over HTTP (`agent_hub.http.readlog`): the first read of a key in its window
 (everything the row says except its time) is appended in the push's transaction, so it is committed with the push's
 receipt; an identical read while that window is open writes no row and is counted after the commit, in the window's
-`audit.repeat` row. A session that polls an operation or a subagent therefore leaves one row and a count per 300 s,
-not one row per poll. A push that is rolled back leaves neither a row nor a count. A read of the result of an ended step
-in a turn of after its ping also proves that ping, counted or not (`_read_tells`, ADR-4685 section 4): a runner that
-acknowledges nothing reports it all the same.
+`audit.repeat` row. A session that polls an operation or a subagent therefore leaves one row and a count per 300 s, not
+one row per poll. What the items read of their sessions and of open pings is read once per part, by the first of them
+behind the audit lock (`_reporter`, `_open_read`): three statements per item were most of what a part with many of them
+did while it held that lock, which the whole hub waits for (ADR-1191). Before the lock each item reads for itself, and
+one that waited for it reads its actor again: a person removed meanwhile is not named. A push that is rolled back leaves
+neither a row nor a count. A read of the result of an ended step in a turn of after its ping also proves that ping,
+counted or not (`_read_tells`, ADR-4685 section 4): a runner that acknowledges nothing reports it all the same.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
 from uuid import UUID
 
 from agent_hub.attention import store as attention
-from agent_hub.audit.agents import session_actor
+from agent_hub.audit.agents import ACTING, SessionActor, agent_kind
 from agent_hub.audit.chain import AuditRow, append_audit, append_held, hold, wait_audit_lock
 from agent_hub.device import decisions
 from agent_hub.errors import HubError
 from agent_hub.http.readlog import read_key
 from agent_hub.notifications import steps
-from agent_hub.outbox.base import ItemContext, session_on_device
+from agent_hub.outbox.base import ItemContext, Reporter, on_device
 from agent_hub.outbox.bodies import AuditBody
 
 PING_DELIVERED = "ping.delivered"
@@ -50,13 +55,50 @@ READ_PREFIX = "read."
 RUNNER_PING_KINDS = frozenset({"subagent.finished", "operation.finished"})
 
 
-def _scope(item: ItemContext, body: AuditBody) -> tuple[UUID | None, UUID | None, UUID | None, UUID | None]:
+def _reporters(item: ItemContext, sessions: Iterable[UUID]) -> dict[UUID, Reporter]:
+    """The sessions as the rows of their `audit` items name them, by ID; an unknown one is missing."""
+    rows = item.connection.execute(
+        "SELECT s.id, s.org_id, s.wg_id, s.task_id, s.device_id, s.depth, m.principal_id"
+        f" FROM hub.session s{ACTING} WHERE s.id = ANY(%s::uuid[])",
+        (sorted(set(sessions)),),
+    ).fetchall()
+    return {
+        session: Reporter((org, wg, task, session), device, SessionActor(agent_kind(depth), session, person))
+        for session, org, wg, task, device, depth, person in rows
+    }
+
+
+def _reporter(item: ItemContext, session: UUID) -> Reporter:
+    """`device:session` of an `audit` item: its session, which runs on the pushing device (else `404 not_found` or
+    `403 forbidden`, as `agent_hub.outbox.base.session_on_device`). The first item behind the audit lock reads the
+    sessions of all items of the part; one it did not find is read again, as an item between them may have written it.
+    Only behind that lock, which every change of a membership and of a session's device holds until its commit: what is
+    read before it may be old once the part has it, so it serves the one item alone. Nor is a session kept that the
+    part itself moves on."""
+    push = item.push
+    if not push.audited or session in push.turned:
+        found = _reporters(item, [session]).get(session)
+    else:
+        if push.reporters is None:
+            named = [UUID(body.session_id) for body in push.audit_bodies if body.session_id is not None]
+            push.reporters = _reporters(item, [session, *named])
+        if session not in push.reporters:
+            push.reporters.update(_reporters(item, [session]))
+        found = push.reporters.get(session)
+    if found is None:
+        raise HubError("not_found")
+    on_device(item, found.device)
+    return found
+
+
+def _scope(
+    item: ItemContext, body: AuditBody, reporter: Reporter | None
+) -> tuple[UUID | None, UUID | None, UUID | None, UUID | None]:
     """`(org_id, wg_id, task_id, session_id)` of the row (module docstring)."""
-    if body.session_id is not None:
-        org, wg, task, session = session_on_device(item, body.session_id)
-        if body.task_id is not None and UUID(body.task_id) != task:
+    if reporter is not None:
+        if body.task_id is not None and UUID(body.task_id) != reporter.scope[2]:
             raise HubError("request_invalid")
-        return org, wg, task, session
+        return reporter.scope
     if body.task_id is None:
         return None, None, None, None
     row = item.connection.execute("SELECT org_id, wg_id, id FROM hub.task WHERE id = %s", (body.task_id,)).fetchone()
@@ -84,6 +126,7 @@ def _mark_ping(item: ItemContext, body: AuditBody, session: UUID | None) -> None
     # of the delivery needs the lock in any case
     wait_audit_lock(item.connection)
     append_held(item.connection)  # what follows a delivered ping may read the chain (`process`, rule 3c)
+    _forget(item, session)
     marked = item.connection.execute(
         "UPDATE hub.session_ping SET delivered_at = COALESCE(delivered_at, %s), next_at = NULL"
         " WHERE id = %s AND session_id = %s AND kind = %s"
@@ -104,19 +147,46 @@ def _mark_ping(item: ItemContext, body: AuditBody, session: UUID | None) -> None
     raise HubError("not_found")
 
 
-def _read_tells(item: ItemContext, body: AuditBody, session: UUID | None) -> None:
-    """A session that reads the result of a step in a turn of after its ping was told its end (`steps.read_open`), also
-    when the read log only counts this read. The locks as in `_mark_ping`, and only when such a ping is open: most
-    reads are polls of a step that still runs."""
+def _forget(item: ItemContext, session: UUID) -> None:
+    """Pings of the session end here: its later reads in the part look for themselves."""
+    for read in [read for read in item.push.open_reads or () if read[0] == session]:
+        del (item.push.open_reads or {})[read]
+
+
+def _open_read(item: ItemContext, session: UUID, kind: str, ref: str) -> list[tuple[Any, ...]]:
+    """`steps.read_open`, read for all reads of the part at once. Only behind the audit lock, without which no other
+    transaction writes the ping of a step, and only for a session whose turn cannot begin in the part: a ping the part
+    itself writes is as new as its items, so no turn in it began after that ping."""
+    push = item.push
+    if not push.audited or session in push.turned:
+        return steps.read_open(item.connection, session, kind, ref)
+    if push.open_reads is None:
+        reads = [
+            (UUID(body.session_id), steps.READ_KINDS[body.action], body.target_id)
+            for body in push.audit_bodies
+            if body.session_id is not None and body.action in steps.READ_KINDS and body.result == "ok"
+        ]
+        push.open_reads = steps.reads_open(item.connection, [read for read in reads if read[0] not in push.turned])
+    found = push.open_reads.get((session, kind, ref))
+    return steps.read_open(item.connection, session, kind, ref) if found is None else found
+
+
+def _read_tells(item: ItemContext, body: AuditBody, session: UUID | None) -> bool:
+    """Whether it waited for the audit lock. A session that reads the result of a step in a turn of after its ping was
+    told its end (`steps.read_open`), also when the read log only counts this read. The locks as in `_mark_ping`, and
+    only when such a ping is open: most reads are polls of a step that still runs."""
     kind = steps.READ_KINDS.get(body.action)
     if session is None or kind is None or body.result != "ok":
-        return
-    found = steps.read_open(item.connection, session, kind, body.target_id)
-    if found:
-        wait_audit_lock(item.connection)
-        append_held(item.connection)
-        steps.told(item.connection, session, found, item.now)
-        _follow_wake(item, session)
+        return False
+    found = _open_read(item, session, kind, body.target_id)
+    if not found:
+        return False
+    wait_audit_lock(item.connection)
+    append_held(item.connection)
+    _forget(item, session)
+    steps.told(item.connection, session, found, item.now)
+    _follow_wake(item, session)
+    return True
 
 
 def _append(item: ItemContext, row: AuditRow) -> None:
@@ -136,11 +206,16 @@ def _append(item: ItemContext, row: AuditRow) -> None:
 
 def handle(item: ItemContext, body: AuditBody) -> None:
     """Write the audit row (and mark a delivered ping, or one whose step the session read)."""
-    org, wg, task, session = _scope(item, body)
+    reporter = None if body.session_id is None else _reporter(item, UUID(body.session_id))
+    org, wg, task, session = _scope(item, body, reporter)
     if body.action == PING_DELIVERED:
         _mark_ping(item, body, session)
-    _read_tells(item, body, session)
-    actor = None if session is None else session_actor(item.connection, session)
+        waited = True
+    else:
+        waited = _read_tells(item, body, session)
+    if waited and session is not None:
+        reporter = _reporter(item, session)  # as it is behind the lock
+    actor = None if reporter is None else reporter.actor
     row = AuditRow(
         at=item.now,
         actor_kind="device" if actor is None else actor.kind,

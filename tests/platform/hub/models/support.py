@@ -15,7 +15,7 @@ from uuid import UUID
 import pytest
 
 from agent_hub.crypto.encoding import b64u_encode, format_time
-from agent_hub.models import jobs, limits
+from agent_hub.models import jobs, limits, lists
 from agent_hub.subscriptions import verdict
 from tests.platform.hub.billing.support import Bill
 from tests.platform.hub.events.support import Json
@@ -156,6 +156,14 @@ class Keys:
         return self.bill.usage(
             session, device=device or self.device, access_origin="platform", tokens={"cost_micro_usd": micro_usd}
         )
+
+
+def stored_models(hub: Any, actor: Actor, org: str) -> Any:
+    """The response of `GET /v1/orgs/{org}/models` of `actor` right after the job `models.lists` computed and stored
+    the list of that organization and person at the hub clock (`lists.write`, ADR-5092): the request itself computes
+    nothing, so a test that changed what the list shows lets the job store it again before it reads."""
+    lists.write(hub, UUID(str(org)), UUID(str(actor.id)), lists.shared_at(hub, hub.clock()))
+    return actor.browser.get(f"/v1/orgs/{org}/models")
 
 
 def verified_only(monkeypatch: pytest.MonkeyPatch, record: str, *, there: bool) -> None:

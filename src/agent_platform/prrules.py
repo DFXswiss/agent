@@ -2,17 +2,18 @@
 
 The rules documents of a repository are every file in its top-level directory `rules/` and its root files
 `CONTRIBUTING.md`, `REVIEW.md` and `AGENTS.md`. The hub merges a pull request that changes them only when it changes
-nothing else (`rules_mixed`) and an admin of the repository on GitHub released exactly it at exactly its head
-(`rules_release`).
+nothing else (`rules_mixed`) and an admin of the repository released exactly it at exactly its head (`rules_release`):
+an admin, on the platform, of the organization the repository belongs to, or an admin of the repository on GitHub.
 
 - **Whose release.** The person is the user of this tool, whom the hub knows from the signed request; no option names
   another one. A local agent and the hosted orchestrator pass the release on alike (ADR-1750), the latter also with its
   operation `github.release_rules`; an agent acting as a session is refused (`mode_needs_instruction`). Whether the
-  person is an admin of the repository the hub judges alone, from the right it read at GitHub.
+  person is such an admin the hub judges alone, from the organization's members and the right it read at GitHub.
 - **What it releases.** One pull request at one head: `--head`, else the head the hub keeps now, which the answer
   names. A later push needs a new release.
-- **The account.** While the hub does not know the person's GitHub account, the tool names it and has GitHub confirm it
-  as `pr merge --own-account` does (`personacts`); the first read of the right then takes up to two minutes.
+- **The account.** An admin of the organization needs none. For everybody else, while the hub does not know the person's
+  GitHub account, the tool names it and has GitHub confirm it as `pr merge --own-account` does (`personacts`); the first
+  read of the right then takes up to two minutes.
 - **What follows.** The hub merges the pull request by itself once its reviews, checks and every other condition hold,
   whoever opened it and whatever its class (`not_admin`, `not_eligible`); the release lifts nothing else.
 
@@ -44,10 +45,24 @@ TEXTS = {
     "pull_unknown": "The hub keeps no such pull request of the repository.",
     "not_open": "The pull request is not open.",
     "stale_head": "The head of the pull request moved: look at the new head and release that one.",
-    "account_unknown": personacts.TEXTS["account_unknown"],
-    "account_unconfirmed": personacts.TEXTS["account_unconfirmed"],
-    "right_unread": personacts.TEXTS["right_unread"],
-    "right_missing": "GitHub does not name your account an admin of the repository, so you cannot release it.",
+    "account_unknown": (
+        "The hub does not know you as an admin of the organization this repository belongs to, and no GitHub account of"
+        " yours is connected that could be an admin of the repository instead. An admin of that organization releases"
+        " it."
+    ),
+    "account_unconfirmed": (
+        "The hub does not know you as an admin of the organization this repository belongs to, and GitHub has not"
+        " confirmed your connected account, which could be an admin of the repository instead. Run the command again,"
+        " or an admin of that organization releases it."
+    ),
+    "right_unread": (
+        "The hub does not know you as an admin of the organization this repository belongs to, and it has not read your"
+        " right on GitHub yet, which could count instead; run the command again in two minutes."
+    ),
+    "right_missing": (
+        "You are no admin of the organization this repository belongs to, and GitHub does not name your account an"
+        " admin of the repository, so you cannot release it."
+    ),
     "facts_missing": (
         "The hub does not know all changed files of this head: it has not read them yet, or could not read all of them."
         " Run the command again in a few minutes; a pull request of 3,000 files or more stays unread, so split it."
@@ -155,8 +170,9 @@ def register(tree: Tree) -> None:
         group,
         "release-rules",
         _command,
-        "release one pull request that changes rules documents, as an admin of its repository on GitHub, at exactly its"
-        " head; only on your user's explicit order for exactly this pull request",
+        "release one pull request that changes rules documents, as an admin of the organization its repository belongs"
+        " to or of the repository on GitHub, at exactly its head; only on your user's explicit order for exactly this"
+        " pull request",
         writes=True,
         example="agent-platform pr release-rules --repo <owner>/<name> --pr <n>",
         words="regeln regeldokumente freigeben freigabe rules documents release contributing review agents admin",

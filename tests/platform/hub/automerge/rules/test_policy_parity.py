@@ -20,8 +20,8 @@ import pytest
 from agent_hub.automerge.rules import policy as hub
 from agent_hub.automerge.rules.read import HOLDING
 from agent_hub.pulls.github_app import GitHubAppError
+from agent_runner.github import approval_gate, review2_decision, review_rule
 from agent_runner.github import approval_policy as original
-from agent_runner.github import review2_decision, review_rule
 from agent_runner.github.client import GitHubError
 from tests.platform.hub.automerge.rules import device_original as device
 
@@ -356,6 +356,54 @@ def test_the_gate_verdict_agrees(runs: list[Any]) -> None:
     mine, theirs = both("DFXswiss/agent", runs, [])
     assert mine == theirs
     assert mine[1] == "approval"
+
+
+def judged(**changes: Any) -> Any:
+    """The gate's check run for a head of `DFXswiss/agent` whose facts are `changes`, with the text the gate writes."""
+    told: dict[str, Any] = {"head_ref": "feature", "base_ref": "develop", "mergeable": True, "checks": "success"}
+    found = approval_gate.Facts("DFXswiss/agent", 1, True, False, HEAD, **{**told, **changes})
+    title, text = approval_gate.summary(approval_gate.evaluate(device_policy(dict(hub.SHIPPED)).rule, found), HEAD)
+    return {**run(2, conclusion="failure"), "output": {"title": title, "summary": text}}
+
+
+REFUSALS: list[tuple[dict[str, Any], bool]] = [
+    ({"shared": True}, True),
+    ({"mergeable": False}, True),
+    ({"ci_changed": True}, True),
+    ({"base_ref": "nowhere"}, True),
+    ({"base_ref": "main"}, True),
+    ({"base_ref": "main", "same_repo": False}, True),
+    ({"shared": True, "checks": "pending"}, True),
+    # what the checks, the reviews or a failed read explain is no reason of its own
+    ({"checks": "pending"}, False),
+    ({"checks": "none"}, False),
+    ({"checks": "failure"}, False),
+    ({"checks": "failure", "failing": (approval_gate.SHARED,)}, False),
+    ({"truncated": True}, False),
+    ({"missing": ("lint",)}, False),
+    ({"mergeable": None}, False),
+    ({"ci_changed": None}, False),
+    ({"a38_reasons": (approval_gate.SECOND_REVIEW_MISSING,)}, False),
+    ({"review_reasons": (approval_gate.RECORDS_UNREAD,)}, False),
+]
+
+
+@pytest.mark.parametrize(("changes", "own"), REFUSALS)
+def test_a_reason_of_the_gates_own_is_known_by_its_words(changes: dict[str, Any], *, own: bool) -> None:
+    """The words the gate writes, in its own code: a changed sentence there fails here."""
+    verdict = judged(**changes)
+    proven: set[str] = set()
+    read = Read([verdict, run(1, conclusion="success")], [])
+    found = asyncio.run(hub.guard_of(read, "DFXswiss/agent", HEAD, "develop", proven=proven))
+    assert found == ("failure", "approval")
+    assert proven == ({hub.REFUSED} if own else set())
+
+
+@pytest.mark.parametrize("output", [None, {}, {"summary": None}, "text"])
+def test_a_verdict_without_a_text_says_nothing_of_its_reason(output: Any) -> None:
+    """As the hub's mirror of the check runs answers it."""
+    assert hub.refuses_itself({**judged(shared=True), "output": output}) is False
+    assert hub.refuses_itself({**judged(shared=True), "conclusion": "success"}) is False
 
 
 @pytest.mark.usefixtures("shipped_policy")

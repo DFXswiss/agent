@@ -45,7 +45,14 @@ OUR_APP = {"id": APP_ID, "slug": "dfx-agent", "name": "DFX Agent"}
 TOKEN_SECONDS = 3600
 PER_HOUR = 15000
 JOBS: Mapping[str, tuple[str, ...]] = {
-    "platform-pr-check.yml": ("earlier results", "platform tests", "web checks and release build", "check"),
+    "platform-pr-check.yml": (
+        "earlier results",
+        "platform tests",
+        "platform consistency tests 1 of 2",
+        "platform consistency tests 2 of 2",
+        "web checks and release build",
+        "check",
+    ),
     "platform-static.yml": ("static",),
 }
 """The jobs of each light workflow, the names of their check runs."""

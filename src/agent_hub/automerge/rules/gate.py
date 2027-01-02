@@ -424,16 +424,22 @@ async def checks_of(read: GitHubRead, repo: str, ref: str) -> tuple[list[dict[st
     return runs, statuses
 
 
+LIGHT_FAILED = "checks"
+"""What `light_passes` adds to `proven`: a light check of the head ended without success."""
+
+
 async def light_passes(
-    read: GitHubRead, repo: str, number: int, head: str, *, named: bool = False, judged: str | None = None
-) -> bool:
+    read: GitHubRead, repo: str, number: int, head: str, *, named: bool = False, judged: str | None = None,
+    proven: set[str] | None = None,
+) -> bool:  # fmt: skip
     """Whether the light-check rule of every merge lets the head merge (module docstring; `automerge.light_passes`).
     With `named` the repository must require a light workflow: one that requires none for this pull request is held
     instead of let through. `judged` is the path of a workflow whose control check the hub judged itself
     (`database_notice`, ADR-3826): while that workflow has no run on the head and the lifecycle names exactly the one
     check the judgement implements (`database_notice.stands_for`), the rule asks neither for it nor for its checks,
     since the hub's judgement stands in for them; a run of it that exists, or another or renamed job of it, decides as
-    before."""
+    before. `proven` gets `LIGHT_FAILED` where a light check of the head failed (`light_failed`), which false alone does
+    not say: it is the same for one that runs, is missing or did not read. It is for the notice to the task alone."""
     from agent_hub.automerge.rules import database_notice, light  # noqa: PLC0415 - `light` imports `Status` here
 
     try:
@@ -460,7 +466,10 @@ async def light_passes(
             if not found.known():
                 return True
         runs = app_runs_of(await head_runs(read, repo, head)) if found.checks else ()
-        return light.refusal(found, workflows, runs) is None
+        bad = light.judge(found, workflows, runs)
+        if proven is not None and bad["failure"]:
+            proven.add(LIGHT_FAILED)
+        return light.code_of(bad) is None
     except GitHubAppError as error:
         if is_holding(error):
             raise
