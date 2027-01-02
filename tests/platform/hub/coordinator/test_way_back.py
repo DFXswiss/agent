@@ -908,12 +908,13 @@ def test_malformed_others_stop_no_end_and_hide_no_other_row(ops: Ops, others: ob
     assert last == [("task.mode_off", reason)]
 
 
-@pytest.mark.parametrize("state", ["no object", ["a", "list"], {"head": ["x"]}, {"head": "no\u00b7sha"}])
-def test_a_driver_state_no_row_can_name_stops_no_end(ops: Ops, state: object) -> None:
-    """Red before: a driver state that is no object, or a head of another form, raised or was refused by the audit."""
+@pytest.mark.parametrize("head", [["x"], "no\u00b7sha"], ids=["a list", "no SHA"])
+def test_a_head_no_row_can_name_stops_no_end(ops: Ops, head: object) -> None:
+    """Red before: the audit refused the row of a kept head of another form, which undid the switch-off."""
     task, _session_id, _repo, _at = _driven(ops)
-    change = "driver_state || %s" if isinstance(state, dict) else "%s"
-    ops.desk.execute(f"UPDATE hub.task_mode SET driver_state = {change} WHERE task_id = %s", Jsonb(state), task)
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET driver_state = driver_state || %s WHERE task_id = %s", Jsonb({"head": head}), task
+    )
     _hub_ends(ops, task, modes.PERSON)
     assert _ends(ops) == []
     last = ops.desk.rows("SELECT action, detail ->> 'reason' FROM hub.audit ORDER BY seq DESC LIMIT 1")

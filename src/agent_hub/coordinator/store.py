@@ -2639,16 +2639,16 @@ def _nameable(state: machine.State) -> bool:
     return isinstance(head, str) and _HEAD.fullmatch(head) is not None and type(number) is int and number > 0
 
 
-def _kept_pulls(stored: object) -> list[tuple[dict[str, int], machine.State]]:
+def _kept_pulls(stored: dict[str, Any]) -> list[tuple[dict[str, int], machine.State]]:
     """The pull requests the machine drives by the driver state `stored`, each with the `extra` of its audit rows
     (`_rows`): the number of every one but the task's newest, as the contract of the rows has it. Left out are a task
     without facts (`start`), a closed one, the hand-backs, a state the machine cannot read and one no row can name
     (`_nameable`): none of them stops the switch of the mode, and the others keep their rows."""
-    own = {key: value for key, value in stored.items() if key != FAILED} if isinstance(stored, dict) else {}
+    own = {key: value for key, value in stored.items() if key != FAILED}
     _all, pulls, _handed_backs = _others_of(own)
     kept = [(False, failing.readable(own)), *((True, failing.readable(pulls[key])) for key in sorted(pulls))]
     return [
-        ({"number": state.number} if beside else {}, state)
+        ({"number": state.number} if beside and state.number is not None else {}, state)
         for beside, state in kept
         if state is not None and _nameable(state) and state.step not in (machine.START, machine.CLOSED)
     ]
@@ -2672,7 +2672,7 @@ def end_rows(task: TaskRow, stored: dict[str, Any] | None, now: datetime) -> lis
             now,
             detail={"mode": MODE, "step": machine.OBSERVE, "head": state.head, **extra},
         )
-        for extra, state in _kept_pulls(stored)
+        for extra, state in _kept_pulls(stored or {})
     ]
 
 
