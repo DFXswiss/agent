@@ -609,7 +609,7 @@ def test_a_resting_session_of_a_retired_device_is_stored_as_ended(situation: Sit
     situation.hub.clock.advance(60)
     ((device, owner),) = situation.desk.rows("SELECT device_id, owner_id FROM hub.session WHERE id = %s", child)
     context = situation.hub.app.state.hub
-    retired ="UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
+    retired = "UPDATE hub.device SET state = 'removed', retired_at = %s, retired_by = %s, retire_reason = 'gone'"
     situation.desk.execute(f"{retired} WHERE id = %s", situation.hub.clock(), owner, device)
     assert task in _compared(situation)
     with situation.hub.pool.connection() as holder, holder.transaction():
