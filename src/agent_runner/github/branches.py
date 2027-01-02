@@ -177,12 +177,12 @@ def _note(key: str, pulls: list[int]) -> None:
     _sent[key] = pulls
 
 
-async def _removed(
-    ctx: OperationContext, client: GitHubClient, repo: str, branch: str, expected: str, pulls: list[int]
-) -> None:
+async def _removed(ctx: OperationContext, client: GitHubClient, pulls: list[int]) -> None:
     """Delete the branch with the one push that compares its head at GitHub (`gitsend.remove`), and end the operation
     with what came of it when the push did not delete (module docstring). It returns only when the branch is gone by
-    that push."""
+    that push. `pulls` are the pull requests read before, kept for a later attempt while the outcome is open."""
+    repo, branch = str(ctx.params["repo"]), str(ctx.params["branch"])
+    expected = str(ctx.params["expected_sha"]).lower()
     key = str(ctx.operation.id)
     try:
         await gitsend.remove(client, repo, branch, expected)
@@ -223,7 +223,7 @@ async def delete_branch(ctx: OperationContext, client: GitHubClient) -> dict[str
         return {"branch": branch, "sha": expected, "pull_requests": _sent.pop(key)}
     _at(head, expected)
     pulls = await _open_from(client, repo, branch)
-    await _removed(ctx, client, repo, branch, expected, pulls)
+    await _removed(ctx, client, pulls)
     _sent.pop(key, None)
     return {"branch": branch, "sha": expected, "pull_requests": pulls}
 
