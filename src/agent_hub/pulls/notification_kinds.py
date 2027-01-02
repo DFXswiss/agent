@@ -36,6 +36,7 @@ BRANCH_RED = "branch.red"
 BRANCH_GREEN = "branch.green"
 BRANCH_EXPIRING = "branch.expiring"
 PREFERENCE = "branches"
+"""The preference key of the entries of `KINDS`, which spell it out: the web client's test reads them from this file."""
 REPO_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}")
 ALIAS_RE = re.compile(r"[a-z][a-z0-9_-]{0,31}")
 BRANCH_RE = re.compile(r"[!-9;-~]{1,255}")
@@ -64,9 +65,10 @@ REASONS = (
     NOT_STARTED,
 )
 """Why a row is not renewed in time, in the order a notice names them: the ignore of a row that is red for its result
-ends; the hub does not measure the repository; no task is set for the measuring runs; the open pull request that renews the row is not merged; the tries are used up; a person
-stopped the run; no device took its VM; the run stands still; the run for the row has brought no result yet; the hub
-refused a list of develop, or has not read it; a run under way does not renew the row; no run could be started."""
+ends; the hub does not measure the repository; no task is set for the measuring runs; the open pull request that renews
+the row is not merged; the tries are used up; a person stopped the run; no device took its VM; the run stands still; the
+run for the row has brought no result yet; the hub refused a list of develop, or has not read it; a run under way does
+not renew the row; no run could be started."""
 
 
 def _detail(ref: str | None) -> Detail | None:
@@ -125,7 +127,7 @@ def _measuring(org: str, _ref: str | None) -> Detail:
 
 
 KINDS = {
-    BRANCH_RED: NotificationKind(preference=PREFERENCE, detail=_detail, target=_target, named=True),
-    BRANCH_GREEN: NotificationKind(preference=PREFERENCE, detail=_detail, target=_target, named=True),
-    BRANCH_EXPIRING: NotificationKind(preference=PREFERENCE, detail=_expiring_detail, target=_measuring, named=True),
+    BRANCH_RED: NotificationKind(preference="branches", detail=_detail, target=_target, named=True),
+    BRANCH_GREEN: NotificationKind(preference="branches", detail=_detail, target=_target, named=True),
+    BRANCH_EXPIRING: NotificationKind(preference="branches", detail=_expiring_detail, target=_measuring, named=True),
 }

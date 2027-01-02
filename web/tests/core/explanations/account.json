@@ -318,6 +318,7 @@
     "notfound.body": "error",
     "notifications.conflict-fix.identity": "content",
     "notifications.conflict-fix.merge_unsupported": "content",
+    "notifications.expiring.ignore_ends": "content",
     "notifications.expiring.lists_not_read": "content",
     "notifications.text.agent.agent_act": "content",
     "notifications.text.agent.agent_paired_remote": "content",
