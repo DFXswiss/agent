@@ -512,6 +512,10 @@ describe('monitoring slice', () => {
     tell(frame(null));
     tell(frame('vm-00000008'));
     expect(shown()).toBe('vm-00000009');
+    // after a reconnect a correction may have been missed: the next frame names the VM again
+    applyFrame(t.store, 'hello', {}, 0);
+    tell(frame('vm-00000008'));
+    expect(shown()).toBe('vm-00000008');
   });
 });
 

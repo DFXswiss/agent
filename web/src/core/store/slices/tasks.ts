@@ -157,7 +157,8 @@ export interface SessionEntry {
   readonly transitions: readonly Transition[];
   /** Browser time at which a session that waited without an estimate got one (the countdown starts there). */
   readonly estimatedAt: number | null;
-  /** The row's VM is the one a frame marked `vm_corrected` named for its newest transition. */
+  /** The row's VM is the one a frame marked `vm_corrected` named for its newest transition, in this connection of the
+   *  live channel (`forgetCorrections`). */
   readonly vmCorrected?: boolean;
 }
 
@@ -521,9 +522,26 @@ export function setHubOffset(store: Store, offsetMs: number): void {
   store.update('tasks', (state) => (state.hubOffsetMs === offsetMs ? state : { ...state, hubOffsetMs: offsetMs }));
 }
 
-/** The frames this slice applies (`core/net/frames.ts`): `hello` (clock offset), `task`, `session`. */
+/**
+ * Forgets which VMs were corrected (`SessionEntry.vmCorrected`). The mark only orders the frames of one connection: after
+ * `hello` and `resync` a further correction may have been among the row frames the hub never repeats (`connection.ts`),
+ * so the next row of the session, of a `GET` or of any frame, names its VM again.
+ */
+function forgetCorrections(store: Store): void {
+  store.update('tasks', (state) => {
+    const marked = Object.entries(state.sessions).filter(([, entry]) => entry.vmCorrected === true);
+    if (marked.length === 0) return state;
+    const plain = marked.map(([id, { row, transitions, estimatedAt }]) => [id, { row, transitions, estimatedAt }]);
+    return { ...state, sessions: { ...state.sessions, ...Object.fromEntries(plain) } };
+  });
+}
+
+/** The frames this slice applies (`core/net/frames.ts`): `hello` (clock offset, and as `resync` `forgetCorrections`),
+ *  `task`, `session`. */
 export const frames: Readonly<Record<string, (store: Store, data: unknown, now: number) => void>> = {
+  resync: forgetCorrections,
   hello: (store, data, now) => {
+    forgetCorrections(store);
     if (!isRecord(data) || !isText(data.hub_time)) return;
     const hubTime = Date.parse(data.hub_time);
     if (Number.isFinite(hubTime)) setHubOffset(store, hubTime - now);

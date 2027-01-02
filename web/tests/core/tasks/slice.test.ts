@@ -302,6 +302,42 @@ describe('stale rows', () => {
     // a correction of an earlier step says nothing any more
     expect(shown(frame(old, 7, 'working'), correction(next))).toEqual([old, undefined]);
   });
+
+  it.each(['hello', 'resync'])('takes the VM of a correction it missed before %s (#5875)', (type) => {
+    const step = { seq: 6, state: 'prompt_delivering', reason: null, at: 'a', received_at: 'b' };
+    const named = (vm: string) => sessionRow(T, { state: 'prompt_delivering', vm_id: vm });
+    const id = sessionRow(T).session_id as string;
+    const corrected = () => {
+      const store = createStore();
+      applyFrame(store, 'session', { session: named('vm-0000e002'), transition: step, vm_corrected: true }, 0);
+      return store;
+    };
+    const entry = (store: ReturnType<typeof createStore>) => store.getState().tasks.sessions[id]!;
+    // nothing was missed: an answer with another VM is older than the correction
+    const connected = corrected();
+    putSession(connected, named('vm-0000e003') as never, [], 1);
+    expect(entry(connected).row.vm_id).toBe('vm-0000e002');
+    // the correction to a third VM was lost with the connection: a list's answer names it, one with the transitions, or
+    // a frame of the session's use
+    const ways = [
+      (store: ReturnType<typeof createStore>) => putSession(store, named('vm-0000e003') as never, [], 2),
+      (store: ReturnType<typeof createStore>) => putSession(store, named('vm-0000e003') as never, [step], 2),
+      (store: ReturnType<typeof createStore>) =>
+        applyFrame(store, 'session', { session: named('vm-0000e003'), transition: step }, 2),
+    ];
+    for (const way of ways) {
+      const store = corrected();
+      applyFrame(store, type, { hub_time: '2026-11-21T12:00:02.000Z' }, 1);
+      expect(entry(store)).toEqual({ row: named('vm-0000e002'), transitions: [step], estimatedAt: null });
+      way(store);
+      expect(entry(store).row.vm_id).toBe('vm-0000e003');
+    }
+    const untouched = createStore();
+    putSession(untouched, named('vm-0000e002') as never, [step], 0);
+    const before = untouched.getState().tasks.sessions;
+    applyFrame(untouched, type, {}, 1);
+    expect(untouched.getState().tasks.sessions).toBe(before);
+  });
 });
 
 describe('sessions and launches', () => {
