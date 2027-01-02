@@ -53,15 +53,34 @@ GIVE_UP = timedelta(minutes=10)
 LASTING = frozenset(
     {
         "repository_unknown",
-        "source_refused",
-        *(f"source_http_{status}" for status in (301, 307, 308, 403, 404, 410, 451)),
-        # what the organization or the owners of the account decided (`agent_hub.dfx_app.provider`)
-        *("not_permitted", "not_granted", "permission_missing", "scope_mismatch"),
-        *("org_not_bound", "installation_unbound", "installation_missing", "installation_suspended"),
+        *(f"source_http_{status}" for status in (301, 308, 404, 410, 451)),
+        *("not_permitted", "not_granted", "permission_missing"),
+        *("org_not_bound", "identity_mismatch", "installation_unbound", "installation_ambiguous"),
+        *("installation_mismatch", "installation_missing", "installation_suspended"),
     }
 )
-"""The codes of a failure that stays until a person changes something: the repository moved, is gone, or the hub may not
-read it. A code that is not here counts as one that may pass, so an unknown one never ends a run."""
+"""The codes of a failure that stays until a person changes something:
+
+- `repository_unknown`: the hub has the alias of the repository alone, and a person gives it the name;
+- 301 and 308: moved for good, as after a rename; the hub asks under the old name until its list has the new one;
+- 404: not there, or hidden from the hub. The commit was the head of develop when the run began, before its VM was placed
+  and started, so GitHub has had it for a while;
+- 410: removed for good; 451: closed for a legal reason;
+- `not_permitted`: the organization does not list the repository, or its installation does not reach it, by lists that
+  were read (`SourceReader.link`);
+- `not_granted`, `permission_missing`: the installation was not given the repository or the right to read it;
+- `org_not_bound`, `installation_unbound`, `installation_ambiguous`: the organization has not chosen one installation;
+- `identity_mismatch`, `installation_mismatch`: the hub's setting names another App or installation than that choice;
+- `installation_missing`, `installation_suspended`: the owners of the account removed or suspended it.
+
+Every other code counts as one that may pass, also an unknown one, so it never ends a run. Out on purpose:
+
+- 302 and 307 are temporary by their meaning, and a 302 with no address or one the hub does not trust (`source_refused`)
+  may be followed by a good one;
+- 403: GitHub also answers it to a limit of requests it does not mark as one; `forbidden`, the same for a token;
+- `scope_mismatch`, `token_refused`, `invalid_answer`: an answer of GitHub out of its form, which nobody decided;
+- `unauthorized`: also a clock that is off for a moment;
+- `repo_outside_account`, `scope_unknown`: what the installations reach may not be read completely yet."""
 WAITING, READY, GONE = "waiting", "ready", "gone"
 _WANTED = (
     "SELECT s.job_id, s.placement, j.org_id::text, m.head, r.full_name, r.alias,"
@@ -134,9 +153,9 @@ class SourceReader(Access):
             raise NotWritten("repository_unknown")
         if self._source() is None and commit.alias is None:
             return PUBLIC.format(repo=commit.name, head=commit.head)
-        if self.known() and not self.permits(commit.org, commit.name) and not self.decides(commit.name):
-            raise NotWritten("scope_unknown")  # GitHub's answer may still lack it, so this is no refusal
-        client = self.client(commit.org, commit.name, ROLE, OPERATION)
+        if self._source() is not None:
+            self._allow(commit.org, commit.name)
+        client = self._opened(commit.org, commit.name, ROLE, OPERATION)
         answer = client.request("GET", f"/repos/{commit.name}/tarball/{commit.head}")
         if answer.status != 302:
             raise NotWritten(f"source_http_{answer.status}")
@@ -144,6 +163,19 @@ class SourceReader(Access):
         if not location.startswith(HOST) or len(location) > MAX_LINK:
             raise NotWritten("source_refused")
         return location
+
+    def _allow(self, org: str, name: str) -> None:
+        """`not_permitted` when the scope refuses the repository, `scope_unknown` while it does not decide on it: before
+        GitHub's answer, while that may lack the account, and before the organization's list was read, which is empty
+        until then (an organization with a run lists a repository). One look at the scope answers it all (`Scope.seen`),
+        as another thread may put a new answer in place between two."""
+        found = self._scope()
+        seen = None if found is None else found.seen()
+        allowed = None if seen is None or not seen.listed else seen.permission(org, name)
+        if allowed is None:
+            raise NotWritten("scope_unknown")
+        if not allowed:
+            raise NotWritten("not_permitted")
 
 
 SOURCE: list[Any] = [SourceReader()]

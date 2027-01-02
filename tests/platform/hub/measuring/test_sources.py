@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 from datetime import timedelta
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -13,6 +14,7 @@ import httpx
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 
+from agent_hub import github_access
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.dfx_app.provider import DfxAppError
@@ -214,6 +216,50 @@ def test_a_failure_that_may_pass_is_asked_for_again_until_the_vm_gives_up(
     assert kept(scene, run) == ("measuring", None, None, None)
 
 
+ENDS = (
+    *("repository_unknown", "source_http_301", "source_http_308", "source_http_404", "source_http_410"),
+    *("source_http_451", "not_permitted", "not_granted", "permission_missing", "org_not_bound", "identity_mismatch"),
+    *("installation_unbound", "installation_ambiguous", "installation_mismatch", "installation_missing"),
+    "installation_suspended",
+)
+WAITS = (
+    *("source_refused", "source_http_200", "source_http_302", "source_http_307", "source_http_403", "source_http_429"),
+    *("source_http_500", "source_http_503", "rate_limited", "throttled", "timeout", "unreachable", "unavailable"),
+    *("invalid_answer", "unauthorized", "forbidden", "refused", "token_refused", "scope_mismatch", "scope_unknown"),
+    *("unverified", "binding_unavailable", "repo_outside_account", "not_configured", "a_code_of_tomorrow"),
+)
+
+
+def test_every_code_that_ends_a_run_is_named_here() -> None:
+    assert set(ENDS) == sources.LASTING
+    assert not sources.LASTING & set(WAITS)
+
+
+@pytest.mark.parametrize("code", ENDS)
+def test_a_code_that_stays_ends_the_run_at_the_first_answer(scene: Moves, github: Reader, code: str) -> None:
+    run = run_of(scene, vm(4, UNIT))
+    ask(scene, *running(scene))
+    github.errors = {"core": NotWritten(code)}
+    assert fetched(scene) == 0
+    [(repo,)] = scene.desk.rows("SELECT repo_id FROM hub.measuring_run WHERE id = %s", run)
+    assert kept(scene, run) == ("failed", rules.SOURCE_MISSING, repo, code)
+
+
+def test_every_other_code_leaves_the_vm_waiting(scene: Moves, github: Reader) -> None:
+    run = run_of(scene, vm(4, UNIT))
+    device, job, claim = running(scene)
+    ask(scene, device, job, claim)
+    for code in WAITS:
+        github.errors = {"core": NotWritten(code)}
+        assert fetched(scene) == 0
+        assert ask(scene, device, job, claim)["state"] == "waiting", code
+        assert kept(scene, run) == ("measuring", None, None, None), code
+    assert len(github.asked) == len(WAITS)
+    github.errors = {}
+    assert fetched(scene) == 1
+    assert ask(scene, device, job, claim)["state"] == "ready"
+
+
 def test_a_repository_that_is_gone_ends_the_run_at_the_first_failure(
     scene: Moves, github: Reader, migrated_db: HubDatabase
 ) -> None:
@@ -305,31 +351,31 @@ def key() -> rsa.RSAPrivateKey:
     return rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
-class Scope:
-    known = True
-
-    def permits(self, _org: str, _repo: str) -> bool:
-        return True
-
-
-class Open(Scope):
-    """GitHub's answer about the accounts came, but the one of this repository is not read yet."""
-
-    def permits(self, _org: str, _repo: str) -> bool:
-        return False
-
-    def decides(self, _repo: str) -> bool:
-        return False
-
-
 COMMIT = Commit(app.TENANT, "DFXswiss/fixture-api", "api", HEAD)
+NAME = "dfxswiss/fixture-api"
 TARBALL = f"/repos/DFXswiss/fixture-api/tarball/{HEAD}"
 LINK = f"https://codeload.github.com/DFXswiss/fixture-api/legacy.tar.gz/{HEAD}?token=signed"
 
 
-def reader_of(github: app.GitHub, key: rsa.RSAPrivateKey) -> SourceReader:
+def read_list(scope: github_access.Scope, *names: str) -> None:
+    """The hub reads the organization's list, which has these repositories."""
+    rows = [(name,) for name in names]
+    scope.refresh(SimpleNamespace(execute=lambda *_: SimpleNamespace(fetchall=lambda: rows)))
+
+
+def scope_of(*reached: str, partial: bool = False) -> github_access.Scope:
+    """A scope after GitHub's answer, before the organization's list was read."""
+    scope = github_access.Scope(app.TENANT, reach=lambda: (frozenset(reached), partial))
+    scope.refresh_installed()
+    return scope
+
+
+def reader_of(github: app.GitHub, key: rsa.RSAPrivateKey, scope: github_access.Scope | None = None) -> SourceReader:
     held = app.provider(github, key)
-    return SourceReader(source=lambda: held, scope=Scope)  # type: ignore[arg-type]
+    if scope is None:
+        scope = scope_of(NAME)
+        read_list(scope, NAME)
+    return SourceReader(source=lambda: held, scope=lambda: scope)
 
 
 def test_the_link_is_that_of_githubs_redirect_which_nobody_follows(key: rsa.RSAPrivateKey) -> None:
@@ -360,12 +406,69 @@ def test_any_other_answer_is_no_link(
     assert raised.value.code == code
 
 
-def test_a_repository_whose_account_is_not_read_yet_is_not_refused(key: rsa.RSAPrivateKey) -> None:
-    """So no run ends for it (`sources.LASTING`)."""
-    held = app.provider(app.GitHub(answers={}), key)
-    with pytest.raises(NotWritten, match="scope_unknown"):
-        SourceReader(source=lambda: held, scope=Open).link(COMMIT)  # type: ignore[arg-type]
-    assert "scope_unknown" not in sources.LASTING
+@pytest.mark.parametrize(
+    "first",
+    [
+        (307, b"", {"location": LINK}),
+        (302, b"", {}),
+        (302, b"", {"location": "https://example.com/a.tar.gz"}),
+        (403, {"message": "Forbidden"}, {}),
+    ],
+)
+def test_a_link_that_comes_later_is_given_and_the_run_goes_on(
+    scene: Moves, monkeypatch: pytest.MonkeyPatch, key: rsa.RSAPrivateKey, first: tuple[int, Any, dict[str, str]]
+) -> None:
+    github = app.GitHub(answers={("GET", TARBALL): first})
+    reader = reader_of(github, key)
+    monkeypatch.setattr(sources, "SOURCE", [SimpleNamespace(link=lambda _commit: reader.link(COMMIT))])
+    run = run_of(scene, vm(4, UNIT))
+    device, job, claim = running(scene)
+    ask(scene, device, job, claim)
+    assert fetched(scene) == 0
+    assert ask(scene, device, job, claim) == {"state": "waiting", "links": []}
+    assert kept(scene, run) == ("measuring", None, None, None)
+    github.answers["GET", TARBALL] = (302, b"", {"location": LINK})
+    assert fetched(scene) == 1
+    assert ask(scene, device, job, claim) == {"state": "ready", "links": [{"folder": None, "url": LINK}]}
+    assert [call.path for call in github.requests()] == [TARBALL] * 2  # no redirect was followed
+    assert end(scene, device, job, rows=[line(UNIT)])
+    running(scene)  # the VM that enters the results
+    assert kept(scene, run)[1:] == (None, None, None)
+
+
+def test_a_repository_is_refused_only_by_lists_that_were_read(key: rsa.RSAPrivateKey) -> None:
+    """After a start of the hub GitHub's answer is there before the organization's list."""
+    github = app.GitHub(answers={("GET", TARBALL): (302, b"", {"location": LINK})})
+    unread = github_access.Scope(app.TENANT, reach=lambda: None)
+    for scope in (unread, scope_of(NAME)):
+        with pytest.raises(NotWritten, match="scope_unknown"):
+            reader_of(github, key, scope).link(COMMIT)
+    read_list(scope, "dfxswiss/other")
+    with pytest.raises(NotWritten, match="not_permitted"):
+        reader_of(github, key, scope).link(COMMIT)
+    read_list(scope, NAME)
+    assert reader_of(github, key, scope).link(COMMIT) == LINK
+
+
+@pytest.mark.parametrize(("partial", "code"), [(True, "scope_unknown"), (False, "not_permitted")])
+def test_a_listed_repository_is_refused_only_by_a_complete_answer(
+    key: rsa.RSAPrivateKey, partial: bool, code: str
+) -> None:
+    scope = scope_of("other-org/service", partial=partial)
+    read_list(scope, NAME)
+    with pytest.raises(NotWritten, match=code):
+        reader_of(app.GitHub(), key, scope).link(COMMIT)
+
+
+def test_one_look_at_the_scope_decides(key: rsa.RSAPrivateKey, monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub's next answer, which lacks the repository for a while, comes right after it."""
+    scope = scope_of(NAME)
+    read_list(scope, NAME)
+    looks = [scope.seen()]
+    monkeypatch.setattr(scope, "seen", looks.pop)
+    github = app.GitHub(answers={("GET", TARBALL): (302, b"", {"location": LINK})})
+    assert reader_of(github, key, scope).link(COMMIT) == LINK
+    assert looks == []
 
 
 def test_a_repository_without_a_name_has_no_link() -> None:

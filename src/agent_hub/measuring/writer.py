@@ -238,13 +238,19 @@ class Access(Coordination):
 
     def client(self, org: str, name: str, role: str, operation: str) -> Client:
         """The client of the operation for the repository; `NotWritten` while the hub may not reach it for `org`."""
-        provider = self._source()
-        if provider is None:
+        if self._source() is None:
             raise NotWritten(shared.refusal())
         if not self.known():
             raise NotWritten("scope_unknown")
         if not self.permits(org, name):
             raise NotWritten("not_permitted")
+        return self._opened(org, name, role, operation)
+
+    def _opened(self, org: str, name: str, role: str, operation: str) -> Client:
+        """The same for a caller that asked the scope itself."""
+        provider = self._source()
+        if provider is None:
+            raise NotWritten(shared.refusal())
         try:
             return provider.role(role).client(operation, name, tenant=org)
         except DfxAppError as error:

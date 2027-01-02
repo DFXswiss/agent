@@ -2673,7 +2673,7 @@ From 04:45 on the night ends such a run and measures its rows with its own.
    The order names the task and session the placement was made for; when the administrator named another task before the start, nothing starts and the job is placed again.
    Once the VM is there, the device asks the hub for GitHub's download links, which the hub's job `measuring.source` fetches, and the VM downloads the commit itself, as that of a placed check does; it gets no credential (`agent_runner.ci.measuring`).
    A source GitHub refuses for good (`sources.LASTING`) ends the run at once (ADR-2852 point 19): its VMs without their links end `unfinished` with the reason `source_missing`, and the run names the repository (`lacks`).
-   Any other failure leaves the VM waiting for at most 10 minutes; then its device gives it up, and it is repeated once.
+   Any other failure, also a 403, a 307 or a 302 without an address the hub trusts, leaves the VM waiting for at most 10 minutes; then its device gives it up, and it is repeated once.
    Beside the commit a VM that measures downloads the repositories its entry in `repositories.json` names in `beside`, each into a new directory at the root.
    It runs the platform's program (`agent_runner.ci.measuring_program`), which knows no repository.
    `.agent/measuring.json` of the commit names the commands that prepare the VM (`setup`) and, per list, renew one row (`run`) and enter the results (`enter`, `file`).
