@@ -243,9 +243,9 @@ class Browsers:
     """The live picture (`browser_live.LiveStreams`; stopped when a browser session closes or loses its VM)."""
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
     persons: dict[str, int] = field(default_factory=dict)
+    """The sessions whose browser's screen a person has now, with the number of connections (`person`)."""
     arriving: Counter[str] = field(default_factory=Counter)
     """Per session the steps of a person's tool whose files arrive now (`receiving`)."""
-    """The sessions whose browser's screen a person has now, with the number of connections (`person`)."""
 
     @property
     def db(self) -> Any:

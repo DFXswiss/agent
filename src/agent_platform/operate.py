@@ -211,7 +211,7 @@ def checked_step(entry: object, local: Local, **where: object) -> Step:
     return _checked(step, **where)
 
 
-def _checked(step: Step, **where: object) -> Step:
+def _checked(step: Step, /, **where: object) -> Step:
     """The step when the device will take its arguments; `invalid_argument` `step_value` otherwise. A sealed value,
     which there is only once the conversation runs, is stood for."""
     arguments = step.arguments if step.item is None else {**step.arguments, "secret": SEALED}

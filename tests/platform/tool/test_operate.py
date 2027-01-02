@@ -339,12 +339,14 @@ def test_a_step_the_device_would_refuse_stops_the_run_before_its_first(
 
 def test_every_saved_file_is_a_new_one(tool: Tool, device: Device, session: str, tmp_path: Path) -> None:
     run = json.dumps([{"do": "screenshot", "output": "a"}])
+    out = tmp_path / "out"
+    out.mkdir()
     for argv, text in (
-        (("screenshot", "--output", str(tmp_path / "a")), ""),
-        (("download", "--target", "e1", "--output", str(tmp_path / "a")), ""),
-        (("run", "--output", str(tmp_path)), run),
+        (("screenshot", "--output", str(out / "a")), ""),
+        (("download", "--target", "e1", "--output", str(out / "a")), ""),
+        (("run", "--output", str(out)), run),
     ):
-        former, other = tmp_path / "a", tmp_path / "other"
+        former, other = out / "a", out / "other"
         for path in (former, other):
             path.unlink(missing_ok=True)
         former.write_bytes(b"former content")
@@ -355,22 +357,23 @@ def test_every_saved_file_is_a_new_one(tool: Tool, device: Device, session: str,
         assert code == 0, found
         assert (former.read_bytes(), former.stat().st_mode & 0o777) == (b"new", 0o600)
         assert other.read_bytes() == b"former content"
-        assert sorted(path.name for path in tmp_path.iterdir()) == ["a", "other"]
+        assert sorted(path.name for path in out.iterdir()) == ["a", "other"]
 
 
 def test_a_file_that_cannot_be_saved_names_the_step_and_those_before(
     tool: Tool, device: Device, session: str, tmp_path: Path
 ) -> None:
-    (tmp_path / "target").write_bytes(b"kept")
-    (tmp_path / "link").symlink_to(tmp_path / "target")
-    (tmp_path / "folder").mkdir()
+    out = tmp_path / "out"
+    (out / "folder").mkdir(parents=True)
+    (out / "target").write_bytes(b"kept")
+    (out / "link").symlink_to(out / "target")
     for name in ("link", "folder"):
         device.answers = [page(), ({**page(), "file": {"name": "s", "bytes": 1}}, b"S")]
         steps = [{"do": "press", "key": "Tab"}, {"do": "screenshot", "output": name}]
-        code, found = act(tool, session, "run", "--output", str(tmp_path), stdin=json.dumps(steps))
+        code, found = act(tool, session, "run", "--output", str(out), stdin=json.dumps(steps))
         assert (code, found["reason"], found["step"], len(found["steps"])) == (1, "output_unwritable", 2, 1)
-    assert (tmp_path / "target").read_bytes() == b"kept"
-    assert sorted(path.name for path in tmp_path.iterdir()) == ["folder", "link", "target"]
+    assert (out / "target").read_bytes() == b"kept"
+    assert sorted(path.name for path in out.iterdir()) == ["folder", "link", "target"]
 
 
 def test_a_file_name_of_a_step_leads_nowhere_else(tmp_path: Path) -> None:

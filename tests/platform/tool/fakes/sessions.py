@@ -139,7 +139,7 @@ def _subscriptions(found: Sessions, session: str, row: Json) -> Json:
 
 def _conflict(hub: HubFake, request: Request, row: Json) -> str | None:
     """Why a close with `unprompted` is refused (ADR-5285): another owner, or a prompt of the task."""
-    heads = [event["header"] for event in hub.events[row["wg_id"]]]
+    heads = [item["event"]["header"] for item in hub.events.get(row["wg_id"], [])]
     if row["owner_id"] != request.user:
         return "owner"
     prompted = any(head["kind"] == "prompt" and head.get("task") == row["task_id"] for head in heads)

@@ -396,6 +396,7 @@ def test_a_failure_of_the_runner_names_its_code(world: World, monkeypatch: pytes
         def __init__(self, vms: WorkVms, error: Exception) -> None:
             self.workvms = vms
             self.error = error
+            self.receiving = Browsers(vms).receiving
 
         async def close_for(self, _session: Any) -> Any:
             raise self.error
