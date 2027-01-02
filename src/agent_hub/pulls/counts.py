@@ -15,9 +15,9 @@ ones. A read takes the person's row, else the one of everybody (`CHOSEN`), by th
 A pass counts each organization in one transaction of `REPEATABLE READ`, one repository per statement, and writes only
 the rows that changed; then the browsers that read them read again (the frame `pulls`): those of the organization, or
 of the persons alone whose own counts are all that changed, while they are members (`_tell`). Two hubs count an
-organization one after the other (`held`): the snapshot of a pass is taken while it holds the organization, so it is younger than every count
-stored before, and older figures never replace newer ones. Where another hub holds it, the pass waits for nothing and
-one of the organizations it left alone follows `RETRY_SECONDS` later (`_due`).
+organization one after the other (`held`): the snapshot of a pass is taken while it holds the organization, so it is
+younger than every count stored before, and older figures never replace newer ones. Where another hub holds it, the pass
+waits for nothing and one of the organizations it left alone follows `RETRY_SECONDS` later (`_due`).
 
 It begins at once after what changes its answer (`wake`): what an event of GitHub or a review record changed of a pull
 request or of the list of repositories (`agent_hub.pulls.told.outdated`), what holds the merges
