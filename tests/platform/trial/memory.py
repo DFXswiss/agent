@@ -41,6 +41,7 @@ EXCEPT: Mapping[str, str] = {
     "agent_hub.automerge.hubdecide._TURNS": _COUNTER,
     "agent_hub.automerge.hubfacts._BUILDS": _COUNTER,
     "agent_hub.capacity.later._turns": _COUNTER,
+    "agent_hub.measuring.standstill._GENERATIONS": _COUNTER,
     "agent_hub.notifications.signals._running": "set only while a thread runs a piece, whose end a restart waits for",
     "agent_hub.subscriptions.shared._STAMPS": _COUNTER,
 }
