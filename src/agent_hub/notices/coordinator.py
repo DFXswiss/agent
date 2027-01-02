@@ -16,8 +16,9 @@
   of the turn. A job for the rows of the heavy runs is listed only while
   the kept facts of its head still say that the head waits for these rows alone (`store.rows_waited`, ADR-3478): a light
   check may have started again or gone red since the pass that ordered it, and the next pass withdraws it then. A job
-  `rerun` is listed only while they still name a run of it as red at the attempt the job names (ADR-4700 point 10): a
-  session that got it later could start a third attempt. For one offered again after its session was lost only facts
+  `rerun` is listed only while they still name every run of it as red at the attempt the job names (`machine.stands`,
+  ADR-4700 point 10): a session that got it later could start a third attempt, or retry a run that passed. Where only a
+  part is red, the next pass takes the others out first. For one offered again after its session was lost only facts
   from after that offer count, or ones built 15 minutes after it (`machine.proves`). Once its wait for that proof is
   over it is listed without it (`machine.Order.unproven`).
 - `outcome`: `delivered` sets the `delivered_at` of each job of `covers` once (`agent_hub.coordinator.store.delivered`);

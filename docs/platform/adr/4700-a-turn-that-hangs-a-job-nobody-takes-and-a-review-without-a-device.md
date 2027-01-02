@@ -113,10 +113,14 @@ There is no feature switch.
       One offered again after its loss is hidden also until facts from after that offer name the run as red (`machine.proves`): its session may have started the retry just before it was lost, and GitHub's events come late.
       The time until which facts prove GitHub's state stands still while GitHub sends nothing, as at night, so facts built at least `RERUN_WAIT` (15 minutes) after that offer count as well when they still name the run as red.
       The hub builds usable facts anew within 10 minutes (`machine.FACTS_AGE`), so while it reads the head as red the job is shown 25 minutes after the offer at the latest, and the wait names that end.
+      Each pass takes the runs that are red no more out of the job, also while it is hidden, and the device gets it only while every run it still names is red (`machine.stands`): a run that passed is never retried with the others.
+      The findings of a review withdraw one offered again after its loss, or hidden until then, also when they arrive together with that proof; one on offer for the first time stays.
+      `machine._undelivered` holds every reason that ends, hides or shows a job no session got, in one order.
       This is the only wait for that later proof, so the loss itself is judged without it.
       The job keeps its ID and is shown once it has the proof; the wait has the reason `rerun_pending` and ends six hours after the pass that hid the job, or after `LIGHT_WAIT` where nothing makes the checks green.
       Then the job is on offer without that proof, as before this rule, until a pass has it (`machine.Order.unproven`); only after such a pass can six new hours begin.
     - A job for a red light check alone is not offered again once every light check passed: the job for the rows of the heavy runs takes its place where these are open, else the next step of the head (`machine._checks_passed`).
+      One offered again after its loss while the check was red is withdrawn when they pass before a session got it.
     - A review that may be its answer still holds a review job, and 15 minutes after its end: one the hub ties to the pull request, or one it can tie to none that was created before those first 15 minutes were over.
     - A review created until the result of Review 1 is no answer to a job for Review 2, so neither one that runs on nor its operations hold a lost Review 2; the list of open pull requests shows the same.
     - A job that writes the head waits for the work of its pull request, for a subagent started for it and for a turn of the successor that may be on it.

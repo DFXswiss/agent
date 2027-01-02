@@ -1908,6 +1908,38 @@ def test_a_rerun_is_listed_only_while_a_run_of_it_is_proven_red(ops: Ops, unknow
     assert (after.kind, [item["id"] for item in _jobs(ops)]) == ("fix_checks", [str(after.id)])
 
 
+@pytest.mark.parametrize("unproven", [False, True], ids=["proven", "after its wait"])
+def test_a_rerun_of_which_a_part_is_red_waits_for_the_pass_that_takes_the_others_out(
+    ops: Ops, *, unproven: bool
+) -> None:
+    """Red before: the red run alone let the device have the job with both, so the one that had passed was retried."""
+    task, session = _on(ops)
+    repo, now = _pull(ops, task), _now(ops)
+    _review(ops, repo, 1, "no_defect", comment=None, at=now, record=(task, session))
+    _session(ops, session, "idle")
+
+    def built(*runs: int) -> None:
+        triage = {"stale": 0, "red": True, "checks": "failure", "rerun": [[run, 1] for run in runs]}
+        _checks(ops, repo, "failure", built=_now(ops), red=True, triage=triage)
+
+    built(77, 78)
+    _sweep(ops, _now(ops))
+    order = _state(ops, task).order
+    assert order is not None
+    assert (order.kind, order.runs) == ("rerun", ((77, 1), (78, 1)))
+    if unproven:
+        offered = "UPDATE hub.task_mode SET driver_state = jsonb_set(driver_state, '{order,unproven}', 'true')"
+        ops.desk.execute(f"{offered} WHERE task_id = %s", task)
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+    built(77)
+    assert _jobs(ops) == []  # no pass ran yet
+    _sweep(ops, _now(ops))
+    after = _state(ops, task).order
+    assert after is not None
+    assert (after.id, after.runs) == (order.id, ((77, 1),))
+    assert [item["id"] for item in _jobs(ops)] == [str(order.id)]
+
+
 @pytest.mark.parametrize("cause", ["push", "age", "failure"])
 def test_stale_facts_only_hide_a_job_for_the_rows(ops: Ops, cause: str) -> None:
     """Review 1 of #4539: any change of the pull request makes the kept facts stale until the next build. The passes

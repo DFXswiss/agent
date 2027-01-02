@@ -391,36 +391,39 @@ def rows_waited(
     connection: Connection, jobs: Collection[tuple[UUID, machine.State]], now: datetime, *, triage: bool
 ) -> set[UUID]:
     """The IDs of those jobs for the rows of the heavy runs (`machine.rows_job`) of the tasks' states whose head waits
-    for these rows alone by the facts the hub keeps at `now` (`checks_of`), and of those jobs `rerun` of which a run is
-    still red at the attempt the job names by these facts (`machine.proves`). The others of both are not listed. The
+    for these rows alone by the facts the hub keeps at `now` (`checks_of`), and of those jobs `rerun` whose runs are all
+    still red at the attempt the job names by these facts (`machine.stands`). The others of both are not listed. The
     next pass of the coordinator withdraws one whose head waits for anything else by fresh facts
     (`machine._rows_over`): a light check runs again or went red since, the verdict did not read, or the head moved;
-    and it ends one `rerun` whose retry has shown (`machine._rerun_over`). While the facts do not say it, the job stays
-    as it is and is listed again once they do (`machine.hidden`). One statement, and none without such a job; `triage`
-    is the switch `coordinator_check_triage`."""
+    and it ends one `rerun` whose retry has shown (`machine._rerun_over`) and takes the runs that are red no more out of
+    one of which a part is (`machine._renewed`). While the facts do not say it, the job stays as it is and is listed
+    again once they do (`machine.hidden`). One statement, and none without such a job; `triage` is the switch
+    `coordinator_check_triage`."""
     asked = [(task, state, order) for task, state in jobs if (order := state.order) is not None and proved(order)]
     if not asked:
         return set()
     params = ([one[0] for one in asked], [one[1].repo for one in asked], [one[1].number for one in asked])
-    found: dict[tuple[UUID, str, int, str], tuple[str, machine.Runs, tuple[datetime | None, datetime | None]]] = {}
+    found: dict[tuple[UUID, str, int, str], tuple[dict[str, Any] | None, datetime | None, datetime | None]] = {}
     for task, repo, number, head, proven, read, *built in connection.execute(_ROWS_NOW, params).fetchall():
         kept = built[1] if read and hubfacts.fresh((head, *built), now, repo=str(repo)) else None
-        red = triage_of(kept, triage)[0]
-        found[task, str(repo), int(number), str(head)] = (checks_of(kept, triage), red, (proven, built[3]))
+        found[task, str(repo), int(number), str(head)] = (kept, proven, built[3])
     waits: set[UUID] = set()
     for task, state, order in asked:
         key = (task, str(state.repo), cast(int, state.number), order.head)
-        ci, red, times = found.get(key, ("pending", (), (None, None)))
-        named = ci == "failure" and bool(set(order.runs) & set(red))
-        if (ci == machine.ROWS_OPEN) if machine.rows_job(order) else (named and machine.proves(order, *times)):
+        facts, proven_at, built_at = found.get(key, (None, None, None))
+        ci, red, unread = checks_of(facts, triage), triage_of(facts, triage)[0], rerun_unread(facts, triage)
+        if machine.rows_job(order):
+            stands = ci == machine.ROWS_OPEN
+        else:
+            stands = machine.stands(order, ci, red, (proven_at, built_at), unread=unread)
+        if stands:
             waits.add(order.id)
     return waits
 
 
 def proved(order: machine.Order) -> bool:
-    """The job `order` is listed only while the kept facts of its head still prove what it asks for (`rows_waited`); a
-    job `rerun` no longer once its wait for that proof is over (`machine.Order.unproven`)."""
-    return machine.rows_job(order) or (order.kind == machine.RERUN and not order.unproven)
+    """The job `order` is listed only while the kept facts of its head still say what it asks for (`rows_waited`)."""
+    return machine.rows_job(order) or order.kind == machine.RERUN
 
 
 def light_of(built: dict[str, Any] | None, repo: str, switches: Switches | None) -> tuple[str, ...]:

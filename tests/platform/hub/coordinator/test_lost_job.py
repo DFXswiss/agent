@@ -836,7 +836,7 @@ def test_a_lost_rerun_is_offered_at_once_and_hidden_until_facts_from_after_the_o
     over = step(replace(lost, **UNREAD), offered, late)
     for shown_ in (over, step(lost, over, late + 10 * MINUTE)):
         assert (order_of(shown_).id, order_of(shown_).unproven, shown_.hidden_since) == (first.id, True, None)
-        assert not store.proved(order_of(shown_))  # so the device gets it
+        assert machine.stands(order_of(shown_), "pending", (), (None, None), unread=False)  # so the device gets it
     assert not order_of(step(replace(lost, proven_at=NOW + late), over, late + MINUTE)).unproven
 
 
@@ -1070,7 +1070,7 @@ def test_a_rerun_no_session_got_is_hidden_until_a_run_of_it_is_proven_red(unknow
     for over in (late, step(found, late, end + 20 * MINUTE)):
         assert (order_of(over).id, order_of(over).unproven) == (order_of(first).id, True)
         assert (machine.hidden(found, over), over.hidden_since, over.wait_reason) == (False, None, None)
-        assert not store.proved(order_of(over))  # so the device gets it
+        assert machine.stands(order_of(over), "pending", (), (None, None), unread=False)  # so the device gets it
         assert State.of(over.json(NOW)) == over
     proven = step(red, late, end + 30 * MINUTE)
     assert (order_of(proven).id, order_of(proven).unproven) == (order_of(first).id, False)
@@ -1197,6 +1197,83 @@ def test_a_conflict_that_ends_without_a_new_head_leaves_a_hidden_rerun_its_retry
     waits = step(replace(red, **PENDING), step(red, State()), 5 * MINUTE)
     conflict = step(replace(red, **PENDING, mergeable="conflict"), waits, 10 * MINUTE)
     assert (order_of(conflict).kind, conflict.reran) == ("conflict", ())
+
+
+def _reoffered(end: str) -> tuple[machine.Facts, State]:
+    """A head without a review whose job `rerun` of two runs was lost and offered again at minute 20, hidden since the
+    facts are from before."""
+    red, given = _rerun_given(review1=None, review2=None)
+    ended: dict[str, Any] = {end: True}
+    lost = replace(red, proven_at=NOW + 18 * MINUTE, built_at=NOW + 20 * MINUTE, **ended)
+    offered = step(lost, given, 20 * MINUTE)
+    assert (order_of(offered).runs, machine.hidden(lost, offered)) == (((5, 1), (6, 1)), True)
+    return lost, offered
+
+
+DEFECTS = machine.Review(machine.DEFECTS, 51, NOW + 21 * MINUTE)
+
+
+@pytest.mark.parametrize("end", ["lost", "gone"])
+@pytest.mark.parametrize("proven", [False, True], ids=["hidden", "shown"])
+def test_what_happens_to_the_head_ends_a_rerun_offered_again_alike_hidden_or_shown(end: str, *, proven: bool) -> None:
+    """Red on the old state: hidden, it kept the run that had passed, so the proof for the other one gave the next
+    session both; shown, it stayed before the fix of the findings."""
+    lost, offered = _reoffered(end)
+    if proven:
+        lost = replace(lost, proven_at=NOW + 21 * MINUTE)
+        offered = step(lost, offered, 22 * MINUTE)
+        assert offered.hidden_since is None
+    first, at = order_of(offered), 25 * MINUTE
+    partly = step(replace(lost, rerun=((5, 1),)), offered, at)
+    assert (order_of(partly).id, order_of(partly).runs) == (first.id, ((5, 1),))
+    assert (partly.hidden_since is None) is proven
+    # the device waits for the pass that took the other run out, also where the job no longer waits for a proof
+    after = (NOW + 21 * MINUTE, None)
+    for one in (first, replace(first, unproven=True)):
+        assert not machine.stands(one, "failure", ((5, 1),), after, unread=False)
+    assert machine.stands(order_of(partly), "failure", ((5, 1),), after, unread=False)
+    for found, kind in (
+        (replace(lost, ci="success", rerun=()), "review_1"),
+        (replace(lost, review1=DEFECTS), "fix_checks"),
+        (replace(lost, mergeable="conflict"), "conflict"),
+    ):
+        assert order_of(step(found, offered, at)).kind == kind
+    other = order_of(step(replace(lost, head="d" * 40), offered, at))
+    assert (other.id != first.id, other.reoffered) == (True, 0)
+
+
+@pytest.mark.parametrize("end", ["lost", "gone"])
+def test_findings_that_arrive_with_the_proof_go_before_the_retry(end: str) -> None:
+    """Red on the old state: the proof ended the hiding in the same pass, so the retry was on offer before the fix."""
+    lost, offered = _reoffered(end)
+    both = step(replace(lost, proven_at=NOW + 22 * MINUTE, review1=DEFECTS), offered, 25 * MINUTE)
+    order = order_of(both)
+    assert (order.kind, order.comment_id, order.delivered_at, both.reran) == ("fix_checks", 51, None, ((5, 1), (6, 1)))
+    # the same for a first offer that was hidden until then; one on offer all the time stays, as before
+    red = replace(lost, lost=False, gone=False)
+    first = step(red, State())
+    waits = step(replace(red, **UNREAD), first, 5 * MINUTE)
+    assert order_of(step(replace(red, review1=DEFECTS), waits, 25 * MINUTE)).comment_id == 51
+    assert order_of(step(replace(red, review1=DEFECTS), first, 25 * MINUTE)).id == order_of(first).id
+
+
+@pytest.mark.parametrize("end", ["lost", "gone"])
+def test_a_job_for_a_light_check_offered_again_is_over_once_every_light_check_passed(end: str) -> None:
+    """Red on the old state: the checks passed after the offer, and the job stayed on offer in every further pass."""
+    red = led(review1=clean(1), ci="failure", helpers_read=True)
+    first = step(red, State())
+    ended: dict[str, Any] = {end: True}
+    lost = replace(red, **ended)
+    offered = step(lost, delivered(first), 26 * MINUTE)
+    assert (order_of(offered).kind, order_of(offered).reoffered, order_of(offered).delivered_at) == ("fix_checks", 1, None)
+    rows = order_of(step(replace(lost, ci=machine.ROWS_OPEN, rows_open=True), offered, 27 * MINUTE))
+    assert (rows.kind, rows.reason, rows.reoffered) == ("fix_checks", machine.ROWS_OPEN, 0)
+    assert order_of(step(replace(lost, ci="success"), offered, 27 * MINUTE)).kind == "review_2"
+    # not while nobody knows the checks, nor one for the findings of a review as well, nor a first offer, as before
+    assert order_of(step(replace(lost, **PENDING), offered, 27 * MINUTE)).id == order_of(offered).id
+    both = replace(offered, order=replace(order_of(offered), comment_id=51))
+    for kept in (both, first):
+        assert order_of(step(replace(lost, ci="success"), kept, 27 * MINUTE)).id == order_of(kept).id
 
 
 def test_a_chain_of_lost_reruns_without_a_proof_ends_with_the_last_offer() -> None:
