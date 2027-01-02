@@ -78,7 +78,8 @@ export function useLinks(org: string, wg: string, task: string | null, read = tr
   useEffect(() => {
     if (!read) return undefined;
     const options = { autoFix: true, again: true };
-    return watchQuery(app.store, wg, () => loadLinks(app.tasks, org, wg, task, false, options), true);
+    const again = (signal: AbortSignal) => loadLinks(app.tasks, org, wg, task, false, { ...options, signal });
+    return watchQuery(app.store, wg, again, true);
   }, [app, org, wg, task, read]);
   return { list, items, more, reload };
 }
