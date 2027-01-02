@@ -1,0 +1,16 @@
+{
+  "gate": {
+    "order": {
+      "id": "01930060-0000-7000-8000-000000000601",
+      "user": "01930060-0000-7000-8000-000000000602",
+      "agent": "01930060-0000-7000-8000-000000000603",
+      "action": "allow",
+      "task": "01930060-0000-7000-8000-000000000604",
+      "category": "shell",
+      "minutes": 30
+    },
+    "challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "expires": "2027-01-02T03:15:00.000Z",
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+}

@@ -372,6 +372,7 @@ READS: dict[str, Case] = {
     "vault list": "--wg {wg}",
     "vault held": "",
     "host confirm": "on",
+    "host local": "off",
     "host allow": "--task {task} --category shell --minutes 30",
     "host revoke": "--task {task}",
     "review verdicts": "--task {task}",

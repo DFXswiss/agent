@@ -171,6 +171,15 @@
           "type": "null"
         }
       ]
+    },
+    "gate": {
+      "type": "array",
+      "description": "ADR-5576: the orders of the owner's hosted orchestrator for the gate of this laptop that waited in the hub's memory, oldest first; only for the bridge on a computer of the owner and only when one waited. The bridge verifies each order's signature and the owner's certificate of its agent itself.",
+      "minItems": 1,
+      "maxItems": 16,
+      "items": {
+        "$ref": "me-host-put.request.json#/properties/gate"
+      }
     }
   },
   "required": [

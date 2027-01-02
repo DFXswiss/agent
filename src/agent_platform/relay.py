@@ -84,11 +84,10 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     # the person's own laptop (ADR-904 section 4). `host on`, `host off` and `host release` are no entry since
     # ADR-5429: they set the person's switch and release at the hub, which admits the hosted orchestrator there and
     # refuses the agent of every other session; `host on` there also serves the bridge of the orchestrator's own
-    # computer (ADR-5552). The gate from a session is open work, not yet opened (ADR-4749 section 4, D4): until a
-    # following pull request builds it the three commands of the gate stay here
-    ("host", "confirm"): "confirms a request on the person's own laptop: an approval of the person there",
-    ("host", "allow"): "allows a request on the person's own laptop: an approval of the person there",
-    ("host", "revoke"): "revokes an allowance on the person's own laptop: only the agent tool on that laptop",
+    # computer (ADR-5552). `host confirm`, `host allow` and `host revoke` are no entry since ADR-5576: in a session they
+    # send an order this agent signs for the gate of the person's laptop, which verifies and bounds it there. Whether
+    # that gate takes such orders at all is the person's own choice on that computer
+    ("host", "local"): "the person's own choice on the computer of the bridge: only the agent tool there sets it",
     ("vnc",): "opens the VNC viewer on the person's own computer (ADR-106 section 3b)",
     # the organization's KAS login (ADR-418 as amended on 2026-12-23, the owner's order "never to a session"): no
     # session reads, stores, moves or removes it, and its password is shown to the person only; the hub refuses its

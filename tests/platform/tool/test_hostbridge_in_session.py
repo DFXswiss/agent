@@ -2,7 +2,7 @@
 release of its person's bridge at the hub with the commands its person uses, and serves a bridge on its own computer.
 There the tool only takes and answers: every operation goes to the guest, which carries it out apart from the tool's
 account (`tests/platform/guest/orchestrator/test_bridge.py`, `tests/platform/guest_linux/test_bridge_linux.py`).
-Setting the gate of a laptop from a session is open work (ADR-4749 section 4, D4)."""
+The gate of a laptop from a session is an order the agent signs (ADR-5576, `test_hostorder.py`)."""
 
 from __future__ import annotations
 
@@ -238,10 +238,11 @@ def test_a_refused_command_never_reaches_the_guest(
 
 
 @pytest.mark.parametrize("argv", [["host", "confirm", "off"], ["host", "allow"], ["host", "revoke"]], ids=" ".join)
-def test_a_session_sets_no_gate_of_the_laptop(argv: list[str]) -> None:
-    """Today's state of the open work D4 (ADR-4749 section 4): the commands of the gate are not yet carried from a
-    session; the switch and the release are."""
-    assert relay.refused_in_session(argv) is True
+def test_a_session_runs_the_commands_of_the_gate(argv: list[str]) -> None:
+    """ADR-5576: the commands of the gate run in a session, as an order for the person's laptop
+    (`test_hostorder.py`); the person's choice on that computer does not."""
+    assert relay.refused_in_session(argv) is False
+    assert relay.refused_in_session(["host", "local", "on"]) is True
     assert relay.refused_in_session(["host", "on"]) is False
     assert relay.refused_in_session(["host", "off"]) is False
     assert relay.refused_in_session(["host", "release", "--wg", WG]) is False

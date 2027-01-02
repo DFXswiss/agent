@@ -1,0 +1,18 @@
+{
+  "enabled": true,
+  "request": null,
+  "gate": [
+    {
+      "order": {
+        "id": "01930060-0000-7000-8000-000000000601",
+        "user": "01930060-0000-7000-8000-000000000602",
+        "agent": "01930060-0000-7000-8000-000000000603",
+        "action": "confirm",
+        "state": "off"
+      },
+      "challenge": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "expires": "2027-01-02T03:15:00.000Z",
+      "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    }
+  ]
+}

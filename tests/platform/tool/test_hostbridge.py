@@ -68,6 +68,9 @@ class FakeAccount:
     """The paired account as the bridge uses it: its home and its calls to the hub (answered from `answers`; the hub's
     view of the bridge is switched on unless a test answers it otherwise)."""
 
+    agent_id = "0193002d-0000-7000-8000-0000000000a1"
+    user_id = "0193002d-0000-7000-8000-0000000000a2"
+
     def __init__(self, home: Home, answers: dict[tuple[str, str], Any] | None = None) -> None:
         self.home = home
         self.answers = {("GET", "/v1/me/host"): view(), **(answers or {})}
@@ -542,7 +545,7 @@ def test_the_bridge_serves_until_it_is_switched_off(
 ) -> None:
     handled: list[Any] = []
 
-    def handle(account: Any, environ: Any, request: Any, where: Path) -> str:
+    def handle(account: Any, environ: Any, request: Any, where: Path, trusted: Any = None) -> str:
         handled.append(request["operation_id"])
         if request["attempt"] == 2:
             raise PlatformError("hub_unreachable")

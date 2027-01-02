@@ -44,7 +44,10 @@ HOST_TAKE = "host_take"
 is the operation."""
 HOST_ANSWER = "host_answer"
 """The hosted orchestrator's recorded answer to a request it took (`POST /v1/me/host/answer`, ADR-5552)."""
-ACTS = frozenset({SCREEN_PASS, SCREEN_KEY, SCREEN_JOIN, HOST_SWITCH, HOST_RELEASE, HOST_TAKE, HOST_ANSWER})
+HOST_GATE = "host_gate"
+"""An order of the hosted orchestrator for the gate of the person's laptop (`PUT /v1/me/host` with `gate`, ADR-5576);
+the target is the order."""
+ACTS = frozenset({SCREEN_PASS, SCREEN_KEY, SCREEN_JOIN, HOST_SWITCH, HOST_RELEASE, HOST_TAKE, HOST_ANSWER, HOST_GATE})
 
 
 def acted(

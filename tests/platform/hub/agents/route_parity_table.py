@@ -260,8 +260,8 @@ ELSEWHERE: Mapping[str, str] = {
     "C2": "commands the tool does not offer; the hub's route is C1",
     "C3": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",
     "C4": "an operation a device registers, no writing route of a person; the person's own act is C1 and C2",
-    "D4": "the tool alone: the gate of a laptop set from the orchestrator's session; the routes of the bridge are open"
-    " to the hosted orchestrator (the cases `laptop_bridge` and `laptop_release`)",
+    "D4": "the guest alone: network for an operation of the orchestrator's bridge; the routes of the bridge are open to"
+    " the hosted orchestrator (the cases `laptop_bridge` and `laptop_release`)",
     "D7": "the tool alone",
     "D8": "the tool alone",
     "D9": "the reach of a support person's agent, no single writing route",

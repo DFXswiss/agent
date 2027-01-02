@@ -2,15 +2,98 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-host-put.request.json",
   "title": "PUT /v1/me/host request",
-  "description": "Body of PUT /v1/me/host (03-api.md section 4.1, ADR-904 section 4): the owner's agent tool switches the laptop bridge on or off; off ends every open request of the owner at once.",
+  "description": "Body of PUT /v1/me/host (03-api.md section 4.1, ADR-904 section 4): exactly one of enabled and gate. enabled: the owner's agent tool switches the laptop bridge on or off; off ends every open request of the owner at once. gate (ADR-5576): an order of the owner's hosted orchestrator for the gate of the owner's laptop, signed with the agent's own key; the hub records the act, passes the order to the laptop's bridge with its next poll and sets nothing on the laptop, which verifies and bounds the order itself.",
   "type": "object",
   "properties": {
     "enabled": {
       "type": "boolean"
+    },
+    "gate": {
+      "type": "object",
+      "properties": {
+        "order": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "user": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "agent": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "confirm",
+                "allow",
+                "revoke"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "enum": [
+                "on",
+                "off"
+              ]
+            },
+            "task": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "category": {
+              "type": "string",
+              "enum": [
+                "shell",
+                "files",
+                "applescript",
+                "browser"
+              ]
+            },
+            "minutes": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 480
+            }
+          },
+          "required": [
+            "id",
+            "user",
+            "agent",
+            "action"
+          ],
+          "additionalProperties": false
+        },
+        "challenge": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "expires": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "order",
+        "challenge",
+        "expires",
+        "sig"
+      ],
+      "additionalProperties": false
     }
   },
-  "required": [
-    "enabled"
+  "oneOf": [
+    {
+      "required": [
+        "enabled"
+      ]
+    },
+    {
+      "required": [
+        "gate"
+      ]
+    }
   ],
   "additionalProperties": false
 }

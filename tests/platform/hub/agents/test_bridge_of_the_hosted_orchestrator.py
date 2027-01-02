@@ -10,10 +10,11 @@ serves on its own computer (ADR-5552), each taking and each recorded answer its 
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
 
-from agent_hub.hostbridge import routes, service
+from agent_hub.hostbridge import gates, routes, service
 from tests.platform.hub.agents.route_parity_stage import Stage, staged
 
 
@@ -182,6 +183,79 @@ def test_an_orchestrator_revoked_while_it_takes_or_answers_changes_nothing(
         assert (answer.status_code, answer.json()["error"]) == (401, "key_revoked")
         assert handed == []
         assert (proofs(stage), told(stage)) == before
+
+
+ORDER = "01930060-0000-7000-8000-000000000601"
+
+
+def gate(stage: Stage, **changes: Any) -> dict[str, Any]:
+    """An order of the stage's agent for the gate of its person's laptop, in the form the hub passes on. The hub reads
+    who sent it; the laptop verifies the signature (`tests/platform/tool/test_hostorder.py`)."""
+    order = {"id": ORDER, "user": stage.person.id, "agent": stage.agent.id, "action": "confirm", "state": "off"}
+    return {
+        "gate": {
+            "order": {**order, **changes},
+            "challenge": "A" * 43,
+            "expires": "2027-01-02T03:15:00.000Z",
+            "sig": "A" * 86,
+        }
+    }
+
+
+def test_the_hosted_orchestrator_sends_an_order_for_the_gate_of_its_persons_laptop() -> None:
+    """ADR-5576: the order is the agent's own act, recorded with agent and person and told to the person; it waits in
+    the hub's memory for the laptop's bridge and changes nothing at the hub. A revoked agent of the person, another
+    user's agent and the agent of an ordinary session send the request first, and none of them passes."""
+    with staged("writer", "hosted", others=True) as stage:
+        others = stage.client.others
+        assert others is not None
+        others.session_refused = True
+        client, person = stage.actor.browser, UUID(stage.person.id)
+        gates.GATES.take(person, stage.hub.clock())
+        sent = gate(stage)
+        answer = client.put("/v1/me/host", json=sent)
+        assert (answer.status_code, answer.json()["enabled"]) == (200, False)
+        assert others.passed == []
+        assert proofs(stage) == [proof(stage, "host_gate", ORDER)]
+        assert told(stage) == [f"agent_act:{stage.agent.id}:host_gate:{ORDER}"]
+        assert gates.GATES.take(person, stage.hub.clock()) == [sent["gate"]]
+        assert rows(stage, "SELECT count(*) FROM hub.host_bridge") == [(0,)]
+        # an order that names another agent or person, and a body with both or neither, is no order
+        wrong = [gate(stage, agent=stage.person.id), gate(stage, user=stage.agent.id), {}, {**sent, "enabled": True}]
+        for body in wrong:
+            assert client.put("/v1/me/host", json=body).status_code == 400
+        assert gates.GATES.held() == 0
+        assert len(proofs(stage)) == 1
+
+
+def test_the_agent_on_the_persons_computer_sets_its_gate_there_and_sends_no_order() -> None:
+    with staged("writer", "local") as stage:
+        answer = stage.actor.browser.put("/v1/me/host", json=gate(stage))
+        assert (answer.status_code, answer.json()["detail"]) == (403, {"reason": "gate_on_this_computer"})
+        assert gates.GATES.held() == 0
+        assert proofs(stage) == []
+        assert told(stage) == []
+
+
+def test_an_orchestrator_revoked_while_it_sends_an_order_leaves_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    with staged("writer", "hosted") as stage:
+        real = service.view
+
+        def revoked_meanwhile(*args: Any, **kwargs: Any) -> Any:
+            found = real(*args, **kwargs)
+            with stage.hub.pool.connection() as connection:
+                connection.execute(
+                    "UPDATE hub.agent SET state = 'revoked', revoked_at = %s WHERE id = %s",
+                    (stage.hub.clock(), stage.agent.id),
+                )
+            return found
+
+        monkeypatch.setattr(service, "view", revoked_meanwhile)
+        answer = stage.actor.browser.put("/v1/me/host", json=gate(stage))
+        assert (answer.status_code, answer.json()["error"]) == (401, "key_revoked")
+        assert gates.GATES.held() == 0
+        assert proofs(stage) == []
+        assert told(stage) == []
 
 
 @pytest.mark.parametrize("path", ["/v1/me/host", "/v1/workgroups/{wg}/host"])

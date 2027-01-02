@@ -58,7 +58,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import IO, Any, cast
 
-from agent_platform import eventio, hostchrome, hostgate, refusals
+from agent_platform import eventio, hostchrome, hostgate, hostorder, refusals
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError, unanswered
@@ -698,8 +698,15 @@ def describe(request: Mapping[str, Any], params: Mapping[str, Any], home: Home |
 # --- the loop --------------------------------------------------------------------------------------------------------
 
 
-def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, Any], user_home: Path) -> str:
-    """Carry out one request the bridge took and answer it; the outcome (`ok` or the reason)."""
+def handle(
+    account: Account,
+    environ: Mapping[str, str],
+    request: Mapping[str, Any],
+    user_home: Path,
+    trusted: frozenset[str] | None = None,
+) -> str:
+    """Carry out one request the bridge took and answer it; the outcome (`ok` or the reason). `trusted`: the agents
+    whose entries of the gate count (`gate_orders`; None: the gate names no agent)."""
     home = account.home
     hosted = relay_path() is not None
     watch = hostgate.OffWatch(home, None if hosted else lambda: watched_hub_on(account))
@@ -720,8 +727,8 @@ def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, A
             # from this account
             result = hosted_operation(request, params)
         else:
-            permitted = hostgate.permitted(settings, str(request["task_id"]), request["type"], _now())
-            if settings.confirm and not permitted:
+            permitted = hostgate.permitted(settings, str(request["task_id"]), request["type"], _now(), trusted)
+            if hostgate.asks(settings, _now(), trusted) and not permitted:
                 said = hostgate.ask(home, environ, describe(request, params, home), watch=watch)
                 if said != hostgate.ALLOW:
                     raise Refusal(hostgate.OFF if said == hostgate.OFF else "denied")
@@ -956,10 +963,11 @@ def serve(
             reason = "switched_off"
             close_tab()
             break
+        trusted = gate_orders(account, found)  # before the request: a revoked agent's entries are gone by then
         request = found.get("request")
         if isinstance(request, dict) and _request_ok(request):
             try:
-                outcome = handle(account, environ, request, owner_home)
+                outcome = handle(account, environ, request, owner_home, trusted)
             except PlatformError:
                 if once:
                     raise
@@ -1065,6 +1073,11 @@ def _release(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def _confirm(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """`host confirm on|off`. On the computer of the bridge it is the owner's own setting, without an end. In a
+    session (the person's hosted orchestrator, ADR-5576) it is an order for the person's laptop, signed by this agent
+    (`hostorder.send`): its `off` ends there after `hostgate.MAX_PERMISSION_MINUTES` at the latest."""
+    if relay_path() is not None:
+        return hostorder.send(account, {"action": "confirm", "state": args.state}, _now())
     settings = hostgate.load(account.home)
     settings.confirm = args.state == "on"
     hostgate.save(account.home, settings)
@@ -1074,13 +1087,38 @@ def _confirm(account: Account, args: Any, context: Context) -> dict[str, Any]:
 def _allow(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if not is_uuid7(args.task):
         raise PlatformError("invalid_argument", reason="task")
-    return hostgate.permit(account.home, args.task, args.category, args.minutes, _now())
+    if relay_path() is not None:
+        if not 1 <= args.minutes <= hostgate.MAX_PERMISSION_MINUTES:
+            raise PlatformError("invalid_argument", reason="minutes")
+        fields = {"action": "allow", "task": args.task, "category": args.category, "minutes": args.minutes}
+        return hostorder.send(account, fields, _now())
+    return hostgate.permit(account.home, args.task, args.category, args.minutes, _now(), account.agent_id)
 
 
 def _revoke(account: Account, args: Any, context: Context) -> dict[str, Any]:
     if args.task is not None and not is_uuid7(args.task):
         raise PlatformError("invalid_argument", reason="task")
+    if relay_path() is not None:
+        fields = {"action": "revoke", **({} if args.task is None else {"task": args.task})}
+        return hostorder.send(account, fields, _now())
     return {"revoked": hostgate.revoke(account.home, args.task)}
+
+
+def _local(account: Account, args: Any, context: Context) -> dict[str, Any]:
+    """`host local on|off`: the owner's choice that this computer's gate is changed on this computer only."""
+    return hostgate.set_local_only(account.home, args.state == "on")
+
+
+def gate_orders(account: Account, found: Mapping[str, Any]) -> frozenset[str] | None:
+    """With each answer of a poll on the person's computer: the orders of the person's hosted orchestrator for this
+    gate and the agents whose entries count (`hostorder.receive`). Whatever fails here, no entry of another agent
+    counts for this answer's request and the bridge goes on."""
+    if relay_path() is not None:
+        return None  # the orchestrator's own computer has no gate (ADR-5552)
+    try:
+        return hostorder.receive(account, found, _now())
+    except Exception:
+        return frozenset()
 
 
 def register(tree: Tree) -> None:
@@ -1157,3 +1195,12 @@ def register(tree: Tree) -> None:
         words="widerrufen entziehen revoke " + words,
     )
     sub.add_argument("--task", help="the task ID")
+    sub = tree.command(
+        group,
+        "local",
+        _local,
+        "change this computer's gate on this computer only (on) or also by your hosted orchestrator (off, the default)",
+        example="agent-platform host local on",
+        words="lokal nur hier local gate schranke " + words,
+    )
+    sub.add_argument("state", choices=("on", "off"))

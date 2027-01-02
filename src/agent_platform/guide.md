@@ -2473,6 +2473,7 @@ agent-platform host off                         # stop at once: a running comman
 agent-platform host confirm on                  # ask before every operation (the default); `off` stops asking
 agent-platform host allow --task <task_id> --category shell --minutes 30   # no question for this task's commands
 agent-platform host revoke --task <task_id>     # end its standing permissions (no --task: all of them)
+agent-platform host local on                    # change this computer's gate on this computer only (`off`: the default)
 ```
 
 Your hosted orchestrator runs `host on`, `host off`, `host release` and `host status` from its session too (ADR-5429):
@@ -2481,8 +2482,11 @@ own computer (ADR-5552).
 A session's `host.exec` and `host.file` then run there without a question, in an account of
 their own with one work directory of 1 GiB that stays (`~/` is that directory), without network and without sight of
 the orchestrator's tool and key; every other operation type is answered `failed` there.
-Setting the gate (`confirm`, `allow`, `revoke`) runs on your computer; from the hosted orchestrator it is open work
-(ADR-4749 section 4, D4).
+Your hosted orchestrator also sets the gate of your laptop (ADR-5576): its `host confirm`, `host allow` and
+`host revoke` send an order it signs, which your laptop verifies and applies with its next poll.
+What it switches off ends after 480 minutes at the latest, every entry names the agent that set it, and revoking that
+agent removes its entries; your own `host confirm off` has no end and is not changed by it.
+`agent-platform host local on` on your laptop keeps its gate to that computer alone: then no such order is taken.
 
 With the bridge on, a session of one of your own tasks can act on this computer: `host.exec` runs a command in your
 account (`request_operation {type: "host.exec", params: {command, cwd?, timeout_seconds?, stdin?, wait_seconds?}}`)

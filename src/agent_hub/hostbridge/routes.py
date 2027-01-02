@@ -8,7 +8,9 @@
   again with the same body (the hub, not the device, decides how long the request lives: `service.TAKE`,
   `service.ANSWER` and the session's `wait_seconds`).
 - `GET /v1/me/host` (`user`): the caller's bridge (switch, last poll, connected, releases).
-- `PUT /v1/me/host` (`user`, the user's personal agent or hosted orchestrator): `agent-platform host on|off`.
+- `PUT /v1/me/host` (`user`, the user's personal agent or hosted orchestrator): `agent-platform host on|off`; with
+  `gate` instead of `enabled` an order of the hosted orchestrator for the gate of the user's laptop (`_gate`, ADR-5576),
+  handed to the laptop's bridge with its next poll.
 - `POST /v1/me/host/poll` (`user`, the user's personal agent or hosted orchestrator): the bridge's long poll; it holds
   up to `HOLD` seconds until a request of the user waits and hands it over with its sealed parameters (`service.poll`;
   `relay: true` names a bridge that takes them).
@@ -49,7 +51,7 @@ from agent_hub.auth.fields import Uuid7
 from agent_hub.auth.keys import Principal
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
-from agent_hub.hostbridge import service
+from agent_hub.hostbridge import gates, service
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.notifications import rules
@@ -78,11 +80,37 @@ class DeviceRequest(BaseModel):
     the hub's memory (`relay`)."""
 
 
-class SwitchRequest(BaseModel):
-    """Body of `PUT /v1/me/host`."""
+class GateOrder(BaseModel):
+    """What an order for the gate of the person's laptop names (`agent_platform.hostorder`). The hub reads who sent it
+    and passes it on; the laptop verifies and bounds it."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    enabled: bool
+    id: Uuid7
+    user: Uuid7
+    agent: Uuid7
+    action: Literal["confirm", "allow", "revoke"]
+    state: Literal["on", "off"] | None = None
+    task: Uuid7 | None = None
+    category: Literal["shell", "files", "applescript", "browser"] | None = None
+    minutes: int | None = Field(default=None, ge=1, le=480)
+
+
+class Gate(BaseModel):
+    """An order with the agent's own signature over it (`agent_runner.crypto.agent.act_text`, act `host_gate`)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    order: GateOrder
+    challenge: str = Field(min_length=43, max_length=43, pattern=r"^[A-Za-z0-9_-]+$")
+    expires: str = Field(min_length=24, max_length=24)
+    sig: str = Field(min_length=86, max_length=86, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class SwitchRequest(BaseModel):
+    """Body of `PUT /v1/me/host`: exactly one of `enabled` (the switch) and `gate` (an order for the laptop's gate)."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool | None = None
+    gate: Gate | None = None
 
 
 class PollRequest(BaseModel):
@@ -194,10 +222,35 @@ def _switch(context: HubContext, principal: Principal, enabled: bool) -> dict[st
     return found
 
 
+def _gate(context: HubContext, principal: Principal, gate: Gate) -> dict[str, Any]:
+    """An order of the person's hosted orchestrator for the gate of the person's laptop (ADR-5576): the agent's own
+    act (`host_gate`, the target the order), decided inside the transaction, audited with agent and person and told to
+    the person. The order then waits in memory for the laptop's next poll (`gates`); the hub sets nothing on the
+    laptop."""
+    user, agent = _agent(principal)
+    order = gate.order
+    if order.user != str(user) or order.agent != str(agent):
+        raise HubError("request_invalid", detail={"pointers": ["/gate/order"]})
+    now = context.clock()
+    with context.pool.connection() as connection, connection.transaction():
+        if service.require_owners(connection, user, agent):
+            # the agent on a computer of the person sets that computer's gate there, never through the hub
+            raise HubError("forbidden", detail={"reason": "gate_on_this_computer"})
+        found = service.view(connection, user, now)
+        told = ownact.acted(connection, principal, ownact.HOST_GATE, order.id, now)
+    gates.GATES.put(user, gate.model_dump(exclude_none=True), now)
+    rules.publish_rows(told, context.pool)
+    return found
+
+
 @router.put("/v1/me/host", auth="browser", right="user")
 async def put_host(context: Context, principal: CurrentPrincipal, body: SwitchRequest) -> dict[str, Any]:
     _agent(principal)
-    return await asyncio.to_thread(_switch, context, principal, body.enabled)
+    if (body.enabled is None) == (body.gate is None):
+        raise HubError("request_invalid", detail={"pointers": ["/enabled", "/gate"]})
+    if body.gate is not None:
+        return await asyncio.to_thread(_gate, context, principal, body.gate)
+    return await asyncio.to_thread(_switch, context, principal, body.enabled is True)
 
 
 def _poll(context: HubContext, principal: Principal, relayed: bool) -> dict[str, Any]:
@@ -214,6 +267,11 @@ def _poll(context: HubContext, principal: Principal, relayed: bool) -> dict[str,
                 told = ownact.acted(connection, principal, ownact.HOST_TAKE, found["request"]["operation_id"], now)
         service.handed(found)  # only once the request is marked taken and audited for good
     rules.publish_rows(told, context.pool)
+    if own and found["enabled"]:
+        # the bridge on a computer of the person: the orders of the person's hosted orchestrator for its gate
+        orders = gates.GATES.take(user, now)
+        if orders:
+            found = {**found, "gate": orders}
     return found
 
 
@@ -223,7 +281,7 @@ async def post_poll(context: Context, principal: CurrentPrincipal, body: PollReq
     until = time.monotonic() + HOLD
     while True:
         found = await asyncio.to_thread(_poll, context, principal, body.relay is True)
-        if found["request"] is not None or not found["enabled"] or time.monotonic() >= until:
+        if found["request"] is not None or "gate" in found or not found["enabled"] or time.monotonic() >= until:
             return found
         await asyncio.sleep(STEP)
 

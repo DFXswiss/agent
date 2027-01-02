@@ -106,9 +106,7 @@ OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("register",): "registering this computer's agent (ADR-1750 section 2)",
     ("recover",): "taking the account to this computer (ADR-1750 section 2)",
     ("passkey", "add"): "a WebAuthn ceremony of the person's authenticator in the person's browser; no agent adds one",
-    ("host", "confirm"): "a confirmation on the person's own laptop (ADR-1750 section 2)",
-    ("host", "allow"): "an allowance on the person's own laptop (ADR-1750 section 2)",
-    ("host", "revoke"): "an allowance on the person's own laptop (ADR-1750 section 2)",
+    ("host", "local"): "the person's choice, on the computer of the bridge, whether its gate takes orders (ADR-5576)",
     ("claude",): "the Claude Code login and service of this computer (ADR-1750 section 2)",
     ("program", "login"): "a program login of this computer (ADR-1750 section 2)",
     ("vault", "telegram"): "a Telegram sign-in with this computer's terminal (ADR-1750 section 2)",
@@ -187,7 +185,7 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         " confirmation, another session's agent not (E-72)",
     ),
     "hostbridge/routes.py": (
-        5,
+        6,
         "the laptop bridge admits the agent on the person's computer and the hosted orchestrator alike: the switch and "
         "the release (ADR-5429), taking and answering a request (ADR-5552); a session rule (E-72) for every other one",
     ),
