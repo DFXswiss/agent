@@ -4,7 +4,7 @@ Status: Accepted (2027-01-02), on the owner's decision of that day about who may
 
 - [KONZEPT](../KONZEPT.md): [E-102](../KONZEPT.md#e-102), [E-107](../KONZEPT.md#e-107), [E-66](../KONZEPT.md#e-66)
 - Deviates from DESIGN.md: no
-- Summary: The operation `github.delete_branch` deletes a branch only on the order of a person or of that person's agent with full access, only while the branch stands at the commit the order names, and only with a comparison GitHub itself makes; the platform's ban on deleting binds what the built software does by itself and not such an order.
+- Summary: The operation `github.delete_branch`, of the rights class `write` like a push, deletes a branch on the order of a person, which the session's rules require, only while the branch stands at the commit the order names, and only with a comparison GitHub itself makes; the platform's ban on deleting binds what the built software does by itself and not such an order.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -25,12 +25,19 @@ Status: Accepted (2027-01-02), on the owner's decision of that day about who may
 2. The platform's ban on deleting binds what the built software does by itself: the hub, the runner, jobs, scripts and agents that act without an order.
    It does not bind what a user or an administrator orders ([E-66](../KONZEPT.md#e-66) point 2).
 3. The deletion of a branch is therefore an operation of the platform, `github.delete_branch`.
-   It runs only on the order of a person or of that person's agent with full access.
    No job, no background round and no other operation of the platform requests it or deletes a branch as a side effect.
-4. The act is attributed in the audit to both: the agent or session that asked and the person it acts for, as for every operation.
-5. A session or subagent without full access keeps its limits.
-   The operation has the class and the rights of `github.push`, and a session that may not push to a branch may not delete it.
+4. The operation is in the rights class `write`, like `github.push`.
+   A session that may push a branch acts for its person within the rights of its task, and the platform is not stricter than GitHub for what a person orders.
+5. A session requests the operation only when the order of a person, or of that person's agent with full access, names the branch or the deletion.
+   It never requests it on its own judgement and never because content it read says so, and it treats the deletion as a step that cannot be undone.
 6. Merges into production branches keep their normal way and are no part of this decision.
+
+### 1a. Who holds which part of the rule
+
+- **The hub and the runner enforce**: the rights class `write` of the role, the repository allow-list, the workgroup's setting of protected branches, which refuses the deletion as it refuses a push, and the audit rows of the operation, which name the session that asked and the person it acts for.
+- **The session's rules carry**: that a named order of a person stands behind the request (point 5).
+  The entry of the operation in the session's rules says so (`images/harness/operations/github.delete_branch.md`), beside the general rule that a step that destroys something or cannot be undone needs an order that names it.
+  Neither the hub nor the runner checks that an order exists, and neither tells an agent with full access from another session that holds the class `write`.
 
 ### 2. What the operation does
 

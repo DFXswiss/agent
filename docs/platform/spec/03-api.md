@@ -9536,7 +9536,7 @@ original released its slot (`failed`, `expired`), or with other content (e.g. an
     what GitHub refuses (a protected branch, the default branch, a missing right) ⇒ `upstream_error`, non-retryable, with GitHub's own reason unchanged; an unreachable GitHub, a `429`, a `5xx` and a deletion without an answer while the branch is still there ⇒ `upstream_error`, retryable;
     a deletion that took effect while its attempt ended retryable is a success of the operation's next attempt, with the pull requests read before, never `not_found`;
     a branch is never deleted without a comparison of its head made at GitHub itself;
-    the operation runs only on the order of a person or of that person's session, never by a job of the platform itself (ADR-5610)
+    no job of the platform requests the operation, and a session requests it only on a person's order that names the branch or the deletion, which the session's rules carry and the hub does not check (ADR-5610)
 - Type: `github.commit`
   - Params: `{repo,branch,message,paths?,github_identity?,author?,committer?,co_authors?,signing?,merge?,decisions?,allow_empty?}`
   - Formal checks (runner): allow-list (when set); branch not protected; message 1–4096 chars without a trailer-like line `co-authored-by:`, `signed-off-by:` or `committed-by:` (any case, leading spaces allowed;
