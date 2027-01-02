@@ -1552,9 +1552,9 @@ def test_what_follows_a_moved_item_is_only_compared(harness: Harness, kind: str,
             assert "runner.sync item_moved origin_seq=3 to=6\n" in env.log()
             push, ends = env.hub.outbox, list[dict[str, Any]]()
 
-            def watching(sent_body: Any) -> tuple[int, dict[str, Any]]:
-                ends.extend(item for item in sent_body["items"] if item["origin_seq"] == NEVER)
-                return push(sent_body)
+            def watching(body: Any) -> tuple[int, dict[str, Any]]:
+                ends.extend(item for item in body["items"] if item["origin_seq"] == NEVER)
+                return push(body)
 
             env.hub.outbox = watching  # type: ignore[method-assign]
             if restored:
