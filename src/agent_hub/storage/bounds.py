@@ -1355,6 +1355,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261225031248_subscription_usage_hour)",
         ),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
+        "cache_usage": (
+            "record",
+            "the prompt cache measurement per session, hour, model, gap, change of the subscription and cache lifetime"
+            " (20270102104500_cache_usage)",
+        ),
         "token_usage_person_day": (
             "record",
             "the sums of token_usage per organization and person, twelve rows per day with use, one per minute an hour"

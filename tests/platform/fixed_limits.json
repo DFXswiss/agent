@@ -1602,6 +1602,7 @@
    "MAX_NAMES": "open"
   },
   "src/agent_hub/outbox/bodies.py": {
+   "MAX_CACHE_ROWS": "answer",
    "MAX_INT4": "integer",
    "MAX_ITEMS": "page",
    "MAX_PARTS": "answer",
@@ -2082,6 +2083,9 @@
   },
   "src/agent_hub/subscriptions/addresses.py": {
    "MAX_WRITE": "answer"
+  },
+  "src/agent_hub/subscriptions/cache.py": {
+   "ORG_ROWS_MAX": "page"
   },
   "src/agent_hub/subscriptions/history.py": {
    "MAX_POINTS": "page"
@@ -7513,6 +7517,7 @@
    "/$defs/body_runtime/oneOf/1/properties/ticks/items/items/maximum": "time",
    "/$defs/body_runtime/oneOf/1/properties/ticks/items/maxItems": "answer",
    "/$defs/body_runtime/oneOf/1/properties/ticks/maxItems": "answer",
+   "/$defs/body_usage/properties/cache/maxItems": "answer",
    "/$defs/body_usage/properties/parts/maxItems": "answer",
    "/$defs/body_vm_state/properties/cpus/maximum": "integer",
    "/$defs/job_memory_point/items/anyOf/0/maximum": "integer",

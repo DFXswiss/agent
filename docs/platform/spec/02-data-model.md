@@ -3935,6 +3935,16 @@ The backup exports none of them: a restored hub projects its audit again.
     the migration took the rows of `subscription_usage` over slot by slot (no cost, the session's model).
     Read per organization and span by `GET /v1/orgs/{org}/usage/hours` for the hours that are not in the day rows (ADR-2880)
     For a session of an admin's private organization, while the switch `admin_private_accesses` is on, a record released to an organization its owner is an active admin of counts as a record released to the session's organization (ADR-1907).
+- Table: `cache_usage`
+  - Columns: (`session_id`,`slot`,`model_id`,`gap`,`changed`,`ttl`) PK; `session_id` uuid, `slot` timestamptz (a full UTC hour), `model_id` text (≤ 200, `''`: none known), `gap` CHECK in (`first`,`lt5m`,`5m_60m`,`gt60m`), `changed` CHECK in (`yes`,`no`,`unknown`), `ttl` CHECK in (`none`,`5m`,`1h`,`mixed`), `org_id`, `task_id` uuid, `requests`, `cache_read_tokens`, `cache_write_tokens`, `cache_write_5m_tokens`, `cache_write_1h_tokens` (bigint ≥ 0);
+    index (`org_id`,`slot`)
+  - Notes: the prompt cache measurement of every session per hour, model, gap, change of the subscription and cache lifetime (contract change CACHE-LIFETIME, hub migration `20270102104500_cache_usage`).
+    Every row of the `cache` of a `usage` item adds its counts, in the transaction of the item's counters and in one statement per push (`agent_hub.subscriptions.cache`).
+    `gap` is the time from the sending of the session's previous accepted model request to the sending of this one, `changed` whether another subscription record served it than the one before (`unknown`: a first request, or a record the gateway could not name), `ttl` the cache lifetime the request asked for.
+    `cache_write_5m_tokens` and `cache_write_1h_tokens` are the parts of `cache_write_tokens` the provider reported per lifetime, both 0 where it reports no split.
+    The rows are a measurement beside the billing: no charge, limit or other counter reads them, and an item without `cache` adds none.
+    A row names no subscription record and no kind of one, so the rule is the same for every subscription kind (KONZEPT E-100).
+    Read per session by `GET /v1/sessions/{session}/cache` and per organization and span by `GET /v1/orgs/{org}/usage/cache`.
 - Tables: `token_usage_person_day`, `token_usage_access_day` (ADR-2880, hub migration `20261226115432_usage_day`)
   - Columns: `org_id`, `user_id` or `access` (the values of `token_usage`), `minute` smallint (0 to 55 in steps of 5), `day` date, `h0` to `h23` bigint; PK (`org_id`, `minute`, `day`, `user_id`) and (`org_id`, `minute`, `day`, `access`)
   - Notes: the tokens of `token_usage` in the 24 hours from `day` 00:00 UTC plus `minute` on, written by the job `subscriptions.sum_usage_days` alone; read by `GET /v1/orgs/{org}/usage/hours`.
@@ -4654,7 +4664,7 @@ turns a delete of the previous hub code into nothing; `ui_health_slot` has the s
   - Tables (ADR-1316 P8): `pr_link_outcome_compare_cycle` (the newest complete cycle of the job `contexts.pr_outcomes_compare`, `20261223040233_pr_outcome_compare`)
 - Class: `additive`
   - Meaning: an update only adds
-  - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`),
+  - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `cache_usage` (`20270102104500_cache_usage`), `reservation_counter`, `cost_hour` (ADR-1010), `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`),
     `credit_origin` (every change is a `credit_entry` or a `charge_cover`, ADR-1104),
     `referral_earning` (a day row only adds until it is booked; every source is in `charge_cover` or `referral_paid`, ADR-1104), `ui_health_daily`, `ui_health_slot`, `github_delivery_count` (`0100_github_webhooks`), `github_hook_delivered` (a delivery is only added and the newest time only raised, `20261222203238_github_hook_delivered`), `github_budget_count` (counts and holds add up,
     the longer hold and the limit and remaining of the word with the most used win) and `github_budget_window` (sessions are only added; both `20261212160512_github_budgets`), `github_budget_hour` and `github_quota_wait` (counts and waits add up; both `20261221151506_github_capacity`, ADR-1914), `github_call_hour` and `github_task_hour` (requests add up; both `20261221151507_github_breakdown`),
