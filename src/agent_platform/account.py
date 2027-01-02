@@ -48,6 +48,7 @@ from agent_platform import refusals
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient, segment
 from agent_platform.state import Home
+from agent_platform.stepmemory import StepMemory
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import wrap as wrap_format
 from agent_runner.crypto.encoding import b64u_decode, parse_json
@@ -203,6 +204,8 @@ class Account:
     before_write: bool = False
     """Within `fresh_reads`: the reads are the re-read right before a write, so a hub that refuses to read a kind of
     ADR-455 (`request_invalid`) is `hub_outdated`, never "no data" a write would build on."""
+    steps: StepMemory | None = None
+    """Within `unattended`: what sends the writes, so that none of them holds the command."""
 
     @classmethod
     def open(cls, home: Home, platform_root: str | None = None) -> Account:
@@ -367,10 +370,11 @@ class Account:
         return found
 
     def call(self, method: str, path: str, body: object | None = None) -> dict[str, Any]:
-        if self._reads is None:
-            return self.client.call(method, path, body)
-        if method != "GET":
+        if method != "GET" and self._reads is not None:
             self._reads.clear()  # a read after a write must see it
+        if method not in ("GET", "HEAD") and self.steps is not None:
+            return self.steps.send(method, path, body)
+        if method != "GET" or self._reads is None:
             return self.client.call(method, path, body)
         if path not in self._reads:
             self._reads[path] = self.client.call(method, path, body)
@@ -421,6 +425,18 @@ class Account:
             yield
         finally:
             self.client.wait_rate = before
+
+    @contextlib.contextmanager
+    def unattended(self) -> Iterator[None]:
+        """Within: the writes are the tool's own upkeep, not the act the caller asked for. One that needs the person's
+        confirmation fails at once instead of waiting for the decision, and one the person is already asked about is not
+        sent again (`agent_platform.stepmemory`, ADR-5858). Nested, the outer block stays."""
+        outer = self.steps
+        self.steps = outer or StepMemory(self.home, self.agent_id, self.client)
+        try:
+            yield
+        finally:
+            self.steps = outer
 
     @contextlib.contextmanager
     def until(self, in_time: Callable[[float], None]) -> Iterator[None]:

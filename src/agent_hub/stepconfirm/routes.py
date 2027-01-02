@@ -26,9 +26,11 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.stepconfirm import person
+from agent_hub.stepconfirm.state import router as state_router
 from agent_hub.workgroups.routes import path_id
 
 router = HubRouter()
+router.routes.extend(state_router.routes)  # `GET /v1/me/step-confirmations/{confirmation_id}`
 PATH = "/v1/me/step-confirmations"
 
 

@@ -4014,6 +4014,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.push_subscriptions": {"properties": {}, "required": []},
     "read.me.quotas": {"properties": {}, "required": []},
     "read.me.release_reviews": {"properties": {}, "required": []},
+    "read.me.step_confirmation": {"properties": {}, "required": []},
     "read.me.step_confirmations": {"properties": {}, "required": []},
     "read.me.subscriptions": {"properties": {}, "required": []},
     "read.me.subscriptions.summary": {"properties": {}, "required": []},

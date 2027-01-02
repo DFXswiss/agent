@@ -548,6 +548,10 @@ For an act on GitHub the person sees the act whole (`act`), and the confirmation
 The hosted orchestrator also needs it for an entry that makes an admin of an organization (ADR-1528 section 3), and the person then sees `makes_admin` and, except for an invitation, the `account`; any other agent paired to a session is refused such an entry (`403 forbidden`, `human_only`).
 A declined request is refused `403 forbidden` (`confirmation_declined`) until it expires; an agent paired to a session that is not the hosted orchestrator keeps the refusal of these steps, and an account without a passkey keeps the behaviour without the switch.
 `GET /v1/me/step-confirmations` lists the open ones for the web client and every agent of the user, and `agent-platform confirmations list|decline` reads and declines them.
+The agent tool waits for the decision of a command whose own act is the step, at most five minutes, and reads it with `GET /v1/me/step-confirmations/{confirmation_id}`.
+It sends the identical request once more only when that one is `confirmed`; a declined, expired or undecided one ends the command without a second request (ADR-5858).
+With a hub from before that read (`404 not_found`) it repeats only when the confirmation left the list of the open ones before its `expires_at`.
+A step of the tool's own upkeep holds no command (§8.4).
 
 ## 7. Audit
 Actions (new): `agent.confirm` (actor user, target agent), `agent.claim` (actor user, `agent_id` set), `agent.revoke`
@@ -1441,6 +1445,12 @@ the user may send and the `CK` check; after it, catch-up wrapping of every org; 
 A scope whose rotation is still owed is never sealed under (`rotation_pending`).
 The result
 names what was done under `upkeep` (only when something was done or failed), and a step that failed also stands in `refused` (`partly_refused`).
+No step holds the command (ADR-5858): a `403 confirmation_required` is the step's failure at once, and the command runs.
+The pairing remembers the confirmation of a `CK` rotation, whose body differs at every attempt, in `steps.json` (`agent_platform/stepmemory.py`); while it is open no further command sends the request, under a lock of the home that several sessions share.
+Every other upkeep write is always sent, and the hub answers the same body with the confirmation that is open already.
+The memory ends with the confirmation, by the local clock after five minutes at the latest.
+A confirmed rotation takes effect with the next such command, which sends the kept body when it would make the same rotation; a body over 1 MiB is not kept, and that rotation needs `credentials rotate`.
+A rotation another client made settles a loss within the five-minute margin of the epoch start when the lost device is not among the `cred_holders` of exactly that epoch.
 In the `CK` check an org whose log does
 not verify entitles nobody; an org whose log the hub refuses makes the check wait (`reason: org_log_unavailable`); a
 loss a rotation handled is kept in `state.json` (`handled_losses`) and not rotated for again, like the browser's

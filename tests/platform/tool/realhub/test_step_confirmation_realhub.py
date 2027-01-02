@@ -143,8 +143,11 @@ def test_org_catch_up_trust_waits_for_the_persons_confirmation(
     revoked = carol.actor.browser.delete(f"/v1/me/agents/{first}")
     assert revoked.status_code == 200, revoked.text
     owner = Passkeys(real.harness, carol.id, carol.actor.browser)
-    # the revoked agent held the person's credential key: the next command replaces it, which the person confirms too
-    _ident, status = _run_confirmed(carol, owner, "/v1/me/credentials/rotate", "status")
+    # the revoked agent held the person's credential key: the next command asks the person to replace it, without a
+    # wait, and the command after the confirmation does it (ADR-5858)
+    assert carol.tool.run("status")[1]["error"] == "partly_refused"
+    _confirm_when_listed(owner, "/v1/me/credentials/rotate")
+    status = run_ok(carol.tool, "status")
     assert status["upkeep"]["credentials"]["status"] == "rotated"
     (waiting,) = [item for item in status["unconfirmed_orgs"] if item["org_id"] == org]
     assert waiting["name"] == "Acme"

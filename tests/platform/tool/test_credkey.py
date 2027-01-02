@@ -1172,6 +1172,7 @@ def test_leaving_rotates_the_leavers_key(tool: Tool, hub: HubFake, account: User
     wg = wg_create(tool, org)
     bob_tool, bob = join(hub, tool, org, tmp_path, "Bob", "--wg", f"{wg}:read")
     device, _ = assign(tool, hub, wg)
+    bob_tool.run("status")  # the catch-up gives the device Bob's key: one that never got it owes nothing (ADR-5858)
     left = bob_tool.run("org", "leave", "--org", org)[1]
     credentials = left["credentials"]
     assert (credentials["status"], credentials["lost_devices"], credentials["recipients"]) == ("rotated", [device], 1)

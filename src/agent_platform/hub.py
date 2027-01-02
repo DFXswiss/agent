@@ -35,6 +35,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import quote
 
@@ -42,6 +43,8 @@ import httpx
 
 from agent_platform import refusals, relay
 from agent_platform.errors import PlatformError, unanswered
+from agent_runner.crypto.encoding import parse_time
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7
 from agent_runner.crypto.invite import InviteSecrets, sign_lookup
 from agent_runner.crypto.keys import Identity
@@ -61,6 +64,10 @@ CONFIRM_POLL_S = 3.0
 """How often `AgentClient.call` looks whether the person decided a step confirmation it waits for."""
 CONFIRM_WAIT_MAX_S = 300.0
 """How long `AgentClient.call` waits for the person's decision at most: the time a confirmation stays open."""
+OPEN, CONFIRMED, DECLINED, EXPIRED, USED = "open", "confirmed", "declined", "expired", "used"
+UNKNOWN = "unknown"
+"""What `AgentClient.confirmation_state` says of a confirmation: the hub's states, and `unknown` for every answer that
+names none of them."""
 ORCHESTRATION_REASONS = frozenset(
     {"claim_held", "claim_not_held", "led_by_other", "lead_not_held", "lead_name_missing", "no_orchestrator"}
 )
@@ -108,6 +115,11 @@ def refused(
     error = PlatformError("hub_refused", hub_error=code, status=status, **extra)
     error.detail = dict(found)
     return error
+
+
+def declined() -> PlatformError:
+    """The refusal of a step the person declined, as the hub itself words it."""
+    return refused("forbidden", 403, None, {"reason": "confirmation_declined"})
 
 
 def rate_pause(error: PlatformError) -> float | None:
@@ -250,7 +262,8 @@ class AgentClient:
         self.wait_rate = True
         """Whether `call` waits out the key's limit (module docstring); `Account.rate_refusals` turns it off."""
         self.wait_confirmation = True
-        """Whether `call` waits for the person's decision on a step confirmation (`call`)."""
+        """Whether `call` waits for the person's decision on a step confirmation; `stepmemory.StepMemory` turns it off
+        for a write of the tool's own upkeep."""
 
     def _start(self) -> None:
         """Ask `before_request` whether a request may still start."""
@@ -299,11 +312,13 @@ class AgentClient:
         `429 rate_limited` is waited out and the request sent again (module docstring) while `wait_rate` is on.
 
         A `403 confirmation_required` (a step of the person, ADR-1750 gap G1) names the next step on stderr once - the
-        user confirms it in the web client with the passkey - and, while `wait_confirmation` is on, waits for the
-        person's decision (`GET /v1/me/step-confirmations` every `CONFIRM_POLL_S`, at most `CONFIRM_WAIT_MAX_S`) and
-        then sends exactly the same body once more: the confirmation is bound to that body, so a command that draws a
-        new key or code each run (`credentials rotate`) still completes. A decline or an expiry ends in the hub's
-        refusal of the repetition.
+        user confirms it in the web client with the passkey - and waits for the person's decision
+        (`confirmation_state` every `CONFIRM_POLL_S`, at most `CONFIRM_WAIT_MAX_S`). Only a confirmed step is sent
+        again, once and with exactly the same body: the confirmation is bound to that body, so a command that draws a
+        new key or code each run (`credentials rotate`) still completes. A decline ends as `confirmation_declined`;
+        an expiry, a confirmation used elsewhere, an unknown state and the end of the wait end with the first refusal
+        and no second request, which would leave one more confirmation (ADR-5858). While `wait_confirmation` is off,
+        for a write of the tool's own upkeep, the refusal is the answer at once (`agent_platform.stepmemory`).
 
         A write that fails goes into the ledger of the running command, so the command cannot answer success without
         accounting for it (`agent_platform.refusals`)."""
@@ -316,30 +331,66 @@ class AgentClient:
             return self._call_rate(method, path, body)
         except PlatformError as error:
             ident = error.fields.get("confirmation_id")
-            if error.fields.get("reason") != "confirmation_required" or not isinstance(ident, str):
+            asked = error.fields.get("reason") == "confirmation_required" and isinstance(ident, str)
+            if not asked or not self.wait_confirmation:
                 raise
+            expires = error.fields.get("expires_at")
             print(
                 f"agent-platform: this is a step of the person: ask your user to confirm it in the web client "
-                f'(Settings, "Confirmations", with the passkey) before {error.fields.get("expires_at", "it expires")}; '
-                + ("waiting for the decision." if self.wait_confirmation else "then run the same command again."),
+                f'(Settings, "Confirmations", with the passkey) before {expires or "it expires"}; '
+                "waiting for the decision.",
                 file=sys.stderr,
             )
-            if not self.wait_confirmation or not self._await_decision(ident):
+            state = self._await_decision(str(ident), expires)
+            if state == DECLINED:
+                raise declined() from None
+            if state != CONFIRMED:
                 raise
         return self._call_rate(method, path, body)
 
-    def _await_decision(self, ident: str) -> bool:
-        """Whether the person decided the confirmation `ident` (it left the open list) within the wait."""
+    def _await_decision(self, ident: str, expires_at: object) -> str:
+        """The state the confirmation `ident` left `open` for, `OPEN` when the wait ran out. A read without an answer
+        decides nothing and is repeated; a refused one is `UNKNOWN`."""
         waited = 0.0
         while waited < CONFIRM_WAIT_MAX_S:
             time.sleep(CONFIRM_POLL_S)
             waited += CONFIRM_POLL_S
-            listed = self._call_rate("GET", CONFIRMATIONS, None).get("confirmations")
-            if not isinstance(listed, list):
-                return False
-            if all(not isinstance(item, dict) or item.get("confirmation_id") != ident for item in listed):
-                return True
-        return False
+            try:
+                state = self.confirmation_state(ident, expires_at)
+            except PlatformError as error:
+                if unanswered(error):
+                    continue
+                if error.code == "hub_refused":
+                    return UNKNOWN
+                raise
+            if state != OPEN:
+                return state
+        return OPEN
+
+    def confirmation_state(self, ident: str, expires_at: object) -> str:
+        """The state of the step confirmation `ident` at the hub (`GET /v1/me/step-confirmations/{confirmation_id}`).
+
+        A hub from before that read answers it `404 not_found`, as a newer one does for a confirmation it does not
+        know. Then the list of the open ones decides: one still listed is `OPEN`; one that left the list before its
+        `expires_at` by the local clock counts as `CONFIRMED`, and every other one as `EXPIRED`. That hub does not say
+        whether the person confirmed or declined, and it answers the repetition of a declined request with the decline
+        without a new confirmation."""
+        try:
+            found = self._call_rate("GET", f"{CONFIRMATIONS}/{segment(ident)}", None).get("state")
+            return str(found) if found in (OPEN, CONFIRMED, DECLINED, EXPIRED, USED) else UNKNOWN
+        except PlatformError as error:
+            if error.fields.get("hub_error") != "not_found":
+                raise
+        listed = self._call_rate("GET", CONFIRMATIONS, None).get("confirmations")
+        if not isinstance(listed, list):
+            return UNKNOWN
+        if any(isinstance(item, dict) and item.get("confirmation_id") == ident for item in listed):
+            return OPEN
+        try:
+            in_time = datetime.now(UTC) < parse_time(expires_at)
+        except CryptoError:
+            return UNKNOWN
+        return CONFIRMED if in_time else EXPIRED
 
     def _call_rate(self, method: str, path: str, body: object | None) -> dict[str, Any]:
         """One call with the key's limit waited out while `wait_rate` is on."""

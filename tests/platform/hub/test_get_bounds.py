@@ -267,6 +267,7 @@ BOUNDS: dict[str, str] = {
     # ADR-1750 G1: the caller's open step confirmations, `cut` beyond agent_hub.stepconfirm.person.LIST_LIMIT; with
     # `before` or `limit` a page of at most 200 (contracts/changes/LISTS-ADMIN.md)
     "/v1/me/step-confirmations": "capped:200",
+    "/v1/me/step-confirmations/{confirmation_id}": ONE,
     # the leads and the watched tasks, each `cut` beyond agent_hub.orchestration.store.LIST_LIMIT
     "/v1/me/orchestration": "capped:500",
     "/v1/me/orchestration/passes": ONE,

@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-step-confirmation.request.json",
+  "title": "GET /v1/me/step-confirmations/{confirmation_id} request",
+  "description": "GET /v1/me/step-confirmations/{confirmation_id} has no body and no query (contracts/changes/STEP-CONFIRMATION-STATE.md).",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

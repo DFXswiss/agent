@@ -71,6 +71,7 @@ def test_an_ungranted_users_agent_rotates_its_credential_key(
     wg = wg_create(tool, org)
     carol_tool, carol = join(hub, tool, org, tmp_path, "Carol", "--wg", f"{wg}:write")
     device, _ = assign(tool, hub, wg)
+    carol_tool.run("status")  # the catch-up gives the device her key: one that never got it owes nothing (ADR-5858)
     assert tool.run("wg", "ungrant", "--wg", wg, "--user", carol.id)[1]["changed"] is True
     assert carol.cred_epoch == 1
     # Carol's next command: her credential key changes away from the device before the record is written

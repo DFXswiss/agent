@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint added by STEP-CONFIRMATION-STATE (contracts/changes/STEP-CONFIRMATION-STATE.md): the state of one step confirmation behind the feature step_confirmation (03-api.md section 4.1).",
+  "rights": [
+    "user"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "GET",
+      "path": "/v1/me/step-confirmations/{confirmation_id}",
+      "rights": [
+        "user"
+      ],
+      "section": "4.1"
+    }
+  ]
+}
