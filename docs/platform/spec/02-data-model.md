@@ -2578,6 +2578,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Kinds: `hub`, `postgres`, `tunnel`, `backup` (written by the job `ops.probe`), `host`, `log_access` and `live_tests` (written by `POST /v1/ops/reports`)
   - Notes: the newest result per source and kind, entered grey and `not_reported` with its source (same migration).
     An older measurement never replaces a newer one, and the job turns a row grey (`outdated`) once its `stale_at` has passed; the list answers it so from that moment on, so a missing or old result is never green.
+    A result whose `received_at` lies in the future, since the clock was set back, ends then: the jobs `ops.probe` and `ops.sources`, and any other writer of `ops_item` that ends the line of a source for it, store that as its `stale_at` and `changed_at`.
     History triggers `ops_report_history` and `ops_report_history_host`: replaced states, colours and values stay in `row_history`, of a `host` only a change of state, since its next report carries the figures again.
     They are selected by the ID of the source, which no organization's export selects; not exported.
     The single tests of a run that failed stand in `value`, so the history keeps them; those that passed stand in `passed_tests` (`20270101104500_ops_source_registration`), which it does not keep.

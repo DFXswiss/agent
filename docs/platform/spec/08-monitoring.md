@@ -1853,17 +1853,19 @@ Where that cannot be, as for the ends of the stored rows, a value dated up to a 
 In every environment the platform runs, the hub and PostgreSQL share one machine and read the one clock of its kernel, so the two do not differ and a step of that clock reaches both at once.
 
 After a clock was set back, the stored rows are grey and the summary is missing until the next pass, and that pass stores what it finds now.
-A row greyed so stays grey until its own writer measures again, also once the clock has caught up.
+A row greyed so comes back only with a new measurement, also once the clock has caught up.
+A line of a source follows from stored results, so the pass that ends the line, and every pass of `ops.sources` and `ops.probe`, stores the same end at each result that arrived in the future (`agent_hub.opssources.store.withdraw`).
 What follows from other stored times lasts until the clock has caught up, and then the next pass, read or probe puts it right by itself:
 
 - The evaluation of the rules (§6.5, ADR-4754) stands still at its newest time, so the line of the evaluation is `unknown` and the alerts are grey.
+  The rules are judged anew every minute under that time, so what counts once the clock has caught up is a new evaluation too.
   A violation that ends before the clock has caught up may never fire and is not kept; one that still lasts then fires once it has lasted the `for` of its rule by the time of the evaluation.
 - A newer result of a source is refused for its earlier time, so its line stays grey and a failure shows late.
 - A device counts as online by a heartbeat dated in the future, as on the platform overview (§1.2).
 - The log may name a lost event although none was lost.
-- A row no pass has touched since counts again for the rest of its time once the clock reaches its measurement.
+- A row or a result that no pass has found while the clock was behind counts again for the rest of its time once the clock reaches it: nothing stored says that the clock was ever set back.
 
-These are accepted limits; none of them but the heartbeat leaves an item green.
+These are accepted limits; while the clock is behind, none of them but the heartbeat leaves an item green.
 Clocks that run more than a second apart are not provided for.
 
 A change the timed pass finds is logged as a defect of the event path (KONZEPT E-105), with the job and the key of the item (`agent_hub.ops.watch`).

@@ -10,9 +10,10 @@
   route the kinds `REPORTED`. `colour` and `stale_at` are stored: a result is green only from good data. The pass of the
   job turns a row whose `stale_at` has passed grey (`expire`), and the list does the same between two passes
   (`listed`), so no reader gets an old result as good; nor one that arrived in what is the future since the clock was
-  set back (`_item`). A replaced result is kept in `hub.row_history`
-  (`agent_hub.storage.history`), with the failed tests of a run, which stand in its `value`; the passed ones have the
-  column `passed_tests`, whose replaced value is not kept.
+  set back (`_item`): the first pass that finds such a result stores its end (`withdraw`), so it does not count again
+  once the clock has caught up. A replaced result is kept in `hub.row_history` (`agent_hub.storage.history`), with the
+  failed tests of a run, which stand in its `value`; the passed ones have the column `passed_tests`, whose replaced
+  value is not kept.
 
 `put` answers whether it stored the result. The callers publish every stored one (`announce`), also one that says what
 the row said before: its new `measured_at` and `stale_at` reach the open pages by the event, which never ask for them
@@ -246,6 +247,19 @@ def expire(connection: Any, now: datetime) -> int:
     return int(connection.execute(EXPIRE, {"outdated": OUTDATED, "now": now}).rowcount)
 
 
+WITHDRAW = (
+    "UPDATE hub.ops_report SET state = %(outdated)s, colour = 'grey', changed_at = %(now)s,"
+    " stale_at = least(stale_at, %(now)s) WHERE received_at > %(ahead)s AND state <> %(outdated)s"
+)
+
+
+def withdraw(connection: Any, now: datetime) -> int:
+    """End every result that arrived at a time that is now in the future, as the list answers it (`_item`); how many.
+    The end is stored, so the result stays grey once the clock has caught up: only a new one counts again."""
+    ahead_of = now + timedelta(seconds=AHEAD_SECONDS)
+    return int(connection.execute(WITHDRAW, {"outdated": OUTDATED, "now": now, "ahead": ahead_of}).rowcount)
+
+
 LISTED = (
     "SELECT s.id, s.kind, s.name, s.origin, s.log_store, s.interval_seconds, s.created_at, s.retired_at,"
     " ARRAY(SELECT jsonb_build_object('kind', r.kind, 'state', r.state, 'colour', r.colour, 'value', CASE WHEN"
@@ -265,10 +279,12 @@ retired source comes without its passed tests, so only the live ones, at most `M
 def _item(row: Mapping[str, Any], now: datetime, times: Sequence[Any]) -> dict[str, Any]:
     """A stored result as it is answered at `now`; `times` are those of `LISTED`. One that arrived at a time that is now
     in the future has ended now: the clock was set back since, so nobody knows how old it is, whatever its reporter says
-    (`agent_hub.ops.store.ahead`, 08-monitoring.md section 8.3)."""
+    (`agent_hub.ops.store.ahead`, 08-monitoring.md section 8.3). That is its change too, until a pass has stored it
+    (`withdraw`)."""
     measured, stale, changed, received = times
     if ahead(received, now):
-        stale, changed = min(stale, now), min(changed, now)
+        stale = min(stale, now)
+        changed = min(changed, now) if row["state"] == OUTDATED else stale
     ended = {"state": OUTDATED, "colour": GREY} if stale is not None and stale <= now else {}
     return {
         **row,
@@ -279,15 +295,19 @@ def _item(row: Mapping[str, Any], now: datetime, times: Sequence[Any]) -> dict[s
     }
 
 
-def listed(connection: Any, now: datetime) -> dict[str, Any]:
+def listed(connection: Any, now: datetime, *, arrivals: bool = False) -> dict[str, Any]:
     """`{as_of, sources, truncated}`: `now`, so that a reader counts to a `stale_at` whatever its own clock says; the
     sources, live ones first, each with its stored results in the order of `EXPECTED`; never a token or its digest. A
     result whose `stale_at` has passed at `now` is answered `OUTDATED` and grey, also while its row waits for `expire`;
-    its `changed_at` stays the stored one."""
+    its `changed_at` is the stored one until that pass. One that arrived in the future of `now` is answered so as well,
+    ended and changed at `now` until a pass stores that end (`withdraw`). `arrivals` adds to each result when it
+    arrived (`received_at`, a time or None), which the route does not answer."""
     rows = connection.execute(LISTED, (MAX_LISTED + 1,)).fetchall()
     sources = []
     for source, kind, name, origin, log_store, interval, created, retired, results, *times_of in rows[:MAX_LISTED]:
         items = [_item(row, now, times) for row, *times in zip(results, *times_of, strict=True)]
+        if arrivals:
+            items = [{**item, "received_at": at} for item, at in zip(items, times_of[-1], strict=True)]
         sources.append(
             {
                 "id": str(source),
@@ -313,13 +333,18 @@ def readers(connection: Any) -> list[UUID]:
     return [row[0] for row in rows]
 
 
-def announce(users: Iterable[UUID] | None) -> None:
-    """Tell the open pages of these people to read the list again (after the commit); the frame names nothing. None says
-    that nothing was stored: nobody is told and no job is woken. The line of a source on the operations page follows
-    from the same rows, so its job is woken with them (ADR-4753), also without anybody to tell: what its timed pass
-    finds first counts as a lost wake (`agent_hub.ops.watch`)."""
-    if users is None:
-        return
+def tell(users: Iterable[UUID]) -> None:
+    """Tell the open pages of these people to read the list again (after the commit); the frame names nothing."""
     for user in users:
         publish(Audience("user", user), FRAME, {})
+
+
+def announce(users: Iterable[UUID] | None) -> None:
+    """`tell` these people what was stored, after the commit. None says that nothing was stored: nobody is told and no
+    job is woken. The line of a source on the operations page follows from the same rows, so its job is woken with them
+    (ADR-4753), also without anybody to tell: what its timed pass finds first counts as a lost wake
+    (`agent_hub.ops.watch`)."""
+    if users is None:
+        return
+    tell(users)
     wake(SOURCES_JOB)

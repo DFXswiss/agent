@@ -200,6 +200,8 @@ class Written:
     measurement, and never an item that only has its colour again after its row had ended."""
     kept: frozenset[str] = frozenset()
     """The keys of the items that were left out because of a newer stored measurement (`Item.outside`)."""
+    set_back: bool = False
+    """An item or a row that this pass ended is dated in the future (`ahead`): the clock was set back."""
 
 
 def clock(connection: Connection) -> datetime:
@@ -335,13 +337,13 @@ def _confirmed(row: tuple[Any, ...], item: Item) -> Item | None:
 
 def _shown(row: tuple[Any, ...] | None, item: Item, now: datetime) -> Item:
     """The item as it stands now: grey where its measurement does not hold. One dated in the future ends now; where its
-    `row` has the same measurement and ended already, it keeps that end, so a later pass finds nothing new."""
+    `row` has the same measurement and ended already, it keeps that end, so a later pass finds nothing new, also once
+    the clock has caught up."""
     if holds(item.newest_at, item.stale_at, now):
         return item
-    end = item.stale_at
-    if end is not None and ahead(item.newest_at, now):
-        known = row is not None and _newest(row) == item.newest_at and row[6] is not None and row[6] <= now
-        end = row[6] if row is not None and known else min(end, now)
+    end = None if item.stale_at is None else min(item.stale_at, now)
+    if end is not None and row is not None and row[6] is not None and row[6] <= now and _newest(row) == item.newest_at:
+        end = row[6]
     return replace(item, colour=GREY, stale_at=end)
 
 
@@ -431,7 +433,9 @@ def write(connection: Connection, items: Sequence[Item], now: datetime, *, owns:
         _put(connection, given_now, [_since(rows.get(item.key), item, now) for item in given_now])
     changed = bool(gone or expired or puts)
     people = [row[0] for row in connection.execute(PEOPLE_SQL, (list(ADMIN_ROLES),)).fetchall()] if changed else []
-    return Written(changed, tuple(people), min(ends, default=None), moved, kept)
+    judged = [*(item.newest_at for item in items), *(_newest(over[key]) for key in expired)]
+    set_back = any(ahead(at, now) for at in judged)
+    return Written(changed, tuple(people), min(ends, default=None), moved, kept, set_back)
 
 
 def state_of(connection: Connection, key: str) -> str | None:

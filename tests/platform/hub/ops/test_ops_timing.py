@@ -99,7 +99,7 @@ def test_the_page_and_the_collection_at_volume(
 @pytest.mark.timing
 def test_the_sources_at_their_bound(watch: Watch, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch) -> None:
     """The work `ops.sources`: as many live sources as the hub takes beside retired ones, every result renewed before
-    each pass, so each pass writes every item."""
+    each pass, so each pass writes every item, and a last one after the clock was set back."""
     for kind in limits.PER_MINUTE:
         monkeypatch.setitem(limits.PER_MINUTE, kind, 10_000_000)
     operator = admin(watch)
@@ -124,6 +124,10 @@ def test_the_sources_at_their_bound(watch: Watch, migrated_db: HubDatabase, monk
         )
         with timing.attributed(SOURCES_WORK):
             assert jobs.store_sources(context) == registered.MAX_LIVE
+    watch.hub.clock.advance(-10)  # every result lies in the future now, and the pass stores the end of each
+    with timing.attributed(SOURCES_WORK):
+        assert jobs.store_sources(context) == registered.MAX_LIVE
+    assert watch.desk.rows("SELECT count(*) FROM hub.ops_report WHERE state <> 'outdated'") == [(0,)]
     statements = [found for found in fresh.snapshot().statements if SOURCES_WORK in found.owner]
     assert statements
     measured(SOURCES_WORK, max(found.largest for found in statements), "the slowest statement of the passes")

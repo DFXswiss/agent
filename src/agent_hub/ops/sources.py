@@ -28,10 +28,6 @@ Connection = psycopg.Connection[Any]
 KINDS = frozenset(registered.KINDS)
 """The kinds the job `ops.sources` owns: those of the sources."""
 WORST_FIRST = (RED, YELLOW, GREY, GREEN)
-RECEIVED_SQL = (
-    "SELECT r.source_id, r.kind, r.received_at FROM hub.ops_source s JOIN hub.ops_report r ON r.source_id = s.id"
-    " WHERE s.retired_at IS NULL"
-)
 
 
 def _times(result: Mapping[str, Any]) -> tuple[datetime, datetime] | None:
@@ -65,11 +61,7 @@ def source_item(source: Mapping[str, Any]) -> Item:
 
 def live(connection: Connection, now: datetime) -> list[dict[str, Any]]:
     """The live sources with their results, for `source_item`; at most `registered.MAX_LIVE` are live, and the list has
-    them first. Each result has when it arrived as well (`received_at`), which the list does not answer. That is read
-    after the list, so a report that comes in between makes a result look newer, never older."""
-    sources = [source for source in registered.listed(connection, now)["sources"] if source["retired_at"] is None]
-    received = {(str(row[0]), row[1]): row[2] for row in connection.execute(RECEIVED_SQL).fetchall()}
-    for source in sources:
-        for result in source["items"]:
-            result["received_at"] = received.get((source["id"], result["kind"]))
-    return sources
+    them first. Each result has when it arrived as well (`received_at`), which the route does not answer; the one
+    statement of the list reads it with the rest."""
+    found = registered.listed(connection, now, arrivals=True)["sources"]
+    return [source for source in found if source["retired_at"] is None]

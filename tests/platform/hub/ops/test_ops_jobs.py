@@ -47,6 +47,8 @@ from agent_hub.ops import signals as ops_signals
 from agent_hub.ops.alerts import COLOURS
 from agent_hub.ops.store import GREEN, GREY, RED, YELLOW
 from agent_hub.ops.watch import LOST
+from agent_hub.opssources import jobs as registered_jobs
+from agent_hub.opssources import store as registered
 from agent_hub.outbox.handlers_metrics import REACHABLE
 from agent_hub.registry import JOBS, SIGNAL_SUBSCRIBERS, discover
 from agent_hub.storage import textfile
@@ -910,8 +912,8 @@ def test_a_delayed_report_is_grey_once_the_clock_is_set_back_to_before_its_arriv
     watch: Watch, published: MemoryPublisher
 ) -> None:
     """A run ended at t and its report arrived twenty seconds later; the clock falls back to ten seconds after t. Its
-    measurement lies in the past and its arrival does not: no page says good, neither before the job ran nor after, and
-    once the clock has passed the arrival again the page says since when nothing is known."""
+    measurement lies in the past and its arrival does not: no page says good, neither before the job ran nor after, nor
+    once the clock has passed the arrival again. Both pages keep the same end until a new report comes."""
     context, operator = context_of(watch.hub), admin(watch)
     tests = add(operator, "live-a", "live_tests")
     report, measured = live(watch), format_time(watch.now())
@@ -932,17 +934,87 @@ def test_a_delayed_report_is_grey_once_the_clock_is_set_back_to_before_its_arriv
 
     assert (line()[0], result()["colour"]) == (GREEN, GREEN)
     now = format_time(watch.hub.clock.advance(-10))
-    assert line() == (GREY, now)
-    told(published)
-    for frames in (1, 0, 0):
-        jobs.store_sources(context)
-        assert len(told(published)) == frames
-        assert line() == (GREY, now)
+
+    def ended_at(end: str) -> None:
         found = result()
         assert (found["state"], found["colour"], found["measured_at"]) == ("outdated", GREY, measured)
-        assert found["stale_at"] == format_time(watch.now())
-        assert found["changed_at"] <= found["stale_at"]
-        watch.hub.clock.advance(1)
+        assert (found["stale_at"], found["changed_at"]) == (end, end)
+
+    assert line() == (GREY, now)
+    ended_at(now)
+    published.clear()
+    jobs.store_sources(context)
+    assert {(sent.frame, sent.audience.id) for sent in published.items()} == {
+        (frame, UUID(operator.id)) for frame in (store.FRAME, registered.FRAME)
+    }
+    # the arrival counts as present from the ninth second on; from the tenth on a pass renews the numbers of the page
+    for seconds, renews in ((0, False), (1, False), (8, False), (1, True), (1, True), (60, True)):
+        watch.hub.clock.advance(seconds)
+        published.clear()
+        jobs.store_sources(context)
+        assert registered.FRAME not in {sent.frame for sent in published.items()}
+        assert renews or told(published) == []
+        assert line() == (GREY, now)
+        ended_at(now)
+    measured = format_time(watch.now())
+    assert send(watch, tests["token"], live(watch)).json() == {"status": "stored"}
+    jobs.store_sources(context)
+    assert line() == (GREEN, measured)
+    assert (result()["colour"], result()["changed_at"]) == (GREEN, measured)
+
+
+@pytest.mark.parametrize("job", ["ops.sources", "ops.probe", "ops.collect"])
+def test_whichever_pass_ends_a_result_from_the_future_it_stays_ended(watch: Watch, network: Network, job: str) -> None:
+    """One pass runs while the clock is behind, the job of the sources only after it has caught up: neither page says
+    good again without a new report. Beside it a full host decides the line, which hides the log access there."""
+    network(healthy)
+    context, operator = context_of(watch.hub), admin(watch)
+    tests, env = add(operator, "live-a", "live_tests"), add(operator)
+    assert send(watch, env["token"], host(watch, disk_used_bytes=100)).status_code == 200
+    watch.hub.clock.advance(20)
+    assert send(watch, tests["token"], live(watch)).status_code == 200
+    assert send(watch, env["token"], log_access(watch)).status_code == 200
+    jobs.store_sources(context)
+    watch.hub.clock.advance(-10)
+    passes: dict[str, Callable[[], object]] = {
+        "ops.sources": lambda: jobs.store_sources(context),
+        "ops.probe": lambda: registered_jobs.run(context),
+        "ops.collect": lambda: jobs.collect_items(context),
+    }
+    passes[job]()
+    watch.hub.clock.advance(15)
+    jobs.store_sources(context)
+    shown = lines(operator)
+    assert (shown["live-a"]["state"], shown["live-a"]["colour"]) == ("outdated", GREY)
+    assert (shown["hub-env-a"]["state"], shown["hub-env-a"]["value"]) == ("full", {"result": "host"})
+    found = {
+        result["kind"]: (result["state"], result["colour"])
+        for source in operator.browser.get(SOURCES_PATH).json()["sources"]
+        for result in source["items"]
+    }
+    assert found["live_tests"] == found["log_access"] == ("outdated", GREY)
+    assert found["host"] == ("full", RED)
+
+
+def test_a_source_retired_while_the_pass_reads_ends_no_pass(watch: Watch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its line is stored as it was read and goes with the next pass; the other sources have theirs."""
+    context, operator = context_of(watch.hub), admin(watch)
+    gone, stays = add(operator, "live-a", "live_tests"), add(operator, "live-b", "live_tests")
+    for source in (gone, stays):
+        assert send(watch, source["token"], live(watch)).status_code == 200
+    read_list = registered.listed
+
+    def retired_meanwhile(*args: Any, **options: Any) -> dict[str, Any]:
+        found = read_list(*args, **options)
+        watch.desk.execute("UPDATE hub.ops_source SET retired_at = %s WHERE id = %s", watch.now(), gone["id"])
+        return found
+
+    with monkeypatch.context() as patched:
+        patched.setattr(registered, "listed", retired_meanwhile)
+        assert jobs.store_sources(context) == 2
+    assert {name: found["colour"] for name, found in lines(operator).items()} == {"live-a": GREEN, "live-b": GREEN}
+    assert jobs.store_sources(context) == 1
+    assert set(lines(operator)) == {"live-b"}
 
 
 def test_a_green_source_counts_by_the_newest_arrival_of_its_results(watch: Watch, network: Network) -> None:
