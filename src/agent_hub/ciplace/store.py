@@ -34,7 +34,9 @@ disk of the check's own VM, by what the device measured less what the hub promis
 whose VM the device's capacity sample cannot show yet - every `placed` one, and every `running` one claimed after the
 sample (`SAMPLED_SQL`): the target claims a check before its VM exists (below, "The claim"), so the sample shows that
 VM only from the device's next report after the claim, and until then the claim keeps its room (Review 1 pass 4,
-defect 1). The caller's own device is one candidate like every other: no device is preferred.
+defect 1). The caller's own device is one candidate like every other: no device is preferred. On a device whose room the
+hub keeps for the guaranteed share of the measuring runs (`agent_hub.measuring.share`) the check also has to leave that
+memory free, until `share.WAITED` after its request; `room`, which knows no request, always asks for it.
 
 **Order** (ADR-1452): the smallest occupancy once it takes the check (the placed checks count, `occupancy.counts`),
 then the lowest load score - or, while every device with room has a stored free figure, the highest figure (ADR-2020
@@ -130,6 +132,7 @@ from agent_hub.capacity import single
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db import kept
 from agent_hub.errors import HubError
+from agent_hub.measuring import share
 from agent_hub.scheduler import core, diskroom, load, occupancy
 from agent_hub.vm_size import CLASSES, memory_mib, offered_sql
 
@@ -343,10 +346,13 @@ def judge(
     refused: Iterable[str] = (),
     locked: bool,
     feature: str = FEATURE,
+    since: datetime | None = None,
 ) -> Judged:
     """The eligible devices with room for a check of `cpus` cores in the order of the placement (module docstring,
     "Eligible" and "Order"), and why every other one is not among them. `locked`: the caller holds the placement lock
-    (a decision). `feature`: what the device must have announced, `HUB_FEATURE` for a check of the hub's own queue."""
+    (a decision). `feature`: what the device must have announced, `HUB_FEATURE` for a check of the hub's own queue.
+    `since`: when the check was requested; only until `share.WAITED` after it the check leaves free what the hub keeps
+    for the measuring runs (module docstring, "Eligible")."""
     left_out = set(refused)
     short: dict[str, str] = {}
 
@@ -394,9 +400,15 @@ def judge(
         ).fetchall()
     }
 
+    spare = share.kept(db, now, online_seconds, since=since)
+
     def lacks(item: Any) -> str:
         """What the room of the device lacks, without the figures: `size`, `cpu`, `memory` or `disk`."""
-        return single.short(item, classes[item.device_id], cpus, waiting.get(item.device_id, ())).partition(" ")[0]
+        vm_class, held = classes[item.device_id], waiting.get(item.device_id, ())
+        if point := single.short(item, vm_class, cpus, held).partition(" ")[0]:
+            return point
+        need = sum(memory_mib(cores, vm_class) for cores in (cpus, *held))
+        return "" if share.leaves(spare, item.device_id, item.capacity, item.reserved, need) else "memory"
 
     ranked = passed(load.refreshed(db, found, locked=locked), lacks)
     # ML-22 (module docstring, "Order"): the free figure instead of the score while every device with room has one
@@ -670,7 +682,17 @@ def decide(  # noqa: PLR0911 - one answer per state of the row
         judged = Judged([], {})  # nothing is placed: no placement lock (module docstring, "The switch")
     else:
         feature = FEATURE if found.check is None else HUB_FEATURE
-        judged = judge(db, found.wg, found.cpus, now, online_seconds, refused=refused, locked=True, feature=feature)
+        judged = judge(
+            db,
+            found.wg,
+            found.cpus,
+            now,
+            online_seconds,
+            refused=refused,
+            locked=True,
+            feature=feature,
+            since=found.created_at,
+        )
     targets = judged.devices
     if not targets and found.check is not None:
         # the hub's own check waits in the queue and says why; the devices that refused it are asked again

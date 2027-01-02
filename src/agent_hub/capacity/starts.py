@@ -95,7 +95,9 @@ This holds for every kind of start, since the cause is the same; each of them re
 key.
 
 The test VM of a `test.run` on the session's own device has the kind `work` while `placed_test_runs` is off. Its running
-operation keeps the task from a move (`marks.busy`), so it waits for that device alone.
+operation keeps the task from a move (`marks.busy`), so it waits for that device alone. Whatever its kind, the test VM of
+a `test.run` has to leave free what the hub keeps on a device for the guaranteed share of the measuring runs, for at
+most `agent_hub.measuring.share.WAITED` after its request (`_spare`, `_admit_run`).
 
 Only the end of its session or task ends a start before its time (`over`), whatever else the hub holds of the session: a
 device asks only for a session it runs, and its reports of that session come later than its request, by more than half
@@ -166,7 +168,7 @@ ticket whose VM started on a placement answers it. The placement's reports and i
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import replace
@@ -187,6 +189,7 @@ from agent_hub.crypto.ids import is_uuid7
 from agent_hub.device.features import CAPACITY_MOVE, announced
 from agent_hub.errors import HubError
 from agent_hub.features import PLACED_TEST_RUNS, Switches
+from agent_hub.measuring import share
 from agent_hub.runplace import relay as runrelay
 from agent_hub.runplace import store as runplace
 from agent_hub.scheduler import load, occupancy
@@ -401,6 +404,7 @@ def _admit(
     cooling: bool,
     refused: bool,
     turn: bool,
+    spare: Mapping[str, int],
     reads: disk.Reads | None = None,
 ) -> Judgement:
     """`grant` on the caller's device, `moving` when the task's release to a better device was asked, `impossible`
@@ -412,7 +416,8 @@ def _admit(
     it never takes a grant of the device only to refuse it; beside the grants open there it needs its room by the hub's
     figures (`_beside`, module docstring "Several grants per device"). `source`: the caller's device as `dispatch` read
     it, whose capacity also sizes the grant's disk (`disk.clone_mib`). `reads`: the call's disk reservations, given by
-    a caller that reads the caller's own again for the answer's `held_back` (ML-16) without a statement more."""
+    a caller that reads the caller's own again for the answer's `held_back` (ML-16) without a statement more. `spare`:
+    the memory kept free for the measuring runs, by device (`_spare`)."""
     caller = str(source.device_id)
     # the disk reservations of this judgement, each device's read once (V23 of the hub call inventory): `dispatch`
     # holds the placement lock already, under which every promise of disk is written, so the first read of a device is
@@ -467,6 +472,8 @@ def _admit(
             return "waiting", REFUSED
         if turn:
             return "waiting", TURN
+        if not share.leaves(spare, caller, source.capacity, local_reserved(), need):
+            return "waiting", BUSY  # the room is kept for a measuring VM
         if not _beside(db, caller, source.capacity, need=need, local=local, now=now, reserved=local_reserved()):
             return "waiting", BUSY  # the grants open there hold the room this start needs
         return (GRANT_YIELD if local == disk.YIELD else "grant"), None
@@ -689,6 +696,7 @@ def _admit_run(
     now: datetime,
     online: int,
     turn: bool,
+    since: datetime,
 ) -> tuple[Verdict, dict[str, Any] | None, tuple[Capacity, disk.Reserved] | None]:
     """A start of kind `run` placed by itself (rule E-92, ADR-1774 gaps V2 and V3, ADR-1776 section 2).
 
@@ -727,6 +735,9 @@ def _admit_run(
     bounds the waits `ineligible` and `disk` (`BOUNDED`); `turn`, `busy` and `refused` keep the runner's deadline
     (`WORKVM_QUEUE_SECONDS`), as every other start. `impossible` only when no eligible device can ever hold the disk of
     the size.
+
+    **Room kept for the measuring runs** (`agent_hub.measuring.share`): on a device kept for their guaranteed share the
+    run has to leave the kept memory free, until its ticket waited for `share.WAITED` from `since`, its creation.
 
     The third value: the caller's capacity and disk reservations as the judgement read them, for the figures the ticket
     keeps (`HELD_SQL`); None where it read none: a ticket that waits its `turn`, or a caller that is no candidate."""
@@ -780,9 +791,13 @@ def _admit_run(
     available = [item for item in candidates if item.device_id in sizes]
     ranked = _run_ranked(load.refreshed(db, available, reads=reads), now)
     booked = room.booked_many(db, [item.device_id for item in ranked], now)
+    spare = share.kept(db, now, online, since=since) if ranked else {}
     for item in ranked:
         target_need, target_disk = sizes[item.device_id]
         if not room.has_room(item, target_need, booked[item.device_id]):
+            continue
+        promised = booked[item.device_id]
+        if not share.leaves(spare, item.device_id, item.capacity, item.reserved, target_need, booked=promised):
             continue
         attempt = runplace.place(
             db,
@@ -977,7 +992,7 @@ def _dispatch_run(  # noqa: PLR0911, PLR0912 - closed, duplicate, placed, waitin
         return _end(db, seq, REFUSED, attempts(disk_need, req.cpus, failed), now)
     ahead = db.execute(AHEAD, (seq, device, now, now - RETRY, now, DISK)).fetchone()
     (result, reason), placed, figures = _admit_run(
-        db, task, device, req, seq=seq, now=now, online=online, turn=ahead is not None
+        db, task, device, req, seq=seq, now=now, online=online, turn=ahead is not None, since=created
     )
     if placed is not None:
         db.execute("UPDATE hub.work_start SET retry_at=%s WHERE seq=%s", (now + RETRY, seq))
@@ -1547,6 +1562,18 @@ def _exempt(db: room.Connection, device: UUID, req: Request, task_id: UUID) -> b
     return _test_running(db, device, req, task_id)
 
 
+def _spare(
+    db: room.Connection, device: UUID, req: Request, task_id: UUID, now: datetime, online: int, *, since: datetime
+) -> dict[str, int]:
+    """The memory the test VM of a `test.run` has to leave free for the measuring runs, by device
+    (`agent_hub.measuring.share.kept`), while its ticket waits since `since`; none for every other start. A start
+    without a scope is asked for its `test.run` only while a device is kept."""
+    if req.kind != "work" or req.scope not in (None, TEST_VM_SCOPE):
+        return {}
+    found = share.kept(db, now, online, since=since)
+    return found if found and _exempt(db, device, req, task_id) else {}
+
+
 def _owner(db: room.Connection, device: UUID, req: Request) -> tuple[UUID, str | None]:
     """The task of the authenticated session and the caller's VM class, read without a lock (module docstring, "Lock
     order"); `403 forbidden` for a session the caller may not start work for."""
@@ -2099,6 +2126,7 @@ def _dispatch_legacy(  # the built admission of kinds `work` and `ci`, unchanged
         cooling=rebalance.cooling(moved, now),
         refused=refused,
         turn=ahead is not None,
+        spare=_spare(db, device, req, task.id, now, online, since=created),
         reads=reads,
     )
     found = None

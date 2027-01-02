@@ -156,6 +156,7 @@ from agent_hub.device import decisions, runner_version
 from agent_hub.device.features import WORK_PLACED, features_and_version
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_VM_ANYWHERE, Switches
+from agent_hub.measuring import share
 from agent_hub.runplace import store as runplace
 from agent_hub.runplace.store import lapsed, served
 from agent_hub.scheduler import load
@@ -348,6 +349,7 @@ def admit(
     turn: bool,
     unready: bool = False,
     scope: str | None = None,
+    since: datetime | None = None,
 ) -> tuple[Verdict, dict[str, Any] | None, Figures | None]:
     """A start of kind `work` placed on any eligible device (module docstring): the same checks for every device, the
     caller's own among them, in the order of ADR-1452 (`ranked`) - it offers the size in its own class and may take a
@@ -371,7 +373,9 @@ def admit(
     The third value: the caller's figures (`Figures`) for the answer's `held_back` (ML-16, `dispatch`), None where the
     judgement read none of them (`turn`, or a caller that is no candidate of the task's workgroup).
 
-    `scope`: what the VM is for as the request names it (`starts.Request.scope`), kept with the placement (`place`)."""
+    `scope`: what the VM is for as the request names it (`starts.Request.scope`), kept with the placement (`place`).
+    The test VM of a `test.run` has to leave free what the hub keeps for the measuring runs on a device
+    (`agent_hub.measuring.share`), until its ticket waited for `share.WAITED` from `since`, its creation."""
     from agent_hub.capacity import starts  # noqa: PLC0415 - starts calls this module from its dispatch
 
     caller = str(device)
@@ -417,9 +421,13 @@ def admit(
             sizes[item.device_id] = (memory_mib(cpus, cls), target_disk)
     order_ = ranked([item for item in fresh if item.device_id in sizes], now)
     bookings = booked(db, [item.device_id for item in order_], now)
+    spare = share.kept(db, now, online, since=since) if order_ and scope == starts.TEST_VM_SCOPE else {}
     for item in order_:
         need, target_disk = sizes[item.device_id]
         if not room.has_room(item, need, bookings[item.device_id]):
+            continue
+        promised = bookings[item.device_id]
+        if not share.leaves(spare, item.device_id, item.capacity, item.reserved, need, booked=promised):
             continue
         found = place(
             db,
@@ -1251,6 +1259,7 @@ def dispatch(  # noqa: PLR0911 - closed, placed, waiting, ended and unjudged tic
         turn=ahead is not None,
         unready=req.unready is not None,
         scope=req.scope,
+        since=created,
     )
     if placed is not None:
         db.execute(

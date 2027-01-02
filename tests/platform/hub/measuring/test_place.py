@@ -7,6 +7,7 @@ session of the organization's task, `R` (`scene.room`) runs nothing; both have r
 from __future__ import annotations
 
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +17,7 @@ import psycopg
 import pytest
 
 from agent_hub import vm_size
-from agent_hub.audit.chain import AUDIT_LOCK, AuditHeld
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import disk
 from agent_hub.centralbuilds.store import refusal_hold
 from agent_hub.ciplace import store as ciplace
@@ -403,13 +404,13 @@ def test_a_device_gives_what_the_strictest_of_its_organizations_allows(
 def test_a_placement_reads_the_setting_under_its_lock(scene: Moves, monkeypatch: pytest.MonkeyPatch) -> None:
     """One that was written until then holds, here one that leaves the VM no memory."""
     bound(scene)
-    tried = occupancy.tried
+    alone = occupancy.lock_alone
 
     def written_first(connection: store.Connection) -> None:
-        tried(connection)
+        alone(connection)
         bound(scene, free_percent=90)
 
-    monkeypatch.setattr(occupancy, "tried", written_first)
+    monkeypatch.setattr(occupancy, "lock_alone", written_first)
     run_of(scene, *vms(1, 1))
     assert placed(scene) == 0
 
@@ -464,16 +465,16 @@ def test_a_run_that_passes_its_last_limit_while_a_lock_is_held_gets_no_vm(
 ) -> None:
     run_of(scene, vm(4, UNIT))
     until_the_limit(scene, timedelta(seconds=1 if late else 2))
-    tried, tries = occupancy.tried, []
+    alone, tries = occupancy.lock_alone, []
 
     def held_once(connection: store.Connection) -> None:
         tries.append(scene.now())
         if len(tries) == 1:
             later(scene, timedelta(seconds=1))
-            raise AuditHeld
-        tried(connection)
+            raise occupancy.PlacementHeld
+        alone(connection)
 
-    monkeypatch.setattr(occupancy, "tried", held_once)
+    monkeypatch.setattr(occupancy, "lock_alone", held_once)
     assert placed(scene) == (0 if late else 1)
     assert len(tries) == 2
     if late:
@@ -793,16 +794,45 @@ def test_a_vm_belongs_to_the_task_it_was_placed_for(scene: Moves) -> None:
     assert start(scene, device, job, claim) == order  # its answer was lost; the VM may run already
 
 
-@pytest.mark.parametrize("key", [AUDIT_LOCK, occupancy.LOCK], ids=["audit", "placement"])
-def test_a_held_audit_or_placement_lock_leaves_the_jobs_to_the_next_pass(
-    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch, key: int
-) -> None:
-    monkeypatch.setattr(place, "RETRY_SECONDS", 0.05)
-    run_of(scene, vm(4, UNIT))
+def holding(migrated_db: HubDatabase, key: int, work: Callable[[], int]) -> int:
+    """What `work` answers while another transaction holds the advisory lock `key`."""
     with psycopg.connect(migrated_db.writer_url, autocommit=True) as holder, holder.transaction():
         holder.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (key,))
-        assert placed(scene) == 0
-    assert placed(scene) == 1
+        return work()
+
+
+def test_a_held_placement_lock_leaves_the_jobs_to_the_next_pass(
+    scene: Moves, migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every job has tries of its own, and the pass ends after `PASS_SECONDS` however many wait."""
+    monkeypatch.setattr(place, "RETRY_SECONDS", 0.05)
+    run_of(scene, vm(4, UNIT), vm(2, OTHER))
+    step, tried = place._step, []
+
+    def counted(context: Any, job: store.Job, until: float) -> store.Placement | None:
+        tried.append(job.id)
+        return step(context, job, until)
+
+    monkeypatch.setattr(place, "_step", counted)
+    assert (holding(migrated_db, occupancy.LOCK, lambda: placed(scene)), len(tried)) == (0, 2)
+    monkeypatch.setattr(place, "PASS_SECONDS", 0.0)
+    assert (holding(migrated_db, occupancy.LOCK, lambda: placed(scene)), len(tried)) == (0, 3)
+    assert placed(scene) == 2
+
+
+def test_a_held_audit_lock_keeps_no_vm_from_its_device(scene: Moves, migrated_db: HubDatabase) -> None:
+    run_of(scene, vm(4, UNIT), vm(2, OTHER))
+    assert holding(migrated_db, AUDIT_LOCK, lambda: placed(scene)) == 2
+
+
+def test_two_passes_at_once_place_no_vm_twice_and_none_beyond_a_bound(scene: Moves) -> None:
+    bound(scene, total_vms=3)
+    run_of(scene, *vms(9, 1))
+    with ThreadPoolExecutor(2) as threads:
+        passes = [threads.submit(placed, scene) for _ in range(2)]
+        assert sum(one.result() for one in passes) == 3
+    assert sum(len(there) for there in running(scene)) == 3
+    assert scene.desk.rows("SELECT DISTINCT placement FROM hub.measuring_job WHERE state = 'placed'") == [(1,)]
 
 
 def test_only_a_device_that_hosts_measuring_vms_gets_one(scene: Moves) -> None:
