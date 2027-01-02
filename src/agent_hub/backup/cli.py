@@ -334,7 +334,12 @@ def _write_dir(config: HubConfig, orgs: list[UUID], target: Path, *, clean: bool
         written = _connected(
             config,
             lambda connection: write_split(
-                connection, orgs, signer, lambda name: _synced_file(partial / name), CLOCK[0](), _store(config)
+                connection,
+                orgs,
+                signer,
+                lambda name: _synced_file(partial / name),
+                CLOCK[0](),
+                store=_store(config),
             ),
         )
         os.fsync(lock)  # the names of the files
@@ -377,7 +382,7 @@ def _export_one(config: HubConfig, args: argparse.Namespace) -> None:
     signer = config.signer()
 
     def writer(connection: psycopg.Connection[Any], out: BinaryIO) -> int:
-        return write_export(connection, orgs[0], signer, out, CLOCK[0](), _store(config))
+        return write_export(connection, orgs[0], signer, out, CLOCK[0](), store=_store(config))
 
     if args.out is None:
         count = _connected(config, lambda connection: writer(connection, sys.stdout.buffer))

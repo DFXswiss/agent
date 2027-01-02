@@ -171,9 +171,7 @@ def test_the_quota_counts_what_was_stored_while_the_bytes_were_written(
 
     def put_beside(self: blobs.DirectoryStore, kind: str, name: str, index: int, data: bytes) -> None:
         put(self, kind, name, index, data)
-        checkpoints.outbox.desk.execute(
-            "UPDATE hub.context_object SET size = %s WHERE id = %s", limit, other.object_id
-        )
+        checkpoints.outbox.desk.execute("UPDATE hub.context_object SET size = %s WHERE id = %s", limit, other.object_id)
 
     monkeypatch.setattr(blobs.DirectoryStore, "put", put_beside)
     status, body = error(checkpoints.put(sealed.object_id, 0, session, sealed.chunks[0]))

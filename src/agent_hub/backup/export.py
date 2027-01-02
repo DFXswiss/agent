@@ -411,6 +411,7 @@ def write_export(
     signer: HubSigner,
     out: BinaryIO,
     now: datetime,
+    *,
     store: blobs.Store | None = None,
 ) -> int:
     """Write the self-contained export of `org` to `out`; the number of rows. Runs its own snapshot transaction, with
@@ -437,6 +438,7 @@ def write_split(
     signer: HubSigner,
     open_file: Opener,
     now: datetime,
+    *,
     store: blobs.Store | None = None,
 ) -> dict[str, int]:
     """Write one split backup (module docstring): `HUB_WIDE_NAME` and the file of every org of `orgs` (every org of

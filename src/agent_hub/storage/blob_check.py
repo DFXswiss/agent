@@ -149,7 +149,7 @@ def _judge(store: blobs.DirectoryStore, kind: str, name: str, rows: set[int], no
 
 
 def sweep(
-    pool: Pool, store: blobs.DirectoryStore, kind: blobs.Kind, state: Sweep, now: float, names: int = NAMES
+    pool: Pool, store: blobs.DirectoryStore, kind: blobs.Kind, state: Sweep, now: float, *, names: int = NAMES
 ) -> int:
     """One pass of the sweep of one kind at Unix time `now` (module docstring); the number of names it judged under
     their lock."""
@@ -179,7 +179,7 @@ def sweep(
     return judged
 
 
-def _found(kind: str, state: Check, left: int, what: str, name: str, index: int) -> int:
+def _found(kind: str, state: Check, left: int, what: str, *, name: str, index: int) -> int:
     """Count one finding of the check and log it while the pass may still name one; what it may still name after."""
     state.add(what)
     if left > 0:
@@ -202,14 +202,14 @@ def _look(store: blobs.Store, kind: str, state: Check, row: tuple[Any, ...], lef
         LOG.warning("storage.blob_check recalled kind=%s name=%s index=%d", kind, name, index)
         held = store.has(kind, name, index)
     if held is None:
-        return _found(kind, state, left, "missing", name, index)
+        return _found(kind, state, left, "missing", name=name, index=index)
     if held != size:
-        return _found(kind, state, left, "wrong_size", name, index)
+        return _found(kind, state, left, "wrong_size", name=name, index=index)
     return left
 
 
 def check(
-    pool: Pool, store: blobs.Store, kind: blobs.Kind, state: Check, rows: int = ROWS, statements: int = STATEMENTS
+    pool: Pool, store: blobs.Store, kind: blobs.Kind, state: Check, *, rows: int = ROWS, statements: int = STATEMENTS
 ) -> int:
     """One pass of the check of one kind (module docstring); the number of rows it read."""
     read, left = 0, NAMED

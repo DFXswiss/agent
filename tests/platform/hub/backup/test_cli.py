@@ -160,6 +160,7 @@ def test_an_export_carries_the_bytes_that_lie_in_the_store(
     migrated_db: HubDatabase,
     target: HubDatabase,
     tmp_path: Path,
+    *,
     capsys: pytest.CaptureFixture[str],
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

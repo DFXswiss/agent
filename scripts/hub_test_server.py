@@ -302,6 +302,14 @@ def arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     return parser.parse_args(argv)
 
 
+def drop_database(params: dict[str, Any], name: str, roles: Sequence[str]) -> None:
+    """Remove the database of a run and its roles."""
+    with psycopg.connect(**params, autocommit=True) as admin:
+        admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
+        for role in roles:
+            admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = arguments(argv)
     environ = dict(os.environ)
@@ -312,7 +320,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     create_database(params, name, ((owner, owner_password), (writer, writer_password)))
     hub: subprocess.Popen[bytes] | None = None
     director: subprocess.Popen[bytes] | None = None
-    blob_store: str | None = None
+    blob_store = tempfile.mkdtemp(prefix="agent-hub-blob-store-")
     volume_env: dict[str, str] = {}
 
     def stop(signum: int, _frame: FrameType | None) -> None:
@@ -350,7 +358,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             signing_key, volume_env = volume_data(
                 args.volume_cache, admin_url, signing_key, renew, deadline=deadline_of(args.ready_within)
             )
-        blob_store = tempfile.mkdtemp(prefix="agent-hub-blob-store-")
         hub_env = hub_environment(environ, args, writer_url, signing_key, blob_store)
         hub = subprocess.Popen(
             [
@@ -378,14 +385,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         if director is not None:
             director.terminate()
             director.wait()
-        if blob_store is not None:
-            shutil.rmtree(blob_store, ignore_errors=True)
+        shutil.rmtree(blob_store, ignore_errors=True)
         if "WEB_E2E_VOLUME_LOCK" in volume_env:
             volume_cache().release(Path(volume_env["WEB_E2E_VOLUME_LOCK"]))
-        with psycopg.connect(**params, autocommit=True) as admin:
-            admin.execute(sql.SQL("DROP DATABASE IF EXISTS {} WITH (FORCE)").format(sql.Identifier(name)))
-            for role in (writer, owner):
-                admin.execute(sql.SQL("DROP ROLE IF EXISTS {}").format(sql.Identifier(role)))
+        drop_database(params, name, (writer, owner))
 
 
 if __name__ == "__main__":
