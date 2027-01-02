@@ -350,7 +350,7 @@ test('the overview loads the next page across workgroups when the end of the lis
   baseURL,
 }) => {
   test.setTimeout(120_000);
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   await sendPrompt(page, 'Task 0');
   const api = await PageUser.open(page, user.recoveryCode);
   const research = await api.createWorkgroup(user.org, 'Research', 'write', { assignDevices: true });

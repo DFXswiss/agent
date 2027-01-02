@@ -356,7 +356,6 @@ test('@PERF-06 @needs-vm the capacity of one device: sessions per VM and VMs per
   let stopB = `reached ${MAX} VMs`;
   for (let vms = 0; vms < MAX;) {
     const add = Math.min(STEP, MAX - vms);
-    // The free RAM counts what the warm pool VMs give back: they take the next first tasks (05-runner.md section 3.4).
     const [capacity] = await orchestrator.hubQuery<{ free: number | null; budget: number | null }>(
       `SELECT (capacity->>'memory_free_mib')::int AS free, (capacity->>'vm_memory_budget_mib')::int AS budget
          FROM hub.device WHERE id = '${uuid(device)}'`,

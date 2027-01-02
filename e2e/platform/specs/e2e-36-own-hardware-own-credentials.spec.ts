@@ -38,7 +38,7 @@ test('@E2E-36 @R-3.5 @R-4.5 @R-P.5 @needs-vm an org device without the user’s 
 }) => {
   test.setTimeout(900_000);
   const apiKey = testApiKey();
-  await orchestrator.call('POST', `/runners/${ORG_RUNNER}/spawn`, { device: 'org', pool_size: 1 });
+  await orchestrator.call('POST', `/runners/${ORG_RUNNER}/spawn`, { device: 'org' });
   try {
     await authenticator('platform');
     await onboard(page, orchestrator, 'Ada E2E36');
@@ -66,22 +66,6 @@ test('@E2E-36 @R-3.5 @R-4.5 @R-P.5 @needs-vm an org device without the user’s 
         { timeout: 60_000 },
       )
       .toEqual({ kind: 'org', state: 'active', online: true });
-    // The org device's warm pool, as the runner and as the hub's capacity report see it (the run's platform runner
-    // may not be enrolled when this spec runs alone).
-    await expect
-      .poll(async () => (await orchestrator.pool())[ORG_RUNNER]?.ready ?? 0, { timeout: 240_000, intervals: [1000] })
-      .toBeGreaterThanOrEqual(1);
-    await expect
-      .poll(
-        async () =>
-          (
-            await orchestrator.hubQuery<{ ready: number | null }>(
-              `SELECT (capacity->>'pool_ready')::int AS ready FROM hub.device WHERE id = '${device}'`,
-            )
-          )[0]?.ready ?? 0,
-        { timeout: 120_000, intervals: [500] },
-      )
-      .toBeGreaterThanOrEqual(1);
     await home(page);
 
     // Without own credentials: refused on the org device, the model double sees nothing.

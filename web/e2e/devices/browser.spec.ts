@@ -51,7 +51,7 @@ const action = (seq: number, tool: string, name: string, extra: Record<string, u
 });
 
 test('shows the browser card and the record newest first without pictures', async ({ page, baseURL }) => {
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Sign in on the test page');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

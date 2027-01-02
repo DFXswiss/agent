@@ -42,7 +42,7 @@ test('@E2E-04 @R-1.3 @R-1.8 @R-1.9 @R-1.12 @R-3.2 @R-3.5 @R-3.6 @R-P.5 @needs-vm
   const org = onboarded.org;
   const user = await PageUser.open(page, onboarded.recoveryCode);
   const defaultWg = (await user.log(org)).state.defaultWg;
-  const RUNNER = (await spawnRunner(orchestrator, { device: 'org', pool_size: 1 })).name;
+  const RUNNER = (await spawnRunner(orchestrator, { device: 'org' })).name;
   try {
     // The device screen creates the invitation (default workgroup) and shows code and command once.
     const code = await addDeviceInvitation(page, org, [defaultWg]);
@@ -75,7 +75,7 @@ test('@E2E-04 @R-1.3 @R-1.8 @R-1.9 @R-1.12 @R-3.2 @R-3.5 @R-3.6 @R-P.5 @needs-vm
     expect(doctor.stdout).toMatch(/^runner\.doctor\.check name=hub result=ok detail=pinned_key value=active$/m);
 
     // Negative: the used code enrolls nothing (a second instance, the first one is enrolled now).
-    const SPARE = (await spawnRunner(orchestrator, { device: 'org', pool_size: 0 })).name;
+    const SPARE = (await spawnRunner(orchestrator, { device: 'org' })).name;
     const used = await enrollAttempt(orchestrator, SPARE, code);
     expect(used.rc).not.toBe(0);
     expect(`${used.stdout}${used.stderr}`).toContain('invite_unknown');

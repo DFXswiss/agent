@@ -57,7 +57,6 @@ function mount(w: OrgWorld, routes: Parameters<typeof mountWorld>[1], path: stri
 const CAPACITY = {
   vm_memory_budget_mib: 8192,
   vm_memory_used_mib: 0,
-  pool_ready: 1,
 };
 
 const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
@@ -1099,7 +1098,6 @@ describe('assigning', () => {
 const BUSY = {
   vm_memory_budget_mib: 499_712,
   vm_memory_used_mib: 234_496,
-  pool_ready: 0,
   cpus: 36,
   memory_total_mib: 524_288,
   memory_free_mib: 265_216,

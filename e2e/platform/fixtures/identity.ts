@@ -320,7 +320,6 @@ export async function spawnRunner(
   options: {
     readonly device?: 'platform' | 'org';
     readonly memory_reserve_mib?: number;
-    readonly pool_size?: number;
     readonly session_idle_seconds?: number;
     readonly vm_idle_seconds?: number;
   } = {},

@@ -15,7 +15,7 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   page,
   baseURL,
 }) => {
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const first = await sendPrompt(page, 'First question\nwith a second line');
   const session = await mainSession(first);
   await walk(session.session_id, [...START_STEPS, 'working']);
@@ -119,7 +119,7 @@ test('lists the tasks newest first with title, state, owner and activity, filter
 
 test('loads the next page when the end of the list becomes visible', async ({ page, baseURL }) => {
   test.setTimeout(90_000);
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   await sendPrompt(page, 'Task 0');
   const api = await PageUser.open(page, user.recoveryCode);
   const wg = ((await api.request('GET', `/v1/orgs/${user.org}`)) as { default_wg: string }).default_wg;

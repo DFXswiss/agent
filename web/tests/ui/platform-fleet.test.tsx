@@ -16,9 +16,9 @@ import { deviceSection, prefsCollapseLocks } from '../../src/core/calm/collapse'
 import { createI18n } from '../../src/core/i18n';
 import { VerifiedPlatformLog } from '../../src/core/log/platform';
 import { pairKey } from '../../src/core/log/state';
+import { VM_STATES } from '../../src/core/monitoring/vm-state';
 import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
-import { VM_STATES } from '../../src/core/platform/fleet-view';
 import { putEvents } from '../../src/core/store/slices/events';
 import { orgEntry, setPlatform } from '../../src/core/store/slices/orgs';
 import { setProfile } from '../../src/core/store/slices/me';
@@ -142,7 +142,7 @@ function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
         org_ids: [w.org, PRIVATE, TEAM],
         org_ids_truncated: true,
         // the hub's counts of the device's VMs per group, and the work they carry now
-        group_counts: { agent: 2, pool: 1, work: 1, ci: 0, stopped: 0, broken: 1 },
+        group_counts: { agent: 2, work: 1, ci: 0, test_run: 1, stopped: 0, broken: 1 },
         active: { sessions: 3, vms: 2 },
       }),
       deviceJson({
@@ -190,13 +190,13 @@ function fleetBody(w: OrgWorld, extra: Record<string, unknown> = {}) {
         },
       }),
       vmJson('vm-00000002', {
-        kind: 'pool',
-        state: 'pool',
+        kind: 'test_run',
+        state: 'assigning',
         org_id: null,
         wg_id: null,
         sessions: 0,
         latest: null,
-        group: 'pool',
+        group: 'test_run',
       }),
       vmJson('wvm-00000003', {
         kind: 'work',
@@ -322,7 +322,7 @@ describe('platform overview: the landing page', () => {
     // what the total also counts stands behind the (i) of the page
     expect(tile('vms')).toHaveTextContent(/^VMs in total5$/);
     expect(tile('vms').children).toHaveLength(2);
-    expect(infoTexts('platform-fleet.info').at(-1)).toMatch(/also counts reserve, stopped and set-aside VMs\.$/);
+    expect(infoTexts('platform-fleet.info').at(-1)).toMatch(/also counts stopped and set-aside VMs\.$/);
     // a tile's hint takes a line of its own across the tile below `md`, so the label keeps its track (label, figure and
     // hint are the tile's three grid items); below the figure from `md` on
     const hint = screen.getByTestId('platform-fleet.tile.active.hint');
@@ -438,7 +438,7 @@ describe('platform overview: the landing page', () => {
     expect(vmsWord).toHaveTextContent(/^VMs$/);
     expect(vmsWord).toHaveClass('md:hidden');
     expect(within(studio).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
-      /^2 agent VMs · 1 reserve VM · 1 work VM · 1 set aside$/,
+      /^2 agent VMs · 1 work VM · 1 test run VM · 1 set aside$/,
     );
     // its hardware name is no other listed device's: no number
     expect(within(studio).getByTestId('platform-fleet.device.link')).toHaveAttribute('data-source', 'hint');
@@ -1351,7 +1351,7 @@ describe('platform overview: the free capacity of the platform', () => {
 });
 
 describe('platform overview: one device', () => {
-  it('shows the values of the device and its VMs in seven groups, closed unless they need attention', async () => {
+  it('shows the values of the device and its VMs in six groups, closed unless they need attention', async () => {
     const w = await adminWorld();
     mount(w, at, `/platform/fleet/${DEVICE}`);
     const studio = await screen.findByTestId('platform-fleet.device');
@@ -1414,22 +1414,21 @@ describe('platform overview: one device', () => {
     const groups = screen.getAllByTestId('platform-fleet.group');
     expect(groups.map((node) => [node.dataset.group, node.dataset.count, node.dataset.attention])).toEqual([
       ['agent', '2', 'true'],
-      ['pool', '1', 'false'],
       ['work', '1', 'false'],
       ['ci', '0', 'false'],
-      ['test_run', '0', 'false'],
+      ['test_run', '1', 'false'],
       ['stopped', '0', 'false'],
       ['broken', '1', 'true'],
     ]);
     // the plural and the count are not "VM(s)": a name and a number
     expect(within(group('agent')).getByTestId('platform-fleet.group.vms.toggle')).toHaveTextContent(/^Agent VMs2$/);
-    expect(within(group('pool')).getByTestId('platform-fleet.group.vms.toggle')).toHaveTextContent(
-      /^Reserve \(pool\)1$/,
+    expect(within(group('test_run')).getByTestId('platform-fleet.group.vms.toggle')).toHaveTextContent(
+      /^Test VM · test run1$/,
     );
     // open: the groups that need attention (a memory alarm, a VM set aside); closed: the others
     expect(
       groups.map((node) => within(node).getByTestId('platform-fleet.group.vms').getAttribute('data-open')),
-    ).toEqual(['true', 'false', 'false', 'false', 'false', 'false', 'true']);
+    ).toEqual(['true', 'false', 'false', 'false', 'false', 'true']);
     // from `lg` the groups stand two by two, and an opened one (its disclosure `data-open` true) takes the whole width
     // of its row (#2269); jsdom applies no `:has`, so the classes and the attribute they read are checked
     const grid = screen.getByTestId('platform-fleet.groups');
@@ -1488,14 +1487,14 @@ describe('platform overview: one device', () => {
       /^WorkgroupWorkgroup without a readable name$/,
     );
     // a closed group opens on request, and the address says so
-    openGroup('pool');
-    const pool = within(group('pool')).getByTestId('platform-fleet.vm');
-    expect(within(pool).getByTestId('platform-fleet.vm.id')).toHaveTextContent(/^Reserve VM$/);
-    expect(within(pool).getByTestId('platform-fleet.vm.state')).toHaveTextContent(/^Pool$/);
-    expect(within(pool).getByTestId('platform-fleet.vm.state')).toHaveAttribute('data-tone', 'neutral');
-    openValues(pool);
-    expect(within(pool).getByTestId('platform-fleet.vm.org')).toHaveTextContent('none');
-    expect(within(pool).getByTestId('platform-fleet.vm.wg')).toHaveTextContent('none');
+    openGroup('test_run');
+    const tested = within(group('test_run')).getByTestId('platform-fleet.vm');
+    expect(within(tested).getByTestId('platform-fleet.vm.id')).toHaveTextContent(/^Test VM · test run$/);
+    expect(within(tested).getByTestId('platform-fleet.vm.state')).toHaveTextContent(/^Assigning$/);
+    expect(within(tested).getByTestId('platform-fleet.vm.state')).toHaveAttribute('data-tone', 'busy');
+    openValues(tested);
+    expect(within(tested).getByTestId('platform-fleet.vm.org')).toHaveTextContent('none');
+    expect(within(tested).getByTestId('platform-fleet.vm.wg')).toHaveTextContent('none');
     openGroup('work');
     const work = within(group('work')).getByTestId('platform-fleet.vm');
     expect(within(work).getByTestId('platform-fleet.vm.id')).toHaveTextContent(/^Work VM$/);
@@ -1510,7 +1509,6 @@ describe('platform overview: one device', () => {
     expect(within(group('stopped')).getByTestId('platform-fleet.group.empty')).toHaveTextContent('None.');
     // no ID anywhere on the page, and no raw state
     expect(screen.getByTestId('platform-fleet.device.screen').textContent).not.toMatch(UUID);
-    // (the group "Reserve (pool)" is named so by the catalog; the state of its VM reads "Pool")
     expect(screen.getByTestId('platform-fleet.device.screen').textContent).not.toMatch(/vm-0000|\brunning\b/);
   });
 
@@ -1532,7 +1530,7 @@ describe('platform overview: one device', () => {
       devices: [
         deviceJson({
           org_ids: [w.org],
-          group_counts: { agent: 0, pool: 0, work: 2, ci: 2, test_run: 1, stopped: 0, broken: 0 },
+          group_counts: { agent: 0, work: 2, ci: 2, test_run: 1, stopped: 0, broken: 0 },
           vm_queue: {
             waiting: { session: 0, work: 2, ci: 1 },
             reasons: { memory: 2, none: 1 },
@@ -1621,12 +1619,11 @@ describe('platform overview: one device', () => {
         cpus_devices: 1,
         memory_total_mib: 8192,
         memory_devices: 1,
-        pool_ready: 2,
       },
     });
     w.client.on(GET, () => body);
     // the overview keeps its six figures (C14); what the work does now stands in the lines of their tiles: executing
-    // work, queued at the hub, waiting for a VM; the warm pool; the tests apart, never counted as work
+    // work, queued at the hub, waiting for a VM; the tests apart, never counted as work
     const { router } = mount(w, at, '/platform/fleet');
     await screen.findByTestId('platform-fleet.tile.active.hint');
     // every listed device has a fresh queue: the counts stand alone
@@ -1634,10 +1631,9 @@ describe('platform overview: one device', () => {
       /work executing: 0 · queued: 4 · waiting for a VM - work: 2, CI: 1, sessions: 0$/,
     );
     expect(screen.getByTestId('platform-fleet.tile.vms.hint')).toHaveTextContent(
-      /^warm pool ready: 2 · CI: 2 · test run: 1 · active: 2 \/ 1 · executing - CI: 1 · test run: 1$/,
+      /^CI: 2 · test run: 1 · active: 2 \/ 1 · executing - CI: 1 · test run: 1$/,
     );
-    for (const gone of ['queued', 'executing', 'pool-ready'])
-      expect(screen.queryByTestId(`platform-fleet.tile.${gone}`)).toBeNull();
+    for (const gone of ['queued', 'executing']) expect(screen.queryByTestId(`platform-fleet.tile.${gone}`)).toBeNull();
     expect(
       within(screen.getByTestId('platform-fleet.tiles')).getAllByTestId(/^platform-fleet\.tile\.[a-z-]+$/),
     ).toHaveLength(6);
@@ -1685,6 +1681,67 @@ describe('platform overview: one device', () => {
     expect(within(older!).queryByTestId('platform-fleet.vm.reported.time')).toBeNull();
   });
 
+  it('shows no warm pool: no line and no group of it, also when an older hub still counts one', async () => {
+    for (const [locale, agents, other] of [
+      ['en', /^2 agent VMs$/, /^Another state$/],
+      ['de', /^2 Agenten-VMs$/, /^Anderer Zustand$/],
+    ] as const) {
+      const w = await adminWorld();
+      w.client.on(GET, () =>
+        fleetBody(w, {
+          devices: [
+            deviceJson({
+              org_ids: [w.org],
+              capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, cpus: 24, pool_ready: 3 },
+              group_counts: { ...NO_GROUPS, agent: 2, pool: 3 },
+            }),
+          ],
+          vms: [
+            vmJson('vm-00000001', { org_id: w.org, wg_id: w.org }),
+            // a VM an older runner still reports in the state `pool`: an agent VM in a state the page does not know
+            vmJson('vm-00000002', { state: 'pool', org_id: null, wg_id: null, sessions: 0, latest: null }),
+            // the row of an older hub's pool group: left out
+            vmJson('vm-00000003', { kind: 'pool', state: 'pool', group: 'pool', org_id: null, wg_id: null }),
+          ],
+          hardware_total: {
+            devices: 1,
+            cpus: 24,
+            cpus_devices: 1,
+            memory_total_mib: 8192,
+            memory_devices: 1,
+            pool_ready: 3,
+          },
+        }),
+      );
+      const { router } = mount(w, at, '/platform/fleet', {}, locale);
+      await waitFor(() => expect(devices()).toHaveLength(1));
+      const named = /\bpool|reserve[ -]VM|\bwarm/i;
+      // the tile of the VMs has no line below its figure: this hub counts no tests, and a pool is never named
+      expect(screen.queryByTestId('platform-fleet.tile.vms.hint')).toBeNull();
+      expect(within(devices()[0]!).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '2');
+      expect(within(devices()[0]!).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(agents);
+      expect(screen.getByTestId('platform-fleet.screen').textContent).not.toMatch(named);
+      await act(() => router.navigate(`/platform/fleet/${DEVICE}`));
+      await screen.findByTestId('platform-fleet.device');
+      openDeviceValues();
+      expect(screen.getAllByTestId('platform-fleet.group').map((node) => node.dataset.group)).toEqual([
+        'agent',
+        'work',
+        'ci',
+        'test_run',
+        'stopped',
+        'broken',
+      ]);
+      openGroup('agent');
+      const vms = within(group('agent')).getAllByTestId('platform-fleet.vm');
+      expect(vms).toHaveLength(2);
+      expect(within(vms[1]!).getByTestId('platform-fleet.vm.state')).toHaveTextContent(other);
+      expect(within(vms[1]!).getByTestId('platform-fleet.vm.state')).toHaveAttribute('data-tone', 'neutral');
+      expect(screen.getByTestId('platform-fleet.device.screen').textContent).not.toMatch(named);
+      cleanup();
+    }
+  });
+
   it('names the devices without a fresh queue in the line of waiting starts, never a complete count or zero', async () => {
     const w = await adminWorld();
     const counts = { starting: 0, executing: 0, idle: 0, unknown: 0 };
@@ -1724,7 +1781,7 @@ describe('platform overview: one device', () => {
     w.client.on(GET, () => fleetBody(w, { summary }));
     mount(w, at, '/platform/fleet');
     await screen.findByTestId('platform-fleet.tile.vms.hint');
-    // no warm pool figure from an older hub, never "warm pool ready: 0": the line of the VMs tile names only the tests
+    // the line of the VMs tile names the tests
     expect(screen.getByTestId('platform-fleet.tile.vms.hint')).toHaveTextContent(
       /^CI: 1 · test run: 0 · active: 0 \/ 0$/,
     );
@@ -1763,14 +1820,14 @@ describe('platform overview: one device', () => {
 
   it('opens a group by its address and filters the VMs by state', async () => {
     const w = await adminWorld();
-    const { router } = mount(w, at, `/platform/fleet/${DEVICE}?pool=1&broken=0`);
+    const { router } = mount(w, at, `/platform/fleet/${DEVICE}?test_run=1&broken=0`);
     await screen.findByTestId('platform-fleet.device');
     const open = () =>
       screen
         .getAllByTestId('platform-fleet.group')
         .filter((node) => within(node).getByTestId('platform-fleet.group.vms').getAttribute('data-open') === 'true')
         .map((node) => node.dataset.group);
-    expect(open()).toEqual(['agent', 'pool']);
+    expect(open()).toEqual(['agent', 'test_run']);
     // the filter by state names every state of a VM in words, also one no VM of the page has
     const state = screen.getByLabelText('State');
     expect(
@@ -1779,7 +1836,7 @@ describe('platform overview: one device', () => {
         .map((option) => option.textContent),
     ).toEqual(['All', ...VM_STATES.map((name) => createI18n('en').t(`monitoring.vm-state.${name}`))]);
     fireEvent.change(state, { target: { value: 'stopped' } });
-    expect(address(router)).toBe(`/platform/fleet/${DEVICE}?pool=1&broken=0&state=stopped`);
+    expect(address(router)).toBe(`/platform/fleet/${DEVICE}?test_run=1&broken=0&state=stopped`);
     // a group with a match opens unless the address closes it; its count says how many of its VMs match, as the hub
     // counts them
     await waitFor(() =>
@@ -1792,7 +1849,7 @@ describe('platform overview: one device', () => {
       'No entry matches this selection.',
     );
     fireEvent.click(screen.getByTestId('platform-fleet.vms.filter.reset'));
-    await waitFor(() => expect(open()).toEqual(['agent', 'pool']));
+    await waitFor(() => expect(open()).toEqual(['agent', 'test_run']));
     // the page reads the first VMs of each group alone: the search over all of them is on their list page, with the
     // state taken along
     expect(screen.queryByRole('searchbox', { name: 'Search VMs' })).toBeNull();
@@ -1804,7 +1861,7 @@ describe('platform overview: one device', () => {
     expect(search).toHaveAttribute('href', `/platform/fleet/${DEVICE}/vms`);
     fireEvent.change(state, { target: { value: 'running' } });
     expect(search).toHaveAttribute('href', `/platform/fleet/${DEVICE}/vms?state=running`);
-    await waitFor(() => expect(open()).toEqual(['agent', 'pool', 'work']));
+    await waitFor(() => expect(open()).toEqual(['agent', 'work', 'test_run']));
   });
 
   it('marks the groups while the hub answers another state, and names no number of the state before', async () => {
@@ -2294,7 +2351,7 @@ describe('platform overview: one device', () => {
     // no cores reported: the total is none and there is no share
     expect(within(device).getByTestId('platform-fleet.device.cpu')).toHaveTextContent(/^CPU1\.5 of – cores$/);
     expect(within(device).getByTestId('platform-fleet.device.cores')).toHaveTextContent(/–$/);
-    expect(screen.getAllByTestId('platform-fleet.group.vms')).toHaveLength(7);
+    expect(screen.getAllByTestId('platform-fleet.group.vms')).toHaveLength(6);
     // the landing page names it in the hint of the one state of its row, no notice of its own
     void view.router.navigate('/platform/fleet');
     expect(await screen.findByTestId('platform-fleet.tiles')).toBeVisible();
@@ -2317,7 +2374,6 @@ describe('platform overview: one device', () => {
       capacity: {
         vm_memory_budget_mib: 28_672,
         vm_memory_used_mib: 16_853,
-        pool_ready: 0,
         vms_queued: 2,
       },
       capacity_low: true,
@@ -3521,7 +3577,7 @@ describe('platform overview: devices of one model and their work', () => {
       devices: [
         deviceJson({
           name_hint: 'Mac mini M4',
-          group_counts: { ...NO_GROUPS, agent: 1, pool: 4, stopped: 2, broken: 1 },
+          group_counts: { ...NO_GROUPS, agent: 1, stopped: 6, broken: 1 },
           active: { sessions: 2, vms: 1 },
         }),
         deviceJson({
@@ -3533,7 +3589,7 @@ describe('platform overview: devices of one model and their work', () => {
         deviceJson({
           device_id: THIRD,
           name_hint: 'Mac mini M4',
-          group_counts: { ...NO_GROUPS, pool: 6, work: 1 },
+          group_counts: { ...NO_GROUPS, work: 1, stopped: 6 },
           // its one running work VM is active work: a work VM runs no session of its own
           active: { sessions: 0, vms: 1 },
           pause: PAUSE,
@@ -3651,16 +3707,16 @@ describe('platform overview: devices of one model and their work', () => {
     const row = (device: string) => devices().find((item) => item.dataset.device === device)!;
     expect(within(row(DEVICE)).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '8');
     expect(within(row(DEVICE)).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
-      /^1 agent VM · 4 reserve VMs · 2 stopped · 1 set aside$/,
+      /^1 agent VM · 6 stopped · 1 set aside$/,
     );
     expect(within(row(DEVICE)).getByTestId('platform-fleet.device.active')).toHaveTextContent(
       /^2 sessions1 active VM$/,
     );
-    // a pool of six VMs is no work; its running work VM is, and it runs no session: the two figures stand apart
+    // six stopped VMs are no work; its running work VM is, and it runs no session: the two figures stand apart
     expect(within(row(THIRD)).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^0 sessions1 active VM$/);
     expect(within(row(THIRD)).getByTestId('platform-fleet.device.vms')).toHaveAttribute('data-total', '7');
     expect(within(row(THIRD)).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
-      /^6 reserve VMs · 1 work VM$/,
+      /^1 work VM · 6 stopped$/,
     );
     // paused is its one state, online or not: no second label beside it
     expect(within(row(THIRD)).getAllByTestId('platform-fleet.device.status.label')).toHaveLength(1);
@@ -3678,7 +3734,7 @@ describe('platform overview: devices of one model and their work', () => {
     await waitFor(() => expect(order()).toEqual([OTHER_DEVICE, DEVICE, THIRD, FOURTH]));
     sortBy('active');
     await waitFor(() => expect(order()).toEqual([FOURTH, THIRD, DEVICE, OTHER_DEVICE]));
-    // by VMs the inventory decides: the reserve of six counts there
+    // by VMs the inventory decides: the six stopped ones count there
     sortBy('vms');
     await waitFor(() => expect(order()).toEqual([DEVICE, THIRD, OTHER_DEVICE, FOURTH]));
     cleanup();
@@ -3789,7 +3845,7 @@ describe('platform overview: devices of one model and their work', () => {
     const landingRow = devices().find((item) => item.dataset.device === DEVICE)!;
     expect(within(landingRow).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^2 Sessions1 aktive VM$/);
     expect(within(landingRow).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
-      /^1 Agenten-VM · 4 Reserve-VMs · 2 gestoppt · 1 beiseitegestellt$/,
+      /^1 Agenten-VM · 6 gestoppt · 1 beiseitegestellt$/,
     );
     const third = devices().find((item) => item.dataset.device === THIRD)!;
     expect(within(third).getByTestId('platform-fleet.device.status.label')).toHaveTextContent(/^Pausiert$/);
@@ -3816,7 +3872,7 @@ describe('platform overview: devices of one model and their work', () => {
     const row = devices().find((item) => item.dataset.device === DEVICE)!;
     expect(within(row).getByTestId('platform-fleet.device.active')).toHaveTextContent(/^2 Sessions1 aktive VM$/);
     expect(within(row).getByTestId('platform-fleet.device.vms.groups')).toHaveTextContent(
-      /^1 Agenten-VM · 4 Reserve-VMs · 2 gestoppt · 1 beiseitegestellt$/,
+      /^1 Agenten-VM · 6 gestoppt · 1 beiseitegestellt$/,
     );
   });
 
@@ -3825,7 +3881,7 @@ describe('platform overview: devices of one model and their work', () => {
       fleetBody(w, {
         devices: [
           deviceJson({
-            group_counts: { ...NO_GROUPS, agent: 3, pool: 2, work: 1, ci: 1, stopped: 1 },
+            group_counts: { ...NO_GROUPS, agent: 5, work: 1, ci: 1, stopped: 1 },
             active: { sessions: 1, vms: 1 },
           }),
         ],
@@ -3837,13 +3893,13 @@ describe('platform overview: devices of one model and their work', () => {
         'en',
         /^Active sessions11 active VM$/,
         /^1 session1 active VM$/,
-        /^3 agent VMs · 2 reserve VMs · 1 work VM · 1 CI VM · 1 stopped$/,
+        /^5 agent VMs · 1 work VM · 1 CI VM · 1 stopped$/,
       ],
       [
         'de',
         /^Aktive Sessions11 aktive VM$/,
         /^1 Session1 aktive VM$/,
-        /^3 Agenten-VMs · 2 Reserve-VMs · 1 Work-VM · 1 CI-VM · 1 gestoppt$/,
+        /^5 Agenten-VMs · 1 Work-VM · 1 CI-VM · 1 gestoppt$/,
       ],
     ] as const) {
       const w = await adminWorld();
@@ -3876,7 +3932,7 @@ describe('platform overview: devices of one model and their work', () => {
 });
 
 describe('platform overview: short names, the model below them and the rows of a phone', () => {
-  const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 1 };
+  const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0 };
   const id = (index: number) => `01930014-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
   /** Nine devices with their hardware names and the labels their owners gave them. */
   const PAIRS = [
@@ -4073,13 +4129,11 @@ describe('platform overview: device monitoring judges the physical host only (08
   const CAPACITY_BASE = {
     vm_memory_budget_mib: 28_672,
     vm_memory_used_mib: 12_288,
-    pool_ready: 1,
   };
   /** The room for VMs a current runner reports (CAPACITY-STATE), with the free disk of its VM volume. */
   const ROOM = {
     vm_memory_budget_mib: 28_672,
     vm_memory_used_mib: 12_288,
-    pool_ready: 1,
     cpus: 24,
     disk_free_mib: 92_160,
     memory_free_mib: 8192,
@@ -4621,7 +4675,6 @@ describe('platform overview: the installed hardware in the information of the de
     cpus_devices: 2,
     memory_total_mib: 196608,
     memory_devices: 3,
-    pool_ready: 2,
     disk_total_bytes: 4 * 1024 ** 4,
     disk_free_bytes: 1024 ** 4,
     disk_devices: 2,

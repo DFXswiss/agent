@@ -1,5 +1,5 @@
 // E2E-62 (KOR-43; docs/platform/spec/13-work-vm.md section 12, ADR-080): test runs as platform operations. The runner
-// offers work VMs in self mode (TEST_MODE, no fixed number of VMs, a warm pool of two) from the run's work image cache. The
+// offers work VMs in self mode (TEST_MODE, no fixed number of VMs) from the run's work image cache. The
 // session checks out a repository through the platform, runs one command in its work VM (an implicit
 // start), then runs the tests with the operation `test.run`: the first run fails and prints more than
 // 1 MiB, the session fixes the code, the second run passes in a fresh VM, and the session opens a draft pull request.
@@ -18,7 +18,6 @@ import {
   home,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   uuid,
@@ -85,20 +84,7 @@ test('@E2E-62 @needs-vm @needs-workvm tests run red then green in fresh VMs, no 
     ]),
   );
   await platformDevice(orchestrator);
-  await orchestrator.call('POST', '/runners/workvm', { enable: true, pool_size: 2 });
-  await poolReady(orchestrator);
-  await expect
-    .poll(
-      async () =>
-        (
-          await runnerStore<{ n: number }>(
-            orchestrator,
-            "SELECT count(*)::int AS n FROM runner.workvm_pool WHERE state = 'ready'",
-          )
-        )[0]!.n,
-      { timeout: 900_000, intervals: [5_000] },
-    )
-    .toBe(2);
+  await orchestrator.call('POST', '/runners/workvm', { enable: true });
 
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz60-name-t5y9u3i7');

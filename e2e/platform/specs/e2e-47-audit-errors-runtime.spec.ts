@@ -4,15 +4,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import { auditRows } from '../fixtures/guest.ts';
-import {
-  expectAnswerInChat,
-  mainSessions,
-  onboard,
-  platformDevice,
-  poolReady,
-  sendPrompt,
-  uuid,
-} from '../fixtures/platform.ts';
+import { expectAnswerInChat, mainSessions, onboard, platformDevice, sendPrompt, uuid } from '../fixtures/platform.ts';
 import { PageUser } from '../../../web/e2e/helpers/user.ts';
 
 const scenario: unknown = JSON.parse(
@@ -43,7 +35,6 @@ test('@E2E-47 @R-6.3 @R-6.7 @R-7.2 @needs-vm refused writes, the session output 
   test.setTimeout(600_000);
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz46-name-u2w7');
   const task = await sendPrompt(page, FIRST);

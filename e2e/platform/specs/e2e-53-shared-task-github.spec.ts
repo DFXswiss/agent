@@ -25,7 +25,6 @@ import {
   onboard,
   openChat,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
 } from '../fixtures/platform.ts';
@@ -74,7 +73,6 @@ test("@E2E-53 @needs-vm in a shared task every GitHub operation acts with the ta
     repositories: [repository(SHARED, { issues: [{ title: 'Shared issue kz53-issue-k3w9', user: ADA_LOGIN }] })],
   });
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, ADA_NAME);
   const org = onboarded.org;

@@ -25,7 +25,6 @@ import {
   onboard,
   openChat,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -191,7 +190,6 @@ test('@E2E-71 @needs-vm main agents have names and handles, people see their age
     repositories: [],
   });
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, ADA_NAME);
   const org = onboarded.org;

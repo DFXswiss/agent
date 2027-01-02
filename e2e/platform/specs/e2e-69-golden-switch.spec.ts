@@ -23,7 +23,6 @@ import {
   onboard,
   openChat,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -142,7 +141,6 @@ test('@E2E-69 @R-6.3 @needs-vm a workgroup VM on an older golden moves to the cu
   try {
     await orchestrator.loadScenario('model', SCENARIO);
     await platformDevice(orchestrator);
-    await poolReady(orchestrator);
     await authenticator('platform');
     const { org } = await onboard(page, orchestrator, NAME);
     const alpha = await start(page, orchestrator, ALPHA);

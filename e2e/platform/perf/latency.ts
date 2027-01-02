@@ -8,14 +8,7 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
-import {
-  expectAnswerInChat,
-  mainSessions,
-  onboard,
-  platformDevice,
-  poolReady,
-  sendPrompt,
-} from '../fixtures/platform.ts';
+import { expectAnswerInChat, mainSessions, onboard, platformDevice, sendPrompt } from '../fixtures/platform.ts';
 
 /** Measured events of PERF-03 (07-testing.md: 1000); `E2E_PERF_EVENTS` overrides it. */
 export const EVENTS = Number(process.env.E2E_PERF_EVENTS ?? '1000');
@@ -129,7 +122,6 @@ export async function framesSince(page: Page, since: number): Promise<Frame[]> {
 export async function openTerminal(page: Page, orchestrator: Orchestrator, name: string): Promise<string> {
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await onboard(page, orchestrator, name);
   const task = await sendPrompt(page, PROMPT);
   await expectAnswerInChat(page, ANSWER);

@@ -24,7 +24,7 @@ test('a lazily loaded stylesheet whose bytes were changed is refused and never a
     const body = `${await response.text()}\n:root { --tampered: ran; }\n`;
     await route.fulfill({ response, body });
   });
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Watch the load');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

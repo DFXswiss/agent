@@ -53,7 +53,7 @@ test('makes a running main session an orchestrator with the passkey next to the 
   baseURL,
 }) => {
   const origin = baseURL!;
-  const ada = await freshUser(page, origin, { poolReady: 2 });
+  const ada = await freshUser(page, origin);
   const user = await PageUser.open(page, ada.recoveryCode);
   const session = await runningTask(page, 'Orchestrate the release');
   const child = await childSession(session);
@@ -158,7 +158,7 @@ test('refuses keys the device did not sign, asks for the gesture again and fails
   baseURL,
 }) => {
   const origin = baseURL!;
-  const ada = await freshUser(page, origin, { poolReady: 2 });
+  const ada = await freshUser(page, origin);
   const forgedSession = await runningTask(page, 'Check the keys');
 
   // the hub shows a signature of another key over the session's keys: the browser refuses before any gesture

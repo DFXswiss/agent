@@ -16,15 +16,7 @@ import { PageUser } from '../../../web/e2e/helpers/user.ts';
 import { expect, test } from '../fixtures/test.ts';
 import { expectNoPlaintext } from '../fixtures/guest.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
-import {
-  expectAnswerInChat,
-  mainSessions,
-  onboard,
-  platformDevice,
-  poolReady,
-  sendPrompt,
-  uuid,
-} from '../fixtures/platform.ts';
+import { expectAnswerInChat, mainSessions, onboard, platformDevice, sendPrompt, uuid } from '../fixtures/platform.ts';
 import { MD, navTo } from '../fixtures/nav.ts';
 
 const scenario: unknown = JSON.parse(
@@ -75,7 +67,7 @@ interface Overview {
     device_id: string;
     online: boolean;
     capacity_low: boolean;
-    capacity: { vm_memory_budget_mib: number; vm_memory_used_mib: number; pool_ready: number };
+    capacity: { vm_memory_budget_mib: number; vm_memory_used_mib: number };
     memory_use: { used_mib: number; budget_mib: number };
     load: { score_pct: number; cpu_pct: number | null; memory_pct: number | null; fresh: boolean } | null;
     latest: Sample | null;
@@ -170,7 +162,6 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     );
     expect(stack.vm).toMatch(/-e2e-monitoring$/);
     await platformDevice(orchestrator);
-    await poolReady(orchestrator);
     await authenticator('platform');
     const onboarded = await onboard(page, orchestrator, NAME);
     const org = onboarded.org;
@@ -253,11 +244,6 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
       deviceItem,
       'devices.item.uptime',
       async () => `Running for ${formatDuration((await deviceOf()).latest!.uptime_seconds!)}`,
-    );
-    await agrees(
-      deviceItem,
-      'devices.item.pool',
-      async () => `Prepared VMs: ${(await deviceOf()).capacity.pool_ready}`,
     );
     await expect(deviceItem.getByTestId('devices.item.network')).not.toContainText('–');
     await history(page, deviceItem, 'device');
@@ -347,7 +333,7 @@ test('@E2E-17 @R-7.1 @R-7.2 @R-7.3 @R-7.4 @R-7.5 @R-7.6 @R-7.7 @R-13.4 @R-15.3 @
     ])
       expect(names).toContain(name);
     const vmSeries = all.filter((labels) => labels.__name__ === 'agent_runner_vm_cpu_ratio' && labels.vm === vmId);
-    // a pool VM has no workgroup yet (an empty label is no label): its series carry `wg` from the assignment on
+    // an empty label is no label: the series carry `wg` from the assignment on
     expect(vmSeries.filter((labels) => labels.wg !== undefined).map((labels) => labels.wg)).toEqual([wg]);
     const sessionSeries = all.filter(
       (labels) => labels.__name__ === 'agent_runner_session_cpu_ratio' && labels.session === sessionId,

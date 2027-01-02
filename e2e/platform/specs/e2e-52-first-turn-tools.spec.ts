@@ -1,5 +1,5 @@
 // E2E-52 (HOT-09; 05-runner.md section 6.1 step 6, 03-api.md section 8): the first turn of a new task works with the
-// platform tools. A session from the warm pool gets the first prompt only after its agent listed the platform tools;
+// platform tools. A session gets the first prompt only after its agent listed the platform tools;
 // the model double insists on them in the very first request (`tools_include`) and calls `get_context` and the
 // operation `task.set_title` at once. Asserted: the double's script ran through (no mismatch), the first conversation
 // request lists the platform tools, the operation exists at the hub, the answer reaches the chat, and the start stays
@@ -13,7 +13,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   transitions,
 } from '../fixtures/platform.ts';
@@ -31,7 +30,7 @@ interface JournalEntry {
 
 test.describe.configure({ mode: 'serial' });
 
-test('@E2E-52 @R-8.7 @needs-vm the first turn of a new task on a pool VM uses a platform tool at once', async ({
+test('@E2E-52 @R-8.7 @needs-vm the first turn of a new task uses a platform tool at once', async ({
   page,
   orchestrator,
   authenticator,
@@ -41,7 +40,6 @@ test('@E2E-52 @R-8.7 @needs-vm the first turn of a new task on a pool VM uses a 
   test.setTimeout(420_000);
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   await onboard(page, orchestrator);
 

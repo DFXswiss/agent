@@ -82,7 +82,7 @@ const device = (online: boolean) => ({
   online,
   last_seen_at: null,
   agent_version: '1',
-  capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 1, vm_slots_free: 1, pool_ready: 0 },
+  capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 1, vm_slots_free: 1 },
   capacity_low: false,
   ...SMALL_FIGURES,
   assigned_wgs: [],

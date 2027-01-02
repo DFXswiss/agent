@@ -12,7 +12,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
 } from '../fixtures/platform.ts';
@@ -49,7 +48,6 @@ test('@E2E-35 @R-6.12 @R-P.5 @needs-vm text typed into the pane runs as a turn w
   test.setTimeout(420_000);
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz35-name-y2g7h4k1');
   const task = await sendPrompt(page, FIRST);

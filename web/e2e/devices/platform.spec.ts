@@ -33,7 +33,7 @@ test('a platform device is assigned from the verified candidates; access follows
   baseURL,
 }) => {
   // a device without room: capacity low (03-api.md section 4.6.2)
-  const ada = await freshUser(page, baseURL!, { free: 0, poolReady: 0 });
+  const ada = await freshUser(page, baseURL!, { free: 0 });
   const user = await PageUser.open(page, ada.recoveryCode);
   const defaultWg = (await user.log(ada.org)).state.defaultWg;
   await openPage(page, 'devices');
@@ -84,7 +84,7 @@ test('a platform device is assigned from the verified candidates; access follows
   await page.reload();
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('devices.assign.open')).toBeVisible();
-  const second = await newDevice({ free: 6, poolReady: 1 });
+  const second = await newDevice({ free: 6 });
   const acmeWg = (await user.log(acme)).state.defaultWg;
   await assign(page, acmeWg, second);
   // a calm card: its measured values open on request

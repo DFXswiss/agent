@@ -31,7 +31,6 @@ import {
   onboard,
   openChat,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -119,7 +118,6 @@ test("@E2E-64 @needs-vm two people in one task: the session knows who speaks, ac
     repositories: [repository(SHARED, { issues: [{ title: 'Shared issue kz56-issue-n1d5', user: ADA_LOGIN }] })],
   });
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, ADA_NAME);
   const org = onboarded.org;

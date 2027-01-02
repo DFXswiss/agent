@@ -31,7 +31,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -62,7 +61,6 @@ test('@E2E-27 @R-4.2 @R-4.3 @R-4.5 @R-4.6 @R-4.7 @R-P.13 @R-P.5 @needs-vm the ga
   const seed = `e2e27-${randomText(6)}`;
   const apiKey = testApiKey();
   const device = await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   await onboard(page, orchestrator, 'Ada E2E27');
 

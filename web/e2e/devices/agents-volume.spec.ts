@@ -81,7 +81,7 @@ async function quiet(page: Page, label: string): Promise<void> {
 async function scenario(page: Page, baseURL: string, label: string): Promise<void> {
   test.setTimeout(900_000);
   await instrument(page);
-  const user = await freshUser(page, baseURL, { poolReady: 2 });
+  const user = await freshUser(page, baseURL);
   const api = await PageUser.open(page, user.recoveryCode);
   const wg = (await api.log(user.org)).state.defaultWg;
   const created = Date.now();

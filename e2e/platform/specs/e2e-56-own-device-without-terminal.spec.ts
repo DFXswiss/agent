@@ -32,7 +32,7 @@ test('@E2E-56 @R-3.14 @R-3.5 @needs-vm an agent connects its own Mac with one co
   const user = await PageUser.open(page, onboarded.recoveryCode);
   const defaultWg = (await user.log(org)).state.defaultWg;
   expect(await pairAgent(orchestrator, page, e2e.hubOrigin, HOME)).toMatchObject({ ok: true });
-  const RUNNER = (await spawnRunner(orchestrator, { device: 'org', pool_size: 0 })).name;
+  const RUNNER = (await spawnRunner(orchestrator, { device: 'org' })).name;
   try {
     const release = await orchestrator.call<{ key: string; version: string; package: string }>(
       'POST',

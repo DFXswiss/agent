@@ -14,7 +14,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   transitions,
@@ -55,7 +54,6 @@ test('@E2E-13 @R-6.3 @R-6.10 @R-P.5 @needs-vm the chat shows prompts, tools, fil
   try {
     await orchestrator.loadScenario('model', scenario);
     await platformDevice(orchestrator);
-    await poolReady(orchestrator);
     await authenticator('platform');
     const onboarded = await onboard(page, orchestrator, NAME);
     const task = await sendPrompt(page, PROMPT);

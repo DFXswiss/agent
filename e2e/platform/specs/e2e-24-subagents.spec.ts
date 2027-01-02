@@ -19,16 +19,7 @@ import { expect, test } from '../fixtures/test.ts';
 import { expectNoPlaintext, runnerStore, vmFiles } from '../fixtures/guest.ts';
 import { hubOperations } from '../fixtures/github.ts';
 import { navigate } from '../fixtures/identity.ts';
-import {
-  mainSessions,
-  onboard,
-  openChat,
-  platformDevice,
-  poolReady,
-  sendPrompt,
-  taskBodies,
-  uuid,
-} from '../fixtures/platform.ts';
+import { mainSessions, onboard, openChat, platformDevice, sendPrompt, taskBodies, uuid } from '../fixtures/platform.ts';
 import { PageUser } from '../../../web/e2e/helpers/user.ts';
 
 const scenario: unknown = JSON.parse(
@@ -89,7 +80,6 @@ test('@E2E-24 @R-10.6 @R-13.1 @R-13.2 @R-13.3 @R-13.4 @R-13.5 @R-13.6 @R-13.7 @R
   try {
     await orchestrator.loadScenario('model', scenario);
     const device = await platformDevice(orchestrator);
-    await poolReady(orchestrator);
     await authenticator('platform');
     const onboarded = await onboard(page, orchestrator, 'Ada kz24-name-b6n1m4q7');
     const api = await PageUser.open(page, onboarded.recoveryCode);

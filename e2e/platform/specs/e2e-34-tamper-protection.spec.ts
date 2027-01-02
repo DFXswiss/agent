@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import { auditRows, expectNoPlaintext, hooksFault, vmFiles } from '../fixtures/guest.ts';
-import { mainSessions, onboard, platformDevice, poolReady, sendPrompt, taskBodies } from '../fixtures/platform.ts';
+import { mainSessions, onboard, platformDevice, sendPrompt, taskBodies } from '../fixtures/platform.ts';
 
 const scenario = JSON.parse(
   readFileSync(new URL('../scenarios/e2e-34-tamper-protection.json', import.meta.url), 'utf8'),
@@ -40,7 +40,6 @@ test('@E2E-34 @R-10.5 @R-10.8 @R-P.5 @needs-vm with the hooks failing, managed s
   test.setTimeout(480_000);
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   const before = await vmFiles(orchestrator, [MANAGED, RULES, MCP]);
   expect(Object.keys(before).length).toBeGreaterThan(0);
   await hooksFault(orchestrator, 500);

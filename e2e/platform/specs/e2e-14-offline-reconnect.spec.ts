@@ -7,15 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import { expectNoPlaintext, runnerStore } from '../fixtures/guest.ts';
-import {
-  mainSessions,
-  onboard,
-  platformDevice,
-  poolReady,
-  sendPrompt,
-  taskBodies,
-  uuid,
-} from '../fixtures/platform.ts';
+import { mainSessions, onboard, platformDevice, sendPrompt, taskBodies, uuid } from '../fixtures/platform.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 
 const scenario: unknown = JSON.parse(
@@ -78,7 +70,6 @@ test('@E2E-14 @R-6.1 @R-6.2 @R-6.8 @R-6.9 @R-14.6 @R-P.5 @needs-vm a turn contin
   const since = (await orchestrator.hubQuery<{ since: string }>(`SELECT now()::text AS since`))[0]!.since;
   await orchestrator.loadScenario('model', scenario);
   const device = await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz14-name-b2n5m8k4');
   const task = await sendPrompt(page, 'E2E14-OFFLINE kz14-prompt-z8x3c6v1: write five files, one by one');

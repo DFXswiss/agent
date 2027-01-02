@@ -10,7 +10,7 @@ import { sessionEvents } from '../helpers/sessions.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 
 test('the task tab shows the task rows and links the referenced events @R-7.6', async ({ page, baseURL }) => {
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Audit this task');
   const main = await mainSession(task);
   await walk(main.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

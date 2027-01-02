@@ -1,6 +1,6 @@
 // E2E-32 (07-testing.md sections 2.1, 5.2; R-3.13, R-P.7, R-P.8): the role topology. Hub, its PostgreSQL, the browser
 // and the orchestrator run on the second device; the runner, its VMs and the doubles on the runner device; the two
-// devices talk over the LAN only. The full flows of E2E-06 (first task under 10 s on the warm pool) and E2E-21 (GitHub
+// devices talk over the LAN only. The full flows of E2E-06 (first task under 10 s) and E2E-21 (GitHub
 // operation chain) run across the two devices, then the egress report of both devices (`GET /egress/report`,
 // `orchestrator/egress_report.py`) proves: the hub listens on a private LAN address and is reached under a loopback
 // origin (no public name), the runner device reaches the hub only through its relay to exactly that address and port,
@@ -14,7 +14,7 @@ import { firstTask, githubChain } from '../fixtures/flows.ts';
 import { GITHUB_SITE } from '../fixtures/github.ts';
 import { runnerStore } from '../fixtures/guest.ts';
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
-import { home, onboard, platformDevice, poolReady, uuid } from '../fixtures/platform.ts';
+import { home, onboard, platformDevice, uuid } from '../fixtures/platform.ts';
 
 const scenario = (name: string): unknown =>
   JSON.parse(readFileSync(new URL(`../scenarios/${name}.json`, import.meta.url), 'utf8'));
@@ -71,7 +71,6 @@ test('@E2E-32 @R-3.13 @R-15.1 @R-15.2 @R-P.5 @R-P.7 @R-P.8 @needs-vm hub on the 
   expect(Object.keys(state.runners)).toEqual(['runner-1']);
   const device = await platformDevice(orchestrator);
   const since = await auditHead(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const ada = await onboard(page, orchestrator);
 

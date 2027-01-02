@@ -31,7 +31,6 @@ import {
   onboardWithCode,
   openChat,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -181,7 +180,6 @@ test('@E2E-33 @R-6.8 @R-P.5 @needs-vm a restored hub serves identical logs, even
   await seedGitHub(orchestrator, worldOf(LOGIN, 'octo-org', [repository(REPO)]));
   const device = await platformDevice(orchestrator);
   const since = await auditHead(orchestrator);
-  await poolReady(orchestrator);
 
   // E2E-01: two private orgs from platform invitations (Ada in this page, Bob in a browser profile of his own).
   await authenticator('platform');

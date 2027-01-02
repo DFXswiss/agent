@@ -35,7 +35,6 @@ import {
   home,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   uuid,
@@ -228,7 +227,6 @@ test('@LIVE-02 @R-9.2 @R-9.3 @R-9.6 @R-11.8 @R-P.6 @live @needs-vm the GitHub op
     await orchestrator.loadScenario('model', chainScenario(repo, branch, existing, number, marker));
 
     const device = await platformDevice(orchestrator);
-    await poolReady(orchestrator);
     await authenticator('platform');
     const onboarded = await onboard(page, orchestrator, 'Ada Live02');
     // A first task assigns the platform device to the new org, so the deposited credential reaches it at once.

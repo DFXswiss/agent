@@ -110,7 +110,7 @@ async function quiet(page: Page, label: string, input: 'composer' | 'search'): P
 async function scenario(page: Page, baseURL: string, label: string): Promise<void> {
   test.setTimeout(600_000);
   await instrument(page);
-  const user = await freshUser(page, baseURL, { poolReady: 2 });
+  const user = await freshUser(page, baseURL);
   await sendPrompt(page, 'Warm up the computer');
   const api = await PageUser.open(page, user.recoveryCode);
   await setOnline(user.device, false);

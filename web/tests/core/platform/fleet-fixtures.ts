@@ -30,10 +30,10 @@ export function sample(ts: string, extra: Partial<MetricSample> = {}): MetricSam
   };
 }
 
-const capacity = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 1 };
+const capacity = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0 };
 
 /** The hub's counts of a device's VMs per group (none). */
-export const NO_GROUPS = { agent: 0, pool: 0, work: 0, ci: 0, test_run: 0, stopped: 0, broken: 0 };
+export const NO_GROUPS = { agent: 0, work: 0, ci: 0, test_run: 0, stopped: 0, broken: 0 };
 
 /** The hub's one state of a device (`status`), with its reasons in the hub's order. */
 export function statusJson(

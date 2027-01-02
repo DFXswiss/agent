@@ -3,7 +3,7 @@
 // kind, the ring Online / Limited / Offline, the capacity meter, last seen, workgroups, the row menu); a device's name
 // opens its detail, the dialog with its one card (`DeviceDetail.tsx`, `DeviceCard.tsx`): online, last seen, agent
 // version, the memory, CPU and disk bars, the Limited ring's reason and its (i) (`Capacity.tsx`, 03-api.md section
-// 4.6.2), network, uptime, the prepared VMs, the drill-down to the VMs of the user's workgroups with their sessions and
+// 4.6.2), network, uptime, the drill-down to the VMs of the user's workgroups with their sessions and
 // work VMs, and the charts. The page reads no measured value itself: the open detail reads those of its device with ten
 // entries of each opened level, and keeps them live (`useDeviceDetail.ts`).
 //

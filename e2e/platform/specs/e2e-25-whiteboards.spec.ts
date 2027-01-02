@@ -16,7 +16,6 @@ import {
   hubTablesContaining,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -99,7 +98,6 @@ test('@E2E-25 @R-12.1 @R-12.2 @R-12.3 @R-12.4 @R-12.5 @R-12.6 @R-12.7 @R-P.5 @ne
   test.setTimeout(900_000);
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz25-name-a1');
   const org = onboarded.org;

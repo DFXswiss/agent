@@ -17,7 +17,6 @@ import {
   ORG_PATH,
   onboard,
   platformDevice,
-  poolReady,
   TASK_PATH,
   uuid,
 } from '../fixtures/platform.ts';
@@ -74,7 +73,6 @@ test('@E2E-29 @R-6.6 @R-P.5 @needs-vm smartphone: login, first task, chat, termi
   expect(test.info().project.use.isMobile, 'E2E-29 runs in the mobile project').toBe(true);
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
 
   // Registration from the platform invitation, then a new sign-in with the passkey after a reload.

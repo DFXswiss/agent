@@ -8,7 +8,7 @@ import { navigateInApp } from '../helpers/whiteboard.ts';
 import { smallTargets } from '../helpers/layout-checks.ts';
 
 test('the task board and its history @R-12.1 @R-12.3 @R-12.7', async ({ page, baseURL }) => {
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Plan the release');
   await page.getByTestId('task.tabs.whiteboard').click();
   await expect(page).toHaveURL(/\?tab=whiteboard$/);

@@ -10,7 +10,7 @@ test('a follow-up waits in the queue and its withdrawal is refused for an outdat
   page,
   baseURL,
 }) => {
-  await freshUser(page, baseURL!, { poolReady: 2 });
+  await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Long running work');
   const session = await mainSession(task);
   await walk(session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });

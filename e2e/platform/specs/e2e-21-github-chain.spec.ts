@@ -38,7 +38,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   uuid,
@@ -157,7 +156,6 @@ test('@E2E-21 @R-6.3 @R-9.2 @R-9.3 @R-9.5 @R-10.11 @R-11.1 @R-11.8 @R-11.9 @R-14
   await seedGitHub(orchestrator, worldOf(LOGIN, 'octo-org', [repository(REPO)]));
   const device = await platformDevice(orchestrator);
   const since = await auditHead(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz21-name-l8v2r6e1');
   await connectGitHub(page, orchestrator, LOGIN);

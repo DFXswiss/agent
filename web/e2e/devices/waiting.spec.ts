@@ -33,7 +33,7 @@ test('a task that needs GitHub asks for the connection in its chat and goes on w
   baseURL,
 }) => {
   test.setTimeout(120_000);
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   // the composer offers connecting for an obvious GitHub reference; the task is sent anyway
   const prompt = page.getByTestId('composer.prompt');
   await prompt.fill('Explain quantum computing');

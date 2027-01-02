@@ -31,7 +31,6 @@ import {
   openChat,
   operator,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -78,7 +77,7 @@ test('@E2E-57 @R-0.3 @R-3.3 @needs-vm a task runs on the only assigned device or
         `SELECT state, state_reason FROM hub.task WHERE id = '${uuid(task)}'`,
       )
     )[0]!;
-  const RUNNER = (await spawnRunner(orchestrator, { pool_size: 1, memory_reserve_mib: 0 })).name;
+  const RUNNER = (await spawnRunner(orchestrator, { memory_reserve_mib: 0 })).name;
   try {
     const own = await enrollRunner(orchestrator, RUNNER, (await invite(orchestrator, 'device')).code, true);
     expect(await operator(orchestrator, ['certify-pending', '--device', own])).toContain(`certified ${own}`);
@@ -130,7 +129,6 @@ test('@E2E-57 @R-0.3 @R-3.3 @needs-vm a task runs on the only assigned device or
     }
 
     // No fixed number of sessions per VM: the second task runs in the first task's VM while its resources last.
-    await poolReady(orchestrator, 1);
     await home(page);
     const firstTask = await sendPrompt(page, 'E2E47-FIRST kz47-prompt-a5s6d7: hello');
     await expectAnswerInChat(page, 'First VM kz47-answer-d4e5f6.');

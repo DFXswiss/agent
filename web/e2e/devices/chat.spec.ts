@@ -16,7 +16,7 @@ const OUTPUT =
   '<b>raw html</b>\n\n![logo](https://example.com/logo.png)\n\n- one\n- two\n\n`code`';
 
 test('shows every base item of the timeline in order', async ({ page, baseURL }) => {
-  await freshUser(page, baseURL!, { poolReady: 2 });
+  await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Explain the repository');
   const session = await mainSession(task);
   await walk(session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
@@ -104,7 +104,7 @@ const LINKS_OUTPUT =
   `| SEC-020 | ${PR} | ${'alongcellwithoutbreaks'.repeat(4)} |\n| SEC-021 | – | ok |`;
 
 test('links bare URLs of prompts and outputs and shows tables in a scroll box', async ({ page, baseURL }) => {
-  await freshUser(page, baseURL!, { poolReady: 2 });
+  await freshUser(page, baseURL!);
   const task = await sendPrompt(page, `Check ${PR} please`);
   const session = await mainSession(task);
   await walk(session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
@@ -149,7 +149,7 @@ test('links bare URLs of prompts and outputs and shows tables in a scroll box', 
 });
 
 test('a writer sends follow-ups, stops and ends the session and closes the task', async ({ page, baseURL }) => {
-  await freshUser(page, baseURL!, { poolReady: 2 });
+  await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'Long running work');
   const session = await mainSession(task);
   await walk(session.session_id, [...START_STEPS, 'working'], { intervalMs: 20 });
@@ -207,7 +207,7 @@ test('a writer sends follow-ups, stops and ends the session and closes the task'
 });
 
 test('a reader sees the chat with "You have read access" and no controls', async ({ page, baseURL }) => {
-  const user = await freshUser(page, baseURL!, { poolReady: 2 });
+  const user = await freshUser(page, baseURL!);
   // a second workgroup (the default one is always writable), a task in it, then the admin keeps only read access
   const api = await PageUser.open(page, user.recoveryCode);
   const wg = await api.createWorkgroup(user.org, 'Team');

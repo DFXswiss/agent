@@ -22,7 +22,6 @@ import {
   openComposer,
   operator,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -88,7 +87,6 @@ test('@E2E-41 @R-1.13 @needs-vm an admin admits an existing account directly and
   test.setTimeout(900_000);
   await orchestrator.loadScenario('model', scenario);
   const device = await platformDevice(orchestrator);
-  await poolReady(orchestrator, 1);
 
   // 1. Ada (admin of her org), Bob and Carol: existing accounts, each in its own browser.
   const ada = await personOf(page, await authenticator('platform'), orchestrator, 'Ada Admin');

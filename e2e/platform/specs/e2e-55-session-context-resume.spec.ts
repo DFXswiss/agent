@@ -39,7 +39,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
   type Onboarded,
@@ -196,7 +195,6 @@ async function firstTurn(
     await seedGitHub(orchestrator, worldOf(LOGIN, 'octo-org', [repository(REPO)]));
   }
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator();
   const onboarded = await onboard(page, orchestrator, NAME);
   if (used.git) {

@@ -1,6 +1,5 @@
-// U-WEB-platform-fleet (calm pages, ADR-796): how the platform overview is presented – the catalog key of a VM's
-// state, what makes a VM, a group or a device need attention, the figures the page opens with (the hub's counts) and
-// the orders of the devices.
+// U-WEB-platform-fleet (calm pages, ADR-796): how the platform overview is presented – what makes a VM, a group or a
+// device need attention, the figures the page opens with (the hub's counts) and the orders of the devices.
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../../src/core/i18n';
 import { type FleetDevice, groupsOf, parseFleet } from '../../../src/core/platform/fleet';
@@ -20,10 +19,8 @@ import {
   NOT_MEASURED,
   NUMERIC_SORTS,
   shortLabel,
-  VM_STATES,
   vmCount,
   vmNeedsAttention,
-  vmStateKey,
 } from '../../../src/core/platform/fleet-view';
 import { DEVICE, deviceJson, GIB, loadJson, NO_GROUPS, sample, statusJson, vmJson } from './fleet-fixtures';
 
@@ -48,7 +45,7 @@ const pressed = {
 
 const fleet = parseFleet({
   devices: [
-    deviceJson({ group_counts: { ...NO_GROUPS, agent: 2, pool: 1, broken: 1 } }),
+    deviceJson({ group_counts: { ...NO_GROUPS, agent: 2, work: 1, broken: 1 } }),
     deviceJson({
       device_id: OTHER,
       online: false,
@@ -69,21 +66,13 @@ const fleet = parseFleet({
   vms: [
     vmJson('vm-1', { latest: pressed }),
     vmJson('vm-2'),
-    vmJson('vm-3', { kind: 'pool', state: 'pool', group: 'pool' }),
+    vmJson('vm-3', { kind: 'work', group: 'work' }),
     vmJson('vm-4', { state: 'stopped', broken: true, group: 'broken' }),
   ],
   orgs: [],
   summary: { devices: 12, online: 11, paused: 2, vms: 40, memory_alarms: 3, active_vms: 9, active_sessions: 14 },
 });
 const [first, second, third] = fleet.devices as [FleetDevice, FleetDevice, FleetDevice];
-
-describe('the state of a VM in words', () => {
-  it('takes the names of the monitoring for the states it knows and one word for every other', () => {
-    expect(VM_STATES.map(vmStateKey)).toEqual(VM_STATES.map((state) => `monitoring.vm-state.${state}`));
-    expect(vmStateKey('running')).toBe('monitoring.vm-state.running');
-    expect(vmStateKey('hibernating')).toBe('platform-fleet.vm.state.other');
-  });
-});
 
 describe('what needs attention', () => {
   it('a VM that was set aside or whose memory raised an alarm', () => {
@@ -94,7 +83,6 @@ describe('what needs attention', () => {
     const groups = groupsOf(fleet, first);
     expect(groups.map((entry) => [entry.group, groupNeedsAttention(entry)])).toEqual([
       ['agent', true],
-      ['pool', false],
       ['work', false],
       ['ci', false],
       ['test_run', false],
@@ -142,7 +130,6 @@ describe('what needs attention', () => {
     // the VM drill-down still names them: both groups open on the device's page
     expect(groupsOf(healthyHost, host).map((entry) => [entry.group, groupNeedsAttention(entry)])).toEqual([
       ['agent', true],
-      ['pool', false],
       ['work', false],
       ['ci', false],
       ['test_run', false],
@@ -191,7 +178,7 @@ describe('the values of the host', () => {
 
 const EMPTY = { devices: [], vms: [], orgs: [], summary: { devices: 0, online: 0, vms: 0, memory_alarms: 0 } };
 /** The three base counters of a capacity, without any optional figure. */
-const CAPACITY = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 1 };
+const CAPACITY = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0 };
 
 describe('the figures of the page', () => {
   it("are the hub's (rule E-58): its summary with its devices per state – no sum, no count of the page's own", () => {
@@ -250,20 +237,20 @@ describe('the figures of the page', () => {
     expect(fleet.devices.map(vmCount)).toEqual([4, 2, 0]);
   });
 
-  it('keep the inventory apart from the work: stopped, pool and set aside VMs are counted in the VMs only', () => {
-    // the owner's case: a device with 1 busy agent VM, 5 in the reserve, 3 stopped and 2 set aside
+  it('keep the inventory apart from the work: stopped and set aside VMs are counted in the VMs only', () => {
+    // the owner's case: a device with 1 busy agent VM, 8 stopped and 2 set aside
     const counted = parseFleet({
       ...EMPTY,
       devices: [
         deviceJson({
-          group_counts: { ...NO_GROUPS, agent: 1, pool: 5, stopped: 3, broken: 2 },
+          group_counts: { ...NO_GROUPS, agent: 1, stopped: 8, broken: 2 },
           active: { sessions: 2, vms: 1 },
         }),
       ],
       summary: { devices: 1, online: 1, paused: 0, vms: 11, memory_alarms: 0, active_vms: 1, active_sessions: 2 },
     });
     expect(vmCount(counted.devices[0]!)).toBe(11);
-    expect(counted.devices[0]!.group_counts).toMatchObject({ agent: 1, pool: 5, stopped: 3, broken: 2 });
+    expect(counted.devices[0]!.group_counts).toMatchObject({ agent: 1, stopped: 8, broken: 2 });
     // ADR-1836: a hub that names no active test VMs of the device - not known, never zero
     expect(counted.devices[0]!.active).toEqual({ sessions: 2, vms: 1, tests: null });
     expect(fleetCounts(counted)).toMatchObject({ vms: 11, activeVms: 1, activeSessions: 2 });

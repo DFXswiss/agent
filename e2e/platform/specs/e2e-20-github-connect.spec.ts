@@ -51,7 +51,6 @@ import {
   type Onboarded,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   uuid,
@@ -106,7 +105,6 @@ test('@E2E-20 @R-9.1 @R-9.6 @R-P.5 @needs-vm GitHub connects through the device 
   await seedGitHub(orchestrator, worldOf(LOGIN, 'octo-org', [repository('octo-org/hello')]));
   const device = await platformDevice(orchestrator);
   const since = await auditHead(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz20-name-y2k6d9s4');
   const [owner] = await orchestrator.hubQuery<{ id: string }>(
@@ -314,7 +312,6 @@ test('@E2E-20 @R-9.1 @R-P.5 @needs-vm an existing token connects GitHub and the 
   await orchestrator.loadScenario('model', scenarioOf('e2e-20-newest-issue'));
   await seedGitHub(orchestrator, tokenWorld(LOGIN, TOKEN, [internRepository(LOGIN)], [MATE]));
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz20-name-token-e5b9');
   const [owner] = await orchestrator.hubQuery<{ id: string }>(
@@ -377,7 +374,6 @@ test('@E2E-20 @R-9.1 @R-P.5 @needs-vm a task that needs GitHub waits for the con
   await orchestrator.loadScenario('model', scenarioOf('e2e-20-held-issue'));
   await seedGitHub(orchestrator, tokenWorld(LOGIN, TOKEN, [internRepository(LOGIN)], [MATE]));
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz20-name-held-u3w8');
 
@@ -466,7 +462,6 @@ test('@E2E-20 @R-9.1 @R-P.5 @needs-vm a session can neither put its text into th
   // the three held issues reach GitHub once each after the connection, the refused fourth never
   await expectCalls(orchestrator, [{ route: CREATE_ISSUE, repo: INTERN, count: 3 }]);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz20-name-flood-v7c2');
 

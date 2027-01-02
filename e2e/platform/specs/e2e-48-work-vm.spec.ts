@@ -1,14 +1,13 @@
 // E2E-48 (KOR-29; docs/platform/spec/13-work-vm.md, ADR-059): the work VM on request. The runner offers work
-// VMs in self mode (TEST_MODE, no fixed number of VMs, a warm pool of one) from the run's work image cache. The
+// VMs in self mode (TEST_MODE, no fixed number of VMs) from the run's work image cache. The
 // session checks out a repository through the platform, requests a work VM of 1 core (no size), runs the
 // failing tests as root, fixes the code in its workspace, runs them green and opens a draft pull request through
 // the GitHub operations. A follow-up prompt of the same task uses the same VM: it starts a program as a service,
 // reads its page with the browser of the VM and shows the VM's status; a work VM of 4 cores is offered nowhere (owner
 // decision of 2026-12-22, KONZEPT E-97, ADR-2054: a work VM has exactly 1 core), so the guest rejects it with
-// `vm_size_invalid` and the rule's sentence. The warm pool holds 4-core entries only, which no work VM request takes
-// any more: the VM is cloned on demand. No event names the VM or its runs (ADR-3022); closing the task tears the VM down at once (`task_closed`, or `session_ended` when the stop of
-// the session came first; KOR-43). The measured
-// times (assignment, cold start of a pool entry) go to the iteration's artefacts (`e2e-48/work-vm.json`). T1 only.
+// `vm_size_invalid` and the rule's sentence. The VM is cloned on demand. No event names the VM or its runs
+// (ADR-3022); closing the task tears the VM down at once (`task_closed`, or `session_ended` when the stop of the
+// session came first; KOR-43). The measured time of the assignment goes to the iteration's artefacts (`e2e-48/work-vm.json`). T1 only.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { expect, test } from '../fixtures/test.ts';
@@ -20,7 +19,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   uuid,
@@ -77,27 +75,7 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
     ]),
   );
   await platformDevice(orchestrator);
-  await orchestrator.call('POST', '/runners/workvm', { enable: true, pool_size: 1 });
-  await poolReady(orchestrator);
-  // the warm pool: one entry is started only to measure its cold start (below); no work VM request takes it, since
-  // its entries have 4 cores and a work VM has exactly 1 (ADR-2054)
-  await expect
-    .poll(
-      async () =>
-        (
-          await runnerStore<{ n: number }>(
-            orchestrator,
-            "SELECT count(*)::int AS n FROM runner.workvm_pool WHERE state = 'ready'",
-          )
-        )[0]!.n,
-      { timeout: 600_000, intervals: [5_000] },
-    )
-    .toBe(1);
-  const [cold] = await runnerStore<{ s: number }>(
-    orchestrator,
-    "SELECT extract(epoch FROM ready_at - created_at)::float AS s FROM runner.workvm_pool WHERE state = 'ready'" +
-      ' ORDER BY created_at LIMIT 1',
-  );
+  await orchestrator.call('POST', '/runners/workvm', { enable: true });
 
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz48-name-q1w5e9r3');
@@ -129,8 +107,8 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
   const requested = results.filter(
     (body) => (body.result as { workvm_id?: string } | null)?.workvm_id !== undefined,
   ) as { result: { created: boolean; ready_ms: number; cpus: number; memory_mib: number; size?: string } }[];
-  // ADR-2054: the request named no size, the work VM has exactly 1 core and 2 GiB and no size name; the 4-core pool
-  // entry serves no work VM, so the VM was cloned on demand and its time is recorded, not bounded
+  // ADR-2054: the request named no size, the work VM has exactly 1 core and 2 GiB and no size name;
+  // it was cloned on demand and its time is recorded, not bounded
   expect(
     requested.map((body) => [body.result.created, body.result.cpus, body.result.memory_mib, body.result.size]),
   ).toEqual([[true, 1, 2048, undefined]]);
@@ -171,7 +149,7 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
 
   const dir = join(e2e.iterationDir, 'e2e-48');
   mkdirSync(dir, { recursive: true });
-  const measured = { session: session!.id, assignment_ready_ms: readyMs, pool_cold_start_s: cold!.s };
+  const measured = { session: session!.id, assignment_ready_ms: readyMs };
   writeFileSync(join(dir, 'work-vm.json'), JSON.stringify(measured, null, 1));
   await expectNoPlaintext(orchestrator, CANARIES);
 });

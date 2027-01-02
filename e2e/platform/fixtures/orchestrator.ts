@@ -27,13 +27,6 @@ export interface DoubleState {
   readonly [key: string]: unknown;
 }
 
-export interface PoolState {
-  readonly size: number;
-  readonly ready: number;
-  readonly golden: string;
-  readonly refill: string;
-}
-
 export class Orchestrator {
   constructor(
     readonly baseUrl: string,
@@ -90,9 +83,6 @@ export class Orchestrator {
   hubQuery = <T = Record<string, unknown>>(sql: string) =>
     this.call<{ rows: T[] }>('POST', '/hub-db/query', { sql }).then((r) => r.rows);
   advanceClock = (seconds: number) => this.call<unknown>('POST', '/clock/advance', { seconds });
-  drainPool = (size = 0) =>
-    this.call<Record<string, { deleted: string[]; size: number }>>('POST', '/pool/drain', { size });
-  pool = () => this.call<Record<string, PoolState>>('GET', '/pool');
   enroll = (runner: string, code: string, platform: boolean) =>
     this.call<{ rc: number; stdout: string; stderr: string; state: string }>('POST', `/runners/${runner}/enroll`, {
       code,

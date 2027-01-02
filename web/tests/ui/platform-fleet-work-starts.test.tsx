@@ -34,7 +34,7 @@ const at = [
 const GET = 'GET /v1/platform/fleet';
 const OTHER = '01930014-0000-7000-8000-000000000015';
 const SINCE = '2026-12-18T03:40:00.000Z';
-const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, pool_ready: 1 };
+const BASE = { vm_memory_budget_mib: 1, vm_memory_used_mib: 0 };
 
 const waits = (waiting: number, oldest: number, reasons: Record<string, number>) => ({
   waiting,

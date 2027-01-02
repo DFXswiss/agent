@@ -11,7 +11,7 @@ test('a session state sent while the channel was down shows after the reconnect'
   await page.route(STREAM, (route) =>
     route.fulfill({ status: 200, headers: { 'content-type': 'text/event-stream' }, body: ': hi\n\n' }),
   );
-  await freshUser(page, baseURL!, { poolReady: 0 });
+  await freshUser(page, baseURL!);
   const task = await sendPrompt(page, 'What is 2+2?');
   // the task's state line is the card "Agent" of the tab "Details" (the DFX Work design)
   await page.getByTestId('task.tabs.details').click();

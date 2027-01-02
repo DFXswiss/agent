@@ -40,7 +40,6 @@ export function sample(ts: number, extra: Partial<MetricSample> = {}): MetricSam
 export const CAPACITY = {
   vm_memory_budget_mib: 65_536,
   vm_memory_used_mib: 16_384,
-  pool_ready: 1,
 };
 
 /** The hub's figures of `CAPACITY` (`agent_hub.scheduler.core.Capacity.fields`): nothing short. */

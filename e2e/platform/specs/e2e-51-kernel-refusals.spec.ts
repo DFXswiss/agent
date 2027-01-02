@@ -7,15 +7,7 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import { sessionVm } from '../fixtures/guest.ts';
-import {
-  expectAnswerInChat,
-  mainSessions,
-  onboard,
-  platformDevice,
-  poolReady,
-  sendPrompt,
-  uuid,
-} from '../fixtures/platform.ts';
+import { expectAnswerInChat, mainSessions, onboard, platformDevice, sendPrompt, uuid } from '../fixtures/platform.ts';
 
 const scenario: unknown = JSON.parse(
   readFileSync(new URL('../scenarios/e2e-51-kernel-refusals.json', import.meta.url), 'utf8'),
@@ -39,7 +31,6 @@ test('@E2E-51 @R-10.12 @needs-vm a read the hook allows and the kernel refuses i
   test.setTimeout(300_000);
   await orchestrator.loadScenario('model', scenario);
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   await onboard(page, orchestrator, 'Ada kz49-name-r6t2');
   const task = await sendPrompt(page, 'E2E49-LOCKED summarise the locked notes');

@@ -25,7 +25,6 @@ import {
   mainSessions,
   onboard,
   platformDevice,
-  poolReady,
   sendPrompt,
   taskBodies,
   uuid,
@@ -86,7 +85,6 @@ test('@E2E-40 @R-6.3 @R-P.5 @needs-vm a checkout of 3000 files adds no file chan
     ]),
   );
   await platformDevice(orchestrator);
-  await poolReady(orchestrator);
   await authenticator('platform');
   const onboarded = await onboard(page, orchestrator, 'Ada kz40-name-f4j8u1y5');
   await connectGitHub(page, orchestrator, LOGIN);

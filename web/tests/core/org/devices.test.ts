@@ -54,7 +54,6 @@ const FIGURE_ROWS = figures.devices as unknown as readonly HubDevice[];
 const CAPACITY: Capacity = {
   vm_memory_budget_mib: 8192,
   vm_memory_used_mib: 0,
-  pool_ready: 1,
 };
 
 /** The hub's figures of `CAPACITY`. */
@@ -326,7 +325,7 @@ describe('the hub list', () => {
       null,
       { devices: 'x' },
       { devices: [{ ...hubRow('d'), kind: 'other' }] },
-      { devices: [{ ...hubRow('d'), capacity: { ...CAPACITY, pool_ready: -1 } }] },
+      { devices: [{ ...hubRow('d'), capacity: { ...CAPACITY, vm_memory_used_mib: -1 } }] },
       { devices: [{ ...hubRow('d'), capacity: null }] },
       { devices: [{ ...hubRow('d'), assigned_wgs: [1] }] },
       { devices: [{ ...hubRow('d'), assigned_wgs: 'x' }] },

@@ -51,7 +51,6 @@ import {
   mainSessions,
   openChat,
   platformDevice,
-  poolReady,
   sendPrompt,
   uuid,
 } from '../fixtures/platform.ts';
@@ -605,8 +604,6 @@ test('@E2E-63 @needs-vm stage b: a running main session becomes the main orchest
   test.skip(e2e.topology !== 't1', 'the session orchestrator runs on T1');
   test.setTimeout(1_200_000);
   await platformDevice(orchestrator);
-  // The pool holds one VM: the first task takes it; the second task (step 5) gets a VM by the refill or the clone path.
-  await poolReady(orchestrator, 1);
   const ada = await personOf(page, await authenticator('platform'), orchestrator, ADA_B);
   const adaId = ada.user.userId;
   const org = ada.onboarded.org;
