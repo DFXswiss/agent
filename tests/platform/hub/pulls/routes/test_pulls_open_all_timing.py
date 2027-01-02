@@ -349,7 +349,7 @@ def competing(desk: Desk, owner: psycopg.Connection[Any], monkeypatch: pytest.Mo
         stored(desk)
         print(f"two passes at once, {name}: {counts} answers written, {len(waited)} pauses, {took:.0f} ms for both")
         rows, total, _took = pages_of(desk, {"kind": "all"})
-        assert len(rows) == total == REPOS * OPEN
+        assert len(rows) == total == REPOS * (OPEN - 2)  # two releases in each repository count in no list of open ones
         waited.clear()
 
 
