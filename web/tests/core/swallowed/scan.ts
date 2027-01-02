@@ -314,7 +314,7 @@ export function swallowed(sources: readonly Source[]): string[] {
   const resolve = (key: string, seen: ReadonlySet<string> = new Set()): string => {
     if (functionsOf(key).length > 0 || seen.has(key)) return key;
     const [file, name] = partsOf(key);
-    if (name.startsWith('this.')) return key; // no file exports a method
+    if (name.startsWith('this.#')) return key; // no class inherits a private method
     const next = [file.again.get(key), ...file.all.map((from) => `${from}#${name}`)].filter((one) => one !== undefined);
     const further = new Set([...seen, key]);
     for (const one of next) {

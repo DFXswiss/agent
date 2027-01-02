@@ -223,6 +223,16 @@ describe('swallowed', () => {
   });
 
   it.each([
+    ['write', `run() { void this.save().catch(() => null); }`, 'save'],
+    ['write in a try', `async run() { try { await this.save(); } catch { return null; } }`, 'save'],
+    ['handler', `run() { void this.c.request('PUT', '/x').catch(this.ignore); }`, 'request'],
+  ])('follows an inherited %s to a base file that is exported again', (_, method, written) => {
+    const base = `export class Base { async save() { await this.c.request('POST', '/x'); } ignore() {} }`;
+    const text = `export * from './base'; import { Base } from './base'; class Box extends Base { ${method} }`;
+    expect(of(text, { 'base.ts': base })).toEqual([`a.ts this.run: ${written}`]);
+  });
+
+  it.each([
     ['a read', `const run = (c) => c.request('GET', '/x').catch(() => null);`],
     ['a refusal that is thrown on', `import { save } from './save'; const run = (c) => save(c);`],
     [
