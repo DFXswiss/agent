@@ -453,38 +453,6 @@ def only_pull(repo: str, number: int) -> tuple[str, dict[str, Any]]:
     return _ONLY_PULL, {"repo": repo.lower(), "number": number}
 
 
-_BEHIND = (
-    "SELECT q.id, COALESCE(t.number, a.number), COALESCE(t.taken_at, a.place_since), q.place_since, q.place_until"
-    " FROM hub.merge_request q LEFT JOIN hub.base_take t ON t.id = q.waits_for"
-    " LEFT JOIN hub.merge_request a ON a.id = q.waits_for AND a.place_since IS NOT NULL"
-    " WHERE q.id = ANY(%s) AND q.place_since IS NOT NULL AND q.place_until IS NOT NULL"
-    " AND (t.id IS NOT NULL OR a.id IS NOT NULL)"
-)
-"""What the requests of a list that wait with `PLACE` wait for (`waits_for`): the pull request that holds the place, or
-the one ahead in line, and since when; then since when and until when the request itself waits. Primary keys alone."""
-
-
-def _views(connection: Connection, rows: list[tuple[Any, ...]]) -> list[dict[str, Any]]:
-    """The answer form of the requests of a list; one that waits behind another pull request names it (`waits_behind`,
-    ADR-1660 section 4, "Place"): its number and stored times alone, also where a task of another workgroup brings it.
-    Without such a request no statement is asked."""
-    waiting = [row[0] for row in rows if row[14] == "queued" and row[15] == PLACE]
-    behind = {each[0]: each[1:] for each in connection.execute(_BEHIND, (waiting,)).fetchall()} if waiting else {}
-    shown = []
-    for row in rows:
-        answer = view(row)
-        if row[0] in behind:
-            number, since, waits_since, turn_by = behind[row[0]]
-            answer["waits_behind"] = {
-                "number": number,
-                "since": format_time(since),
-                "waits_since": format_time(waits_since),
-                "turn_by": format_time(turn_by),
-            }
-        shown.append(answer)
-    return shown
-
-
 def list_requests(connection: Connection, user: UUID, wg: UUID, page: pages.Asked | None = None) -> dict[str, Any]:
     """`GET /v1/workgroups/{wg}/merge-requests` (`wg:read`): the newest `LIVE_SHOWN` live requests and the newest
     `ENDED_SHOWN` ended ones, newest first; `cut` when either list left older ones out. With `page` one page of the
@@ -492,12 +460,12 @@ def list_requests(connection: Connection, user: UUID, wg: UUID, page: pages.Aske
     rights.require(connection, user, rights.WG_READ, wg_id=wg)
     if page is not None:
         found, extra = pages.read(connection, ONE_PULL if page.only else KIND, wg, page)
-        return {"requests": _views(connection, found), **extra}
+        return {"requests": [view(row) for row in found], **extra}
     rows = connection.execute(_LIST, {"wg": wg, "live": LIVE_SHOWN + 1, "ended": ENDED_SHOWN + 1}).fetchall()
     live = [row for row in rows if row[14] in ("queued", "running")]
     ended = [row for row in rows if row[14] not in ("queued", "running")]
     dropped = {id(found[-1]) for found, shown in ((live, LIVE_SHOWN), (ended, ENDED_SHOWN)) if len(found) > shown}
-    return {"requests": _views(connection, [row for row in rows if id(row) not in dropped]), "cut": bool(dropped)}
+    return {"requests": [view(row) for row in rows if id(row) not in dropped], "cut": bool(dropped)}
 
 
 def _same(row: tuple[Any, ...], repo: str, number: int, base: str, head: str) -> bool:

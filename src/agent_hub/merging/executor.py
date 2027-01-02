@@ -110,8 +110,8 @@
 - **The base is taken in** (`_based`, `agent_hub.merging.basetake`, ADR-1660 section 4): right before the write of a
   request of the hub's own paths. Where the base changed a file since the head last contained it that the pull request
   changes too, the hub merges the base into the head instead of the head into the base, once per head and base tip, and
-  the request waits `queued` without an attempt until its head moves. Others that share a file wait for that place.
-  Right before that send everything is checked again, as before a merge write (`_take_lost`). A request that waits here
+  the request waits `queued` without an attempt until its head moves. Others that share a file wait for nobody. Right
+  before that send everything is checked again, as before a merge write (`_take_lost`). A request that waits here
   takes no pass from the others of its base (`_goes_on`), and its wait ends after `basetake.HELD_SECONDS` also during a
   freeze or without a writer (`_settle_overdue`).
 - **In the merge queue** (ADR-1471): a base that requires GitHub's merge queue refuses the direct write; the writer
@@ -397,7 +397,7 @@ facts, which a cancel does not settle: its look would find it due again at once 
 back, `_claim`) or the work on its branch it waited for ended (`basetake.session_over`), and none of a
 frozen organization but those in the merge queue, which the pass takes out of it (module docstring, "In the merge
 queue"); those that wait for the hub's facts (`WAITING`), which no write reaches,
-`_settle_waiting` takes in every pass. Not one that waits for a merge of the base into a head, its own or another one's
+`_settle_waiting` takes in every pass. Not one that waits for the merge of the base into its own head
 (`basetake.left_out`), so however many wait, none costs a statement of its own. Never a merge the person's own account
 writes (`person_act`, ADR-3726), which `agent_hub.personacts.settle` ends."""
 _SINCE = "CASE WHEN q.enqueued_at IS NULL THEN q.created_at ELSE q.looked_at END"
@@ -1825,7 +1825,7 @@ def _based(pool: Pool, clock: Callable[[], datetime], row: tuple[Any, ...], asse
     if found.call is not None:
         return _take_base(pool, clock, row, assessor, found.call)
     if found.reason in basetake.ENDS:
-        basewait.moved()  # it gave its place free (`basetake._end`)
+        basewait.moved()  # the next request of the base follows at once
     return _proven(pool, clock, row, ended)
 
 
@@ -1836,7 +1836,7 @@ def _reread(pool: Pool, pull: UUID, now: datetime) -> None:
         basetake.reread(connection, pull, now)
 
 
-SOON = frozenset({policy.FACTS_PENDING, basetake.PLACE, basetake.TAKING})
+SOON = frozenset({policy.FACTS_PENDING, basetake.TAKING})
 """The waits of the base that are due as soon as what they wait for is there; the others are looked at again after
 `RECHECK_SECONDS`, `basetake.BUSY` also once the work ended (`_DUE`)."""
 
@@ -1855,23 +1855,18 @@ def _goes_on(row: tuple[Any, ...], ended: str) -> bool:
 def _wait_based(connection: Connection, row: tuple[Any, ...], now: datetime, found: basetake.Found) -> None:
     """Back to `queued` without an attempt for the base: with the row the request waits for (`waits_for`), and the 30
     minutes for the hub's facts of the head begin anew, since these said nothing against it. `base_since` keeps the
-    begin of a wait that is bounded (`basetake.HELD_SECONDS`). The first wait behind another pull request gives the
-    request its place in line (`place_since`), which nothing changes again, and `basetake._before` says when its turn
-    comes at the latest (`place_until`). Audited `requeued` when the reason changes, with `basetake.PLACE` each time,
-    since such a request is claimed again only once another one goes first (`basetake.left_out`), and with the head and
-    the base tip for every ordered base merge (`basetake.said`)."""
+    begin of a wait that is bounded (`basetake.HELD_SECONDS`). Audited `requeued` when the reason changes, and with the
+    head and the base tip for every ordered base merge (`basetake.said`)."""
     looked = _looked(found.reason, now)
-    lined = found.reason == basetake.PLACE
     done = _update(
         connection,
         row,
         "state = 'queued', reason = %s, lease_until = NULL, claim_id = NULL, updated_at = %s, looked_at = %s,"
-        " waits_for = %s, facts_since = %s, base_since = %s, place_since = COALESCE(place_since, %s::timestamptz),"
-        " place_until = COALESCE(%s::timestamptz, place_until)",
-        (found.reason, now, looked, found.waits_for, now, found.since, now if lined else None, found.until),
+        " waits_for = %s, facts_since = %s, base_since = %s",
+        (found.reason, now, looked, found.waits_for, now, found.since),
     )
     told = None if found.call is None else basetake.said(found.call)
-    if done is not None and (told is not None or lined or row[REASON] != found.reason):
+    if done is not None and (told is not None or row[REASON] != found.reason):
         requests.audit(connection, done, "requeued", now=now, actor=None, said=told)
 
 
@@ -1936,7 +1931,7 @@ def _take_base(
             again = _looked(withdrawn, now) if withdrawn in AGAIN_LATER else None
             ended = basetake.withdraw(connection, row[ID], call, withdrawn, now, looked=again)
     if ended != basetake.TAKING:
-        basewait.moved()  # the row holds its place no more
+        basewait.moved()  # a request put back is judged again at once where it is due
     return ended
 
 
@@ -2374,9 +2369,8 @@ def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[s
     """End the requests whose wait for the base lasted `basetake.HELD_SECONDS` and that no pass claims, since their
     organization is frozen or the writer cannot write for it now (`orgs`, `basetake.OVERDUE`): such a wait is bounded
     whatever holds the merges. Each is judged once more under its base's lock (`basetake.OVERDUE_NOW`): one whose wait
-    is over by then stays queued. Else it is claimed, gives its place free and ends with the reason found there as a
-    claim of the normal way would end it (`_conclude`), by the hub's own rows alone: no assessor, no read or write at
-    GitHub. Without a statement while no request waits, for the base or for the hub's facts (`_ANY_WAITING`,
+    is over by then stays queued. Else it is claimed and ends with the reason found there as a claim of the normal way
+    would end it (`_conclude`), by the hub's own rows alone: no assessor, no read or write at GitHub. Without a statement while no request waits, for the base or for the hub's facts (`_ANY_WAITING`,
     `_ANY_TRIED`), but for a few passes of a new process (`basewait.asks`). How many ended."""
     if not basewait.asks():
         return 0
@@ -2404,7 +2398,7 @@ def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[s
                 if row is None or still is None:
                     continue
                 now, pull, reason = clock(), still[5], still[6]
-                basetake.free(connection, pull, now)
+                basetake.free(connection, pull, now)  # the guard of open pull requests may tell a session
                 claimed = _running(connection, row, now)
                 ended = _conclude(connection, claimed, "refused", str(reason), now)
             try:
@@ -2416,7 +2410,7 @@ def _settle_overdue(pool: Pool, clock: Callable[[], datetime], orgs: frozenset[s
             continue
         moved += 1
     if moved:
-        basewait.moved()  # the places they held are free
+        basewait.moved()  # the next requests of their bases follow at once
     return moved
 
 
@@ -2463,7 +2457,5 @@ def run_pass(
             finally:  # every claimed request, also one whose run failed after its end was committed
                 requests.note_ended(pool, claimed[ID])
             if not _goes_on(claimed, ended):
-                if claimed[REASON] in basetake.LINED and basetake.applies(claimed):
-                    basewait.moved()  # it may have left the line: those behind it are judged at once
                 break
     return moved

@@ -77,7 +77,7 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
 - `pr show` also reads whether the pull request merges after Review 1 and by whose release, whatever became of it
   (`merge_release`, `merge_release_line`, `merge_release_error`; `mergeafter.shown`, ADR-1153).
 - `pr show` reads for a link whose `auto_merge` is `merging` the hub's live merge request (`merge_request`:
-  `agent_platform.mergewait`), and `auto_merge_line` names its reason and the pull request it waits behind.
+  `agent_platform.mergewait`), and `auto_merge_line` names its reason and since when it waits.
 """
 
 from __future__ import annotations

@@ -25,8 +25,6 @@ hub answered (KONZEPT E-58).
   other refusal comes as it is (`mode_needs_instruction`, `not_found`, `request_invalid`).
 - **Live progress.** `merge show --follow` reads the request again every `FOLLOW_SECONDS` until it ended or `--timeout`
   seconds passed; it reads the hub only, never GitHub.
-- **Who goes first.** A request that waits with `base_place` carries `waits_behind`: the pull request that goes first
-  and since when, since when this one waits and when its turn comes at the latest (ADR-1660 section 4, "Place").
 - **Grants, freeze and managers.** Who may set a grant or freeze merges is the hub's decision: every admin of the
   organization, and a merge manager (ADR-1660, amendments of 2026-12-18 and 2026-12-29), never a session; an admin
   appoints and ends merge managers (`merge managers|manager-set|manager-end`). The hub says with `can_manage` whether
@@ -46,7 +44,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import mergewait, personacts, pulls, pullstate, refusals
+from agent_platform import personacts, pulls, pullstate, refusals
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.errors import REQUEST_ENDED, PlatformError
@@ -181,8 +179,6 @@ def request_of(answer: object) -> dict[str, Any]:
         and get("state") in STATES
         and (get("reason") is None or _is_code(get("reason")))
         and isinstance(get("cancel_requested", False), bool)
-        # only a request that waits behind another pull request names it (ADR-1660 section 4, "Place")
-        and ("waits_behind" not in answer or mergewait.is_behind(answer["waits_behind"]))
         and _is_time(get("created_at"))
         and _is_time(get("updated_at"))
         and (get("merge_sha") is None or _is_sha(get("merge_sha")))
