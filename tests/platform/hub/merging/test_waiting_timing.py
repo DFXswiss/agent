@@ -17,8 +17,10 @@ aid."""
 from __future__ import annotations
 
 import time
+from contextlib import nullcontext
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
@@ -68,6 +70,36 @@ SELECT {V7}, %(org)s, {V7}, 'dfxswiss/backlog', 500000 + n, 'develop', repeat('a
   'v1', 'waiting-backlog-' || n, 'queued', 'merge_unconfirmed_workflows', n %% 2 = 0, %(now)s - interval '5 minutes',
   %(now)s - make_interval(secs => 2000 + n), %(now)s FROM generate_series(1, 5) n
 """
+
+
+MANY = f"""
+INSERT INTO hub.merge_request ({_COLUMNS}, reason, unconfirmed_at, created_at, updated_at)
+SELECT {V7}, %(org)s, {V7}, 'dfxswiss/many', n, 'develop', repeat('a', 40), 'user', {V7}, 'api', {V7}, 'v1',
+  'many-' || n, 'queued', 'merge_unconfirmed', %(now)s, %(now)s - make_interval(secs => n), %(now)s
+  FROM generate_series(1, {executor.WAITING_PER_BASE}) n
+"""
+"""As many waiting requests of one base as one claim looks at, none of which the hub's facts settle."""
+
+
+def _looks(owner: psycopg.Connection[Any], writer: psycopg.Connection[Any]) -> list[float]:
+    """The time of each transaction of a claim over `MANY` (`executor._claim_next`), of 20 claims in a row: it holds the
+    rows it looked at until its end, so a cancel of one of them waits for it at most (follow-up of #5402)."""
+    owner.execute(MANY, {"org": ORG, "now": NOW})
+    pool = cast(Any, SimpleNamespace(connection=lambda: nullcontext(writer)))
+    durations: list[float] = []
+    for call in range(20):
+        now = NOW + timedelta(seconds=(executor.FACTS_RECHECK_SECONDS + 1) * call)
+        keys: dict[str, Any] = {"org": ORG, "repo": "dfxswiss/many", "base": "develop"}
+        keys["recheck"] = now - timedelta(seconds=executor.RECHECK_SECONDS)
+        full, more = 0, True
+        while more:
+            started = time.perf_counter()
+            found = executor._claim_next(pool, now, keys, executor.LOOKS, waiting=True)
+            durations.append(time.perf_counter() - started)
+            assert isinstance(found, bool), found  # none is taken: no fact settles one
+            full, more = full + found, found
+        assert full == executor.WAITING_PER_BASE // executor.LOOKS
+    return durations
 
 
 def _nodes(plan: dict[str, Any]) -> list[dict[str, Any]]:
@@ -141,12 +173,16 @@ def test_the_waiting_requests_are_settled_by_their_index_below_the_maximum_over_
         # whose merge the facts prove (`executor._settle_tried`, point 2), the claim of one of them, and the lock and
         # record a person's own act takes before it decides (`requests._LIVE_LOCK`, `requests._MERGED_AT`, point 1)
         "executor._TRIED_AFTER": (executor._TRIED_AFTER, start),
+        # whether a request with an attempt, or one that waits for the hub's facts, is left (`executor._settle_overdue`)
+        "executor._ANY_TRIED": (executor._ANY_TRIED, None),
+        "executor._ANY_WAITING": (executor._ANY_WAITING, None),
         "executor._TRIED_PROVEN": (executor._TRIED_PROVEN, {"ids": window, "limit": executor.BASES_PER_PASS}),
         "executor._TRIED_ONE": (executor._TRIED_ONE, (tried,)),
         "requests._LIVE_LOCK": (requests._LIVE_LOCK, (ORG, "dfxswiss/backlog", 500002)),
         "requests._MERGED_AT": (requests._MERGED_AT, (ORG, "dfxswiss/ended", 7, "a" * 40)),
     }
-    for name in ("executor._TRIED_AFTER", "executor._TRIED_PROVEN", "executor._TRIED_ONE"):
+    tried_reads = ("executor._TRIED_AFTER", "executor._TRIED_PROVEN", "executor._TRIED_ONE", "executor._ANY_TRIED")
+    for name in (*tried_reads, "executor._ANY_WAITING"):
         nodes = _plan(writer, *statements[name])
         scans = [node for node in nodes if node["Node Type"] == "Seq Scan"]
         assert [node for node in scans if node.get("Relation Name") == "merge_request"] == [], (name, nodes)
@@ -162,6 +198,8 @@ def test_the_waiting_requests_are_settled_by_their_index_below_the_maximum_over_
         print("ms max/p99/median", name, [round(value, 1) for value in figures(durations)])
     with writer.transaction(force_rollback=True):  # the measured expiry changed every lease that ran out
         assert len(writer.execute(executor._EXPIRED, {"now": NOW}).fetchall()) == 20
+    looks = measured["executor._claim_next (one of 50 waiting)"] = _looks(owner, writer)
+    print("ms max/p99/median executor._claim_next", [round(value, 1) for value in figures(looks)])
     over = {
         name: [round(value * 1000, 1) for value in durations if value >= BOUND_SECONDS]
         for name, durations in measured.items()
