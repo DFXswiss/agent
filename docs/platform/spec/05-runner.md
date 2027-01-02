@@ -2977,15 +2977,18 @@ A combined `runtime` item is never refused alone by a hub from before `ticks`: t
   The device the subagent ran on takes the export and uploads it, also when its parent runs elsewhere.
   The runner names `final_archive: true` with the start and every resume of a subagent (request amender `contexts.final_archive`, only to a guest of the change `SUBAGENT-FINAL-ARCHIVE`), so the guest keeps the subagent after its end (§6.3).
   Before the export the runner checks that the hub takes archives (`contexts.api` 5 or more, `final_archive.takes`) and that it holds the key of the workgroup, so nothing is exported that could not be sealed.
+  Before the first reconcile of a started runner no desired state names `contexts.api`: the request then waits as `decision_missing`, uses up no attempt, reports nothing and releases nothing, and is settled once the hub's answer is there.
   Due checkpoints of main sessions are taken first (`store.due`).
   The export, the checks, `gitpart.strip`, the sealing and the cache are those of a checkpoint; the object is marked `runner.context_object.child` (runner migration `20270102132600_archive_object`, boolean NOT NULL DEFAULT false).
   Once the object is sealed in the cache, or once it is settled that no archive is taken for a reason that will not pass, the runner sends the guest `release`, and the guest removes the subagent at its next cleanup.
+  An export with the content of the archive sealed before releases only when that archive is committed or the cache holds all of it (`Checkpointer._held`); otherwise it is sealed again as a new object.
   No release follows when the attempts ran out or the guest refused the export for its size: the guest then keeps the subagent for its 7 days.
   A release that did not arrive is not sent again; the guest then keeps the subagent until its closed task is wiped or its 7 days passed.
-  For every settled request the runner enqueues one outbox audit `session.archive {state, reason?, unsaved?, object_id?}` in the transaction that settles it: `taken` with the files git did not hold, or `none` with the words of its log line as one token (`final_archive.reason_of`, at most 200 characters).
+  For every settled request the runner enqueues one outbox audit `session.archive {state, reason?, unsaved?, object_id?}` in the transaction that settles it: `taken` with the files git did not hold, or `none` with the words of its log line as one token (`final_archive.reason_of`, at most 200 characters; a word that holds a path becomes `path`).
   When the hub later refuses the object for good, a second report says `refused` with the hub's code.
-  Only a hub with `contexts.api` 5 or more gets a report; for an older one the subagent is released without an export (log line `hub_without_archive`).
+  A hub that names a `contexts.api` below 5 gets no report; the subagent is released without an export (log line `hub_without_archive`).
   Upload: the loop of the checkpoints sends it, one object at a time and at most eight per round, the checkpoints of main sessions first (`store.uploads` orders by `child`, then by time).
+  Before each archive the queue is read again, so a checkpoint sealed during the round waits for at most the one archive that is being sent.
   An upload the hub expired is sealed again from the cache as a new object (`store.sent_again`), since the guest no longer holds the subagent; when that is impossible the report is `refused` with `upload_expired`.
   The cache keeps the sealed archive until the hub committed it and removes it right after, with older objects of the same subagent (`evict`; owner `session:<id>`).
   A refused archive is the only copy: it is never evicted for room and holds the wipe of its closed task until a newer committed archive of the same session exists (`taskwipe.wipe`, gate `upload`, failure `held_upload`; ADR-776).

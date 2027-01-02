@@ -13,18 +13,23 @@ a chain of the hub's attempts, each of which is a session of its own with an arc
 session and removes the older ones of the same session (`prune`); it never touches a checkpoint of the task's main
 sessions or the archive of another subagent. An archive is no checkpoint of its task: the order "newest first" of
 `store` reads main sessions only, so no main session is ever restored from a subagent's conversation and no archive
-displaces the checkpoint a paused main session continues from. Everything else follows the rules of a checkpoint: the
+displaces the checkpoint a paused main session continues from. The object itself says what it is
+(`hub.context_object.child`), so these reads find the main sessions' checkpoints by an index of their own
+(`context_object_main`), however many subagents a task had. Everything else follows the rules of a checkpoint: the
 limit of one object (`store.put_chunk`), the removal of an interrupted upload
 (`contexts.expire`), and the retention of a closed task (`agent_hub.storage.contexts`). What is removed moves to
 `hub.context_object_removed` (rule E-66); the hub deletes nothing it received. The archives of an organization have a
-quota of their own, as large as that of its checkpoints, so they never use up the room of a main session's checkpoint.
+quota of their own (`AGENT_HUB_CONTEXT_ARCHIVE_ORG_BYTES`, refused with the scope `archives`), so they never use up
+the room of a main session's checkpoint.
 
 **The state** of a subagent's archive is kept on its session row (migration `20270102132700_session_archive`):
 
 - the outbox audit `session.archive {state, reason?, unsaved?, object_id?}` of the device (`reported`): `taken` with
   the object it sends and the files git did not hold, `none` with the reason, `refused` with the hub's code for an
   object the hub refused for good;
-- `complete` when the hub commits the upload (`completed`).
+- `complete` when the hub commits the upload (`completed`);
+- `none` when the hub ends the subagent itself (`agent_hub.sessions.transitions`), with the reason `never_placed` or
+  `ended_by_hub` and the code of the end. The device's own report replaces it.
 
 The upload and the outbox are two paths, so either may arrive first. An object ID is a UUIDv7 of the device: a report
 or a commit about an older object than the row names changes nothing, `taken` for the object that is complete
@@ -33,8 +38,9 @@ already only adds its count, and `none` never replaces the state of an archive t
 an audit row as well, so the course stays readable.
 
 `listed` answers `archives` of `GET /v1/tasks/{task}/contexts`: every subagent of the task that ended or was
-reported about, newest first, with that state - NULL while no device said anything. Nothing here reads a rights
-profile, an agent program or a kind of subscription.
+reported about, newest first, with that state - NULL while the device that reported the end has not said what became of
+the archive, for good when its runner is older than this step. Nothing here reads a rights profile, an agent program or
+a kind of subscription.
 """
 
 from __future__ import annotations

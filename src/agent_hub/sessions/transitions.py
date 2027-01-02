@@ -26,7 +26,8 @@ caller's audit rows (lock order of `agent_hub.sessions.taskstate`). It
    cleared: they say what its conversation began on, and the device state names the model the hub decides now,
    `agent_hub.sessions.device_state`;
    a session that ends lists its children on other devices `stopping`, ADR-631 section 7,
-   `agent_hub.operations.remote.stopping_children`; the model-quota wait, KOR-50, ADR-081 section 4: a `suspended`
+   `agent_hub.operations.remote.stopping_children`; a subagent the hub ends itself gets the archive state `none` with
+   the reason unless a device reported one, ADR-5806 step 4, `_UNARCHIVED`; the model-quota wait, KOR-50, ADR-081 section 4: a `suspended`
    transition with
    `model_quota_exhausted` stores the reported `wait_until` and `dfx_choice`, leaving such a pause or ending the
    session clears them, every other transition keeps a wait the item `session_wait` set; `wait_at` is the device
@@ -208,6 +209,13 @@ _STOP_KEPT = (IDLE, SUSPENDED, RESUMING)
 row in one of them keeps the stop when the state is reported without a reason. `working` is the next turn and ends
 the stop; a start-up state is reached from them only by a resync and begins a start; `stopping`, `stopped` and
 `failed` end the session and name the reason of the end, or none."""
+_UNARCHIVED = "(k.ends AND k.by_hub AND s.depth > 0 AND s.archive_state IS NULL)"
+"""SQL: the hub ends a subagent itself and no device said anything of its final archive (ADR-5806 step 4). The row then
+says at once that there is none, and why: no device may ever report it - none was chosen, or the one that had it is
+gone. A device that comes back and reports or uploads the archive replaces it (`agent_hub.contexts.archives`)."""
+_UNARCHIVED_WHY = (
+    "CASE WHEN s.device_id IS NULL THEN 'never_placed' ELSE 'ended_by_hub' END || COALESCE(':' || k.reason, '')"
+)
 _UPDATE_ALL = (
     "UPDATE hub.session s SET state = k.state,"
     # a rest, a pause or a resume without a reason after a turn the model provider refused: the stop of the last turn
@@ -230,11 +238,14 @@ _UPDATE_ALL = (
     f" dfx_choice = CASE WHEN k.sets THEN k.dfx_choice WHEN {_CLEARS} THEN false ELSE s.dfx_choice END,"
     f" wait_at = CASE WHEN k.sets OR {_CLEARS} THEN k.at ELSE s.wait_at END,"
     # a turn that began ends the announced continuation of the refused one, the runner's and the hub's (ADR-4686)
-    " retry_wait_until = CASE WHEN k.state = 'working' THEN NULL ELSE s.retry_wait_until END"
+    " retry_wait_until = CASE WHEN k.state = 'working' THEN NULL ELSE s.retry_wait_until END,"
+    f" archive_state = CASE WHEN {_UNARCHIVED} THEN 'none' ELSE s.archive_state END,"
+    f" archive_reason = CASE WHEN {_UNARCHIVED} THEN {_UNARCHIVED_WHY} ELSE s.archive_reason END,"
+    f" archive_at = CASE WHEN {_UNARCHIVED} THEN k.received_at ELSE s.archive_at END"
     " FROM unnest(%b::uuid[], %b::text[], %b::text[], %b::timestamptz[], %b::text[], %b::text[], %b::text[],"
     " %b::boolean[], %b::timestamptz[], %b::boolean[], %b::boolean[], %b::timestamptz[], %b::boolean[],"
-    " %b::boolean[]) AS k(id, state, reason, received_at, agent_version, model_access, model_id, sets, wait_until,"
-    " dfx_choice, ends, at, no_version, no_model)"
+    " %b::boolean[], %b::boolean[]) AS k(id, state, reason, received_at, agent_version, model_access, model_id, sets,"
+    " wait_until, dfx_choice, ends, at, no_version, no_model, by_hub)"
     " WHERE s.id = k.id RETURNING s.id, s.model_access, s.model_id"
 )
 """The session rows of several transitions in one statement (module docstring, step 4; the row's old values in every
@@ -429,6 +440,7 @@ def record_all(
             ends,
             [each.at for each in steps],
             *([name in found and found[name] is None for found in reported] for name in ("agent_version", "model_id")),
+            [actor.kind != "device" for _each in steps],
         ),
     ).fetchall()
     models = {cast(UUID, row[0]): (cast(str | None, row[1]), cast(str | None, row[2])) for row in updated}

@@ -18,6 +18,11 @@ from agent_hub.crypto.encoding import format_time
 from agent_hub.db.migrate import load_migrations, run_migrate
 from agent_hub.device.access import device_view
 from agent_hub.errors import HubError
+from agent_hub.sessions import transitions
+from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import Actor as Author
+from agent_hub.sessions.taskstate import lock_task
+from agent_hub.storage import contexts as retention
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, Limits, error
 from tests.platform.hub.orgs.support import Actor, new_id
@@ -237,9 +242,11 @@ def test_the_object_limit_of_32_mib_holds_for_an_archive(checkpoints: Checkpoint
     refused = desk.rows("SELECT result, session_id::text FROM hub.audit WHERE action = 'session.context_refused'")
     assert refused == [("denied", child), ("denied", child)]
     # the quota of the archives of an organization is checked as well
-    limits(context_org_bytes=near + len(second) - 1)
+    limits(context_archive_org_bytes=near + len(second) - 1)
     org = checkpoints.put(new_id(), 0, child, second)
-    assert error(org)[1]["detail"]["quota"]["scope"] == "org"
+    assert error(org)[1]["detail"]["quota"]["scope"] == "archives"
+    scopes = desk.rows("SELECT detail->>'scope' FROM hub.audit WHERE action = 'session.context_refused' ORDER BY seq")
+    assert scopes == [("object",), ("object",), ("archives",)]
 
 
 def used(checkpoints: Checkpoints) -> dict[bool, int]:
@@ -260,16 +267,16 @@ def used(checkpoints: Checkpoints) -> dict[bool, int]:
 
 
 def test_the_archives_never_take_the_room_of_a_checkpoint(checkpoints: Checkpoints, limits: Limits) -> None:
-    """The organization's quota holds for each of the two apart: full of archives, it still takes every checkpoint."""
+    """Checkpoints and archives have a quota each: full of archives, the organization still takes every checkpoint."""
     desk = checkpoints.outbox.desk
     task, parent = checkpoints.outbox.session()
     first = child_of(checkpoints, task, parent)
     size = int(str(checkpoints.saved(task, first).manifest["size"]))
-    limits(context_org_bytes=size)
+    limits(context_org_bytes=size, context_archive_org_bytes=size)
     second = child_of(checkpoints, task, parent)
     sealed = checkpoints.seal(task, second)
     refused = checkpoints.put(sealed.object_id, 0, second, sealed.chunks[0])
-    quota = {"scope": "org", "limit": size, "used": size}
+    quota = {"scope": "archives", "limit": size, "used": size}
     assert error(refused) == (413, {"error": "quota_exceeded", "detail": {"quota": quota}})
     main = checkpoints.saved(task, parent)
     assert used(checkpoints) == {False: int(str(main.manifest["size"])), True: size}
@@ -277,7 +284,8 @@ def test_the_archives_never_take_the_room_of_a_checkpoint(checkpoints: Checkpoin
     desk.execute("DELETE FROM hub.context_object WHERE session_id = %s", first)
     assert used(checkpoints)[True] == 0
     more = checkpoints.seal(task, parent)
-    assert checkpoints.put(more.object_id, 0, parent, more.chunks[0]).status_code == 413
+    full = checkpoints.put(more.object_id, 0, parent, more.chunks[0])
+    assert error(full)[1]["detail"]["quota"]["scope"] == "org"
     assert checkpoints.put(sealed.object_id, 0, second, sealed.chunks[0]).status_code == 200
 
 
@@ -299,6 +307,16 @@ def test_the_stored_bytes_follow_every_change_of_the_objects(checkpoints: Checkp
     with desk.hub.pool.connection() as connection:
         assert store.expire(connection, clock()) == 1
     assert used(checkpoints) == {False: before[False], True: before[True] - len(pending.chunks[0])}
+    # the retention of a closed task removes both, and what moved beside the table keeps its mark
+    desk.execute("UPDATE hub.task SET state = 'closed', closed_at = %s WHERE id = %s", clock(), task)
+    clock.advance(1)
+    rule = retention.closed(clock())
+    with desk.hub.pool.connection() as connection:
+        found = retention.find(connection, rule, 10)
+    assert retention.delete(desk.hub.pool, rule, found).events == 2
+    assert used(checkpoints) == {False: 0, True: 0}
+    removed = "SELECT r.child, s.depth > 0 FROM hub.context_object_removed r JOIN hub.session s ON s.id = r.session_id"
+    assert sorted(desk.rows(removed)) == [(False, False)] * 2 + [(True, True)] * 3
     with desk.hub.pool.connection() as connection, pytest.raises(psycopg.errors.InsufficientPrivilege):
         connection.execute("UPDATE hub.context_use SET bytes = 0")  # the hub itself only reads it
 
@@ -313,39 +331,32 @@ def test_the_changes_of_the_stored_bytes_are_put_together(checkpoints: Checkpoin
 
 
 def test_the_migration_counts_the_objects_stored_before_it(hub_db: HubDatabase, tmp_path: Path) -> None:
-    """A database with stored objects: per organization the checkpoints and the archives apart, an object without its
-    session as a checkpoint, an upload in progress as well, and no object of another kind."""
+    """A database with stored objects, all of main sessions (the hub refused a subagent's before): per organization the
+    checkpoints, an upload in progress as well, and no object of another kind."""
     before = directory(tmp_path / "before", leave_out={"20270102140412_context_use"})
     assert run_migrate(hub_db.migrate_env(), directory=before)[1] == 0
-    one, two, parent, child, gone = (UUID(new_id()) for _ in range(5))
+    one, two, three = (UUID(new_id()) for _ in range(3))
     now = datetime(2027, 1, 2, tzinfo=UTC)
     with hub_db.admin() as admin:
-        admin.execute("SET session_replication_role = replica")  # rows without their task, device and people
-        for session, above, path in ((parent, None, None), (child, parent, "1")):
-            admin.execute(
-                "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, parent_session_id, depth, state,"
-                " created_at, agent_path) VALUES (%s, %s, %s, %s, %s, %s, %s, 'stopped', %s, %s)",
-                (session, one, one, one, one, above, 0 if above is None else 1, now, path),
-            )
-        for org, session, size, kind in (
-            (one, parent, 100, "context"),
-            (one, parent, 20, "context"),
-            (one, gone, 3, "context"),
-            (one, parent, 5_000, "log"),
-            (one, child, 7_000, "context"),
-            (one, child, 400, "context"),
-            (two, child, 9, "context"),
-            (two, parent, 0, "context"),
+        admin.execute("SET session_replication_role = replica")  # rows without their task, session, device and people
+        for org, size, kind in (
+            (one, 100, "context"),
+            (one, 23, "context"),
+            (one, 5_000, "log"),
+            (two, 9, "context"),
+            (three, 0, "context"),
         ):
             admin.execute(
                 "INSERT INTO hub.context_object (id, org_id, wg_id, task_id, session_id, author_id, state, size,"
                 " created_at, updated_at, kind) VALUES (%s, %s, %s, %s, %s, %s, 'uploading', %s, %s, %s, %s)",
-                (UUID(new_id()), org, org, org, session, org, size, now, now, kind),
+                (UUID(new_id()), org, org, org, org, org, size, now, now, kind),
             )
     assert run_migrate(hub_db.migrate_env()) == (f"applied {len(load_migrations())}", 0)
     with hub_db.admin() as admin:
         rows = admin.execute("SELECT org_id, archive, bytes FROM hub.context_use").fetchall()
-    assert sorted(rows) == sorted([(one, False, 123), (one, True, 7_400), (two, True, 9)])
+        marked = admin.execute("SELECT count(*) FROM hub.context_object WHERE child").fetchone()
+    assert sorted(rows) == sorted([(one, False, 123), (two, False, 9)])
+    assert marked == (0,)
 
 
 def test_an_upload_never_waits_for_a_removal(checkpoints: Checkpoints) -> None:
@@ -460,6 +471,72 @@ def test_no_archive_is_reported_with_its_reason(checkpoints: Checkpoints) -> Non
     outbox.statuses(report(checkpoints, 3, child, state="taken", object_id=sealed.object_id))
     found = kept(checkpoints, child)
     assert (found["state"], found["reason"], found["unsaved"]) == ("taken", None, None)
+
+
+def end(checkpoints: Checkpoints, session: str, state: str, reason: str | None, actor: Author) -> None:
+    """The session ends at the hub, by the hub itself or as its device reported."""
+    now = checkpoints.outbox.hub.clock()
+    with checkpoints.outbox.desk.hub.pool.connection() as connection, connection.transaction():
+        row = connection.execute("SELECT task_id FROM hub.session WHERE id = %s", (session,)).fetchone()
+        assert row is not None
+        task = lock_task(connection, row[0])
+        found = transitions.lock_session(connection, session)
+        assert task is not None
+        assert found is not None
+        transitions.record(
+            connection, task, found, state, reason, at=now, received_at=now, actor=actor, effects=Effects()
+        )
+
+
+def test_a_subagent_the_hub_ends_itself_has_its_reason_at_once(checkpoints: Checkpoints) -> None:
+    """A subagent never placed, and one whose device is gone: no device must report, so the hub names the reason."""
+    outbox, desk = checkpoints.outbox, checkpoints.outbox.desk
+    task, parent = outbox.session()
+    unplaced = child_of(checkpoints, task, parent, state="requested")
+    desk.execute("UPDATE hub.session SET device_id = NULL WHERE id = %s", unplaced)
+    lost = child_of(checkpoints, task, parent, state="working")
+    reported = child_of(checkpoints, task, parent, state="working")
+    hub, device = Author("hub"), Author("device", UUID(outbox.device.id))
+    at = format_time(outbox.hub.clock())
+    end(checkpoints, unplaced, "stopped", None, hub)
+    end(checkpoints, lost, "failed", "device_failed", hub)
+    none = {"state": "none", "unsaved": None, "object_id": None, "at": at}
+    assert kept(checkpoints, unplaced) == {**none, "reason": "never_placed"}
+    assert kept(checkpoints, lost) == {**none, "reason": "ended_by_hub:device_failed"}
+    # the end a device reports says nothing of the archive: its own report follows
+    end(checkpoints, reported, "failed", "agent_exited", device)
+    assert kept(checkpoints, reported) == NOTHING
+    # the device came back: what it says counts, then what it uploads
+    outbox.statuses(report(checkpoints, 1, lost, state="none", reason="vm_gone"))
+    assert kept(checkpoints, lost)["reason"] == "vm_gone"
+    sealed = checkpoints.saved(task, lost)
+    found = kept(checkpoints, lost)
+    assert (found["state"], found["reason"], found["object_id"]) == ("complete", None, sealed.object_id)
+    # an archive that exists stays when the hub ends the subagent later, and a main session never has a state
+    again = child_of(checkpoints, task, parent, state="working")
+    kept_before = checkpoints.saved(task, again).object_id
+    end(checkpoints, again, "failed", "device_failed", hub)
+    assert (kept(checkpoints, again)["state"], kept(checkpoints, again)["object_id"]) == ("complete", kept_before)
+    end(checkpoints, parent, "failed", "device_failed", hub)
+    assert kept(checkpoints, parent) == NOTHING
+
+
+def test_the_newest_checkpoint_of_a_task_is_found_without_its_archives(checkpoints: Checkpoints) -> None:
+    """`store.newest` and the pinned checkpoint read by the mark of the object (index `context_object_main`)."""
+    desk = checkpoints.outbox.desk
+    task, parent = checkpoints.outbox.session()
+    main = checkpoints.saved(task, parent).object_id
+    archive = checkpoints.saved(task, child_of(checkpoints, task, parent)).object_id
+    marks = desk.rows("SELECT id::text, child FROM hub.context_object")
+    assert dict(marks) == {main: False, archive: True}
+    with desk.hub.pool.connection() as connection:
+        assert store.complete_checkpoint(connection, task, archive) is None
+        assert (store.complete_checkpoint(connection, task, main) or {})["object_id"] == main
+        with connection.transaction():
+            connection.execute("SET LOCAL enable_seqscan = off")
+            statement = "EXPLAIN SELECT o.id" + store._NEWEST_FIRST + " LIMIT 1"
+            plan = "\n".join(row[0] for row in connection.execute(statement, (task,)).fetchall())
+    assert "context_object_main" in plan
 
 
 def test_refused_reports_change_nothing(checkpoints: Checkpoints) -> None:

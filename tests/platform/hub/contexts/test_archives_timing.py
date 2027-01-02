@@ -12,7 +12,8 @@ Measured around the hub app's whole ASGI stack (`monitorops.test_notices_timing.
 - `GET /v1/tasks/{task}/contexts` with `LISTED` rows in `archives`, the most it answers;
 - `PUT /v1/device/contexts/{object}/chunks/{index}` and `POST /v1/device/contexts/{object}/commit` of an archive and of
   a main session's checkpoint, with a piece as the runner seals it (256 KiB);
-- `POST /v1/device/outbox` with the report `session.archive` of a subagent.
+- `POST /v1/device/outbox` with the report `session.archive` of a subagent;
+- `GET /v1/device/state` of the device all of them ran on, which looks for the newest checkpoint of the read task.
 
 Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
@@ -122,6 +123,10 @@ def test_the_calls_of_the_archives_answer_within_the_maximum(
         item = report(checkpoints, next(sequence), child, state="taken", unsaved=0, object_id=taken)
         assert [status for _, status, _ in checkpoints.outbox.statuses(item)] == ["ok"]
 
+    def state() -> None:
+        sessions = {row["session_id"] for row in ok(checkpoints.client().get("/v1/device/state"))["sessions"]}
+        assert parent in sessions
+
     put, end = "PUT /v1/device/contexts/{object}/chunks/{index}", "POST /v1/device/contexts/{object}/commit"
     routes: dict[str, tuple[Callable[[], Any], Callable[[], Any]]] = {
         f"GET /v1/tasks/{{task}}/contexts ({LISTED} archives)": (listed, lambda: None),
@@ -130,6 +135,7 @@ def test_the_calls_of_the_archives_answer_within_the_maximum(
         f"{end} (archive)": (commit, uploaded(child)),
         f"{end} (checkpoint)": (commit, uploaded(parent)),
         "POST /v1/device/outbox (session.archive)": (told, fresh(child)),
+        "GET /v1/device/state (after the archives)": (state, lambda: None),
     }
     bench: Any = checkpoints.outbox  # `_measure` reads its hub alone
     _measure(bench, monkeypatch, routes)

@@ -17,10 +17,12 @@
     ["updated_at", "timestamp with time zone"],
     ["completed_at", "timestamp with time zone"],
     ["kind", "text"],
-    ["released_at", "timestamp with time zone"]
+    ["released_at", "timestamp with time zone"],
+    ["child", "boolean"]
   ],
   "indexes": [
-    "(org_id) WHERE ((kind = 'workspace'::text) AND (released_at IS NULL))"
+    "(org_id) WHERE ((kind = 'workspace'::text) AND (released_at IS NULL))",
+    "(task_id, session_id, id DESC) WHERE ((state = 'complete'::text) AND (kind = 'context'::text) AND (NOT child))"
   ],
   "archive_indexes": [
     "(org_id)",
@@ -42,7 +44,11 @@
     "columns": [
       "2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)",
       "KOR-43, migration 0024",
-      "ADR-631 section 8, migration 0105_handed_runs: a workspace copy no longer used (E-66)"
+      "ADR-631 section 8, migration 0105_handed_runs: a workspace copy no longer used (E-66)",
+      "ADR-5806 step 4, migration 20270102140412_context_use: child marks the final archive of a subagent"
+    ],
+    "indexes": [
+      "the complete checkpoints of a task's main sessions without the archives of its subagents (ADR-5806 step 4)"
     ],
     "archive_indexes": [
       "the archive trigger of the chunks finds a removed object and the newer checkpoints of its session (migration",

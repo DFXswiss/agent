@@ -4705,7 +4705,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "session.context_refused": {
         "properties": {
             "reason": [{"type": "string", "enum": ["quota_exceeded"]}],
-            "scope": [{"type": "string", "enum": ["object", "org"]}],
+            "scope": [{"type": "string", "enum": ["object", "org", "archives"]}],
             "limit": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "used": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
             "requested": [{"type": "integer", "minimum": 1, "maximum": 9007199254740991}],

@@ -190,16 +190,17 @@ _PINNED_MANY = (
     "SELECT o.task_id::text, o.id::text, o.session_id, o.created_at, o.size"
     " FROM unnest(%s::uuid[], %s::uuid[]) AS w(task_id, id)"
     " JOIN hub.context_object o ON o.id = w.id AND o.task_id = w.task_id AND o.state = 'complete'"
-    " AND o.kind = 'context'"
+    " AND o.kind = 'context' AND NOT o.child"
 )
 """`store.complete_checkpoint` of every named `(task, object)` pair at once: the pinned checkpoints still complete."""
 _NEWEST_MANY = (
     "SELECT w.task_id::text, n.id, n.session_id, n.created_at, n.size FROM unnest(%s::uuid[]) AS w(task_id)"
     " CROSS JOIN LATERAL (SELECT o.id, o.session_id, o.created_at, o.size FROM hub.context_object o"
     " JOIN hub.session s ON s.id = o.session_id WHERE o.task_id = w.task_id AND o.state = 'complete'"
-    " AND o.kind = 'context' AND s.depth = 0 ORDER BY s.created_at DESC, s.id DESC, o.id DESC LIMIT 1) n"
+    " AND o.kind = 'context' AND NOT o.child ORDER BY s.created_at DESC, s.id DESC, o.id DESC LIMIT 1) n"
 )
-"""`store.newest` of every named task at once, in its order (`store._NEWEST_FIRST`), each task by its index."""
+"""`store.newest` of every named task at once, in its order (`store._NEWEST_FIRST`), each task by the partial index
+`context_object_main`."""
 _SESSIONS_MANY = (
     "SELECT id::text, bound_family, bound_model_id, model_access, model_id,"
     " state = 'failed' AND state_reason = %s, state = 'failed' AND state_reason = %s"

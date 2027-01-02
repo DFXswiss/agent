@@ -250,7 +250,7 @@ context_chunk: contexts | object_id:uuid chunk_index:number ct:bytes@ciphertext 
 context_object: contexts | id:uuid@ids org_id:uuid@ids wg_id:uuid@ids task_id:uuid@ids session_id:uuid@ids
   author_id:uuid@ids state:code chunks:number size:number epoch:number digest:code manifest_text:json sig:bytes
   created_at:time updated_at:time completed_at:time kind:code
-  released_at:time
+  released_at:time child:flag
 credential: credentials | id:uuid owner_id:uuid kind:code version:number epoch:number header_text:json
   ct:bytes@ciphertext sig:bytes updated_at:time owner_kind:code created_at:time is_primary:flag
   address:code@ciphertext address_epoch:number address_legacy:flag record_digest:bytes ended_version:number
@@ -1344,6 +1344,7 @@ context_chunk_removed: contexts | removed_seq:number removed_at:time object_id:u
 context_object_removed: contexts | removed_seq:number removed_at:time id:uuid@ids org_id:uuid@ids wg_id:uuid@ids
   task_id:uuid@ids session_id:uuid@ids author_id:uuid@ids state:code chunks:number size:number epoch:number digest:code
   manifest_text:json sig:bytes created_at:time updated_at:time completed_at:time kind:code released_at:time
+  child:flag
 metric_rollup_removed: metrics | removed_seq:number removed_at:time entity_kind:code entity_id:code ts:time
   device_id:uuid samples:number cpu_ratio_avg:number cpu_ratio_max:number mem_used_bytes_avg:number
   mem_used_bytes_max:number mem_limit_bytes_avg:number mem_limit_bytes_max:number disk_used_bytes_avg:number

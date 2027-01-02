@@ -72,6 +72,7 @@ FORWARDED_HEADER = "AGENT_HUB_FORWARDED_HEADER"
 CONTEXT_MAX_OBJECT_BYTES = "AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES"
 CONTEXT_KEEP = "AGENT_HUB_CONTEXT_KEEP"
 CONTEXT_ORG_BYTES = "AGENT_HUB_CONTEXT_ORG_BYTES"
+CONTEXT_ARCHIVE_ORG_BYTES = "AGENT_HUB_CONTEXT_ARCHIVE_ORG_BYTES"
 LOG_KEEP = "AGENT_HUB_LOG_KEEP"
 LOG_ORG_BYTES = "AGENT_HUB_LOG_ORG_BYTES"
 LOG_MAX_OBJECT_BYTES = "AGENT_HUB_LOG_MAX_OBJECT_BYTES"
@@ -153,6 +154,7 @@ KNOWN_VARIABLES = frozenset(
         CONTEXT_MAX_OBJECT_BYTES,
         CONTEXT_KEEP,
         CONTEXT_ORG_BYTES,
+        CONTEXT_ARCHIVE_ORG_BYTES,
         LOG_KEEP,
         LOG_ORG_BYTES,
         LOG_MAX_OBJECT_BYTES,
@@ -220,6 +222,7 @@ DEFAULT_CONTEXT_CLOSED_DAYS = 30
 """Days a closed task keeps its checkpoints and logs (ADR-111 section 1)."""
 MAX_CONTEXT_CLOSED_DAYS = 3650
 DEFAULT_CONTEXT_ORG_BYTES = 200 * GIB
+DEFAULT_CONTEXT_ARCHIVE_ORG_BYTES = 200 * GIB
 DEFAULT_LOG_KEEP = 500
 """Complete logs kept per task (ADR-080 section 3)."""
 MAX_LOG_KEEP = 999_999
@@ -536,8 +539,10 @@ class HubConfig:
     context_keep: int = DEFAULT_CONTEXT_KEEP
     """`AGENT_HUB_CONTEXT_KEEP`: complete checkpoints kept per task; older ones are deleted on a commit."""
     context_org_bytes: int = DEFAULT_CONTEXT_ORG_BYTES
-    """`AGENT_HUB_CONTEXT_ORG_BYTES`: the sealed checkpoint bytes of all tasks of one organisation, and
-    as much again for the final archives of its subagents (`agent_hub.contexts.store`)."""
+    """`AGENT_HUB_CONTEXT_ORG_BYTES`: the sealed checkpoint bytes of all tasks of one organisation."""
+    context_archive_org_bytes: int = DEFAULT_CONTEXT_ARCHIVE_ORG_BYTES
+    """`AGENT_HUB_CONTEXT_ARCHIVE_ORG_BYTES`: the sealed bytes of the final archives of all subagents of one
+    organisation, counted apart from its checkpoints (`agent_hub.contexts.store`, ADR-5806 step 4)."""
     log_keep: int = DEFAULT_LOG_KEEP
     """`AGENT_HUB_LOG_KEEP`: bounds nothing since the hub stores no log (ADR-080, addendum of 2026-12-12); still read
     and checked so a deployment that sets it keeps starting."""
@@ -1281,6 +1286,9 @@ def load_config(
         context_keep=_bounded_int(environ, CONTEXT_KEEP, DEFAULT_CONTEXT_KEEP, _SECONDS_RE, MAX_CONTEXT_KEEP),
         context_org_bytes=_bounded_int(
             environ, CONTEXT_ORG_BYTES, DEFAULT_CONTEXT_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES
+        ),
+        context_archive_org_bytes=_bounded_int(
+            environ, CONTEXT_ARCHIVE_ORG_BYTES, DEFAULT_CONTEXT_ARCHIVE_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES
         ),
         log_keep=_bounded_int(environ, LOG_KEEP, DEFAULT_LOG_KEEP, _SECONDS_RE, MAX_LOG_KEEP),
         log_org_bytes=_bounded_int(environ, LOG_ORG_BYTES, DEFAULT_LOG_ORG_BYTES, _BYTES_RE, MAX_CONTEXT_BYTES),

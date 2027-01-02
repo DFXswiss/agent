@@ -137,7 +137,7 @@ in the hub process), `SIGNING_KEY` (Ed25519 seed hex), `HUB_KEY_ID`, `PLATFORM_R
 1 to 2^53−1 bytes, ADR-111 addendum 2026-12-08), `CONTEXT_KEEP` (1 complete checkpoint per task since HOT-37, 1–1000), `CONTEXT_CLOSED_DAYS` (days after the close at which a task's checkpoints and logs go: 30, 1–3650),
 `TEXTFILE_DIR` (absolute path of the node_exporter textfile directory for `agent_hub.prom`; unset: no file; ADR-111 §4),
 `DATA_VOLUME_DIR` (absolute path of an existing directory on the database's file system; unset: its size and free space are not measured; ADR-111 addendum 2026-12-07),
-`CONTEXT_ORG_BYTES` (200 GiB of checkpoints per organisation, and as much again for the final archives of its subagents; all three ADR-072 §6, 1 to 2^53−1 bytes).
+`CONTEXT_ORG_BYTES` (200 GiB of checkpoints per organisation; all three ADR-072 §6, 1 to 2^53−1 bytes), `CONTEXT_ARCHIVE_ORG_BYTES` (200 GiB of final archives of subagents per organisation, counted apart from its checkpoints; ADR-5806 step 4, 1 to 2^53−1 bytes).
 `BACKUP_STATUS_DIR` is the absolute path of an existing directory, mounted read-only, in which the backup script of the hub host writes `agent_hub_backup.prom`; unset, `GET /v1/health/backup` answers `404 not_found` (§4.1).
 `HEALTH_SUBSCRIPTION_ORG` is the ID (lower-case UUID) of the one organization whose subscriptions `GET /v1/health/subscriptions` counts, and `HEALTH_SUBSCRIPTION_TOKEN_SHA256` the SHA-256 (64 lower-case hex) of that route's dedicated read-only token (the token itself lives only in the reading monitor's deployment environment, never in a repository or the hub's environment);
 both or neither, unset that route answers `404 not_found` (§4.1); one without the other or a malformed value stops the start.
@@ -7276,7 +7276,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Since pull request #5835 (ADR-5806 step 4) it may be a subagent's session, whose object is the final archive of its conversation, with the same object limit and audit rows and a quota of its own; a hub before that answers `400 request_invalid` at `/session_id`, and a runner sends none to a hub whose `contexts.api` is below 5.
     The first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for the checkpoints of the organisation and, counted apart, as much for the final archives of its subagents (each serialised per organisation, read from `hub.context_use`).
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org"|"archives",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for the checkpoints of the organisation (`org`) and, counted apart, `AGENT_HUB_CONTEXT_ARCHIVE_ORG_BYTES` for the final archives of its subagents (`archives`; each serialised per organisation, read from `hub.context_use`).
     Each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
     Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`
@@ -7294,7 +7294,7 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     Since pull request #5835 (ADR-5806 step 4) it may be a subagent's session, whose object is the final archive of its conversation, with the same object limit and audit rows and a quota of its own; a hub before that answers `400 request_invalid` at `/session_id`, and a runner sends none to a hub whose `contexts.api` is below 5.
     The first chunk creates the object (`uploading`) for that session and device, another session or device under the same ID is `409 id_conflict`;
     identical bytes again `replayed: true`, other bytes at a stored index or a new chunk after the commit `409 id_conflict`.
-    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for the checkpoints of the organisation and, counted apart, as much for the final archives of its subagents (each serialised per organisation, read from `hub.context_use`).
+    Quotas (`413 quota_exceeded`, `detail.quota {scope:"object"|"org"|"archives",limit,used}`): `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` per checkpoint, `AGENT_HUB_CONTEXT_ORG_BYTES` for the checkpoints of the organisation (`org`) and, counted apart, `AGENT_HUB_CONTEXT_ARCHIVE_ORG_BYTES` for the final archives of its subagents (`archives`; each serialised per organisation, read from `hub.context_use`).
     Each refusal is audited as `session.context_refused` with the chunk's position (`piece`).
     Every other refusal is audited as `request.refused` with that position, and the accepted chunks as one `request.write` that names their positions (ADR-063 §1, amendment of 2026-12-25)
 - Endpoint: `POST /v1/device/contexts/{object}/commit`

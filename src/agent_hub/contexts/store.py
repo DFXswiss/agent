@@ -13,9 +13,10 @@ at least 29 bytes (`400 request_invalid` at `/ct`) and at most `CHUNK_CT_BYTES` 
 `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (the only kind the hub takes since 2026-12-12; a log or a workspace copy is
 refused, ADR-080 and ADR-631, addenda), those of every checkpoint of the organisation within
 `AGENT_HUB_CONTEXT_ORG_BYTES` (checked under a per-organisation advisory lock, so parallel uploads cannot overshoot).
-The archives of subagents have an allowance of the same size of their own, with a lock of their own (ADR-5806 step 4):
-however many there are, they never take the room a checkpoint needs, and a checkpoint never waits for one. What is used
-is summed from `hub.context_use`, to which the triggers of `hub.context_object` add every change and whose rows
+The archives of subagents (`hub.context_object.child`) have an allowance of their own,
+`AGENT_HUB_CONTEXT_ARCHIVE_ORG_BYTES`, with a lock and a `scope` of their own (`archives` instead of `org`, ADR-5806
+step 4): however many there are, they never take the room a checkpoint needs, and a checkpoint never waits for one. What
+is used is summed from `hub.context_use`, to which the triggers of `hub.context_object` add every change and whose rows
 `hub.context_use_fold` puts together (migration `20270102140412_context_use`), so the check costs the same with any
 number of objects, and no commit or removal makes an upload wait.
 A refusal for a quota is recorded: the route writes the audit row `session.context_refused {reason, scope, limit, used,
@@ -184,10 +185,11 @@ COMMIT_LOCK = 742180234
 """First key of the two-key advisory lock that serialises the commits (and their pruning) of one task."""
 _NEWEST_FIRST = (
     " FROM hub.context_object o JOIN hub.session s ON s.id = o.session_id WHERE o.task_id = %s"
-    " AND o.state = 'complete' AND o.kind = 'context' AND s.depth = 0"
+    " AND o.state = 'complete' AND o.kind = 'context' AND NOT o.child"
     " ORDER BY s.created_at DESC, s.id DESC, o.id DESC"
 )
-"""The complete checkpoints of a task's main sessions, newest first (module docstring)."""
+"""The complete checkpoints of a task's main sessions, newest first (module docstring), by the partial index
+`context_object_main`: the archives of the task's subagents (`child`) are not read, however many there are."""
 UNPINNED = (
     "NOT EXISTS (SELECT 1 FROM hub.session p WHERE p.task_id = o.task_id AND p.restore_object = o.id"
     " AND NOT EXISTS (SELECT 1 FROM hub.context_object q WHERE q.session_id = p.id AND q.kind = 'context'"
@@ -237,7 +239,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 REFUSED = "session.context_refused"
 _OBJECT = (
     "SELECT org_id, wg_id, task_id, session_id, author_id, state, chunks, size, manifest_text, sig, created_at,"
-    " completed_at, epoch, digest, kind FROM hub.context_object WHERE id = %s"
+    " completed_at, epoch, digest, kind, child FROM hub.context_object WHERE id = %s"
 )
 CONTEXT = "context"
 """The one kind the hub takes (module docstring)."""
@@ -251,7 +253,13 @@ class Limits:
 
     max_object_bytes: int
     org_bytes: int
+    archive_org_bytes: int
     keep: int
+
+    def of_org(self, child: bool) -> tuple[str, int]:
+        """The scope and the bytes of the organisation's quota for an object: a subagent's archive (`child`) or a main
+        session's checkpoint (module docstring)."""
+        return ("archives", self.archive_org_bytes) if child else ("org", self.org_bytes)
 
 
 @dataclass(frozen=True)
@@ -388,9 +396,20 @@ def put_chunk(
         tuple[Any, ...],
         connection.execute(
             "INSERT INTO hub.context_object AS o (id, org_id, wg_id, task_id, session_id, author_id, state, created_at,"
-            " updated_at, kind) VALUES (%s, %s, %s, %s, %s, %s, 'uploading', %s, %s, %s) ON CONFLICT (id) DO UPDATE"
-            " SET updated_at = o.updated_at RETURNING session_id, author_id, state, size, kind",
-            (object_id, session.org_id, session.wg_id, session.task_id, session.session_id, device, now, now, CONTEXT),
+            " updated_at, kind, child) VALUES (%s, %s, %s, %s, %s, %s, 'uploading', %s, %s, %s, %s) ON CONFLICT (id)"
+            " DO UPDATE SET updated_at = o.updated_at RETURNING session_id, author_id, state, size, kind",
+            (
+                object_id,
+                session.org_id,
+                session.wg_id,
+                session.task_id,
+                session.session_id,
+                device,
+                now,
+                now,
+                CONTEXT,
+                session.child,
+            ),
         ).fetchone(),
     )
     # an object of another kind (a log or a workspace copy a runner began before 2026-12-12) takes no chunk
@@ -432,10 +451,10 @@ def put_chunk(
         )
     _hold_quota(connection, session)
     used = _used(connection, session)
-    org_limit = limits.org_bytes
+    scope, org_limit = limits.of_org(session.child)
     if used + len(ct) > org_limit:
         raise QuotaRefused(
-            session, object_id, scope="org", limit=org_limit, used=used, requested=len(ct), piece=index, declared=size
+            session, object_id, scope=scope, limit=org_limit, used=used, requested=len(ct), piece=index, declared=size
         )
     connection.execute(
         "INSERT INTO hub.context_chunk (object_id, chunk_index, ct, sha256) VALUES (%s, %s, %s, %s)",
@@ -535,7 +554,7 @@ def commit(
     )
     # One commit of the task at a time: each prunes with every other completed checkpoint in view.
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (COMMIT_LOCK, str(row[2])))
-    child = archives.is_child(connection, row[3])
+    child = bool(row[15])
     if child:
         # the final archive of a subagent is kept per conversation: only older ones of the same session go
         pruned = len(archives.prune(connection, task_id=row[2], session_id=row[3], object_id=object_id, keep=keep))
@@ -723,7 +742,7 @@ def complete_checkpoint(connection: Connection, task_id: str, object_id: str) ->
     ADR-087 section 3), None once it is gone."""
     row = connection.execute(
         "SELECT o.id, o.session_id, o.created_at, o.size FROM hub.context_object o WHERE o.task_id = %s AND o.id = %s"
-        " AND o.state = 'complete' AND o.kind = 'context'",
+        " AND o.state = 'complete' AND o.kind = 'context' AND NOT o.child",
         (task_id, object_id),
     ).fetchone()
     if row is None:
