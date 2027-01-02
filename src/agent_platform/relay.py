@@ -163,7 +163,7 @@ LOCAL_OPTIONS: dict[tuple[str, ...], tuple[str, ...]] = {
 }
 """Options of one command that act on the computer the tool runs on or are a step of the person (ADR-1528 section 3):
 refused in session mode, also abbreviated (`path_option`'s rule, within that command only); the command itself runs
-without them (`github connect` with a token on stdin, a subscription login without the screen or the click)."""
+without them (`github connect` with a token on stdin, a subscription login without the screen)."""
 PATH_OPTIONS = ("--output", "--config", "--file")
 """Options that make the tool write or read a path of its own account: refused in session mode with any path the
 model names. `--output` and `--config` write (its key store among them); `--file` reads (ADR-908, ADR-835 §2 F1): the

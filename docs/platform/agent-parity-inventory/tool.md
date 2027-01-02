@@ -116,7 +116,7 @@ Line numbers 2509 to 2744 hold one entry per step that names a person, a browser
 - `prmerge.py:592` `pr ready`: hands the step to the session of the pull request's task and answers `handed`.
   The person's own Ready is `pr ready --own-account`, so the result is the same with that option: `equal`.
 - `prmerge.py:475`: a blocker names the own-account way as its next step; `equal`.
-- `subscriptions.py:1819` `subscriptions check --click`: refused for an agent with its own identity (`human_only`); `kept` (group D, D12).
+- `subscriptions.py:1819` `subscriptions check --click`: an agent's click is never carried out and is answered at once (`not_done`, `provider_asks_human`), and the device answers it on the agent's own request; the provider's condition (group D, D12; ADR-4749 section 6).
 - `devicereq.py:733`, `creds.py:630`, `:678`, `:817`, `subscriptions.py:1557`: open a provider's sign-in page; `kept` (group D, D18 and D19).
 - `mailboxes.py:476` `mailbox signin`: opens the provider's sign-in page; `kept` (group D, D21).
 - `vnc.py` and the option `--vnc`: open the viewer on the person's computer; `kept` (group D, D13).
@@ -136,7 +136,8 @@ The hosted orchestrator has full access, and ADR-1750 section 4 calls each remai
 
 - `pair`, `register`, `recover`: `kept` (group A, D6); the guest pairs the session's agent, never its model.
 - `passkey add`: `kept` (group A, D16), as for a local agent.
-- `recovery new`, `vnc`, and the options `--vnc`, `--click`, `--from-kas`: `unintended` (U9), open as the rest of gap G1.
+- `recovery new`, `vnc`, and the options `--vnc`, `--from-kas`: `unintended` (U9), open as the rest of gap G1.
+  `subscriptions check --click` runs in a session as anywhere and answers an agent's click (D12).
 - `credentials show-kas|reveal-kas|move-kas|delete-kas`, `credentials set-kas`, `subscriptions org-rotate`: `kept` (group D, D11).
 - `host on|off|release|confirm|allow|revoke`: `kept` (group D, D15).
 - `mailbox signin`: `kept` (group D, D21); `claude login`, `program login` and `vault telegram`: `kept` (group D, D18 and D20).
@@ -198,10 +199,11 @@ These raise with what was already done: `credkey.py:595`, `vault.py:514`, `ident
   Repaired: `orchestrator show`, `task sessions`, `task ci-runs`, `pulls …`, `pulls overview show|set`, `github owner show|entries`, `pr records` and `pr findings` (`src/agent_platform/pageviews.py`).
 - U3, `agent-parity.md:1276`: approving, closing, reopening and starting a workflow as the person have no command.
   Repair: commands with `--own-account` that call `personacts.give` with that act; the confirmation they share opens with D10 (group C).
-- U9, `relay.py:77`, `:90`, `:114`: the hosted orchestrator is refused `recovery new`, `vnc`, `--vnc`, `--click` and `--from-kas`.
+- U9, `relay.py:77`, `:90`, `:114`: the hosted orchestrator is refused `recovery new`, `vnc`, `--vnc` and `--from-kas`.
   ADR-1750 section 4 lists them as open gaps.
-  Repair: remove the five entries from `relay.SESSION_REFUSED` and `relay.LOCAL_OPTIONS` together with the opened step.
-  These are D17 (group A) for `recovery new`, and D13, D12 and D11 (group D) for the screen, the click and the mail provider's login.
+  Repair: remove the four entries from `relay.SESSION_REFUSED` and `relay.LOCAL_OPTIONS` together with the opened step.
+  These are D17 (group A) for `recovery new`, and D13 and D11 (group D) for the screen and the mail provider's login.
+  `--click` is no entry of `relay.LOCAL_OPTIONS`: the command answers an agent's click in a session as anywhere (D12).
 - U10, `wgsettings.py`: no longer a success, and `wg settings publish` publishes again (#4743), see [Refusals reported as success](#refusals-reported-as-success).
 
 ## Steps kept for the person today
@@ -330,9 +332,9 @@ A passkey is never copied and a gesture never imitated; the audit names the agen
   Web client: the same four requests; the record opens locally with the organization's credential key.
   Outside: no; the provider takes login and password from a program.
 - D12, `subscriptions check --click`.
-  Blocks: an agent with its own identity is refused (`human_only`), and the device ignores its click.
+  Blocks: an agent's click is never carried out.
   Decision: KONZEPT E-39, ADR-100 section 4; it protects the provider accounts from a suspension for automated answers.
-  Opened: the tool and the device no longer refuse or drop the click for being an agent's; they name the provider's demand and the closest way instead (ADR-4749 D15).
+  Answered: the tool answers the click at once with the provider's demand, the state of the login and the closest way, and the device answers it `needs_human` on the agent's own request (ADR-4749 D15).
   Web client: the same click in the login request, or the screen (D13).
   Outside: yes; the provider's check exists to tell a person from a program, so the platform gives an agent no answer to it (ADR-4749 section 6).
   The closest ways are `subscriptions check --relay`, `subscriptions login --automatic`, an existing login or an API key.

@@ -94,7 +94,7 @@ Each item is a known difference between the two sides at `develop` d5b9c6c; it s
 - Merge controls: the hub already decided the merge requests, grants, managers and the freeze for the hosted orchestrator as for its user (ADR-1528), while the agent tool in a session refused them; the tool now leaves them to the hub, which still refuses an agent acting as a session.
 - G1: closed behind the feature switch `step_confirmation` of `src/agent_hub/features.json` (below).
 - G4: closed: section 11a of `11-agent-access.md` and the rows `telegram-unlink` and `telegram-disconnect` of `agent-parity.md` describe the built code.
-- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--click`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5, G7, since 2026-12-27 G8 and since 2027-01-01 G9.
+- Open: the rest of G1 named below (`recovery new`, `vnc`, the commands of the organization's KAS login and the subscription options `--vnc`, `--from-kas`), G2 (narrowed by the staged file transport: a path of the hosted orchestrator's workspace and outputs as files of it, section 4), G5, G7, since 2026-12-27 G8 and since 2027-01-01 G9.
 
 #### Decision of 2026-12-19 on G1
 
@@ -122,7 +122,8 @@ How it is built (`agent_hub.stepconfirm`, migration `20261219174500_step_confirm
   While the step confirmation decides, the tool sends the gated request first and leaves the log clean-up to the user's other clients and the web client's background job.
   Without it, an agent in a session is refused them (`not_in_session`) before anything is written, because the hub refuses the request to an agent paired to a session.
 - Still open of G1: `recovery new` (the tool draws a new code each run and shows it on the agent's terminal, so the person would never see it), `vnc` and the option `--vnc` (the viewer opens on the person's own computer, which a session has not; ADR-106 section 3b)
-  and the options `--click` and `--from-kas` of the subscription commands, which the tool itself refuses to an agent without the user's own identity.
+  and the option `--from-kas` of the subscription commands, which the tool itself refuses to an agent without the user's own identity.
+  `subscriptions check --click` is no part of G1: the provider's check asks for a human ([ADR-4749](4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md) section 6), so an agent's click is never carried out and always answered, in a session as anywhere - by the tool at once (`not_done`, `provider_asks_human`) and by the device on the agent's own request (`needs_human`).
 - Also still open of G1 (ADR-418 as amended on 2026-12-23, the owner's order "never to a session"): the organization's KAS login never reaches a session, and the hub enforces it, since an admin's agent reads the organization's key.
   Every route of `/v1/orgs/{org}/kas` answers an agent paired to a session `403 forbidden` `human_only` after the `404` rule, the list of the organization's subscriptions leaves the `kas` item out for it, and its rotation of the organization's key is refused while the organization holds the KAS login; the reveal's audit route refuses every agent alike.
   The agent tool in a session refuses `credentials show-kas`, `reveal-kas`, `move-kas` and `delete-kas` (`relay.SESSION_REFUSED`), and in part, in the command itself like an agent's revocation of itself, `credentials set-kas` while both `org_kas` and `org_subscriptions` are on and `subscriptions org-rotate` of an organization that holds the KAS login (`relay.ORG_KAS_IN_SESSION`).
