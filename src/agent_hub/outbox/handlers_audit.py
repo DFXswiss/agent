@@ -147,8 +147,8 @@ def _forget(item: ItemContext, session: UUID) -> None:
 
 def _open_read(item: ItemContext, session: UUID, kind: str, ref: str) -> list[tuple[Any, ...]]:
     """`steps.read_open`, read for all reads of the part at once. Only behind the audit lock, without which no other
-    transaction writes the ping of a step, and only for a session whose turn cannot begin in the part: a ping the part itself
-    writes is as new as its items, so no turn in it began after that ping."""
+    transaction writes the ping of a step, and only for a session whose turn cannot begin in the part: a ping the part
+    itself writes is as new as its items, so no turn in it began after that ping."""
     push = item.push
     if not push.audited or session in push.turned:
         return steps.read_open(item.connection, session, kind, ref)
