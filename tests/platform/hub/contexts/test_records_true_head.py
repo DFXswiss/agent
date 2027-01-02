@@ -1175,7 +1175,7 @@ def github_names(ops: Ops, head: str, **change: Any) -> datetime:
     """GitHub names `head` for the open pull request now, as a webhook delivery or the reader of the covered
     repositories keeps it; `change` are other values of the repository (`repo_state`, `taken`) or the pull request.
     GitHub's time."""
-    now = ops.hub.clock()
+    now: datetime = ops.hub.clock()
     given = {"repo_state": "covered", "taken": None, "number": 544, "state": "open", "at": now} | change
     ops.desk.execute(
         "INSERT INTO hub.covered_repo (id, org_id, full_name, state, name_taken_at, due_at, first_seen_at)"
@@ -1233,7 +1233,7 @@ def test_what_github_named_counts_only_for_exactly_this_open_pull_request_and_wh
     task, session = created(ops)
     first = ops.hub.clock()
     ops.hub.clock.advance(10)
-    change: dict[str, Any] = {
+    changes: dict[str, dict[str, Any]] = {
         "closed": {"state": "closed"},
         "merged": {"state": "merged"},
         "another number": {"number": 545},
@@ -1241,8 +1241,8 @@ def test_what_github_named_counts_only_for_exactly_this_open_pull_request_and_wh
         "older than the name": {"at": first + timedelta(seconds=1), "taken": first + timedelta(seconds=2)},
         "a row older than the name": {"taken": first + timedelta(seconds=1)},
         "no longer covered": {"repo_state": "not_installed"},
-    }.get(why, {})
-    github_names(ops, OLDER if why == "another head" else NEWER, **change)
+    }
+    github_names(ops, OLDER if why == "another head" else NEWER, **changes.get(why, {}))
     waits(ops, verdict(ops, session, **PULL, head_sha=NEWER))
     assert rows(ops) == [(REPO.lower(), 544, HEAD, task, 0, 0)]
 
