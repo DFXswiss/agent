@@ -33,6 +33,10 @@ describe('the answer', () => {
       [MAIN, 'main', found.total.cpu],
     ]);
     expect(found.workvms[0]).toMatchObject({ workvmId: 'wvm-0a1b2c3d', sessionId: MAIN, measuredMs: 60_000 });
+    // what the hub says a session does, where it says it
+    const body = consumptionBody(TASK) as unknown as { sessions: object[] };
+    const meant = { ...body, sessions: body.sessions.map((row, index) => (index === 0 ? { ...row, meaning: 'works' } : row)) };
+    expect(taskConsumption(meant, TASK)!.sessions.map((row) => row.meaning)).toEqual(['works', undefined]);
     expect([found.measuredAt, found.truncated]).toEqual(['2026-11-21T11:59:45.000Z', false]);
     // the USD equivalent (ADR-477 section 7): the total and each session's part
     expect(found.total.equivalent).toMatchObject({ totalMicroUsd: 2_618_083, tokensMicroUsd: 2_500_000 });

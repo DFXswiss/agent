@@ -1598,6 +1598,22 @@ describe('the one overview of all tasks', () => {
     );
   });
 
+  it('searches the other organizations only once all of them are read', async () => {
+    const t = await world(() => ({}));
+    const others = Array.from({ length: 12 }, (_, index) => `0190f000-0000-7000-8000-0000000001${index + 10}`);
+    const summary = { ...SUMMARY, open_working: 3 };
+    serveOrganizations(t, () => [t.org, ...others].map((org_id) => ({ org_id, summary })));
+    for (const org of others)
+      t.client.on(`GET /v1/scopes/${org}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    mount(t, `/o/${t.org}/situation/organizations?show=working`);
+    await waitFor(() => expect(screen.getAllByTestId('overview.elsewhere.org')).toHaveLength(10), { timeout: 4000 });
+    const asked = () => t.client.of('GET /v1/me/attention/organizations').length;
+    const before = asked();
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'no such organization' } });
+    await waitFor(() => expect(asked()).toBeGreaterThan(before));
+    await waitFor(() => expect(screen.queryAllByTestId('overview.elsewhere.org')).toHaveLength(0));
+  });
+
   it('reads the other organizations again on the live frame and after a reconnect, never by a timer', async () => {
     const t = await world(() => ({}));
     const other = '0190f000-0000-7000-8000-0000000000e9';

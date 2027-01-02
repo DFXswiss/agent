@@ -96,6 +96,19 @@ async function org(): Promise<World> {
   return world;
 }
 
+describe('the agent member of genesis and accept', () => {
+  it('is refused when it is no object', async () => {
+    const world = new World(await idOf('org without agent'), await idOf('wg without agent'));
+    const genesis = { type: 'genesis', subject: alice.id, pub: alice.identity.public(), default_wg: world.defaultWg };
+    for (const agent of ['x', null, []]) {
+      const fields = { ...genesis, private: true, agent } as unknown as LogFields;
+      expect(await code((async () => logBody({ org: world.org, head: null }, alice.id, fields, TS))())).toBe(
+        'header_invalid',
+      );
+    }
+  });
+});
+
 describe('agent_add', () => {
   it('adds an agent by its user with wraps of every held epoch, and by the agent itself', async () => {
     const world = await org();

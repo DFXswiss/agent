@@ -430,6 +430,33 @@ describe('task tab CI', () => {
     expect(screen.getAllByTestId('ci.run.replaced')).toHaveLength(1);
   });
 
+  it('takes no run behind the pages of one task for another task whose own cannot be read', async () => {
+    const { t } = await logWorld();
+    const other = '0190f000-0000-7000-8000-000000000002';
+    const run = (n: number) => `0190f000-0000-7000-8000-00000000e1${String(n).padStart(2, '0')}`;
+    const all = Array.from({ length: 12 }, (_, n) =>
+      entry(t, body({ number: n + 1, sha: n.toString(16).padStart(40, '0'), state: 'passed' }), run(n)),
+    );
+    t.context.ingest.mockImplementation(async (_org, _scope, items, each) => {
+      for (const item of items) each?.(all.find((found) => found.scopeSeq === item.scope_seq)!);
+    });
+    const { router } = show(t, '/ci?sort=oldest', (target) => hubRuns(t, target, all));
+    putTasks(t.store, [taskRow(t), taskRow(t, { task_id: other })]);
+    await waitFor(() => expect(screen.getAllByTestId('ci.run')).toHaveLength(10));
+    await waitFor(() => expect(t.client.of(RUNS).some((call) => call.target.includes('events=1&'))).toBe(true));
+    const behind: string[] = [];
+    t.client.on(`GET /v1/tasks/${other}/ci-runs`, (_body, target) => {
+      if (!target.includes('events=1&')) return hubRuns(t, target, all);
+      behind.push(target);
+      throw new HubError('unavailable', 503);
+    });
+    await act(() => router.navigate(`/o/${t.org}/t/${other}/ci?sort=oldest`));
+    await waitFor(() => expect(behind).toHaveLength(1));
+    await act(async () => undefined);
+    expect(screen.queryByTestId('ci.failed')).toBeNull();
+    expect(screen.queryByTestId('ci.run.replaced')).toBeNull();
+  });
+
   it.each(['fails', 'is overtaken'])(
     'takes no run behind the pages for a new one when the second read behind them %s',
     async (ends) => {

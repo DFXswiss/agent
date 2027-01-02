@@ -1228,6 +1228,30 @@ describe('the keyboard', () => {
     }
   });
 
+  it('keeps the rows in view when the reader went away from the end that waits', () => {
+    const original = HTMLElement.prototype.getBoundingClientRect;
+    let away = false;
+    HTMLElement.prototype.getBoundingClientRect = function rect(this: HTMLElement) {
+      const top = away && this.dataset.key === undefined ? 10_000 : 0;
+      return { top, bottom: top + 40, height: 40 } as DOMRect;
+    };
+    try {
+      const props = { hasMore: true, onLoadMore: vi.fn() };
+      const view = mount({ ...props, items: newestFirst(6, 10), loading: false });
+      act(() => screen.getByTestId('list.older').focus());
+      act(() => screen.getByTestId('list.older').focus());
+      expect(props.onLoadMore).toHaveBeenCalledTimes(1);
+      view.update({ ...props, items: newestFirst(6, 10), loading: true });
+      const shown = texts();
+      expect(shown).toHaveLength(6);
+      away = true;
+      view.update({ ...props, items: newestFirst(8, 8), loading: false });
+      expect(texts()).toEqual(shown);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = original;
+    }
+  });
+
   it('goes from the end to the next loaded row at once', () => {
     mount({ items: newestFirst(8) });
     act(() => screen.getByTestId('list.older').focus());

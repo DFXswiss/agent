@@ -258,6 +258,24 @@ describe('the page of the alert rules', () => {
     expect(screen.queryByTestId('platform-alerts.evaluated')).toBeNull();
   });
 
+  it.each(['answer', 'failure'])('takes no late %s of a read a newer one replaced', async (late) => {
+    const t = await world();
+    let settle: (() => void) | null = null;
+    t.client.on(GET, () => {
+      if (settle !== null) return { alerts: [FIRING] };
+      return new Promise((resolve, reject) => {
+        settle = () => (late === 'answer' ? resolve({ alerts: ROWS }) : reject(new HubError('unavailable', 503)));
+      });
+    });
+    open(t);
+    await waitFor(() => expect(settle).not.toBeNull());
+    told(t, true);
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    await act(async () => settle!());
+    expect(rows()).toHaveLength(1);
+    expect(screen.queryByTestId('platform-alerts.failed')).toBeNull();
+  });
+
   it('shows nothing of an earlier read once the hub refuses', async () => {
     const t = await world();
     let refuse = false;

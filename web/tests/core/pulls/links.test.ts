@@ -444,6 +444,20 @@ describe('the numbers of the reads of a store', () => {
     expect([first.newest(), again.newest(), last.newest()]).toEqual([false, true, true]);
   });
 
+  it('lets a read replace a link no read brought', async () => {
+    const t = await taskWorld();
+    const key = listKey(t.wg, null);
+    t.client.on(listRoute(t), async () => ({ items: [await row(t)], next_cursor: null }));
+    await loadLinks(t.context, t.org, t.wg, null);
+    const [id] = linkList(t.store.getState().pulls, key).ids;
+    const link = t.store.getState().pulls.links[id!]!;
+    t.store.reset();
+    // added by hand, as after linking it: no number stands for it
+    listPage(t.store, key, [link], null, true);
+    listPage(t.store, key, [{ ...link, createdAt: 'newer' } as unknown as PullLink], null, true, {}, 1);
+    expect(t.store.getState().pulls.links[id!]).toMatchObject({ createdAt: 'newer' });
+  });
+
   it('holds no read of before a sign-out, and counts on after it', async () => {
     const store = createStore();
     const before = [beginRead(store, 'list'), beginRead(store, 'other')];

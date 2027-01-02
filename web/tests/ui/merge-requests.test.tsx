@@ -9,7 +9,7 @@
 // on the pull request's page, and every call is one of the hub's routes - never GitHub.
 // Accessibility: sections named with their workgroup, labelled fields, the state as a polite status, refusals as
 // alerts, and times with their words.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Prefs } from '../../src/core/account/prefs';
@@ -23,6 +23,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { MergeGrantsSection } from '../../src/ui/merges/MergeGrantsSection';
 import { MergeManagersSection } from '../../src/ui/merges/MergeManagersSection';
 import { MergeRequestSection } from '../../src/ui/merges/MergeRequestSection';
+import { useHubPages } from '../../src/ui/merges/pages';
 import { MergeSections } from '../../src/ui/screens/github-pull/PullDeepLinkScreen';
 import { routes as settingsRoutes } from '../../src/ui/screens/wg-settings/routes';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -189,6 +190,58 @@ afterEach(() => {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
 });
 
+describe('the pages of a list of the merge views', () => {
+  interface Page {
+    readonly next: string | null;
+    readonly of: string;
+  }
+  type Load = (before: string | null) => Promise<Page>;
+
+  /** The hook over the list `a`, whose first page is read; its next reads wait for `answer`. */
+  async function first() {
+    const waiting: ((page: Page) => void)[] = [];
+    let held = false;
+    const load: Load = (before) =>
+      held
+        ? new Promise((resolve) => waiting.push(resolve))
+        : Promise.resolve({ next: before === null ? 'x' : null, of: 'a' });
+    const hook = renderHook(({ key, read }: { key: string; read: Load | null }) => useHubPages(key, read), {
+      initialProps: { key: 'a', read: load as Load | null },
+    });
+    await waitFor(() => expect(hook.result.current.status).toBe('ready'));
+    held = true;
+    const answer = (page: Page) => act(async () => waiting.shift()!(page));
+    return { hook, load, waiting, answer, release: () => (held = false) };
+  }
+
+  it('reads nothing again of a list that is not read', () => {
+    const { result } = renderHook(() => useHubPages<Page>('a', null));
+    act(() => result.current.refresh());
+    expect(result.current).toMatchObject({ pages: [], status: 'loading' });
+  });
+
+  it('drops the answer of a refresh once the reader read the list again from its first page', async () => {
+    const { hook, waiting, answer } = await first();
+    act(() => hook.result.current.refresh());
+    expect(waiting).toHaveLength(1);
+    act(() => hook.result.current.reload());
+    await answer({ next: 'x', of: 'refresh' });
+    expect(hook.result.current.pages).toEqual([]);
+    await answer({ next: null, of: 'reload' });
+    expect(hook.result.current.pages).toEqual([{ next: null, of: 'reload' }]);
+  });
+
+  it('never shows the answer of a refresh in another list', async () => {
+    const { hook, answer } = await first();
+    act(() => hook.result.current.refresh());
+    const other: Load = async () => ({ next: null, of: 'b' });
+    hook.rerender({ key: 'b', read: other });
+    await waitFor(() => expect(hook.result.current.pages).toEqual([{ next: null, of: 'b' }]));
+    await answer({ next: null, of: 'refresh' });
+    expect(hook.result.current.pages).toEqual([{ next: null, of: 'b' }]);
+  });
+});
+
 describe('merge by the hub', () => {
   it('says the target, the conditions and what the hub waits for, and offers no way to ask for the merge', async () => {
     const t = await taskWorld();
@@ -323,6 +376,36 @@ describe('merge by the hub', () => {
     expect(reads).toBe(5);
     expect(onlyHub(t)).toBe(true);
   });
+
+  it.each(['tree', 'failed tree', 'target'] as const)(
+    'never puts an older answer in place of a newer one (%s)',
+    async (late) => {
+      const t = await taskWorld();
+      serveEmpty(t);
+      const [route, answer, older] =
+        late === 'target'
+          ? [pullPath(t), () => row(), () => row({ head_sha: NEW_HEAD })]
+          : [treePath(t), () => treeAnswer(metPoints()), () => treeAnswer(pointsWith(mixedChecks()))];
+      let settle: (() => void) | null = null;
+      t.client.on(route, () => {
+        if (settle !== null) return answer();
+        return new Promise((resolve, reject) => {
+          settle = () => (late === 'failed tree' ? reject(new HubError('unavailable', 503)) : resolve(older()));
+        });
+      });
+      renderSection(t);
+      await waitFor(() => expect(settle).not.toBeNull());
+      // the live frame reads everything again while the first answer is on its way
+      act(() =>
+        t.store.update('repos', (state) => ({ ...state, changes: { ...state.changes, [t.org]: 1 } })),
+      );
+      await screen.findByTestId('merge.conditions');
+      expect(shownPoints().checks).toBe('met');
+      await act(async () => settle!());
+      expect(shownPoints().checks).toBe('met');
+      expect(screen.queryByTestId('merge.conditions.failed')).toBeNull();
+    },
+  );
 
   it('shows no condition of another head or base, whether the tree of the new one is on its way or failed', async () => {
     for (const moved of [{ head_sha: NEW_HEAD }, { base: 'staging' }] as const) {
@@ -680,6 +763,7 @@ describe('merge by the hub', () => {
       document.dispatchEvent(new Event('visibilitychange'));
     });
     const reads = t.client.of(`GET ${requestsPath(t)}`).length;
+    act(() => t.store.update('connection', (state) => ({ ...state, round: state.round + 1 })));
     await act(() => vi.advanceTimersByTimeAsync(20000));
     expect(t.client.of(`GET ${requestsPath(t)}`)).toHaveLength(reads);
   });

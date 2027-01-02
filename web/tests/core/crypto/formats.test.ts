@@ -6,6 +6,7 @@ import { utf8 } from '../../../src/core/encoding/bytes';
 import { uuid7 } from '../../../src/core/encoding/ids';
 import { bodyJson, canonical } from '../../../src/core/encoding/json';
 import * as aead from '../../../src/core/crypto/aead';
+import * as agent from '../../../src/core/crypto/agent';
 import * as bundle from '../../../src/core/crypto/bundle';
 import * as context from '../../../src/core/crypto/context';
 import * as credential from '../../../src/core/crypto/credential';
@@ -45,6 +46,22 @@ describe('fields', () => {
     expect(await codeOf(() => F.text(''))).toBe('header_invalid');
     expect(await codeOf(() => F.literal(1, 'x'))).toBe('header_invalid');
     expect(F.uuidOrEmpty('')).toBe('');
+  });
+});
+
+describe('agent certificate', () => {
+  it('reads the kind of access only from a certificate text, and never hides a failure of another kind', async () => {
+    const [alice, device] = [await actor('alice'), await actor('device')];
+    const fields = { agent: ORG, pub: device.public(), user: WG, gen: 1 };
+    const text = agent.certText(fields, agent.CERT_VERSION_ACCESS, 'full');
+    expect(agent.certTextAccess(text)).toBe('full');
+    expect(await codeOf(() => agent.certTextAccess(utf8('another text')))).toBe('header_invalid');
+    const unknown = utf8(new TextDecoder().decode(text).replace('"full"', '"other"'));
+    expect(await codeOf(() => agent.certTextAccess(unknown))).toBe('header_invalid');
+    const cert = await agent.signCert(alice.sig.privateKey, fields, agent.CERT_VERSION_ACCESS, 'full');
+    expect(await agent.certNames(alice.sigPublic(), cert, fields, 'full')).toBe(true);
+    expect(await agent.certNames(alice.sigPublic(), cert, fields, 'session')).toBe(false);
+    await expect(agent.certNames(undefined as never, cert, fields, 'full')).rejects.toBeInstanceOf(TypeError);
   });
 });
 
