@@ -35,7 +35,7 @@ import type { Fields } from '../crypto/fields';
 import { meOrgs } from '../account/session';
 import { kindOfProvider, type Program, providerOfKind } from '../credentials/subscriptions';
 import { orderedWindows, WINDOW_RE } from '../credentials/quotas';
-import { leavesOwnOut, listOwnKeys, mailboxSignsIn, type OwnKey } from '../credentials/records';
+import { leavesOwnOut, listOwnKeys, loginEndOf, mailboxSignsIn, type OwnKey } from '../credentials/records';
 import { authorKey } from '../github/connection';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -88,7 +88,8 @@ export type Status =
 
 /** Why a subscription cannot be measured (or soon will not be) and what stops the platform (`need` of the hub). */
 export interface Need {
-  /** `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`, `provider_refused` (the provider refused
+  /** `token_expiring`, `token_expired`, `token_refused`, `renewal_failed`, `login_ending` (the login still works, and
+   *  the end its record names is near: `SubscriptionRow.loginEndsAt`), `provider_refused` (the provider refused
    *  its use, `401`/`403`: a new login is needed, unless for a further record whose block is not confirmed a reading
    *  or an answered request shows its current version works); `unreadable` when only the reading says so (an older
    *  hub or device). */
@@ -104,6 +105,7 @@ export const NEED_CAUSES = [
   'token_expired',
   'token_refused',
   'renewal_failed',
+  'login_ending',
   'provider_refused',
   'unreadable',
 ];
@@ -179,6 +181,8 @@ export interface SubscriptionRow {
   /** The record holds an own mailbox a device can sign in with (`mailboxSignsIn`): its login runs automatically, with
    *  the check for humans shown here. */
   readonly mailbox: boolean;
+  /** Unix ms when its login itself ends, of an own record that opened; absent while nobody told it. */
+  readonly loginEndsAt?: number;
   /** A subscription of another owner (`source` `shared`): what only it carries; absent for every other row. */
   readonly shared?: SharedUse;
   /** An own record of the list the load is still opening (`listedRow`): no name, no use, no login yet; absent for
@@ -410,10 +414,13 @@ export interface Opened {
   readonly use: Use | null;
   /** The record holds an own mailbox a device can sign in with (KOR-73, `mailboxSignsIn`). */
   readonly mailbox: boolean;
+  /** When its login itself ends (`loginEndOf`); absent while nobody told it. */
+  readonly loginEndsAt?: number;
 }
 
 export function openedBody(body: unknown, provider: Program = 'claude'): Opened {
   if (!isRecord(body)) throw new RequestError('params_invalid');
+  const loginEndsAt = loginEndOf(body);
   return {
     name: text(body.name, 64),
     note: text(body.note, 500),
@@ -421,6 +428,7 @@ export function openedBody(body: unknown, provider: Program = 'claude'): Opened 
     token: typeof body.token === 'string' && body.token.length > 0,
     use: parseUse(body.use),
     mailbox: mailboxSignsIn(body.mailbox),
+    ...(loginEndsAt !== null && { loginEndsAt }),
   };
 }
 
@@ -500,6 +508,7 @@ function recordRow(
     changedAt: item.updatedAt,
     need: found,
     mailbox: opened.mailbox,
+    ...(opened.loginEndsAt !== undefined && { loginEndsAt: opened.loginEndsAt }),
     ...served(item),
   };
 }

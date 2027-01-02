@@ -179,7 +179,30 @@ agent-platform subscriptions use --id <subscription_id> --measure
 
 Do not run `subscriptions use` with `--org` or `--pool` for such a subscription.
 
-## 4. Pitfalls
+## 4. Why a login had to be renewed by hand
+
+The log of the device that measures the owner says why the provider refused to renew a login; the provider's own text is never logged.
+A login of the first agent program (section 2) writes `renew_refused id=<subscription_id> status=400 cause=<word> unanswered=<yes|no>`.
+One of the second program (section 2a) writes the same words as `program_renew_refused owner=<owner_id> id=<subscription_id> …`, without `id` for a primary record.
+`renew_failed` and `program_renew_failed` with a `cause` are refusals the device tries again, since the provider did not call the login dead.
+
+1. Find the line of the time at which the subscription began to need a login (`since` in `subscriptions list`).
+2. Read `cause` and `unanswered` together:
+   - `cause=expired` with `unanswered=no`: the login reached its greatest age, and no retry would have helped.
+   - `cause=revoked`: the provider or the account's holder ended the login, for example with "sign out everywhere".
+   - `cause=replaced`: another request used the same refresh token before.
+     With `unanswered=yes` it was most likely this device's own request whose answer was lost; look for the `renew_failed … error=ReadTimeout` before it.
+   - `cause=not_found`: the provider no longer knows the login, which says neither how nor when it ended.
+   - `cause=unknown`: the answer named no reason, or several; only `unanswered` and the age of the login help.
+3. `unanswered=no` is no proof: the note is kept in memory, so look for a restart of the runner and for another device that measured the owner since the last `renewed` line.
+   A line `renewal_failed_at_stop` names a renewal the stop of the daemon cut off.
+4. Compare with `login_ends_at` of `subscriptions list`, where the login told its end: a refusal at that time is its age, one long before it is not.
+
+Several logins of about the same age that are refused with `cause=expired` within a few days have reached their greatest age together: log in the remaining ones of that age before they end.
+
+**Login needed** with the cause `login_ending` is the early word of it: the login still works, and a new one before `login_ends_at` leaves no gap.
+
+## 5. Pitfalls
 
 - **Stale login hint:** the address field can be prefilled from an old record; always type and check the address
   (step 3).

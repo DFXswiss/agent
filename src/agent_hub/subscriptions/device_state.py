@@ -50,6 +50,8 @@ request (`PUT /v1/device/credentials/{owner}/claude_subscription` with `renewal:
 whatever the switches - so it is no level of `api`, which stays 6 while `multi_agent` is off.
 `read_copies: true` tells the runner that this hub takes the record a device measured (`quota.read_copy`,
 `agent_hub.subscriptions.outcomes.of_former`), on every hub since the field, whatever the switches.
+`login_ends_lead_s` tells the runner that this hub takes the need `login_ending` and how long before the end a login
+names it wants to hear of it (`LOGIN_ENDS_LEAD_S`), on every hub since the field, whatever the switches.
 `admin_private: true` is named only while the switch `admin_private_accesses` is on (ADR-1907): then the runner and the
 central relay admit an order of a session of an admin's private organization on a subscription released for an
 organization its owner is an active admin of, through their own verified logs (`agent_runner.model.hosted.admin_orgs`);
@@ -90,6 +92,9 @@ FIRST_PROGRAM_API = 6
 readings of its quota (8, 10, 11) and an organization's records by ID (9) belong to it (condition 3 of the owner
 decision of 2026-12-14), so such a hub announces the level before them and a runner neither renews such a login nor
 reads its quota towards it; everything of 1 to 6 stays."""
+LOGIN_ENDS_LEAD_S = 5 * 86_400
+"""How long before the end of a login its need `login_ending` is reported (ADR-092 section 2): five days, so a weekend
+with a holiday at either side still leaves a working day to log it in again."""
 
 
 def api_of(switches: Switches) -> int:
@@ -152,6 +157,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "primary_renewal": True,
         "renewal_claims": True,
         "read_copies": True,
+        "login_ends_lead_s": LOGIN_ENDS_LEAD_S,
     }
     if request.config.features.enabled(ADMIN_PRIVATE_ACCESSES):
         # named only while the switch is on: while it is off the section is the former one (ADR-1907)

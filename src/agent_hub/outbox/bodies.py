@@ -713,7 +713,13 @@ class QuotaNeed(Strict):
     stops the platform (null: the platform logs it in again by itself)."""
 
     cause: Literal[
-        "token_expiring", "token_expired", "token_refused", "renewal_failed", "address_unknown", "login_incomplete"
+        "token_expiring",
+        "token_expired",
+        "token_refused",
+        "renewal_failed",
+        "address_unknown",
+        "login_incomplete",
+        "login_ending",
     ]
     blocker: Literal["mailbox_missing", "human_check", "login_failed", "manual"] | None
     version: Annotated[int, Field(ge=1)] | None = None

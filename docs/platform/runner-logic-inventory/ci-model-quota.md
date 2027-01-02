@@ -695,9 +695,10 @@
 
 ### MQ-49  Judging what an unmeasurable subscription needs
 - where: `src/agent_runner/quota/need.py` `cause` (102), `judge` (117), `judge_primary` (126); `src/agent_runner/quota/further.py` `FurtherPoller.need_of` (264); `src/agent_runner/quota/subscription.py` `SubscriptionPoller.with_need` (284); `src/agent_runner/quota/program_renewal.py` `ProgramRenewer._report`, `ProgramRenewer.usage_settled` (the second program's login)
-- names: `agent_runner.quota.need:cause`, `agent_runner.quota.need:judge`, `agent_runner.quota.need:judge_primary`, `agent_runner.quota.need:EXPIRING_S`, `agent_runner.quota.need:Watch`
+- names: `agent_runner.quota.need:cause`, `agent_runner.quota.need:judge`, `agent_runner.quota.need:judge_primary`, `agent_runner.quota.need:with_end`, `agent_runner.quota.need:EXPIRING_S`, `agent_runner.quota.need:Watch`
 - kind: policy-check, estimate
-- decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual).
+- decides: the cause and blocker shown to the person (expiring within 6 h, expired, refused, renewal failed; mailbox missing, human check, login failed, manual);
+  `login_ending` by the lead the hub names (`subscriptions.login_ends_lead_s`), since only the opened record holds the time.
 - inputs: the opened record, the endpoint's answer, the outcome of the device's own login.
 - hub knows today: the result in `quota.need`.
 - two devices differ: the blocker of a failed login is kept by one device (`runner.login_refusal`); after an election move it is gone and the login is tried again.
@@ -724,7 +725,7 @@
   `src/agent_runner/quota/further.py` `FurtherPoller.renew_due` (147), `FurtherPoller.renewal_waits`; `src/agent_runner/quota/refusals.py` `Known.settles`, `settled`; `src/agent_runner/quota/subscription.py` `SubscriptionPoller.renew_due`, `SubscriptionPoller.refused`; `src/agent_runner/model/gateways.py` `hand_over` (714)
 - names: `agent_runner.quota.renewal:Renewer.renew`, `agent_runner.quota.renewal:RENEW_BEFORE_S`, `agent_runner.quota.renewal:RETRY_S`, `agent_runner.quota.renewal:DEFAULT_EXPIRES_IN`, `agent_runner.quota.renewal:flush`, `agent_runner.quota.renewal:_rebase`, `agent_runner.quota.renewal:Renewer._refused`, `agent_runner.model.gateways:hand_over`
 - kind: schedule, retry-policy, choose, local-state
-- decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; renews one version once after a `401` and keeps that version in `runner.login_refusal`; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it.
+- decides: renews 1800 s before expiry or at once after a `401`; keeps the new refresh token in `runner.subscription_renewal` until the hub confirmed it; renews one version once after a `401` and keeps that version in `runner.login_refusal`; on a conflict decides whose tokens win; marks a record "log in again"; gives its own sessions the new token before the hub has it; waits 60 s for the answer; logs one word for the reason of a refusal, which decides nothing (`refusal_words`).
 - inputs: the opened record, the provider's answer, the device's clock and store.
 - hub knows today: the new record version once written.
 - two devices differ: the only copy of a rotated refresh token sits on one device until the write succeeds: a lost device loses the login; sessions on other devices run with a revoked token until their pool refreshes.

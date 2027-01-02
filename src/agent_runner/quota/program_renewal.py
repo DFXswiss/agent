@@ -28,9 +28,10 @@ openai_subscription`:
    the code, no device setting) with JSON
    `{grant_type: "refresh_token", client_id, refresh_token}` - the request the pinned program renews with
    (openai/codex tag `rust-v0.166.0`, `codex-rs/login/src/oauth/client.rs` lines 97-112, client ID
-   `codex-rs/login/src/auth/manager.rs` line 1794), `renewal.TIMEOUT_S`. Neither request nor answer is logged. A `200`
+   `codex-rs/login/src/auth/manager.rs` line 1794), `renewal.TIMEOUT`. Neither request nor answer is logged. A `200`
    with an access token gives the next body (new `token`, the new `refresh_token` or the old one, `expires_at` from the
-   token's `exp`, else the program's own renewal age, `program_login.PROGRAM_REFRESH_AGE`; every other field stays).
+   token's `exp`, else the program's own renewal age, `program_login.PROGRAM_REFRESH_AGE`; `login_ends_at` when the
+   answer tells it, `renewal.told_end`, whose field was not verified against a live answer; every other field stays).
    It is sealed as the next record version and kept together with the sealed record it replaces - before anything else
    happens, by the rules of `quota.renewal`, step 3 (`cache.sealer`, `renewal.to_end`, `renewal.noted`): the provider
    has rotated the refresh token, and the row is its only copy. The row of a primary record
@@ -58,7 +59,8 @@ openai_subscription`:
    address as `email`, the one the token named before an older stored one (`_addressed`), but only while
    the current record still holds the refused refresh token and still is the same record; another one in its place is
    left as it is, as in `quota.renewal`, and read at once, also when only the hub's refusal of the mark shows it
-   (`renewal.REPLACED`). Any other answer is tried again after `renewal.RETRY_S`.
+   (`renewal.REPLACED`). Any other answer is tried again after `renewal.RETRY_S`. The log lines name why the provider
+   refused and whether an earlier request got no answer, as the first program's (`renewal.refusal_words`).
 
 **The records by ID** (ADR-1882 as amended on 2026-12-24 and 2026-12-27). An organization and a person alike hold a
 primary record and further ones; each is renewed on its own by the same steps, and no pending renewal ever takes the
@@ -104,6 +106,7 @@ each record cannot be measured, for the monitoring.
 A record whose token needs nothing and whose address nobody names is reported the same way with `address_unknown`
 (`need.with_address`, ADR-1892 section 6e), and one whose login never completed with `login_incomplete` instead of any
 other cause. A version the address round has not judged yet is reported after the next one (`need.waits`).
+One that needs nothing at all but ends soon is reported with `login_ending` (`need.with_end`).
 
 **Central measurement** (`central.renewals`, ADR-538 step P2). As the first program's: once the hub says the measurement
 runs centrally, a runner device hands every pending row of a further record to the central executors on every tick and
@@ -127,6 +130,7 @@ from agent_runner.config import PROGRAM_OAUTH_CLIENT_ID, PROGRAM_TOKEN_URL
 from agent_runner.credentials import cache, program_records, subscriptions
 from agent_runner.credentials.subscriptions import Login
 from agent_runner.login import unattended
+from agent_runner.login.full_login import LOGIN_END
 from agent_runner.login.program_login import KIND, PROGRAM_REFRESH_AGE, TOKEN_RE
 from agent_runner.login.program_login import claims as claims_of
 from agent_runner.orgs.db import session as store_session
@@ -150,7 +154,7 @@ READING_API = 10
 """`subscriptions.api` from which the quota of every record is read by its ID (`program_quota.RECORDS_API`)."""
 WATCH = "program"
 """The `need.Watch` of these records."""
-TOKEN_FIELDS = ("token", "refresh_token", "expires_at")
+TOKEN_FIELDS = ("token", "refresh_token", "expires_at", LOGIN_END)
 LAST_TIME = 253_402_300_799
 """The last second of the year 9999, the latest time a record can name."""
 
@@ -339,6 +343,7 @@ def renewed(body: Mapping[str, Any], answer: Mapping[str, Any], now: float) -> d
     found.update({"token": token, "expires_at": time_text(float(expiry))})
     if refresh is not None:
         found["refresh_token"] = refresh
+    found |= renewal.told_end(answer, now, known=LOGIN_END in body)
     return _addressed(found, body)
 
 
@@ -411,6 +416,8 @@ class ProgramRenewer(OwnLogins):
     every login of the slot (`quota.renewal.Renewer.tried`)."""
     denied: dict[str, tuple[Login, float]] = field(default_factory=dict)
     """`Slot.key` -> (the login, its `retry_at`) that an answer of `renewal.REFUSALS` set."""
+    unanswered: dict[str, Login] = field(default_factory=dict)
+    """`Slot.key` -> the login a renewal was sent for that got no answer (`quota.renewal.Renewer.unanswered`)."""
     central: Callable[[Any, Mapping[str, Any] | None], bool] = here
     """Whether this device reads the quota of the owners the hub names it for (`program_quota.here`)."""
     measures: int = 0
@@ -617,13 +624,14 @@ class ProgramRenewer(OwnLogins):
         self, owner: str, login: Login, found: need.Facts, token: need.Need | None, now: float
     ) -> need.Need | None:
         """What the record needs (`login` with its facts `found`), marked for the monitoring (`need.Watch`): what its
-        `token` needs (`_need`), else its address (`need.with_address`)."""
+        `token` needs (`_need`), else its address (`need.with_address`), else the end of the login (`need.with_end`)."""
         record_id, version, _sig = login
         refused = self.readings.get(record_id) == (version, True)
         unread = self.unread.get(record_id) if found.token else None
         measured = found.token and not refused and unread is None
         need.watch_for(self.context, WATCH).mark(record_id, token or unread, now, measured=measured)
-        return need.with_address(self.context, self.desired, owner, login, token, found=found)
+        wanted = need.with_address(self.context, self.desired, owner, login, token, found=found)
+        return need.with_end(self.desired, wanted, now, found=found)
 
     async def _report(self, owner: str, records: list[str], now: float) -> None:
         """Report what each record of an owner needs, and log in again what the platform can (module docstring)."""
@@ -853,7 +861,7 @@ class ProgramRenewer(OwnLogins):
 
         async def asked() -> tuple[int, Pending | None]:
             async with self.client() as client:
-                response = await client.post(url, json=request, timeout=renewal.TIMEOUT_S)
+                response = await client.post(url, json=request, timeout=renewal.TIMEOUT)
                 answer.update(_answer(response))
                 found = renewed(body, answer, now) if response.status_code == 200 else None
                 if found is None:
@@ -867,14 +875,17 @@ class ProgramRenewer(OwnLogins):
             status, item = await renewal.to_end(self.context, asked())
             if item is not None:
                 _line(self.context, f"program_renewal_stored {slot} base={version}")
+                self.unanswered.pop(slot.key, None)
                 if forced:
                     await renewal.noted(self.context, item.id, item.writes, now)
                 return await self._flush(item, now)
-            if status in (400, 401) and answer.get("error") == "invalid_grant":
+            words = renewal.refusal_words(status, answer, unanswered=self.unanswered.get(slot.key) == login)
+            if status in renewal.REFUSALS and answer.get("error") == "invalid_grant":
+                _line(self.context, f"program_renew_refused {slot} {words}")
                 marked = await self._refused(slot, login[0], body["refresh_token"], now)
                 await self._give_back(slot, login, grant)
                 return marked
-            _line(self.context, f"program_renew_failed {slot} status={status}")
+            _line(self.context, f"program_renew_failed {slot} {words}")
             self._hold(slot, now, login)
             await self._give_back(slot, login, grant)
             if status in renewal.REFUSALS:
@@ -882,6 +893,8 @@ class ProgramRenewer(OwnLogins):
             return False
         except httpx.HTTPError as exc:
             _line(self.context, f"program_renew_failed {slot} error={type(exc).__name__}")
+            if renewal.was_sent(exc):
+                self.unanswered[slot.key] = login
             self._hold(slot, now, login)
             await self._give_back(slot, login, grant)
             return False
@@ -1013,7 +1026,6 @@ class ProgramRenewer(OwnLogins):
     async def _refused(self, slot: Slot, record_id: str, refused: str, now: float) -> bool:
         """Mark the record `record_id` "log in again" while it still holds the refused refresh token (module docstring,
         step 5)."""
-        _line(self.context, f"program_renew_refused {slot}")
         for _attempt in range(cache.PUT_ATTEMPTS):
             try:
                 current = await self._fetch(slot)

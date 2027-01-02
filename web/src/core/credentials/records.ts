@@ -197,6 +197,8 @@ export interface SubscriptionBody {
   readonly email: string | null;
   readonly kind: SubscriptionOrigin;
   readonly expires_at?: string;
+  /** When the login itself ends (`loginEndOf`), absent while nobody told it. */
+  readonly login_ends_at?: string;
   readonly refresh_token?: string;
   readonly scopes?: readonly string[];
   readonly subscription_type?: string;
@@ -300,6 +302,11 @@ export const isHeaderTime = (value: unknown): boolean => {
   }
 };
 
+/** When the login in the opened body of a subscription of either program ends (Unix ms, `login_ends_at`), null for a
+ *  body that holds no login or does not say. */
+export const loginEndOf = (body: Readonly<Record<string, unknown>>): number | null =>
+  body.token !== undefined && isHeaderTime(body.login_ends_at) ? Date.parse(String(body.login_ends_at)) : null;
+
 /** The subscription login of the second agent program (`contracts/credentials/openai_subscription.json`), a record
  *  under `CK` like `claude_subscription` (the owner decision of 2026-12-14, ADR-1027): a token its owner pasted, with
  *  its expiry when the login names one, or the program's device-code login of a device (`kind: "oauth_login"` with
@@ -311,6 +318,8 @@ export interface ProgramSubscriptionBody {
   readonly refresh_token?: string;
   readonly account_id?: string;
   readonly expires_at?: string;
+  /** When the login itself ends, as in the first program's body (`loginEndOf`). */
+  readonly login_ends_at?: string;
   readonly kind?: 'oauth_login';
   readonly relogin?: 'renewal_refused' | 'logged_out';
   readonly name?: string;
@@ -340,6 +349,7 @@ const PROGRAM_SUBSCRIPTION_KEYS = [
   'refresh_token',
   'account_id',
   'expires_at',
+  'login_ends_at',
   'kind',
   'relogin',
   'name',
@@ -368,6 +378,7 @@ export const isProgramSubscriptionBody = (value: unknown): value is ProgramSubsc
   optional(value.refresh_token, longToken) &&
   optional(value.account_id, (found) => typeof found === 'string' && ACCOUNT_ID_RE.test(found)) &&
   optional(value.expires_at, isHeaderTime) &&
+  optional(value.login_ends_at, isHeaderTime) &&
   optional(value.kind, (found) => found === 'oauth_login') &&
   optional(value.relogin, (found) => found === 'renewal_refused' || found === 'logged_out') &&
   optional(value.name, isLabelText(64)) &&
@@ -405,6 +416,7 @@ const SUBSCRIPTION_CONTRACT: Readonly<Record<string, (value: unknown) => boolean
   email: (value) => value === null || isEmail(value),
   kind: (value) => (SUBSCRIPTION_ORIGINS as readonly unknown[]).includes(value),
   expires_at: isHeaderTime,
+  login_ends_at: isHeaderTime,
   refresh_token: matches(PRINTABLE_RE),
   scopes: (value) => Array.isArray(value) && value.length <= MAX_SCOPES && value.every(matches(SCOPE_RE)),
   subscription_type: matches(PLAN_RE),

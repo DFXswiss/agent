@@ -16,8 +16,8 @@ from tests.platform.hub.subscriptions.outcome_support import seen
 from tests.platform.hub.usage.support import Meter, window
 from tests.platform.hub.usage.test_subscription_quotas import _further
 
-CAUSES = ("token_expiring", "token_expired", "token_refused", "renewal_failed")
-"""Every cause a measuring device names."""
+CAUSES = ("login_ending", "token_expiring", "token_expired", "token_refused", "renewal_failed")
+"""Every cause a measuring device names of a login."""
 
 
 def _needs(owner: Actor) -> dict[str, Any]:
@@ -206,7 +206,7 @@ def test_the_need_of_every_record_is_kept_by_its_id(meter: Meter, holder: str, k
 
     kept = "SELECT credential_id::text, cause, blocker FROM hub.subscription_need ORDER BY credential_id"
     told: list[str] = []
-    for ago, cause in zip((9, 8, 7, 6), CAUSES, strict=True):
+    for ago, cause in zip((9, 8, 7, 6, 5), CAUSES, strict=True):
         for record in records:
             assert report(record, meter.time(-ago), {"cause": cause, "blocker": "manual"}) == ("ok", None)
         assert meter.rows(kept) == [(record, cause, "manual") for record in sorted(records)]

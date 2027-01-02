@@ -450,7 +450,7 @@ def _instructions(body: dict[str, Any]) -> bool:
 
 PROGRAM_SUBSCRIPTION_FIELDS = frozenset(
     {"token", "refresh_token", "account_id", "expires_at", "kind", "relogin", "name", "note", "email"}
-    | {"use", "mailbox"}
+    | {"use", "mailbox", "login_ends_at"}
 )
 PROGRAM_RELOGIN = ("renewal_refused", "logged_out")
 MAX_ORGS = 50
@@ -495,6 +495,7 @@ def valid_program_subscription(body: dict[str, Any]) -> bool:
         and fits("refresh_token", lambda value: _text(value, LONG_TOKEN_RE))
         and fits("account_id", lambda value: _text(value, ACCOUNT_ID_RE))
         and fits("expires_at", _time)
+        and fits("login_ends_at", _time)
         and fits("kind", lambda value: value == "oauth_login")
         and fits("relogin", lambda value: isinstance(value, str) and value in PROGRAM_RELOGIN)
         and fits("name", lambda value: words(value, 64))

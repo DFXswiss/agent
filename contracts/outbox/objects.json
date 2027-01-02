@@ -875,7 +875,7 @@
       "description": "memory pressure inside a VM (PSI, percent of wall time); null on a kernel without PSI"
     },
     "quota_need": {
-      "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself; address_unknown (ADR-1892 section 6e): neither the record nor the provider names the account's address of a record from before, so its owner logs it in again; login_incomplete (section 6e): the login of the record never completed, so the hub removes the record when version, the version of the record the device opened, is still the stored one (required with this cause, absent with every other) - both only towards a hub with subscriptions.addresses",
+      "description": "SUB-NEED (05-runner.md section 10.6a): what the subscription needs before it can be measured again, only towards a hub with subscriptions.api >= 4; absent: nothing (the hub clears a stored need). cause: why it is or soon will be not measurable; blocker: what stops the platform, null while the platform logs it in again by itself; address_unknown (ADR-1892 section 6e): neither the record nor the provider names the account's address of a record from before, so its owner logs it in again; login_incomplete (section 6e): the login of the record never completed, so the hub removes the record when version, the version of the record the device opened, is still the stored one (required with this cause, absent with every other) - both only towards a hub with subscriptions.addresses; login_ending (ADR-092 section 2): the login still works and needs nothing else, and the end its record names is nearer than subscriptions.login_ends_lead_s of the hub, only towards a hub that names it",
       "anyOf": [
         {
           "type": "object",
@@ -887,7 +887,8 @@
                 "token_expired",
                 "token_refused",
                 "renewal_failed",
-                "address_unknown"
+                "address_unknown",
+                "login_ending"
               ]
             },
             "blocker": {

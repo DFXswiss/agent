@@ -975,6 +975,7 @@ def test_only_a_record_without_any_trace_of_a_login_never_completed_one() -> Non
         {"expires_at": time_text(NOW)},  # logged out by its owner: the tokens go, the rest of the login stays
         {"scopes": []},
         {"subscription_type": "max"},
+        {"login_ends_at": time_text(NOW)},
         {"account_id": "a"},
         {"kind": "setup_token"},
         {"kind": "login_token"},
@@ -1455,6 +1456,70 @@ def test_the_primary_record_with_an_unknown_address_needs_a_login(store_dsn: str
         assert need.unmeasurable(env.context) == []
         await primary.tick(DESIRED, NOW + 2 * POLL_S)  # a hub that does not take it
         assert needs(await quota_items(env))[2:] == ([("windows", None)] if token else [])
+
+    run(store_dsn, body)
+
+
+LEAD_S = 5 * 86_400
+ENDS = {**DESIRED, "subscriptions": {"api": need.API, "login_ends_lead_s": LEAD_S}}
+"""The state of a hub that takes `login_ending` (ADR-092 section 2)."""
+ENDING = {"cause": "login_ending", "blocker": "manual"}
+
+
+def test_the_hub_says_how_early_it_wants_to_hear_of_the_end_of_a_login() -> None:
+    assert need.lead(ENDS) == LEAD_S
+    for section in (
+        {"api": need.API},
+        {"api": 3, "login_ends_lead_s": LEAD_S},
+        {"api": need.API, "login_ends_lead_s": True},
+        {"api": need.API, "login_ends_lead_s": "5"},
+    ):
+        assert need.lead({"subscriptions": section}) is None, section
+    assert need.lead(None) is None
+
+
+def test_the_end_of_a_login_counts_only_while_nothing_else_is_needed() -> None:
+    end = NOW + 10 * 86_400
+    found = need.facts(login_token(NOW + 30 * 86_400, login_ends_at=time_text(end)))
+    assert found.ends == end
+    ending = Need("login_ending", "manual")
+    assert ending.body() == ENDING
+    assert need.with_end(ENDS, None, end - LEAD_S - 1, found=found) is None
+    for at in (end - LEAD_S, end, end + 86_400):
+        assert need.with_end(ENDS, None, at, found=found) == ending
+    assert need.with_end(DESIRED, None, end, found=found) is None  # a hub that does not take it
+    expired = Need("token_expired", "mailbox_missing")
+    assert need.with_end(ENDS, expired, end, found=found) == expired
+    for fields in (
+        login_token(NOW),  # the record does not say
+        login_token(NOW, login_ends_at="soon"),
+        {**REFUSED, "login_ends_at": time_text(end)},  # no login any more
+    ):
+        assert need.with_end(ENDS, None, end, found=need.facts(fields)) is None, fields
+
+
+@pytest.mark.parametrize("primary", [False, True], ids=["further", "primary"])
+def test_a_login_that_ends_soon_is_told_while_it_is_measured(store_dsn: str, primary: bool) -> None:
+    """The record stays measured and in service, and no login of the platform starts for it."""
+
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble) -> None:
+        end = NOW + 10 * 86_400
+        fields = login_token(NOW + 30 * 86_400, mailbox=MAILBOX)
+        record = hub.add({**fields, "login_ends_at": time_text(end)}, owner=ALICE, primary=primary)
+        logins = Logins()
+        polls: FurtherPoller | SubscriptionPoller = poller(env, double, logins)
+        if primary:
+            await cache.fetch(env.context, ALICE, records.KIND)
+            polls = SubscriptionPoller(context=env.context, url=double.url + USAGE_PATH)
+            polls.login = logins
+        for state, at in ((ENDS, NOW), (ENDS, end - LEAD_S), (DESIRED, end - LEAD_S + POLL_S)):
+            await polls.tick(state, at)
+        assert needs(await quota_items(env)) == [("windows", None), ("windows", ENDING), ("windows", None)]
+        assert (logins.asked, need.unmeasurable(env.context)) == ([], [])
+        # the next login, whose end nobody names, ends the need
+        hub.add(fields, owner=ALICE, primary=primary, version=2, record_id=record)
+        await polls.tick(ENDS, end - LEAD_S + 2 * POLL_S)
+        assert needs(await quota_items(env))[-1] == ("windows", None)
 
     run(store_dsn, body)
 

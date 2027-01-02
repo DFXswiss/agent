@@ -1984,6 +1984,18 @@ describe('a subscription that needs its owner (2026-12-01: never "not readable")
     expect(router.state.location.search).toBe('?renew=1');
   });
 
+  it('names in an opened row when its login ends, only where its record does', async () => {
+    const t = await needWorld();
+    const ends = iso(NOW + 4 * DAY);
+    await serveRecord(t, 2, { ...SUBSCRIPTION, name: 'Spare', use: POOL, login_ends_at: ends });
+    mount(t, ALL, '/subscriptions/all');
+    await openedRows();
+    for (const found of screen.getAllByTestId('subscriptions.account.details')) toggle(found, true);
+    expect(within(account(id(2))).getByText('Login ends')).toBeInTheDocument();
+    expect(fact(id(2), 'login-ends')).toMatch(/\d\d:\d\d/);
+    expect(within(account(id(1))).queryByTestId('subscriptions.account.fact.login-ends')).toBeNull();
+  });
+
   it('a click after a check for humans ran out starts a new login with a new check', async () => {
     const t = await needWorld();
     features(t, PARALLEL);

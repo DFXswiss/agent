@@ -608,6 +608,122 @@ def test_answers_of_the_token_endpoint_out_of_form_are_refused() -> None:
     assert renewal.expires({"kind": "setup_token"}) is None
 
 
+DAY_S = 86_400
+SECRET = "SECRETMARK"
+
+
+@pytest.mark.parametrize(
+    ("answer", "cause"),
+    [
+        ({"error": "invalid_grant", "error_description": "Refresh token expired"}, "expired"),
+        ({"error": "invalid_grant", "error_description": "Refresh token has been revoked"}, "revoked"),
+        ({"error": "invalid_grant", "error_description": "Refresh token was already used"}, "replaced"),
+        ({"error": "invalid_grant", "error_description": "Refresh token not found or invalid"}, "not_found"),
+        ({"error": "refresh_token_expired"}, "expired"),
+        ({"error": {"code": "refresh_token_reused", "message": "expired or revoked"}}, "replaced"),
+        ({"error": {"type": "token_invalidated"}}, "revoked"),
+        ({"error": {"message": "Your token does not exist"}}, "not_found"),
+        ({"error": {"message": 7}, "code": "refresh_token_expired"}, "expired"),
+        ({"error": "invalid_grant"}, "unknown"),
+        ({"error": "invalid_grant", "error_description": "Refresh token not found or expired"}, "unknown"),
+        ({"error": ["expired"], "error_description": None}, "unknown"),
+        ({}, "unknown"),
+    ],
+)
+def test_why_a_renewal_was_refused_is_one_word_of_a_closed_set(answer: dict[str, Any], cause: str) -> None:
+    assert renewal.refusal_cause(answer) == cause
+    for unanswered, said in ((True, "yes"), (False, "no")):
+        for status in renewal.REFUSALS:
+            words = renewal.refusal_words(status, answer, unanswered=unanswered)
+            assert words == f"status={status} cause={cause} unanswered={said}"
+        assert renewal.refusal_words(503, answer, unanswered=unanswered) == "status=503"
+
+
+def test_only_a_request_that_may_have_reached_the_provider_counts_as_unanswered() -> None:
+    for sent in (httpx.ReadTimeout(""), httpx.WriteTimeout(""), httpx.ReadError(""), httpx.RemoteProtocolError("")):
+        assert renewal.was_sent(sent) is True
+    for unsent in (httpx.ConnectError(""), httpx.ConnectTimeout(""), httpx.PoolTimeout("")):
+        assert renewal.was_sent(unsent) is False
+
+
+@pytest.mark.parametrize(
+    ("first", "unanswered"), [(httpx.ReadTimeout("lost"), "yes"), (httpx.ConnectTimeout("never sent"), "no")]
+)
+def test_a_refusal_after_a_lost_answer_says_so_and_never_the_text_of_the_provider(
+    store_dsn: str, first: httpx.HTTPError, unanswered: str
+) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        ends = time_text(NOW + 20 * DAY_S)
+        record = hub.add(login(login_ends_at=ends), owner=ALICE)
+        await poller(env, double).tick(DESIRED, NOW)
+        [item] = await cached(env)
+        said = {"error": "invalid_grant", "error_description": f"Refresh token expired {SECRET}"}
+        answers: list[httpx.HTTPError | httpx.Response] = [first, httpx.Response(400, json=said)]
+        timeouts: list[Any] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            timeouts.append(request.extensions["timeout"])
+            answer = answers.pop(0)
+            if isinstance(answer, httpx.HTTPError):
+                raise answer
+            return answer
+
+        found = renewal.Renewer(
+            context=env.context, client=lambda: httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        )
+        assert await found.renew(item, DUE, force=True) is False
+        assert await found.renew(item, DUE + renewal.RETRY_S, force=True) is True
+        log = env.log()
+        assert f"renew_failed id={record} error={type(first).__name__}\n" in log
+        assert f"renew_refused id={record} status=400 cause=expired unanswered={unanswered}\n" in log
+        for secret in (SECRET, TOKEN, REFRESH):
+            assert secret not in log
+        # the answer has longer than every other step: one that comes too late loses the new refresh token
+        once = renewal.TIMEOUT_S
+        assert timeouts == 2 * [{"connect": once, "read": 2 * once, "write": once, "pool": once}]
+        marked = hub.opened(record)
+        assert (marked["relogin"], marked["login_ends_at"]) == (renewal.RELOGIN, ends)
+
+    run(store_dsn, body)
+
+
+def test_a_renewal_that_worked_ends_the_note_of_a_lost_answer_and_keeps_the_end_it_tells(store_dsn: str) -> None:
+    async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
+        record = hub.add(login(), owner=ALICE)
+        await poller(env, double).tick(DESIRED, NOW)
+        [item] = await cached(env)
+        answer = {"access_token": "a" * 20, "expires_in": 60, "refresh_token_expires_in": 30 * DAY_S}
+        transport = httpx.MockTransport(lambda _request: httpx.Response(200, json=answer))
+        found = renewal.Renewer(context=env.context, client=lambda: httpx.AsyncClient(transport=transport))
+        found.unanswered[record] = item.login
+        assert await found.renew(item, DUE, force=True) is True
+        assert found.unanswered == {}
+        stored = hub.opened(record)
+        assert (stored["token"], stored["login_ends_at"]) == ("a" * 20, time_text(DUE + 30 * DAY_S))
+        assert SCHEMAS.errors("credentials/claude_subscription.json", stored) == []
+
+    run(store_dsn, body)
+
+
+def test_the_end_of_a_login_an_answer_tells_is_read_and_anything_else_changes_nothing() -> None:
+    good = {"access_token": "a" * 20, "expires_in": 60}
+    for seconds in (30 * DAY_S, 30.5 * DAY_S):
+        found = renewal._fields({**good, "refresh_token_expires_in": seconds}, NOW)
+        assert found is not None
+        assert found["login_ends_at"] == time_text(NOW + seconds)
+    for odd in (None, True, "2592000", 0, -5, float("nan"), float("inf"), 10**400, [], DAY_S):
+        found = renewal._fields({**good, "refresh_token_expires_in": odd}, NOW)
+        assert found is not None
+        assert "login_ends_at" not in found, odd
+    # a near end counts once the record has one: then the login is known to have an end of its own
+    near = renewal._fields({**good, "refresh_token_expires_in": DAY_S}, NOW, ends=True)
+    assert near is not None
+    assert near["login_ends_at"] == time_text(NOW + DAY_S)
+    kept = renewal._merge({"login_ends_at": "before", "relogin": "x"}, {"token": "t"})
+    assert kept == {"login_ends_at": "before", "token": "t"}
+    assert renewal._merge(kept, {"login_ends_at": "after"})["login_ends_at"] == "after"
+
+
 def test_a_renewal_with_a_waiting_row_only_writes_it(store_dsn: str) -> None:
     async def body(env: Env, hub: SubscriptionHub, double: UsageDouble, auth: AuthPageDouble) -> None:
         grant(auth)

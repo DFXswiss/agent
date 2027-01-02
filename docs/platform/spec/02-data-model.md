@@ -3927,7 +3927,7 @@ The backup exports none of them: a restored hub projects its audit again.
   - Notes: also the newest reading of each ChatGPT subscription, the primary one included (`quota.family`, 05-runner.md §10.6; each by its record ID since the amendment of 2026-12-27 of ADR-1882)
     and of an organization's (ADR-1882 as amended on 2026-12-21: the device elected to measure the organization reports it with the organization as `owner_id`, [KONZEPT E-95](../KONZEPT.md#e-95))
 - Table: `subscription_need`
-  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`,`address_unknown`,`login_incomplete`,`unreadable`),
+  - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `cause` CHECK in (`token_expiring`,`token_expired`,`token_refused`,`renewal_failed`,`address_unknown`,`login_incomplete`,`login_ending`,`unreadable`),
     `blocker` NULL CHECK in (`mailbox_missing`,`human_check`,`login_failed`,`manual`), `since`, `fetched_at` (`since <= fetched_at`), `device_id`,
     `record_version` (the version the report names; always set with `login_incomplete`, and without a meaning beside any other cause: the previous hub code changes the cause of a row and leaves it);
     partial index `subscription_need_incomplete` on the rows with the cause `login_incomplete`

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "an older runner does not log why the provider refused a renewal and neither keeps nor reports when a subscription login itself ends"}

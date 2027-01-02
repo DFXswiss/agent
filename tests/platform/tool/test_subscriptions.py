@@ -2081,6 +2081,24 @@ def test_full_logins_show_expiry_plan_and_log_in_again(tool: Tool, hub: HubFake,
     assert "relogin" not in stored(hub, account, refused)
 
 
+@pytest.mark.parametrize("form", onelist.FORMS)
+def test_the_list_names_the_end_of_a_login_of_either_program_where_its_record_does(
+    tool: Tool, hub: HubFake, account: User, form: str
+) -> None:
+    state_of(hub).older = form == "older-hub"
+    ends = "2026-12-26T06:00:00.000Z"
+    plain = add(hub, account.id, sealed(hub, account, body(name="Plain", **FULL)))
+    told = add(hub, account.id, sealed(hub, account, body(name="Told", **FULL, login_ends_at=ends)))
+    marked = {name: value for name, value in FULL.items() if name != "refresh_token"}
+    gone = {**marked, "relogin": "renewal_refused", "login_ends_at": ends}
+    dead = add(hub, account.id, sealed(hub, account, body(None, name="Dead", **gone)))
+    other = second(hub, account, {**GPT, "login_ends_at": ends})
+    code, listed = tool.run("subscriptions", "list")
+    assert code == 0, listed
+    found = {item["id"]: item.get("login_ends_at") for item in listed["subscriptions"]}
+    assert found == {plain: None, told: ends, dead: None, other: ends}  # of a dead login the end says nothing
+
+
 def _person(user: str, tokens: int, share: float, estimated: float | None) -> Json:
     counts = {"input_tokens": tokens, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0}
     return {"user_id": user, "requests": 1, **counts, "tokens": tokens, "sessions": 1, "token_share": share,

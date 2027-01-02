@@ -3200,6 +3200,8 @@ A session skips it only on a device that opens the organization's subscription f
 So `next` names no removal: remove it with `subscriptions remove --id <id>` only when every device your user's sessions run on opens the organization's.
 A login made since KOR-71
 lists `expires_at` (its access token, renewed by the device well before) and `plan` (`type`, `tier`).
+`login_ends_at` is when the login itself ends, whatever renews it; it is there only when the program or the provider told it.
+From five days before it the subscription is `login_needed` with the cause `login_ending`: it still works, and a new login now avoids the gap.
 Rule E-62
 (ADR-538) moves the login, the renewal and the measuring off the runner devices to the central executor of the
 platform; until then "the device" is a platform device.

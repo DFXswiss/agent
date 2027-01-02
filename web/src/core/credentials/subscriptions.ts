@@ -81,6 +81,7 @@ import {
   isSubscriptionBody,
   leavesOwnOut,
   listOwnKeys,
+  loginEndOf,
   mailboxSignsIn,
   namedPart,
   type OwnKey,
@@ -218,6 +219,8 @@ export interface Subscription extends HeldMailbox {
   readonly reading: SubscriptionReading | null;
   /** Why its newest measurement failed, also beside a reading (`failureOf`). */
   readonly failure: Failure | null;
+  /** Unix ms when its login itself ends (`loginEndOf`); absent while nobody told it. */
+  readonly loginEndsAt?: number;
   /** What only a subscription of an organization carries (`core/subscriptions/orgmanage.ts`); absent for an own one. */
   readonly owned?: OrgOwned;
   /** When the read of the list that brought this record was started (`subscriptions/order.ts`); a copy of the row keeps
@@ -492,6 +495,7 @@ export async function entryFrom(
     primary &&
     !leavesOwnOut(kindOfProvider(opened.provider), body, owner) &&
     (body.use === undefined || isUseOf(body.use, owner));
+  const loginEndsAt = loginEndOf(body);
   const item = {
     ...base,
     primary,
@@ -504,6 +508,7 @@ export async function entryFrom(
     note: textOr(body.note),
     email,
     use: org !== undefined || servesMark ? null : use,
+    ...(loginEndsAt !== null && { loginEndsAt }),
     ...heldMailbox(body),
   };
   return { item, body };

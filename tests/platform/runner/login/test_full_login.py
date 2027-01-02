@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import time
 from pathlib import Path
 from typing import Any
 
@@ -24,6 +25,7 @@ from agent_runner.login.full_login import (
 )
 from agent_runner.login.relay import login_env
 from agent_runner.login.screen import Screen
+from agent_runner.sessions.records import time_text
 
 WRONG_CODE = json.loads((Path(__file__).parent / "fixtures" / "auth-login-2.1.355-wrong-code.json").read_text())
 """Raw PTY output of `claude auth login --claudeai --email …` 2.1.355 (no account, a deliberately wrong code; the
@@ -180,6 +182,31 @@ def test_an_unknown_address_and_plan_are_left_out(tmp_path: Path, account: Any) 
     found = read_login(tmp_path)
     assert (found.email, found.subscription_type, found.rate_limit_tier) == (None, None, None)
     assert set(found.body()) == {"token", "refresh_token", "expires_at", "scopes", "email", "kind"}
+
+
+def test_the_end_of_the_login_is_read_where_the_store_tells_it(tmp_path: Path) -> None:
+    now, day = int(time.time()), 86_400
+    store(tmp_path, {"refreshTokenExpiresAt": (now + 30 * day) * 1000})
+    found = read_login(tmp_path)
+    assert found.ends_at == time_text(now + 30 * day)
+    assert found.body()["login_ends_at"] == found.ends_at
+    odd: list[Any] = [None, True, "soon", 0, -1, now, now * 1000, (now + day) * 1000, full_login.MAX_EXPIRY_MS + 1, {}]
+    for value in odd:
+        store(tmp_path, {"refreshTokenExpiresAt": value})
+        found = read_login(tmp_path)
+        assert found.ends_at is None, value
+        assert "login_ends_at" not in found.body()
+
+
+def test_an_end_of_a_login_is_a_time_ahead_and_a_near_one_needs_a_known_end() -> None:
+    now, shortest = 1_790_000_000.0, full_login.SHORTEST_LOGIN
+    assert full_login.login_end(shortest, now, lasts=True) is None
+    assert full_login.login_end(shortest + 1, now, lasts=True) == time_text(now + shortest + 1)
+    assert full_login.login_end(1, now, lasts=True, known=True) == time_text(now + 1)
+    assert full_login.login_end(0, now, lasts=True, known=True) is None
+    assert full_login.login_end(float("nan"), now) is None
+    assert full_login.login_end(full_login.MAX_EXPIRY_MS, now) == "9999-12-31T23:59:59.000Z"
+    assert full_login.login_end(full_login.MAX_EXPIRY_MS, now, lasts=True) is None  # beyond the last time
 
 
 def test_a_login_for_another_address_than_the_automation_signed_in_with_is_refused(tmp_path: Path) -> None:

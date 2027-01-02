@@ -4363,6 +4363,11 @@ An entry under `models` opens no access: Codex's models are listed there with th
   device no longer measures are still written (the hub accepts the device that wrote the stored version) - unless
   the hub says the measurement runs centrally: then a runner device hands each row to the central executor instead
   of writing it (§10.6b).
+  For both agent programs the answer to this request may take 60 s, every other step of it 30 s (`renewal.TIMEOUT`): an answer given up loses the only copy of a replaced refresh token.
+  An answer `400` or `401` is logged with its status, one word for its reason (`expired`, `revoked`, `replaced`, `not_found`, `unknown`) and `unanswered=yes|no`, whether an earlier request for the same login got no answer, never with the provider's text (`renewal.refusal_words`; `runner.renewal renew_refused` for `invalid_grant`, `renew_failed` for any other, the second program's with the prefix `program_`).
+  The note of an unanswered request is kept in memory, so `no` proves nothing after a restart, a move to another device or a new version of the record.
+  An answer that tells when the login itself ends (`refresh_token_expires_in`, seconds) sets `login_ends_at` of the record, for both programs; the name is taken from public descriptions and was not verified against a live answer.
+  Absent or out of form it changes nothing, and neither does an end less than 7 days away for a record that has none (`full_login.login_end`).
   Setup-token
   records are never renewed.
   A person's own Claude login (the primary record) that holds a refresh token is renewed by the same steps, towards a hub with `subscriptions.primary_renewal`: written with `PUT /v1/device/credentials/{owner}/claude_subscription` and `renewal: true`, its row in `runner.credential_renewal` (`quota/subscription.py`).
@@ -4664,9 +4669,13 @@ from the usage endpoint's answer (`quota/need.py`):
   - The opened record is still its first version, holds no login and nothing a login left (no `relogin`, `expires_at`, `scopes`, plan or account, and no kind of a pasted token).
     A record logged out by its owner keeps what its login left, so it is never one.
   - A login that completed and has ended since - its renewal refused, its token over - is never one, also when nobody names its address: the record keeps its name, use and history and waits for its owner's login.
+
+  `login_ending` (ADR-092 §2, blocker `manual`, after every other cause): the record names the end of its login (`login_ends_at`), and that is at most `subscriptions.login_ends_lead_s` of the device state away (`need.with_end`, for both programs).
+  The login still works: the record is measured and stays in service, the platform starts no login of its own for it, and the metric below does not count it.
+  Towards a hub that names no `login_ends_lead_s` it is never reported.
 - **blocker** - what stops the platform: none (the platform logs it in again itself, §11.7), `mailbox_missing`,
-  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (`address_unknown` and
-  `login_incomplete`: its owner logs it in).
+  `human_check`, `login_failed` (the platform's last own login of this record version), `manual` (`address_unknown`,
+  `login_incomplete` and `login_ending`: its owner logs it in).
   Every record of either provider is judged by the same rules, the primary one too (`quota.subscription`, `quota.further`, `quota.program_renewal`, `quota.own_logins`).
   Only towards a hub without `subscriptions.primary_renewal`, which takes no login of the platform for it, the primary Claude record is `manual`.
 
@@ -5758,8 +5767,9 @@ environment, `BROWSER` capture helper (so the device never opens a browser), PTY
   `scopes` without `user:profile` and `user:inference` → `scope_missing`; after the automation of §11.3 or §11.7, no
   reported address or one other than the one it signed in with → `token_invalid`.
   The record gets `{token, refresh_token,
-  expires_at, scopes, subscription_type?, rate_limit_tier?, email, kind:"oauth_login"}` plus the kept `name`, `note`,
+  expires_at, scopes, subscription_type?, rate_limit_tier?, login_ends_at?, email, kind:"oauth_login"}` plus the kept `name`, `note`,
   `use` (no `relogin`).
+  `login_ends_at` is the end of the login itself, from `refreshTokenExpiresAt` of the store (ms, optional, a name taken from public descriptions and not verified against a live login); absent, out of form or less than 7 days away it is left out.
   The tokens never reach a log, a response or a guest (sessions get `token` only, §10.1).
 
 ### 11.7 The platform's own login of a subscription (SUB-NEED, 2026-12-01)

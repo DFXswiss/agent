@@ -60,6 +60,7 @@ def test_the_device_state_announces_the_subscriptions_api(meter: Meter) -> None:
         "primary_renewal": True,  # the renewal of a person's own first-program login, whatever the switches
         "renewal_claims": True,  # the hub gives the claims of the renewals (`agent_hub.credentials.claims`)
         "read_copies": True,  # the hub takes the record a device measured (`quota.read_copy`)
+        "login_ends_lead_s": 432_000,  # how early it wants to hear of the end of a login (ADR-092 section 2)
         "admin_private": True,  # ADR-1907: the switch `admin_private_accesses` is on in the tests' feature file
     }
 

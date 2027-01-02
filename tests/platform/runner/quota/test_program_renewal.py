@@ -534,8 +534,52 @@ def test_a_dead_login_is_marked_for_a_new_login(store_dsn: str, monkeypatch: pyt
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize(
+    ("first", "unanswered"), [(httpx.ReadTimeout("lost"), "yes"), (httpx.ConnectTimeout("never sent"), "no")]
+)
+def test_a_refusal_after_a_lost_answer_says_so_and_never_the_text_of_the_provider(
+    store_dsn: str, first: httpx.HTTPError, unanswered: str
+) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        ends = time_text(NOW + 20 * 86_400)
+        add(env, login(login_ends_at=ends))
+
+        def lost() -> httpx.Response:
+            raise first
+
+        said = {"error": "invalid_grant", "error_description": f"Refresh token expired {OLD_REFRESH}"}
+        endpoint.answers += [lost, httpx.Response(400, json=said)]
+        found = renewer(env, endpoint)
+        await found.tick(desired(ALICE), NOW)
+        await found.tick(desired(ALICE), NOW + renewal.RETRY_S)
+        assert f"program_renew_failed owner={ALICE} error={type(first).__name__}\n" in env.log()
+        refused = f"program_renew_refused owner={ALICE} status=400 cause=expired unanswered={unanswered}\n"
+        assert refused in env.log()
+        assert_no_secret(env)
+        once = renewal.TIMEOUT_S
+        wanted = {"connect": once, "read": 2 * once, "write": once, "pool": once}
+        assert [request.extensions["timeout"] for request in endpoint.seen] == [wanted, wanted]
+        marked = hub_body(env)
+        assert (marked["relogin"], marked["login_ends_at"]) == (renewal.RELOGIN, ends)
+
+    run(store_dsn, body)
+
+
+def test_a_renewal_that_worked_ends_the_note_of_a_lost_answer(store_dsn: str) -> None:
+    async def body(env: Env, endpoint: Endpoint) -> None:
+        record = add(env, login())
+        found = renewer(env, endpoint)
+        found.unanswered[ALICE] = (RECORD_ID, 1, record["sig"])
+        endpoint.answers.append(tokens())
+        await found.tick(desired(ALICE), NOW)
+        assert hub_body(env)["token"] == NEW_ACCESS
+        assert found.unanswered == {}
+
+    run(store_dsn, body)
+
+
 SEAT = "seat@example.test"
-NAMING = jwt({"exp": EXP, program_account.PROFILE_CLAIM: {"email": SEAT}})
+NAMING =jwt({"exp": EXP, program_account.PROFILE_CLAIM: {"email": SEAT}})
 """A token that alone names the address of its login, as a device stored it before 2026-12-27."""
 
 
@@ -700,6 +744,23 @@ def test_the_renewed_body_of_an_answer() -> None:
     assert expiry(jwt({"exp": EXP})) == time_text(EXP)
     assert program_renewal.renewed(body, {"access_token": 5}, NOW) is None
     assert program_renewal.renewed(body, {"access_token": "a", "refresh_token": 5}, NOW) is None
+
+
+def test_the_end_of_a_login_is_kept_where_an_answer_tells_it() -> None:
+    def ends(body: dict[str, Any], **answer: Any) -> object:
+        found = program_renewal.renewed(body, {"access_token": "opaque", **answer}, NOW)
+        assert found is not None
+        return found.get("login_ends_at")
+
+    day = 86_400
+    before = time_text(NOW + 10 * day)
+    for body, kept in ((login(), None), (login(login_ends_at=before), before)):
+        assert ends(body) == kept
+        assert ends(body, refresh_token_expires_in="soon") == kept
+        assert ends(body, refresh_token_expires_in=30 * day) == time_text(NOW + 30 * day)
+    # a near end is first believed of a login that is known to have one
+    assert ends(login(), refresh_token_expires_in=day) is None
+    assert ends(login(login_ends_at=before), refresh_token_expires_in=day) == time_text(NOW + day)
 
 
 def test_the_renewer_is_one_per_daemon() -> None:
@@ -1659,6 +1720,28 @@ def test_an_unknown_address_of_an_organizations_record_is_reported_by_its_id(sto
         need.unnamed(env.context)[ORG_A] = {}
         await found.tick(addressed(ORG_A), NOW + 3)
         assert (await needs(env))[3:] == [(second, None)]
+        assert endpoint.seen == []
+
+    run_org(store_dsn, body)
+
+
+def test_a_login_that_ends_soon_is_reported_by_the_id_of_its_record(store_dsn: str) -> None:
+    async def body(env: Env, endpoint: Endpoint, hub: SubscriptionHub) -> None:
+        day = 86_400
+        end = NOW + 10 * day
+        told = org_login("a", NOW + 30 * day, login_ends_at=time_text(end))
+        ending = hub.add(told, owner=ORG_A, kind=KIND, primary=True)
+        other = hub.add(org_login("b", NOW + 30 * day), owner=ORG_A, kind=KIND)
+        state = {**BY_ID, "subscriptions": {**BY_ID["subscriptions"], "login_ends_lead_s": 5 * day}}
+        found = renewer(env, endpoint)
+        await found.tick(state, NOW)
+        assert dict(await needs(env)) == {ending: None, other: None}
+        for at in (end - 5 * day, end - 5 * day + 30):
+            await found.tick(state, at)
+        assert (await needs(env))[2:] == [(ending, {"cause": "login_ending", "blocker": "manual"})]
+        assert need.unmeasurable(env.context) == []
+        await found.tick(BY_ID, end - 5 * day + 60)  # a hub that does not take it
+        assert (await needs(env))[3:] == [(ending, None)]
         assert endpoint.seen == []
 
     run_org(store_dsn, body)

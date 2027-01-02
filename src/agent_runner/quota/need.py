@@ -30,6 +30,11 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
     `address_unknown`. A record that was written again since is never one. A login that completed and has ended since is
     never one, whatever its age and whoever names its account: its record keeps its name, use and history, and its
     owner's next login brings it back.
+  - `login_ending` (ADR-092 section 2, `with_end`; `manual`): the record keeps when its login itself ends
+    (`login_ends_at`), and that is near. It counts only while the record needs nothing else, and goes only to a hub
+    that says how long before the end it wants to hear of it (`lead`). The login still works, so the record stays in
+    service, the monitoring does not count it, and no login of the platform starts for it: the time is the word of a
+    provider that was never verified against a live answer, and a wrong one would log the record in again and again.
 
   A `403` of the usage endpoint is no cause: it refuses the reading, not the login (a setup token never may read its
   quota and works, 05-runner.md section 10.6). The record is reported `unavailable` without a need for it and stays in
@@ -43,7 +48,8 @@ state carries `subscriptions.api >= API`) and keeps them for the monitoring (`Wa
   - `login_failed`: the platform's own login failed otherwise (no sandbox, an unknown page, no mail in time, the
     automation switched off);
   - `manual`: only its owner can log the record in (the first program's primary record towards a hub that takes no
-    login of the platform for it, `subscription.accepts_renewal`; `address_unknown` and `login_incomplete`).
+    login of the platform for it, `subscription.accepts_renewal`; `address_unknown`, `login_incomplete` and
+    `login_ending`).
 
 A record without token and without `relogin` was logged out by its owner, or its login never completed. A logged-out
 one needs nothing, the owner decides: it still holds what its login left (`LEFT`, or the kind of a pasted token), which
@@ -60,6 +66,7 @@ from typing import Any
 
 from agent_runner.credentials import cache, subscriptions
 from agent_runner.login.automation import mailbox_fields
+from agent_runner.login.full_login import LOGIN_END
 from agent_runner.quota import renewal
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
@@ -70,7 +77,16 @@ EXPIRING_S = 6 * 3600.0
 by itself, and asks the person for one without."""
 ADDRESS_UNKNOWN = "address_unknown"
 LOGIN_INCOMPLETE = "login_incomplete"
-CAUSES = ("token_expiring", "token_expired", "token_refused", "renewal_failed", ADDRESS_UNKNOWN, LOGIN_INCOMPLETE)
+LOGIN_ENDING = "login_ending"
+CAUSES = (
+    "token_expiring",
+    "token_expired",
+    "token_refused",
+    "renewal_failed",
+    ADDRESS_UNKNOWN,
+    LOGIN_INCOMPLETE,
+    LOGIN_ENDING,
+)
 LEFT = frozenset(
     {
         "token",
@@ -81,6 +97,7 @@ LEFT = frozenset(
         "subscription_type",
         "rate_limit_tier",
         "account_id",
+        LOGIN_END,
     }
 )
 """The body fields only a completed login writes; a logout leaves some of them or says why there is none (`relogin`)."""
@@ -104,6 +121,14 @@ def takes_address(desired: Mapping[str, Any] | None) -> bool:
     return api(desired) and isinstance(found, Mapping) and found.get("addresses") is True
 
 
+def lead(desired: Mapping[str, Any] | None) -> int | None:
+    """How many seconds before the end of a login the hub wants to hear of it (`subscriptions.login_ends_lead_s` of its
+    device state); None for a hub that does not take `login_ending`."""
+    found = None if desired is None else desired.get("subscriptions")
+    told = found.get("login_ends_lead_s") if api(desired) and isinstance(found, Mapping) else None
+    return told if isinstance(told, int) and not isinstance(told, bool) else None
+
+
 @dataclass(frozen=True)
 class Facts:
     """What the judgement reads of one record version (the body itself is never kept)."""
@@ -121,6 +146,8 @@ class Facts:
     """The record is still its first version and holds no login and nothing a login left (`LEFT`). A later version
     proves nothing: its writer may have taken a completed login away (`relay.secrets.import_pool` of a withdrawn
     secret)."""
+    ends: float | None = None
+    """When the login itself ends (`login_ends_at`, seconds), None when the record does not say."""
 
 
 def _time(value: object) -> float | None:
@@ -146,6 +173,7 @@ def facts(body: Mapping[str, Any], record: Mapping[str, Any] | None = None) -> F
         relogin=body.get("relogin") == renewal.RELOGIN,
         mailbox=isinstance(box, dict) and mailbox_fields(box) is not None,
         empty=empty,
+        ends=_time(body[LOGIN_END]) if LOGIN_END in body else None,
     )
 
 
@@ -336,6 +364,15 @@ def with_address(
         return Need(LOGIN_INCOMPLETE, "manual", login[1])
     nameless = _names(unnamed(context).get(owner, {}), login)
     return wanted if wanted is not None or not nameless else Need(ADDRESS_UNKNOWN, "manual")
+
+
+def with_end(desired: Mapping[str, Any] | None, wanted: Need | None, now: float, *, found: Facts) -> Need | None:
+    """`wanted`, or `login_ending` for a record with a token that needs nothing else and whose login ends within the
+    `lead` of the hub (module docstring), also once that time has passed."""
+    before = lead(desired)
+    if wanted is not None or before is None or not found.token or found.ends is None:
+        return wanted
+    return Need(LOGIN_ENDING, "manual") if now >= found.ends - before else None
 
 
 @dataclass

@@ -19,6 +19,10 @@ account against 2.1.330 on 2026-11-30 and not again since:
   this account, opened without following links, at most `MAX_FILE` bytes. A login without `user:profile` and
   `user:inference` is `scope_missing`; a missing or malformed store is `token_invalid`, and so is - when the mailbox
   automation signed in - a login for which the program reports no address or another address than that one.
+- **The end of the login.** `refreshTokenExpiresAt` of the same store (ms, optional) is when the login itself ends,
+  whatever renews its access token; the record keeps it as `login_ends_at` (`login_end`). The name of the field is
+  taken from public descriptions of the program and was not verified against a live login: a store without it, or with
+  a value out of form, changes nothing.
 - **A refused code.** The program ends at once with `REFUSED_LABEL` on the screen instead of `setup_token.ERROR_LABEL`;
   the relay answers `code_invalid` for either (`relay.LoginSession._complete`).
 
@@ -31,6 +35,7 @@ import json
 import os
 import re
 import stat
+import time
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -68,6 +73,11 @@ EMAIL_RE = re.compile(r"^[!-?A-~]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63})
 MAX_SCOPES = 32
 MAX_EXPIRY_MS = 253402300799000
 """9999-12-31T23:59:59Z: a larger `expiresAt` is out of form."""
+LOGIN_END = "login_ends_at"
+"""The body field of either program's record that holds the end of the login (`login_end`)."""
+SHORTEST_LOGIN = 7 * 86_400
+"""Seconds: an end nearer than this when it is first told is the one of a refresh token that every renewal replaces, not
+the one of the login (`login_end`)."""
 
 
 class LoginUnusable(Exception):
@@ -89,6 +99,8 @@ class FullLogin:
     subscription_type: str | None
     rate_limit_tier: str | None
     email: str | None
+    ends_at: str | None = None
+    """When the login itself ends, None when the program does not say (`login_end`)."""
 
     def __repr__(self) -> str:  # never the tokens
         return f"FullLogin(scopes={list(self.scopes)}, expires_at={self.expires_at})"
@@ -107,6 +119,8 @@ class FullLogin:
             found["subscription_type"] = self.subscription_type
         if self.rate_limit_tier is not None:
             found["rate_limit_tier"] = self.rate_limit_tier
+        if self.ends_at is not None:
+            found[LOGIN_END] = self.ends_at
         return found
 
 
@@ -196,6 +210,19 @@ def expiry_text(millis: object) -> str:
     return time_text(millis / 1000)
 
 
+def login_end(told: object, now: float, *, lasts: bool = False, known: bool = False) -> str | None:
+    """The end of a login as a contract time; `told` is a Unix time in ms, or with `lasts` the seconds from `now`.
+    None for a value that names no end: no number, one out of form or a time that has passed. An end nearer than
+    `SHORTEST_LOGIN` counts only when the record has one already (`known`): a provider that gives every refresh token a
+    short life of its own would otherwise seem to end every login soon."""
+    if not isinstance(told, (int, float)) or isinstance(told, bool) or not abs(told) <= MAX_EXPIRY_MS:
+        return None
+    end = now + told if lasts else told / 1000
+    if not now + (0 if known else SHORTEST_LOGIN) < end <= MAX_EXPIRY_MS / 1000:
+        return None
+    return time_text(end)
+
+
 def scopes_of(value: object) -> tuple[str, ...]:
     """Scopes as a list (the store) or a space-separated text (the token endpoint), sorted and unique."""
     items = value.split() if isinstance(value, str) else value
@@ -236,4 +263,5 @@ def read_login(config_dir: Path, email: str | None = None) -> FullLogin:
         subscription_type=_label(data.get("subscriptionType")),
         rate_limit_tier=_label(data.get("rateLimitTier")),
         email=reported,
+        ends_at=login_end(data.get("refreshTokenExpiresAt"), time.time()),
     )

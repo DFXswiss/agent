@@ -331,12 +331,15 @@ class FurtherPoller(OwnLogins):
         mailbox = await self.can_sign_in(item, now)
         return need.judge(found, now, refused=refused, mailbox=mailbox, failed=self.blocker(item))
 
-    async def reported(self, item: subscriptions.Subscription, wanted: need.Need | None) -> need.Need | None:
-        """The need the hub is told, given what the record's token needs (`need.with_address`)."""
+    async def reported(
+        self, item: subscriptions.Subscription, wanted: need.Need | None, now: float
+    ) -> need.Need | None:
+        """The need the hub is told, given what the record's token needs (`need.with_address`, `need.with_end`)."""
         found = await self.facts_of(item)
         if found is None:
             return wanted
-        return need.with_address(self.context, self.desired, item.owner, item.login, wanted, found=found)
+        named = need.with_address(self.context, self.desired, item.owner, item.login, wanted, found=found)
+        return need.with_end(self.desired, named, now, found=found)
 
     async def attend(self, item: subscriptions.Subscription, now: float) -> subscriptions.Subscription:
         """Start the platform's own login when it is due and possible, and report a record without token that must
@@ -354,7 +357,7 @@ class FurtherPoller(OwnLogins):
         if found.token:
             return item
         need.watch_for(self.context, "further").mark(item.id, wanted, now, measured=False)
-        wanted = await self.reported(item, wanted)
+        wanted = await self.reported(item, wanted, now)
         if need.told(self.sent.get(item.id), item.version, wanted, now):
             return item
         if wanted is not None and wanted.cause == need.LOGIN_INCOMPLETE:
@@ -571,7 +574,7 @@ class FurtherPoller(OwnLogins):
             judged = await self.need_of(item, now, refused=True)
             seen = need.UNREADABLE if judged is None else replace(need.UNREADABLE, blocker=judged.blocker)
         need.watch_for(self.context, "further").mark(item.id, seen, now, measured=read)
-        wanted = await self.reported(item, wanted)
+        wanted = await self.reported(item, wanted, now)
         if wanted is not None:
             found["need"] = wanted.body()
             self.line(f"need id={item.id} cause={wanted.cause} blocker={wanted.blocker}")

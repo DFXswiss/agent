@@ -47,6 +47,7 @@
   "revoke": "Abgemeldet. Den Zugang auch beim Anbieter widerrufen:",
   "actions": "Aktionen für {name}",
   "details": "Details",
+  "ends": "Die Anmeldung endet: {at}",
   "figure.all": "Abos",
   "figure.waiting": "Warten auf Anmeldung",
   "first.order": "Die ganze Liste ist nach Status geordnet.",

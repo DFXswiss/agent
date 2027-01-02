@@ -18,6 +18,8 @@ import {
   listedRows,
   listSubscriptions,
   loadSubscriptions,
+  need,
+  needStatus,
   openedBody,
   opening,
   openSubscriptions,
@@ -212,6 +214,17 @@ describe('parsing', () => {
     // the second provider's login names its address in the record where its token names none
     const second = { token: 'not-a-jwt', email: 'second@example.com', name: 'Second' };
     expect(openedBody(second, 'openai')).toMatchObject({ name: 'Second', email: 'second@example.com', token: true });
+    // the end of the login, of either provider's record that names it
+    for (const provider of ['claude', 'openai'] as const) {
+      expect(openedBody({ ...second, login_ends_at: AT }, provider).loginEndsAt).toBe(ms(AT));
+      expect(openedBody({ ...second, login_ends_at: 'soon' }, provider)).not.toHaveProperty('loginEndsAt');
+    }
+  });
+
+  it('takes a login that ends soon as one its owner renews', () => {
+    const ending = need({ cause: 'login_ending', blocker: 'manual', since: AT });
+    expect(ending).toEqual({ cause: 'login_ending', blocker: 'manual', since: ms(AT) });
+    expect(needStatus(ending!)).toBe('login_needed');
   });
 });
 
@@ -386,7 +399,7 @@ describe('loadSubscriptions', () => {
       serve(t, n, () => ({ owner_id: t.me.id, primary: n === 1, record }));
     };
     const login = { token: 'second-token-not-real', kind: 'oauth_login', email: 'second@example.com' };
-    await serveSecond(1, login);
+    await serveSecond(1, { ...login, login_ends_at: LATER });
     await serveSecond(2, { relogin: 'logged_out', name: 'Out' });
     // read leniently, though its body breaks the contract of its kind
     await serveSecond(3, { ...login, name: 'Zed', extra: 1 });
@@ -397,6 +410,7 @@ describe('loadSubscriptions', () => {
       [id(2), 'openai', 'record', 'Out', null, 'not_logged_in', { pool: false, orgs: [] }],
       [id(3), 'openai', 'record', 'Zed', 'second@example.com', 'logged_in', { pool: false, orgs: [] }],
     ]);
+    expect(rows.map((row) => row.loginEndsAt)).toEqual([ms(LATER), undefined, undefined]);
   });
 
   it.each([KIND, 'openai_subscription'] as const)(
