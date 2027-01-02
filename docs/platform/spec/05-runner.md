@@ -6196,11 +6196,13 @@ Pipeline for every `request_operation`:
     with a company account's GitHub App the token asks for `workflows: write` only when the new ref brings a change below `.github/workflows/` against the default branch or holds a file there that differs from the default branch's (`push.app_widens_new_ref`, ADR-681 §2)
 - Type: `github.delete_branch`
   - Steps: head of `branch` at GitHub (Git protocol, `GET /repos/{r}/git/ref/heads/{branch}` as the fallback): missing ⇒ `not_found`, another commit than `expected_sha` ⇒ `non_fast_forward` with `head_changed:` and the head found
-    → `GET /repos/{r}/pulls?state=open&head={owner}:{branch}` for the pull requests the result names → the deletion over the Git protocol with `expected_sha` as the old value, which GitHub carries out only while the branch stands there;
+    → `GET /repos/{r}/pulls?state=open&head={owner}:{branch}` and `GET /repos/{r}/pulls?state=open&base={branch}` for the pull requests the result names (those another repository has open from the branch stay unnamed) → the deletion over the Git protocol with `expected_sha` as the old value, which GitHub carries out only while the branch stands there;
     a branch is never deleted without a comparison of its head made at GitHub itself, so that push is the only request that deletes and its failure ends the operation
   - What GitHub refuses there (a protected branch, the default branch, a missing right) ends `upstream_error`, non-retryable, with GitHub's own reason unchanged; an unreachable GitHub, a `429` and a `5xx` end `upstream_error`, retryable.
     A push without an answer is read once: a branch that is gone was deleted by it, another head is `head_changed`, and a branch still at `expected_sha` ends `upstream_error`, retryable.
-    The runner adds no rule of its own about open pull requests: GitHub closes them.
+    While that outcome is open, because the read failed or the branch was still there, the device remembers the operation in its memory (`branches._sent`, the newest 256): a later attempt of it that finds no branch ends as deleted with the pull requests read before, never as `not_found`.
+    A restart of the daemon in between loses that note, and the later attempt then ends `not_found` for the branch that is gone.
+    The runner adds no rule of its own about open pull requests: what becomes of them with the branch is GitHub's.
 - Type: `github.commit`
   - Steps: uses the snapshot taken in step 3 (no second export) → parent = head of `branch` at GitHub at check time, or the checkout commit if the branch does not exist → compare with the parent tree (`GET /repos/{r}/git/trees/{parent}?recursive=1`;
     blob and tree IDs computed locally in git object format, SHA-1 or - for a SHA-256 repository, the format of the parent's 64-digit ID - SHA-256) → each file's mode from the snapshot (HOT-62: the workspace's `100644`/`100755` for new files, and for existing ones while the directory holds git's modes, `checkout.modes_kept`;

@@ -390,7 +390,8 @@ def delete_params(branch: str, sha: str, repo: str = REPO) -> dict[str, Any]:
 
 def test_delete_branch_deletes_at_the_expected_head_and_names_the_commit(store_dsn: str, github: GitHub) -> None:
     """The branch is deleted while its head is `expected_sha`; the result names that commit, with which
-    `github.create_branch` makes the branch again, and the pull requests that were open from the branch."""
+    `github.create_branch` makes the branch again, and the repository's open pull requests that had the branch as
+    their head or as their base."""
 
     async def body(env: Env) -> None:
         refs = github.repo()["refs"]
@@ -401,17 +402,21 @@ def test_delete_branch_deletes_at_the_expected_head_and_names_the_commit(store_d
         assert github.journal() == [
             f"POST /{REPO}.git/git-upload-pack",
             f"GET /repos/{REPO}/pulls?state=open&head=octo-org%3Atopic&per_page=100",
+            f"GET /repos/{REPO}/pulls?state=open&base=topic&per_page=100",
             f"GET /{REPO}.git/info/refs?service=git-receive-pack",
             f"POST /{REPO}.git/git-receive-pack",
         ]
         restored = await execute(env, "github.create_branch", {"repo": REPO, "branch": "topic", "from": result["sha"]})
         assert restored == {"branch": "topic", "sha": topic}
         assert github.repo()["refs"]["refs/heads/topic"] == topic
-        # GitHub closes the open pull request of a deleted branch: the result names it, and no rule is added
+        # the result names the open pull request from the branch, which GitHub closes, and the one into the branch
+        into = {"repo": REPO, "head": "topic", "base": "feature", "title": "Into feature", "draft": True}
+        based = (await execute(env, "github.create_pull_request", into))["number"]
+        assert based != 1
         with_pull = await execute(env, "github.delete_branch", delete_params("feature", feature))
-        assert with_pull == {"branch": "feature", "sha": feature, "pull_requests": [1]}
+        assert with_pull == {"branch": "feature", "sha": feature, "pull_requests": sorted([1, based])}
         assert "refs/heads/feature" not in github.repo()["refs"]
-        assert [(pull["number"], pull["state"]) for pull in github.repo()["pulls"]] == [(1, "closed")]
+        assert {pull["number"]: pull["state"] for pull in github.repo()["pulls"]}[1] == "closed"
 
     with_env(store_dsn, github, body)
 
@@ -502,6 +507,62 @@ def test_delete_branch_never_deletes_a_branch_a_commit_reached_before_the_deleti
         assert second not in (topic, first)  # the branch stays, with the commit that arrived
         assert (unanswered.code, unanswered.retryable) == ("upstream_error", True)
         assert not [line for line in github.journal() if line.startswith("DELETE ")]
+
+    with_env(store_dsn, github, body)
+
+
+def test_delete_branch_counts_a_deletion_that_took_effect_as_deleted_on_a_later_attempt(
+    store_dsn: str, github: GitHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The push deletes the branch, its answer is lost and the read of the head after it fails: that attempt ends as a
+    failure of the moment, and the next attempt of the same operation, which finds no branch, ends as deleted with the
+    pull requests read before - never as `not_found`. Another operation on the branch that is gone is `not_found`."""
+
+    async def body(env: Env) -> None:
+        feature = github.repo()["refs"]["refs/heads/feature"]
+        params = delete_params("feature", feature)
+        first = context_for(env, params)
+        sent, read, reads = GitHubClient.receive_pack, gitdata.tip, 0
+
+        async def lost(self: GitHubClient, *args: Any) -> int:
+            await sent(self, *args)
+            raise GitHubError("unreachable", retryable=True)
+
+        async def second_read_fails(*args: Any, **kw: Any) -> str | None:
+            nonlocal reads
+            reads += 1
+            if reads == 2:
+                raise GitHubError("unreachable", retryable=True)
+            return await read(*args, **kw)
+
+        with monkeypatch.context() as patched:
+            patched.setattr(GitHubClient, "receive_pack", lost)
+            patched.setattr(gitdata, "tip", second_read_fails)
+            with pytest.raises(OperationFailed) as open_outcome:
+                await EXECUTORS["github.delete_branch"](first)
+        assert reads == 2
+        assert (open_outcome.value.code, open_outcome.value.retryable) == ("upstream_error", True)
+        assert "refs/heads/feature" not in github.repo()["refs"]  # the deletion took effect
+        sent_before = len(github.journal())
+
+        other = await fails(env, "github.delete_branch", params)  # another operation never deleted this branch
+        assert (other.code, other.retryable) == ("not_found", False)
+        later = OperationContext(
+            context=first.context,
+            operation=first.operation,
+            session=first.session,
+            params=params,
+            data={},
+            attempt=2,
+            env=first.env,
+        )
+        done = await EXECUTORS["github.delete_branch"](later)
+        result_ok("github.delete_branch", done)
+        assert done == {"branch": "feature", "sha": feature, "pull_requests": [1]}
+        # each of the two later runs read the head and asked for nothing else
+        assert github.journal()[sent_before:] == [f"POST /{REPO}.git/git-upload-pack"] * 2
+        again = await fails(env, "github.delete_branch", params)
+        assert again.code == "not_found"
 
     with_env(store_dsn, github, body)
 

@@ -8,9 +8,11 @@ No feature switch, no new route of the hub and no migration.
 - Contract: `ops/github.delete_branch.params.json`, `ops/github.delete_branch.result.json`, `ops/objects.json`, `ops/INDEX.json`, `ops/classes.json`, `events/objects.json`
   - Added: the operation type `github.delete_branch` of the class `write`, with the rights of `github.push` and `github.create_branch`, without dedupe fields.
   - Params: `{repo, branch, expected_sha, github_identity?}`; `expected_sha` is required, the full commit the branch must stand at.
-  - Result: `{branch, sha, pull_requests}`; `sha` is the commit the branch stood at, with which `github.create_branch` restores it, and `pull_requests` the numbers of the pull requests that were open from the branch (the first 100), which GitHub closes.
+  - Result: `{branch, sha, pull_requests}`; `sha` is the commit the branch stood at, with which `github.create_branch` restores it, and `pull_requests` the numbers of the repository's open pull requests that had the branch as their head, which GitHub closes, or as their base (the first 100 of each, at most 100 together).
+    The pull requests another repository has open from the branch, the upstream of a fork, stay unnamed.
   - Errors, all of the existing codes: `not_found` for a missing branch; `non_fast_forward` with a message that begins `head_changed:` and names the head found, for another head;
     `upstream_error`, non-retryable, with GitHub's own reason unchanged for what GitHub refuses; `upstream_error`, retryable, for an unreachable GitHub, a `429`, a `5xx` or a deletion GitHub did not answer while the branch is still there.
+    A deletion that took effect while its attempt ended retryable is a success of the operation's next attempt, with the pull requests read before, and never `not_found`.
   - A branch is never deleted without a comparison of its head made at GitHub itself: the one request that deletes names `expected_sha` as the commit GitHub must find.
 
 ## Changed

@@ -324,7 +324,8 @@ Added by #5610 (2027-01-02, after this inventory and outside its counts): the op
 
 - Pre-check: P, as for `github.push` (the identity and R-011); no fork route, the operation deletes the branch of the repository it names.
 - `gitdata.tip` reads the branch's head over the Git protocol, with R-089 as its fallback: once before the deletion, and once more only when the deletion did not answer or was refused, to name the outcome.
-- `_open_from` is `GET /repos/{r}/pulls?state=open&head={owner}:{branch}&per_page=100`, once: the pull requests GitHub closes with the branch, which the result names.
+- `_open_from` is `GET /repos/{r}/pulls?state=open&head={owner}:{branch}&per_page=100` and `GET /repos/{r}/pulls?state=open&base={branch}&per_page=100`, once each: the repository's open pull requests from the branch and into it, which the result names.
+- A later attempt of an operation whose deletion went out without an answer reads the head alone when the branch is gone: it ends as deleted without another request.
 - `gitsend.remove` is the **WRITE** of the Git protocol (`git-receive-pack` with the expected commit as the old value), once: GitHub deletes the branch only while it stands at that commit.
 - No other request deletes a branch: a push that fails ends the operation, and what GitHub refuses there is passed on with GitHub's own reason.
 

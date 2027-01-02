@@ -27,9 +27,10 @@ It deletes `branch` of `repo` only while its head is `expected_sha`, and its res
 
 1. The branch's head is read (`gitdata.tip`): no such branch is `not_found` ("The branch does not exist."), another
    head `non_fast_forward` with the reason `head_changed` and the head found; nothing is deleted then.
-2. The open pull requests of the repository whose head is the branch are read (`GET /repos/{r}/pulls?state=open&
-   head={owner}:{branch}`, one page of 100) for the result: GitHub closes them with the branch, and no rule of the
-   platform is added to that.
+2. The open pull requests of the repository whose head is the branch, and those whose base it is, are read (`GET
+   /repos/{r}/pulls?state=open&head={owner}:{branch}` and `...&base={branch}`, one page of 100 each) for the result:
+   what becomes of them with the branch is GitHub's, and no rule of the platform is added to that. The pull requests
+   another repository has open from the branch, the upstream of a fork, stay unnamed.
 3. The branch is deleted with a push of the ref alone from `expected_sha` to nothing (`gitsend.remove`): GitHub
    compares the old commit with the branch under its lock, so a branch that moved between the read and the deletion
    stays.
@@ -44,7 +45,9 @@ that deletes, and its failure ends the operation.
 - GitHub refuses the request of the push with an HTTP status (a right the token lacks): `upstream_error`, not
   retryable, with GitHub's request, status and message (`ops.refused_text`).
 - No answer to the command: the head is read; a branch that is gone was deleted by that push (success), another head is
-  `head_changed`, and a branch still at `expected_sha` is `upstream_error` with `retryable`.
+  `head_changed`, and a branch still at `expected_sha` is `upstream_error` with `retryable`. While that outcome is
+  open - the read failed, or the branch was still there - the operation is remembered (`_sent`): a later attempt of it
+  that finds no branch ends as deleted, with the pull requests read before, and never as `not_found`.
 - No offer, GitHub not reachable, a `429` or a `5xx`: `upstream_error` with `retryable`, never a refusal.
 
 The platform adds no refusal of its own and rewrites none. The branch is deleted in the repository the operation
@@ -70,6 +73,11 @@ REFUSED_PUSH = "GitHub refused the deletion of the branch: "
 UNANSWERED = "GitHub did not answer the deletion of the branch; the branch is still there."
 PULLS_MAX = 100
 """The most open pull requests of a deleted branch its result names."""
+SENT_MAX = 256
+_sent: dict[str, list[int]] = {}
+"""The operations whose deletion went out and got no answer while its outcome is still open, each with the pull
+requests it read before: operation ID -> numbers, the newest `SENT_MAX`, in this daemon's memory. A later attempt of
+such an operation that finds no branch ends as deleted (`delete_branch`)."""
 
 
 async def resolve(client: GitHubClient, repo: str, source: str) -> str:
@@ -147,19 +155,35 @@ def _at(head: str | None, expected: str) -> None:
 
 
 async def _open_from(client: GitHubClient, repo: str, branch: str) -> list[int]:
-    """The numbers of the repository's open pull requests whose head is `branch` of the repository itself, at most
-    `PULLS_MAX` (one page of `GET /repos/{r}/pulls`)."""
-    query: dict[str, str | int] = {"state": "open", "head": f"{repo.split('/', 1)[0]}:{branch}", "per_page": PULLS_MAX}
-    answer = await client.request("GET", f"/repos/{repo}/pulls", params=query)
-    if not isinstance(answer.data, list):
-        raise ops.invalid()
-    return sorted({ops.integer(ops.obj(item).get("number"), ops.MAX_NUMBER) for item in answer.data})[:PULLS_MAX]
+    """The numbers of the repository's open pull requests whose head is `branch` of the repository itself, and of
+    those whose base it is: the first `PULLS_MAX` of each (one page of `GET /repos/{r}/pulls` each), at most
+    `PULLS_MAX` together. The pull requests another repository has open from the branch - the upstream of a fork -
+    are not read and stay unnamed."""
+    found: set[int] = set()
+    for named in ({"head": f"{repo.split('/', 1)[0]}:{branch}"}, {"base": branch}):
+        query: dict[str, str | int] = {"state": "open", **named, "per_page": PULLS_MAX}
+        answer = await client.request("GET", f"/repos/{repo}/pulls", params=query)
+        if not isinstance(answer.data, list):
+            raise ops.invalid()
+        found |= {ops.integer(ops.obj(item).get("number"), ops.MAX_NUMBER) for item in answer.data}
+    return sorted(found)[:PULLS_MAX]
 
 
-async def _removed(ctx: OperationContext, client: GitHubClient, repo: str, branch: str, expected: str) -> None:
+def _note(key: str, pulls: list[int]) -> None:
+    """Remember that the deletion of the operation `key` went out without an answer (`_sent`)."""
+    _sent.pop(key, None)
+    while len(_sent) >= SENT_MAX:
+        del _sent[next(iter(_sent))]
+    _sent[key] = pulls
+
+
+async def _removed(
+    ctx: OperationContext, client: GitHubClient, repo: str, branch: str, expected: str, pulls: list[int]
+) -> None:
     """Delete the branch with the one push that compares its head at GitHub (`gitsend.remove`), and end the operation
     with what came of it when the push did not delete (module docstring). It returns only when the branch is gone by
     that push."""
+    key = str(ctx.operation.id)
     try:
         await gitsend.remove(client, repo, branch, expected)
     except gitsend.Elsewhere as found:
@@ -171,9 +195,12 @@ async def _removed(ctx: OperationContext, client: GitHubClient, repo: str, branc
         raise OperationFailed("upstream_error", message=ops.printable_cut(REFUSED_PUSH + refused.reason)) from None
     except gitsend.Unanswered as lost:
         ctx.env.log(f"runner.github git_push_unanswered error={lost}")
+        _note(key, pulls)  # kept while the outcome is open: a read that fails here leaves it to the next attempt
         head = await gitdata.tip(client, repo, branch)
         if head is None:  # the push arrived and only its answer was lost
             return
+        if head.lower() != expected:
+            _sent.pop(key, None)
         _at(head, expected)
         raise OperationFailed("upstream_error", retryable=True, message=UNANSWERED) from None
     except gitwire.WireInvalid as error:
@@ -190,9 +217,14 @@ async def delete_branch(ctx: OperationContext, client: GitHubClient) -> dict[str
     """`github.delete_branch` (module docstring)."""
     repo, branch = str(ctx.params["repo"]), str(ctx.params["branch"])
     expected = str(ctx.params["expected_sha"]).lower()
-    _at(await gitdata.tip(client, repo, branch), expected)
+    key = str(ctx.operation.id)
+    head = await gitdata.tip(client, repo, branch)
+    if head is None and key in _sent:  # an earlier attempt's deletion took effect; only its outcome stayed open
+        return {"branch": branch, "sha": expected, "pull_requests": _sent.pop(key)}
+    _at(head, expected)
     pulls = await _open_from(client, repo, branch)
-    await _removed(ctx, client, repo, branch, expected)
+    await _removed(ctx, client, repo, branch, expected, pulls)
+    _sent.pop(key, None)
     return {"branch": branch, "sha": expected, "pull_requests": pulls}
 
 
