@@ -497,7 +497,8 @@ def test_a_link_with_many_newer_rows_still_waits_for_the_hub(checkpoints: Checkp
     desk.execute(
         "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
         " SELECT overlay(gen_random_uuid()::text placing '7' from 15 for 1)::uuid, i.wg_id, i.epoch, i.tag,"
-        " i.task_id, i.session_id, 'read', i.sealed, i.at + make_interval(secs => n), i.created_at FROM hub.pr_involvement i, generate_series(1, %s) n",
+        " i.task_id, i.session_id, 'read', i.sealed, i.at + make_interval(secs => n), i.created_at"
+        " FROM hub.pr_involvement i, generate_series(1, %s) n",
         merge_requests.NEWEST_ROWS + 1,
     )
     stored_states(checkpoints)
