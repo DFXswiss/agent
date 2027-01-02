@@ -113,8 +113,8 @@ test('route:/o/:org/repos/:owner/:name/branches', async ({ volume }, info) => {
   await openView(volume, info, {
     id: 'route:/o/:org/repos/:owner/:name/branches',
     path: orgPath(volume.data, `/repos/${REPO}/branches`),
-    // the seed writes no red branch: the list says that nothing stands behind one
-    ready: (page) => page.getByTestId('repos.evidence.empty').or(page.getByTestId('repos.evidence').first()),
+    // what stands behind the red `main` of the seed (`red_branch`): the list must show rows
+    ready: (page) => page.getByTestId('repos.evidence').first(),
     primary: (page) => page.getByTestId('repos.evidence.all.back'),
     also: ['list:repos.branches'],
   });
