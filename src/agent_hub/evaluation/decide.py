@@ -1300,9 +1300,9 @@ def _read_ages(context: Any, seen: _Snapshot) -> None:
     """Read when each stored view reaches its age (`_AGES`), after the snapshot `seen` that called for it; a failure is
     logged and leaves what is known, and `run` repeats the first read of the process soon, since without it nobody knows
     the views stored before. The times count from before the statement, and the hub's clock is read first, so none is
-    too early for the look at it. What was said before the snapshot the statement sees itself, since nothing was due
-    then (`_next`) or the first look of the process follows; what was said since stays (`_TOLD`), also where it was due
-    already and the statement leaves it out (`_expires_in`)."""
+    too early for the look at it. What was said before the snapshot and was not due then the statement sees itself.
+    All else stays (`_TOLD`) until a look that covers it: what was said since, and what was due already, which the
+    statement may leave out (`_expires_in`). The latter is there only when the first read of the process is repeated."""
     now, asked_at = context.clock(), _monotonic()
     try:
         found = _expires_in(context.pool, now, since=_LOOKED[0][1])
@@ -1312,7 +1312,7 @@ def _read_ages(context: Any, seen: _Snapshot) -> None:
         return
     with _ASKED_LOCK:
         _AGES[:] = [asked_at + seconds for seconds in found]
-        del _TOLD[: seen.told]
+        _TOLD[: seen.told] = [ages_at for ages_at in _TOLD[: seen.told] if ages_at <= seen.now]
     _KNOWN[0], _UNREAD[0] = True, 0
 
 

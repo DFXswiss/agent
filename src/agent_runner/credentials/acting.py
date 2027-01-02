@@ -144,7 +144,7 @@ opens: never the App form (`app_form`), never the operator's account or a copy o
 from __future__ import annotations
 
 import re
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -239,8 +239,43 @@ def needs(op_type: str) -> str | None:
     return "github" if op_type.startswith("github.") else None
 
 
+SENT_ITEMS = 20
+"""The entries `platform_prompt.notice_attempts` keeps at most (`sent_with`), the newest ones: what an older attempt
+named is then no longer known exactly, and `notice_covers` keeps what every registration named."""
+
+
+def sent_with(
+    sent: Sequence[Mapping[str, Any]] | None, attempt: str | None, covers: Sequence[str]
+) -> list[dict[str, Any]]:
+    """`platform_prompt.notice_attempts` with the registration `attempt` that names `covers`, about to be sent
+    (`notices.delivery._keeping`): one entry for all registrations in a row that name the same, so a guest that cannot
+    be reached for long does not push out what an earlier one named. Without an `attempt` (an older guest, which never
+    names one) nothing is added."""
+    found = [dict(entry) for entry in sent or ()]
+    if attempt is not None and found and found[-1]["covers"] == list(covers):
+        found[-1]["last"] = attempt
+    elif attempt is not None:
+        found.append({"first": attempt, "last": attempt, "covers": list(covers)})
+    return found[-SENT_ITEMS:]
+
+
+def named_by(sent: Sequence[Mapping[str, Any]] | None, attempt: str) -> list[str] | None:
+    """What the registration `attempt` named, by `platform_prompt.notice_attempts`, None where that is not known: one
+    older than the entries kept, or one an older runner sent after them. The attempts ascend
+    (`notices.delivery._attempt`), and the text of a UUIDv7 has the order of its time."""
+    for entry in sent or ():
+        if entry["first"] <= attempt.lower() <= entry["last"]:
+            return [str(item) for item in entry["covers"]]
+    return None
+
+
 async def prompt_accepted(
-    conn: AsyncConnection[Any], session_id: str, prompt_id: str, *, typed_by: str | None = None
+    conn: AsyncConnection[Any],
+    session_id: str,
+    prompt_id: str,
+    *,
+    typed_by: str | None = None,
+    attempt: str | None = None,
 ) -> None:
     """A prompt of the session was accepted: the turn is attributed to its verified author (module docstring, "Turn").
     A prompt ID that names no stored prompt being delivered to this session (its delivery row `registered` or `typed`;
@@ -251,7 +286,10 @@ async def prompt_accepted(
     the pane - a prompt ID that names neither a delivery nor a continuation of this session, the `typed_prompt` of
     `sessions.journal.turn_reason` - is attributed to `typed_by`, the one person attached to write
     (`terminal.attached.writer`; module docstring, "Typed turn"), and marks the turn typed (`turn_typed`, migration
-    `20261210131326_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction."""
+    `20261210131326_session_turn_typed`) until the next turn: such a turn has no verified text of an instruction.
+    `attempt`: the registration the guest accepted, where its record names it. A prompt that keeps what each of its
+    registrations named (`notice_attempts`) then holds exactly what that one named, also when its answer was lost
+    (#5547); without it, or without an entry for it, `notice_covers` stays what every registration named."""
     known = prompt_id if _UUID_RE.fullmatch(prompt_id) else None
     await conn.execute(
         "UPDATE runner.session s SET turn_actor = CASE WHEN s.turn_open AND s.turn_actor IS DISTINCT FROM a.author"
@@ -280,11 +318,24 @@ async def prompt_accepted(
             session_id,
         ),
     )
-    await conn.execute(
+    marked = await conn.execute(
         "UPDATE runner.platform_prompt SET accepted_at = now() WHERE prompt_id = %s AND session_id = %s"
-        " AND accepted_at IS NULL",
+        " AND accepted_at IS NULL RETURNING notice_attempts",
         (known, session_id),
     )
+    row = await marked.fetchone()
+    covers = None if row is None or attempt is None else named_by(row[0], attempt)
+    if covers is not None:
+        await conn.execute(_MATCHED, (covers, known, session_id))
+
+
+_MATCHED = (
+    "UPDATE runner.platform_prompt SET notice_covers = %s::uuid[], notice_attempts = NULL"
+    " WHERE prompt_id = %s AND session_id = %s"
+)
+"""The accepted prompt holds exactly these items (`prompt_accepted`; the primary key). Without `notice_attempts` an
+accepted prompt keeps them, whatever the guest answers to a registration still under way
+(`notices.delivery._BACK`)."""
 
 
 @dataclass
