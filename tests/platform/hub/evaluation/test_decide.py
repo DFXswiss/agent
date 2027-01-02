@@ -483,8 +483,8 @@ def test_a_walk_decides_each_page_before_it_reads_the_next_one(monkeypatch: pyte
 
 def test_a_find_goes_before_each_page_of_a_walk_without_turns(monkeypatch: pytest.MonkeyPatch) -> None:
     """Review 1 of #5758. Every pull request of the walk was decided by its name since it began, so none has a turn that
-    decides it, but the step before each that is left out takes a find. Red before: each of them waited for all
-    reads."""
+    decides it, but the step before each that is left out takes a find, and so does each read: 203, 206 and 209 go
+    before one. Red before: each of them waited for all reads."""
     monkeypatch.setattr(decide, "BATCH", 2)
     opened = [(REPO_ID, number) for number in range(41, 47)]
     order, pool = list[int | str](), FakePool(opened, {})
@@ -498,9 +498,9 @@ def test_a_find_goes_before_each_page_of_a_walk_without_turns(monkeypatch: pytes
     pool.paged = True
     work = decide._Pass(context(pool, E93_AGENT_DB_AUTHORITY))
     work.walk = decide._Walk(decided=dict.fromkeys(opened, decide._OPEN))
-    work.find([(REPO_ID, number) for number in (200, 201, 202)])
+    work.find([(REPO_ID, number) for number in range(200, 210)])
     work.everything()
-    assert order == [200, "page", 201, 202, "page", "page", "page"]
+    assert order == [200, "page", 201, 202, 203, "page", 204, 205, 206, "page", 207, 208, 209, "page"]
 
 
 def test_a_walk_keeps_only_what_it_did_not_pass(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -734,6 +734,85 @@ def test_the_turn_of_the_batch_answers_a_name_as_a_named_one(monkeypatch: pytest
     decide._ASKED[(REPO_ID, 7)] = None
     work._own((REPO_ID, 7), has=lambda: False, named=False)
     assert (decided, decide._ASKED) == ([7], {})
+
+
+class Raising:
+    """Every decision stores a change, and the first one of `number` is followed by an error: in `decide.stored`, or in
+    the frame that is due then."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, number: int, where: str, outcome: str = "wait") -> None:
+        self.decided, self.number, self.where, self.outcome = list[int](), number, where, outcome
+        self.names, self.left = list[int](), 1
+        monkeypatch.setattr(decide, "TELL_SECONDS", 0.0)
+        monkeypatch.setattr(decide, "decide_switched", self.one)
+        monkeypatch.setattr(decide, "stored", lambda *_args: self.follows("stored"))
+        monkeypatch.setattr("agent_hub.pulls.frames.send", lambda _orgs: self.follows("the frame"))
+
+    def one(self, _connection: Any, _repo: UUID, number: int, _now: Any, _switches: Switches, *, told: Any) -> str:
+        self.decided.append(number)
+        told(decide.Decision("wait", HEAD, ("checks",), tell=ORG_ID, ages=NOW))
+        for name in self.names if number == 41 else ():
+            decide.again(REPO_ID, name)
+        return self.outcome if number == self.number else "wait"
+
+    def follows(self, where: str) -> None:
+        if where == self.where and self.decided[-1:] == [self.number] and self.left:
+            self.left = 0
+            raise RuntimeError("after the decision")
+
+
+@pytest.mark.parametrize("where", ["stored", "the frame"])
+@pytest.mark.parametrize("outcome", ["wait", decide.SUPERSEDED])
+def test_a_name_stays_when_an_error_follows_a_turn_that_is_not_whole(
+    monkeypatch: pytest.MonkeyPatch, outcome: str, where: str
+) -> None:
+    """Review 1 of #5758. 7 is named right at its turn, which takes the name; the decision stores nothing of its own,
+    and then an error follows. Red before: the name was gone, where it had stayed for the next pass."""
+    raising = Raising(monkeypatch, 7, where, outcome)
+    work = decide._Pass(context(FakePool([], {}), E93_AGENT_DB_AUTHORITY))
+    decide._ASKED[(REPO_ID, 7)] = None
+    with pytest.raises(RuntimeError, match="after the decision"):
+        work._own((REPO_ID, 7), has=lambda: False, named=True)
+    assert raising.decided == [7]
+    assert list(decide._ASKED) == ([] if outcome == "wait" else [(REPO_ID, 7)])
+
+
+@pytest.mark.parametrize("where", ["stored", "the frame"])
+@pytest.mark.parametrize("come", ["before the pass", "during it"])
+def test_the_names_behind_an_error_stay(monkeypatch: pytest.MonkeyPatch, come: str, where: str) -> None:
+    """Review 1 of #5758, the same shape: a pass takes the names 1 to 3 at once, and an error follows the decision of 1.
+    Red before: 2 and 3 were gone, and no event says them again."""
+    raising = Raising(monkeypatch, 1, where)
+    pool = FakePool([(REPO_ID, 41), (REPO_ID, 42)] if come == "during it" else [], {})
+    decide._BATCH_AT[0] = 0.0 if come == "during it" else decide._monotonic() + decide.INTERVAL_SECONDS
+    raising.names = [1, 2, 3]
+    for name in raising.names if come == "before the pass" else ():
+        decide.again(REPO_ID, name)
+    with pytest.raises(RuntimeError, match="after the decision"):
+        decide.run(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert raising.decided == [*([41] if come == "during it" else []), 1]
+    assert sorted(decide._ASKED) == [(REPO_ID, 2), (REPO_ID, 3)]
+    decide.run(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert raising.decided[-2:] == [2, 3]
+    if come == "during it":
+        assert decide._after[0] == (REPO_ID, 41), "the turn of 42 did not come"
+
+
+@pytest.mark.parametrize("where", ["stored", "the frame"])
+def test_the_turns_of_the_batch_behind_an_error_come_with_the_next_one(
+    monkeypatch: pytest.MonkeyPatch, where: str
+) -> None:
+    """Review 1 of #5758, the same shape: the batch read 41 and 42, and an error follows the decision of 41. Red before:
+    its position was behind both already, so 42 waited for the next cycle. 41 had its turn and keeps none waiting."""
+    monkeypatch.setattr(decide, "BATCH", 2)
+    raising = Raising(monkeypatch, 41, where)
+    pool = FakePool([(REPO_ID, number) for number in range(41, 45)], {})
+    pool.paged = True
+    with pytest.raises(RuntimeError, match="after the decision"):
+        decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    for _batch in range(2):
+        decide.sweep(context(pool, E93_AGENT_DB_AUTHORITY))
+    assert raising.decided == [41, 42, 43, 44]
 
 
 def failing_read(monkeypatch: pytest.MonkeyPatch, fails: list[tuple[str, int] | None]) -> list[str]:

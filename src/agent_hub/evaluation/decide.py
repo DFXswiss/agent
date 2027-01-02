@@ -156,10 +156,11 @@ is owed whatever is known, `SPACING_SECONDS` after the failed one began and then
 runs before its time (`_Snapshot.held`, `_Snapshot.read_at`), so a database that fails is not asked with every event;
 only the batch looks all the same, once per `INTERVAL_SECONDS`. Another statement that fails is a step like any other:
 the pass goes on with the look while a view is due, keeps the bound, tells the pages what it stored and raises the error
-at its end (`run`). What the looks found and the pass did not decide before the error counts as named from then on
-(`_take`), also what a look marked before one of its own statements failed (`Unfinished`). An error ends the walk over
-every pull request at once, and the next one begins with the first page of the open ones again, after `_retry` like a
-look, whatever wakes the job: so nothing of a walk that failed is left to keep, and whoever it decided is decided again.
+at its end (`run`). What the looks found or an event named and the pass did not decide before the error counts as named
+from then on (`_take`), also what a look marked before one of its own statements failed (`Unfinished`), and the next
+batch begins with the turn that did not come. An error ends the walk over every pull request at once, and the next one
+begins with the first page of the open ones again, after `_retry` like a look, whatever wakes the job: so nothing of a
+walk that failed is left to keep, and whoever it decided is decided again.
 
 The cycle is the safety net for a lost wake or a restart alone, within `INTERVAL_SECONDS`; what it finds changed in a
 view that called its facts current is logged.
@@ -1331,8 +1332,8 @@ class _Snapshot:
         """When the next pass begins: with the next age, the batch, the read, the walk that is owed or what `outdated`
         left for a pass, `SPACING_SECONDS` after the last look at the earliest, or `_retry` after one that failed. A
         look before a decision marks views but does not step back, so it leaves `outdated` to that pass. At once after
-        an error that left finds undecided (`_take`): the next sweep takes them, so a statement that keeps failing is
-        no loop."""
+        an error that left finds or names undecided (`_take`): the next sweep takes them, so a statement that keeps
+        failing is no loop."""
         if self.at is _At.RAISED and self.named:
             return self.now
         spaced_at = self.looked_at + max(SPACING_SECONDS, _retry(self.failed))
@@ -1393,7 +1394,8 @@ def _take(
     """One snapshot and what runs next by it (`_next`), with what that uses up in the same hold of the lock: a sweep and
     `EVENTS` take the names and, when its look runs, `outdated`; `REST` says when the next pass begins, so a view said
     after it finds that time and wakes the job (`_keep_age`). The pass adds what it knows itself. What an error `left`
-    undecided of the finds counts as named from here on, since no later look finds a view that is marked."""
+    undecided of the finds and the names counts as named from here on, since no later look finds a view that is marked
+    and no event says its name again."""
     with _ASKED_LOCK:
         _ASKED.update(dict.fromkeys(left))
         seen = _Snapshot(
@@ -1632,6 +1634,8 @@ class _Pass:
         self.undecided: dict[tuple[UUID, int], None] = {}
         """All of them that were not decided yet and whose own turn did not come, wherever the pass keeps them: what an
         error would lose."""
+        self.named: dict[tuple[UUID, int], None] = {}
+        """The names this pass took and did not come to yet: what an error would lose of them."""
         self.answered: set[tuple[UUID, int]] = set()
         """The finds of this pass whose last decision was whole, whatever made it: their own turn, a name, the batch,
         the walk or the step beside the look that found them. Each is a find again when a later one is not
@@ -1694,10 +1698,10 @@ class _Pass:
             LOG.error(said, look.aged, late)
 
     def next(self, at: _At, *, batch: bool = False) -> tuple[_Next, _Snapshot]:
-        """What runs next (`_take`); after an error the finds it left go over to the names."""
+        """What runs next (`_take`); after an error the finds and the names it left go over to the names."""
         left: dict[tuple[UUID, int], None] = {}
         if at is _At.RAISED:
-            left, self.undecided, self.renewed = self.undecided, {}, []
+            left, self.undecided, self.named, self.renewed = self.undecided | self.named, {}, {}, []
         return _take(at, batch=batch, looked=self.looked, renewed=bool(self.renewed), left=left)
 
     def step[T](self, work: Callable[[], T], at: _At = _At.STATEMENT) -> T:
@@ -1761,13 +1765,25 @@ class _Pass:
     def decide(self, key: tuple[UUID, int]) -> None:
         """Decide a pull request an event named, in its own transaction, and tell its pages when that changed what they
         show, at most every `TELL_SECONDS`."""
-        self.step(partial(self._decide, key, named=True), _At.DECISION)
+
+        def work() -> None:
+            self.named.pop(key, None)  # only now: an error before it leaves the name
+            self._decide(key, named=True)
+
+        self.step(work, _At.DECISION)
 
     def turn(self, key: tuple[UUID, int], decided: Container[tuple[UUID, int]], *, named: bool) -> None:
         """The turn of a pull request in the batch, or `named` in the walk over every one, after what happened since.
         Left out when it is among those `decided` since that began, as a find or by its name, also right before this
-        step: that decision read all that the turn stands for, unless a later one was not whole (`_count`)."""
-        self.step(partial(self._own, key, has=lambda: key not in decided, named=named), _At.TURN)
+        step: that decision read all that the turn stands for, unless a later one was not whole (`_count`). The
+        position of the batch moves with each of its turns, so an error before one leaves it to the next batch."""
+
+        def work() -> None:
+            if not named:
+                _after[0] = key  # before the decision: one that always ends in an error keeps no other waiting
+            self._own(key, has=lambda: key not in decided, named=named)
+
+        self.step(work, _At.TURN)
 
     def found(self, key: tuple[UUID, int], at: _At) -> None:
         """The own turn of a pull request a look found: decide it, unless an event named it and the pass decided it
@@ -1780,16 +1796,18 @@ class _Pass:
         out is made: last, once all that goes before the turn has run (`step`), so a name taken there counts with what
         became of its decision (`_count`). A name can come after that as well, during a look or the decision of another
         one. So a pull request that is named now keeps its turn, which answers that name; the name stays when the
-        decision is not whole."""
+        decision is not whole, also when an error follows it."""
         with _ASKED_LOCK:
             asked = key in _ASKED
             _ASKED.pop(key, None)
         if not asked and not has():
             return
-        self._decide(key, named=named or asked, own=find)
-        if asked and key not in self.decided:
-            with _ASKED_LOCK:
-                _ASKED[key] = None
+        try:
+            self._decide(key, named=named or asked, own=find)
+        finally:
+            if asked and key not in self.decided:
+                with _ASKED_LOCK:
+                    _ASKED[key] = None
 
     def _decide(self, key: tuple[UUID, int], *, named: bool, own: bool = False) -> None:
         """One decision, whose failure is logged and counted, and what it means for the turns still to come (`_count`).
@@ -1852,6 +1870,7 @@ class _Pass:
         after `outdated` every view is looked at once more (`_Snapshot.walks`). At a `TURN` the
         first of what the looks found follows, and the others wait for the next one: so a stream of finds makes a walk
         twice as long at most."""
+        self.named.update(dict.fromkeys(seen.named))
         if seen.walks:
             self.renewed = self.age(look=True)
         for key in sorted(seen.named):
@@ -1973,6 +1992,7 @@ class _Pass:
         named = sorted(seen.named)
         if not self.switches.enabled(E93_AGENT_DB_AUTHORITY):
             return
+        self.named.update(dict.fromkeys(named))
         self.decided.clear()
         self._begin_walk()  # before the first decision, so none of this sweep is repeated in the walk
         left, self.renewed = self.renewed, []
@@ -1984,11 +2004,12 @@ class _Pass:
         turns: list[tuple[UUID, int]] = []
         if batch:
             turns = self.page(_OPEN, _after[0])
-            _after[0] = turns[-1] if len(turns) == BATCH else FIRST
         for key in dict.fromkeys(rest):
             self.found(key, _At.TURN)
         for key in turns:
             self.turn(key, self.decided, named=False)
+        if batch and len(turns) < BATCH:
+            _after[0] = FIRST
         self.everything()
         if batch:
             _BATCH_AT[0] = _monotonic() + INTERVAL_SECONDS

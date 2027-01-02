@@ -62,7 +62,7 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    After each look, decision or statement the job compares the times with the clock, and a view that aged meanwhile is looked at before anything else begins; a job that waits begins its pass at the next time.
    The hand-over of a pass to a worker of the job runner is a wait of its own, and a view waits for it only when it ages while nothing of the job runs (#5517): a pass does not give its worker back while a view is due, it goes on with that look, also after a statement that failed.
    Excepted is a look that failed: its repeat waits for its time without the worker, so the hand-over comes on top then.
-   What the looks found and a failed statement left undecided counts as named from then on, so the same pass or the next one, which begins at once, decides it after one look at most (`decide._take`).
+   What the looks found or an event named and an error left undecided counts as named from then on, so the same pass or the next one, which begins at once, decides it after one look at most (`decide._take`).
    When an event outdated facts meanwhile, it waits like a name after such an event: for the look at every view, the step back and a second look, at most 1.35 s while each takes at most 0.45 s.
    So from the time a view ages, or from its later commit, to its mark it takes at most the greater of 0.05 s plus the longest single step and 0.25 s plus the hand-over, plus the look that marks it.
    That is 0.95 s while a step and a look take at most 0.45 s each and the hand-over at most 0.25 s, and never the sum of a look, a read, a decision and a wait; `test_no_order_of_events_marks_a_view_a_second_late` holds it over their orders.
@@ -75,7 +75,8 @@ It weakens no condition of [ADR-1660](1660-merge-requests-merge-grants-and-one-m
    Three keep their turn: one whose decision failed, one whose write stored nothing because its inputs moved on (`superseded`), and one the batch found ended, since the batch does not write its reviews into the view.
    The last decision alone counts: when one that wrote all it had to is followed by one that failed, was `superseded` or could not write the reviews of an ended one, the pull request has its turns again, as a find, in the batch and in the walk (`decide._Pass._count`).
    Whether a turn is left out is decided last, when the names and the look that go before it are done (`decide._Pass._own`): a name that came meanwhile counts with what became of its decision.
-   A pull request that is named right then keeps its turn, which answers that name; the name stays when that decision did not write all it had to.
+   A pull request that is named right then keeps its turn, which answers that name; the name stays when that decision did not write all it had to, also when an error follows it.
+   After an error the next batch goes on with the turn that did not come, not behind the page.
    What a look finds while it runs beside the decision of the same pull request is no find when that decision stored a view of facts that can decide (`decide._Pass.seen`).
    The walk over every pull request reads a page of 100 and decides it before the next one, so it keeps no list of all keys.
    One find at most goes before each of these reads, so the first one waits for one read at most, and a change goes to the pages before such a read (`decide._Pass.step`).
