@@ -1,0 +1,22 @@
+{
+  "columns": [
+    ["seq", "bigint"],
+    ["agent_id", "uuid"],
+    ["id", "uuid"],
+    ["user_id", "uuid"],
+    ["device_id", "uuid"],
+    ["envelope", "text"],
+    ["created_at", "timestamp with time zone"]
+  ],
+  "writer": ["SELECT", "INSERT", "DELETE"],
+  "notes": {
+    "columns": [
+      "the sealed messages of the linked Telegram account for an agent with full access (ADR-5556, migration",
+      "20270102014348_telegram_inbox)"
+    ],
+    "writer": [
+      "removed seven days after it was stored and with the revocation of its agent, never updated (migration",
+      "20270102014348_telegram_inbox)"
+    ]
+  }
+}

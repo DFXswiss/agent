@@ -6887,6 +6887,8 @@ covers that.
   - Items: EA-05, EA-06
 - Module: `src/agent_runner/telegram/__init__.py`
   - Items: none - package marker
+- Module: `src/agent_runner/telegram/agentinbox.py`
+  - Items: none - seals each handed-over message to the agents the hub names and the device's verified log proves to have full access (ADR-5556; crypto, bound), no rule of its own
 - Module: `src/agent_runner/telegram/bot.py`
   - Items: TG-10
 - Module: `src/agent_runner/telegram/bridge.py`
@@ -6907,6 +6909,8 @@ covers that.
   - Items: EC-01, TG-06
 - Module: `src/agent_runner/telegram/mirror.py`
   - Items: TG-02, TG-13, TG-14
+- Module: `src/agent_runner/telegram/outbox.py`
+  - Items: none - carries out the device request `telegram.message` with the bot token only the device opens (ADR-5556); who may send it the hub decides, the device verifies it in its own log
 - Module: `src/agent_runner/telegram/questionform.py`
   - Items: none - a format: the question block the agent tool writes and its check (ADR-993), no rule of its own
 - Module: `src/agent_runner/telegram/questions.py`
@@ -6916,7 +6920,7 @@ covers that.
 - Module: `src/agent_runner/telegram/reconcile.py`
   - Items: TG-01
 - Module: `src/agent_runner/telegram/requests.py`
-  - Items: none - handler table of the device request `telegram.link`, no rule of its own
+  - Items: none - handler table of the device requests `telegram.link` and `telegram.message`, no rule of its own
 - Module: `src/agent_runner/telegram/store.py`
   - Items: TG-01, TG-03, TG-07, TG-14, TG-15
 - Module: `src/agent_runner/telegram/tasks.py`

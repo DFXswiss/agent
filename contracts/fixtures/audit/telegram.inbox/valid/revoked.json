@@ -1,5 +1,4 @@
 {
-  "event": "removed",
-  "messages": 1,
-  "reason": "revoked"
+  "event": "revoked",
+  "messages": 1
 }

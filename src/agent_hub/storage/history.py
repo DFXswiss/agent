@@ -876,6 +876,10 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "step_confirmation": (Kept(_user(), ("id",)),),
         # the agent's own proofs (ADR-4880, 20261231210000_agent_proof): signed, acted on or voided, never deleted
         "agent_proof": (Kept(_user(), ("id",)),),
+        # the sealed Telegram messages for an agent with full access (ADR-5556, 20270102014348_telegram_inbox): removed
+        # after seven days and with the revocation of the agent; the history keeps who a row was for, which device took
+        # it and when, never its envelope. No row is updated
+        "telegram_inbox": (Kept(_user(), ("seq",), excluded=("envelope",), events="DELETE"),),
         # the orchestrators of a user (20261226100731_orchestrator_claim_and_leads): the claim, the leads and the
         # watched tasks end or change their holder, never deleted; the renewal of a claim alone keeps nothing
         "orchestrator_claim": (Kept(_user(), ("user_id",), bumped=("expires_at",)),),

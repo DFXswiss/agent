@@ -830,6 +830,10 @@ read comes from INDEX.json."""
 ADR4767_AUDIT = "pr.rules_release"
 """An admin of a repository released one pull request that changes rules documents alone (ADR-4767,
 contracts/changes/ADR-4767.md)."""
+ADR5556_AUDIT = "telegram.inbox"
+"""The hub stored sealed messages of the linked Telegram account for an agent with full access, or removed them after
+seven days or with the revocation of the agent (ADR-5556, contracts/changes/ADR-5556.md); the read comes from
+INDEX.json."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

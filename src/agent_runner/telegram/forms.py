@@ -28,6 +28,18 @@ one (`agent_platform.tasks`), the runner that reads it (`prompts.verify`)."""
 LINK_KIND = "telegram.link"
 """The device request that links a Telegram account (`contracts/requests/telegram.link.request.json`): the runner's
 handler and its expiry, the tool that sends it."""
+MESSAGE_KIND = "telegram.message"
+"""The device request that sends one text to the linked chats (`contracts/requests/telegram.message.request.json`,
+ADR-5556): the runner's handler, the tool that sends it."""
+MESSAGE_MAX_TEXT = 16000
+"""The longest text of a `telegram.message` (its contract's `maxLength`)."""
+INBOX_KIND = "telegram.inbox"
+"""The kind in the header of an inbox envelope (`contracts/common.json` `telegram_inbox_envelope`, ADR-5556): the
+runner that seals one, the tool that opens it."""
+INBOX_ENTRY_KINDS = ("text", "voice", "file")
+"""The kinds of an inbox entry (`contracts/requests/telegram.inbox.message.json`)."""
+INBOX_MAX_TEXT = 32000
+"""The longest text of an inbox entry (its contract's `maxLength`)."""
 MAX_BOT_ID = 2**53 - 1
 """The largest value of a body's `bot_id` field (the contracts' `positive` and the hub's `BotId`, JSON's largest safe
 integer): the bound of the field's own value check; a `bot_id` equal to its token's prefix is below it anyway

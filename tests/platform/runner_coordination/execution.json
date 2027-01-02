@@ -50,6 +50,7 @@
     "program.login": "credential",
     "github.release_review": "credential",
     "github.person_act": "credential",
+    "telegram.message": "credential",
     "terminal.attach": "execution:session",
     "vnc.open": "execution:session"
   },
@@ -360,6 +361,9 @@
     },
     "agent_runner.taskwipe.hubstate": {
       "/v1/device/tasks/{}": "execution:support"
+    },
+    "agent_runner.telegram.agentinbox": {
+      "/v1/device/telegram/{}/inbox": "credential"
     },
     "agent_runner.terminal.requests": {
       "/v1/device/terminal/{request}": "execution:session"

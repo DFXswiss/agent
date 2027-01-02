@@ -949,6 +949,10 @@ EXCLUDED: Mapping[str, str] = {
         "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"
         " pictures (ADR-100 amendment of 2026-12-12)"
     ),
+    "telegram_inbox": (
+        "messages in transit: sealed to the key of one agent and kept seven days (ADR-5556); an agent is restored"
+        " revoked, so no restored row could be read, and the serving device hands over what comes after the restore"
+    ),
     "push_key": (
         "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
         " every app subscribes again with it at its next start"

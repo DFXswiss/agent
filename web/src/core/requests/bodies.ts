@@ -29,6 +29,9 @@ export const REQUEST_KINDS = [
   'process.profile',
   'terminal.attach',
   'telegram.link',
+  // ADR-5556: one text to the linked Telegram chats, sent by the person's agent with full access through the agent
+  // tool; no code of the web registers its bodies, so the browser sends none and refuses every body of the kind
+  'telegram.message',
   // ADR-1027: the check and the subscription login of a model-access record only the central executor opens
   // (`core/credentials/central.ts` registers their bodies)
   'model.check',
@@ -301,6 +304,7 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
         (body.owner === undefined || (isUuid7(body.owner) && body.subscription_id !== undefined))
       );
     case 'telegram.link':
+    case 'telegram.message':
     case 'model.check':
     case 'model.login':
     case 'github.release_review':
@@ -498,6 +502,7 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
       case 'mailbox.check':
         return body.step === 'done' && keysAre(body, ['step', 'valid']) && typeof body.valid === 'boolean';
       case 'telegram.link':
+      case 'telegram.message':
       case 'model.check':
       case 'model.login':
       case 'github.release_review':

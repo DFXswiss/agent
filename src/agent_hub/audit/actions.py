@@ -407,6 +407,8 @@ AUDIT_ACTIONS = frozenset(
         "read.vault.item",
         "read.me.vault_confirmations",
         "telegram.status",
+        "telegram.inbox",
+        "read.me.telegram_inbox",
         "credit.changed",
         "billing.fx_set",
         "billing.export",

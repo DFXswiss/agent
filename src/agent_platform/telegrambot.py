@@ -45,6 +45,8 @@ user as well (none is in `relay.SESSION_REFUSED`).
   the monitors' dead-man alert goes (the hub places its session again when it has ended); answers `{message_id,
   ordered}` (`ordered` false while a test message is still open); `no_device` with reason `no_orchestrator` without a
   hosted orchestrator.
+- `telegram inbox` and `telegram send`: the messages of the linked account for the person's agent with full access
+  (ADR-5556, `agent_platform.telegrammsg`).
 """
 
 from __future__ import annotations
@@ -55,7 +57,7 @@ from datetime import UTC, datetime
 from typing import Any, cast
 from urllib.parse import quote
 
-from agent_platform import devicereq, refusals
+from agent_platform import devicereq, refusals, telegrammsg
 from agent_platform.account import Account
 from agent_platform.commands import Context, Tree
 from agent_platform.credentials import (
@@ -473,3 +475,4 @@ def register(tree: Tree) -> None:
         words="telegram test testnachricht monitor meldung alarm probe test message alert",
         then="agent-platform telegram status",
     )
+    telegrammsg.register(tree, group)  # `telegram inbox|send` (ADR-5556)

@@ -848,6 +848,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "process.profile",
                         "terminal.attach",
                         "telegram.link",
+                        "telegram.message",
                         "model.check",
                         "model.login",
                         "program.login",
@@ -876,6 +877,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "process.profile",
                         "terminal.attach",
                         "telegram.link",
+                        "telegram.message",
                         "model.check",
                         "model.login",
                         "program.login",
@@ -904,6 +906,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "process.profile",
                         "terminal.attach",
                         "telegram.link",
+                        "telegram.message",
                         "model.check",
                         "model.login",
                         "program.login",
@@ -932,6 +935,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "process.profile",
                         "terminal.attach",
                         "telegram.link",
+                        "telegram.message",
                         "model.check",
                         "model.login",
                         "program.login",
@@ -960,6 +964,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "process.profile",
                         "terminal.attach",
                         "telegram.link",
+                        "telegram.message",
                         "model.check",
                         "model.login",
                         "program.login",
@@ -3749,31 +3754,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "outcome",
         ],
     },
-    "pr.rules_release": {
-        "properties": {
-            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
-            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
-            "role": [{"type": "string", "enum": ["admin"]}],
-            "role_read_at": [
-                {
-                    "type": "string",
-                    "pattern": (
-                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
-                        ":[0-5][0-9]\\.[0-9]{3}Z$"
-                    ),
-                },
-            ],
-            "agent_id": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-                {"type": "null"},
-            ],
-            "session_id": [
-                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
-                {"type": "null"},
-            ],
-        },
-        "required": ["pull", "head", "role", "role_read_at", "agent_id", "session_id"],
-    },
     "pr.release_approval": {
         "properties": {
             "event": [
@@ -3838,6 +3818,31 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "findings": [{"type": "integer", "minimum": 0, "maximum": 1000}, {"type": "null"}],
         },
         "required": ["event", "pull", "type", "reason", "findings"],
+    },
+    "pr.rules_release": {
+        "properties": {
+            "pull": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "head": [{"type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$"}],
+            "role": [{"type": "string", "enum": ["admin"]}],
+            "role_read_at": [
+                {
+                    "type": "string",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
+                }
+            ],
+            "agent_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "session_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["pull", "head", "role", "role_read_at", "agent_id", "session_id"],
     },
     "pr.same": {
         "properties": {
@@ -3992,6 +3997,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.subscriptions.usage": {"properties": {}, "required": []},
     "read.me.tasks.counts": {"properties": {}, "required": []},
     "read.me.telegram": {"properties": {}, "required": []},
+    "read.me.telegram_inbox": {"properties": {}, "required": []},
     "read.me.vault_confirmations": {"properties": {}, "required": []},
     "read.milestone.items": {"properties": {}, "required": []},
     "read.milestone": {"properties": {}, "required": []},
@@ -5962,6 +5968,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "remaining_after": [{"type": "integer", "minimum": 0, "maximum": 999999999}, {"type": "null"}],
         },
         "required": ["worklog_id", "user_id", "seconds", "remaining_before", "remaining_after"],
+    },
+    "telegram.inbox": {
+        "properties": {
+            "event": [{"type": "string", "enum": ["stored", "expired", "revoked"]}],
+            "messages": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+        },
+        "required": ["event", "messages"],
     },
     "telegram.status": {
         "properties": {

@@ -1,0 +1,1 @@
+{"kind": "rule", "reason": "The runner hands the messages of the linked Telegram account to the owner's local agents with full access and sends a text for such an agent; an older runner hands over none and carries out no such request."}
