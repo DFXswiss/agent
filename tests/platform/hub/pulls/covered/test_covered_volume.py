@@ -5,8 +5,14 @@ outside the figures, the one row the job stored, beside the repositories of the 
 
 The passes run as the jobs do, over the hub's own recording of every statement (`agent_hub.http.timing`). A statement
 over its bound (ADR-1191) is reported by the statement budget of the hub's tests
-(`tests/platform/hub/statement_budget.py`); the slowest run of each statement is printed. What must hold on every
-machine is asserted: each statement ran, and none of them read all pull requests."""
+(`tests/platform/hub/statement_budget.py`); the slowest run of each statement goes to a row of measured work
+(`tests/platform/hub/measured.py`, `measured-work.csv`), which the list of the response times judges at its maximum:
+`WORK covered.statements_at_size` for the statements of the job `pulls.covered_repos`, of the reader and of a request,
+with whole batches of deliveries that add rows, change rows and retire rows (`batches_that_write`);
+`WORK covered.pass_beside_requests` for the pass that changes every repository while requests register pull requests;
+`WORK covered.created_job` for the job `pulls.covered_created`; `WORK covered.release_kept` for the registration of a
+release pull request. What must hold on every machine is asserted: each statement ran, and none of them read all pull
+requests."""
 
 from __future__ import annotations
 
@@ -22,6 +28,7 @@ from uuid import UUID
 import psycopg
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
+from psycopg.types.json import Jsonb
 
 from agent_doubles.github import webhooks as gh
 from agent_doubles.github.repos import CheckRun, Pull, Repo
@@ -30,6 +37,7 @@ from agent_hub.pulls import shown, states
 from agent_hub.pulls import store as core_store
 from agent_hub.pulls.covered import created, delivery, reader, repos, store
 from agent_hub.pulls.github_app import AppCredentials, GitHubApp
+from agent_hub.pulls.sync import new_id
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.measured import measured
 from tests.platform.hub.pulls.covered.support import HOME, ORG, World, fact
@@ -132,7 +140,52 @@ def told_twice(connection: Any, org: UUID, now: Any) -> None:
             assert delivery.repository_told(connection, action, archived, now, now) == [org]
 
 
-def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytest.MonkeyPatch) -> None:
+BATCH_ROWS = (
+    "INSERT INTO hub.github_delivery_raw (seq, delivery_id, hook_id, event, action, repository, headers, body, size,"
+    " digest, received_at) SELECT %(after)s::bigint + n, 'v-' || (%(after)s::bigint + n)::text, %(hook)s,"
+    " %(event)s::text, %(action)s::text, 'second-org/' || %(prefix)s::text || n::text, '{}', b.body,"
+    " octet_length(b.body), decode(repeat('00', 32), 'hex'), %(now)s FROM generate_series(1, %(rows)s) n"
+    " CROSS JOIN LATERAL (SELECT convert_to(CASE WHEN %(ids)s::boolean"
+    " THEN jsonb_build_object('repository', jsonb_build_object('id', 50000 + n))::text ELSE '{}' END, 'UTF8')"
+    " AS body) b"
+)
+"""One whole batch of stored deliveries after `after`, each of another repository of the covered owner; with `ids` each
+body names GitHub's ID of its repository."""
+WRITTEN_ROWS = (
+    "SELECT count(*) FILTER (WHERE state = 'not_installed' AND github_id IS NULL),"
+    " count(*) FILTER (WHERE state = 'not_installed' AND github_id IS NOT NULL),"
+    " count(*) FILTER (WHERE state = 'retired') FROM hub.covered_repo WHERE full_name LIKE %s"
+)
+"""Of the repositories of a prefix: those a batch added, those a batch gave GitHub's ID, and the retired ones."""
+
+
+def batches_that_write(full: World, owner: psycopg.Connection[Any]) -> None:
+    """Four whole batches of `repos.BATCH` deliveries, each taken over by a pass of the job, and what each writes
+    (to-do 01a2d475-bc83-76c0-a177-80a0a83120c6): `repos.BATCH` rows of names no installation reaches that the hub had
+    no row of (`repos.SEEN_NEW`); GitHub's ID of each of them, read from `repos.BATCH` stored bodies (`repos.BODIES`,
+    `repos.SEEN`); the deletion of each of them (`repos.HELD`, `repos.DELETED`); and the deletion of as many
+    repositories the hub never had a row of, whose retired rows keep the deletion (`repos.KNOWN_NAMES`,
+    `repos.SEEN_NEW`)."""
+    deleted = {"event": "repository", "action": "deleted"}
+    size = repos.BATCH
+    stages: list[tuple[dict[str, Any], str, tuple[int, int, int]]] = [
+        ({}, "vol-", (size, 0, 0)),
+        ({"ids": True}, "vol-", (0, size, 0)),
+        (deleted, "vol-", (0, 0, size)),
+        (deleted, "gone-", (0, 0, size)),
+    ]
+    for given, prefix, expected in stages:
+        (after,) = full.one("SELECT seq FROM hub.covered_cursor")
+        named = {"event": "push", "action": None, "ids": False, **given, "prefix": prefix, "after": after}
+        owner.execute(BATCH_ROWS, {**named, "hook": hook_of(full), "now": full.clock(), "rows": size})
+        full.pass_(60)
+        assert full.one("SELECT seq FROM hub.covered_cursor") == (after + size,)
+        assert full.one(WRITTEN_ROWS, f"second-org/{prefix}%") == expected
+
+
+def test_every_statement_at_the_size_of_the_page(
+    full: World, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     now, org = full.clock(), UUID(ORG)
@@ -142,7 +195,12 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
             assert len(repos.countable(connection, org, now)) == REPOS
             repos.unreadable(connection, org)
             assert len(repos.pending(connection, org)) == REPOS
+            # the budget holds the reader before the first read of every repository, and of none any more
+            every = [repo for _name, repo, _current in repos.countable(connection, org, now)]
+            store.write_paused(connection, org, every)
+            assert {reason for _name, reason in repos.pending(connection, org)} == {repos.BUDGET_PAUSE}
             store.write_paused(connection, org, [])
+            assert {reason for _name, reason in repos.pending(connection, org)} == {repos.NOT_READ_YET}
             # what the job stores of the repositories outside the figures, and the one row a request reads of it
             assert repos.totals(connection, org) == (0, REPOS)
             shown.keep_outside(connection, org)
@@ -185,11 +243,15 @@ def test_every_statement_at_the_size_of_the_page(full: World, monkeypatch: pytes
     assert full.pass_(60) == 2 * REPOS
     # the pass read the same bodies for the names no installation reaches
     assert full.one(NAMED_BIG) == (repos.READ,)
+    batches_that_write(full, owner)
 
     kept = sorted(figures.snapshot().statements, key=lambda item: item.largest, reverse=True)
     assert len(kept) > 15
-    lines = [f"{item.largest * 1000:7.1f}  {' '.join(item.shape.text.split())[:110]}" for item in kept]
-    print("\nper statement, the slowest run in ms:\n" + "\n".join(lines))
+    digests = {item.shape.digest for item in kept}
+    for statement in (repos.SEEN_NEW, repos.SEEN, repos.DELETED, repos.KNOWN_NAMES, repos.HELD, store.PAUSED):
+        assert timing.shape_of(statement).digest in digests, statement
+    for item in kept:
+        measured("covered.statements_at_size", item.largest, "statement " + " ".join(item.shape.text.split())[:110])
 
 
 @pytest.mark.parametrize("name", ["DUE", "MARK_HEAD", "OPEN"])
@@ -305,7 +367,9 @@ FREE_ROWS = (
 """How many rows of the repositories of the scene no other transaction holds."""
 
 
-def beside_a_pass(full: World, monkeypatch: pytest.MonkeyPatch, kept: Callable[[str, str, int], None]) -> None:
+def beside_a_pass(
+    full: World, monkeypatch: pytest.MonkeyPatch, kept: Callable[[str, str, int], None]
+) -> timing.Timings:
     """Registrations beside a pass of the job `pulls.covered_repos` at this size (Review 2 of #5442, to-do
     01a2d40d-5ea0-71b7-a2e6-7aef4a94a589): an installation reaches `NEW` repositories the hub has no row of, and
     GitHub's list says something new of every other one, so the pass adds `NEW` rows and changes `REPOS`. It is
@@ -313,9 +377,10 @@ def beside_a_pass(full: World, monkeypatch: pytest.MonkeyPatch, kept: Callable[[
     repository, on a connection of its own. The pass added the rows of the new names in transactions of their own
     before, so the request waits for nothing. Red before: the pass added them in the transaction in which it holds the
     others, and the first registration waited for its end, here until the lock timeout. The statements of the pass
-    itself are no part of the measured work: they are recorded apart."""
+    itself are no part of the registration: they are recorded apart and returned, the figures of a pass that changes
+    every repository of the page (`WORK covered.pass_beside_requests`)."""
     names = [f"second-org/new-{number}" for number in range(NEW)]
-    asked, figures, look = full.clock.advance(1), timing.TIMINGS, repos._others
+    asked, figures, look, passing = full.clock.advance(1), timing.TIMINGS, repos._others, timing.Timings()
     full.facts = {f"second-org/app-{number}": fact(github_id=1000 + number, asked_at=asked) for number in range(REPOS)}
     full.reach(HOME, *(f"second-org/app-{number}" for number in range(REPOS)), *names)
     stopped, resume = threading.Event(), threading.Event()
@@ -327,7 +392,7 @@ def beside_a_pass(full: World, monkeypatch: pytest.MonkeyPatch, kept: Callable[[
         return found
 
     monkeypatch.setattr(repos, "_others", stopping)
-    monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
+    monkeypatch.setattr(timing, "TIMINGS", passing)
     thread = threading.Thread(target=full.pass_)
     thread.start()
     try:
@@ -338,7 +403,7 @@ def beside_a_pass(full: World, monkeypatch: pytest.MonkeyPatch, kept: Callable[[
         for name in names:
             kept("beside a pass of the job that learned of its repository", name, 1)
     finally:
-        monkeypatch.setattr(timing, "TIMINGS", timing.Timings())
+        monkeypatch.setattr(timing, "TIMINGS", passing)
         resume.set()
         thread.join(120)
         monkeypatch.setattr(repos, "_others", look)
@@ -348,6 +413,97 @@ def beside_a_pass(full: World, monkeypatch: pytest.MonkeyPatch, kept: Callable[[
     assert full.one("SELECT count(*) FROM hub.covered_repo WHERE github_id >= 1000") == (REPOS,)
     new = "SELECT count(*) FROM hub.covered_pull p JOIN hub.covered_repo c ON c.id = p.repo_id"
     assert full.one(new + " WHERE p.platform AND c.full_name LIKE 'second-org/new-%%'") == (NEW,)
+    return passing
+
+
+INSERTS = ("ADDED", "SEEN_NEW", "KEEP_NEW_REPO")
+"""The statements with which a job adds the rows of new names, each in a transaction that does nothing after it:
+`repos.ADDED` (`repos.add`), `repos.SEEN_NEW` (`repos.add_seen`) and `created.KEEP_NEW_REPO` (`created._step`)."""
+INSERT_ROUNDS = 5
+MINE_WAITED_FOR = (
+    "SELECT count(*) FROM pg_catalog.pg_locks l WHERE NOT l.granted"
+    " AND pg_catalog.pg_backend_pid() = ANY(pg_catalog.pg_blocking_pids(l.pid))"
+)
+"""How many backends wait for a lock this backend holds, by the database's own word of who blocks whom."""
+
+
+def job_insert(connection: Any, org: UUID, statement: str, names: Sequence[str], now: Any) -> None:
+    """One statement of a job that adds the rows of the new names `names` of the organization, as the job asks it."""
+    if statement == "ADDED":
+        rows = [repos._written(repos.Row(name, state=repos.COVERED), now) for name in names]
+        active = sorted({repos.owner_of(name) for name in names})
+        connection.execute(repos.ADDED, {"org": org, "now": now, "active": active, "rows": Jsonb(rows)})
+    elif statement == "SEEN_NEW":
+        seen = [
+            {"id": new_id(now), "name": name, "github_id": None, "state": repos.NOT_INSTALLED, "at": None}
+            for name in names
+        ]
+        connection.execute(repos.SEEN_NEW, {"org": org, "now": now, "rows": Jsonb(seen)})
+    else:
+        pulls = created._asked(connection, [(org, name, 1, now, now) for name in names], now, None)
+        connection.execute(created.KEEP_NEW_REPO, created._repos_of(pulls, now, str(org)))
+
+
+def insert(
+    pool: Any,
+    org: UUID,
+    statement: str,
+    names: Sequence[str],
+    now: Any,
+    both: threading.Barrier,
+    inserted: threading.Event,
+    lasted: list[float] | None,
+) -> None:
+    """The job's transaction of `inside_inserts`, on a connection of its own. With `lasted` it commits at once and
+    adds how long it lasted; without, it commits once a backend waits for a lock it holds."""
+    with pool.connection() as connection:
+        both.wait(5)
+        began = time.perf_counter()
+        with connection.transaction():
+            job_insert(connection, org, statement, names, now)
+            inserted.set()
+            ends = time.monotonic() + 10
+            while lasted is None and not connection.execute(MINE_WAITED_FOR).fetchone()[0]:
+                assert time.monotonic() < ends, "no registration waited for the job's insert"
+                time.sleep(0.001)
+        if lasted is not None:
+            lasted.append(time.perf_counter() - began)
+
+
+def inside_inserts(full: World, kept: Callable[[str, str, int], None]) -> dict[str, list[float]]:
+    """A registration of a name inside a running insert of `repos.WRITE` rows of a job
+    (to-do 01a2d46e-98cb-7f30-a87f-7dced3c6bd22), for each statement of `INSERTS`, `INSERT_ROUNDS` times each way; the
+    registered name is the first one the insert writes.
+
+    The row of a new name that is added and not committed makes the request's own insert of that name wait for the
+    end of the job's transaction: that is the one wait of a registration for a job, and the job's transaction is this
+    one statement. Two ways. Both begin together, each on a connection of its own, as they meet by chance: the request
+    waits for what is left of the insert, at most all of it. And the request begins once the job's statement ended,
+    and the job commits only when the database says that a backend waits for it: every such registration did wait for
+    the uncommitted row. How long each insert transaction of the first way lasted, from its first statement to its
+    commit, by statement: the longest wait a request can meet. The registrations are timed by `kept`."""
+    now, holds = full.clock(), dict[str, list[float]]()
+    for statement in INSERTS:
+        for waited in (False, True):
+            kind = f"{'behind' if waited else 'beside'} a job's insert of {repos.WRITE} rows ({statement})"
+            for round_ in range(INSERT_ROUNDS):
+                stem = f"second-org/ins-{statement.lower().replace('_', '-')}-{int(waited)}-{round_}"
+                names = [f"{stem}-{number:03}" for number in range(repos.WRITE)]
+                both, inserted = threading.Barrier(2), threading.Event()
+                lasted = None if waited else holds.setdefault(statement, [])
+                given = (full.pool, UUID(ORG), statement, names, now, both, inserted, lasted)
+                thread = threading.Thread(target=insert, args=given)
+                thread.start()
+                both.wait(5)
+                if waited:
+                    assert inserted.wait(10)
+                kept(kind, names[0], 1)
+                thread.join(20)
+                assert not thread.is_alive()
+    assert {statement: len(found) for statement, found in holds.items()} == dict.fromkeys(INSERTS, INSERT_ROUNDS)
+    rows = "SELECT count(*) FROM hub.covered_repo WHERE full_name LIKE 'second-org/ins-%%'"
+    assert full.one(rows) == (len(INSERTS) * 2 * INSERT_ROUNDS * repos.WRITE,)
+    return holds
 
 
 def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
@@ -363,7 +519,9 @@ def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
     how long another writer's transaction holds such a row is measured with it (`writer_holds`), and so is a
     registration that begins together with the reader's full read of the same pull request (`beside_full_reads`).
     The registrations in repositories a pass of the job `pulls.covered_repos` learned of a moment ago, while that
-    pass still holds the rows of all others, are the last kind (`beside_a_pass`)."""
+    pass still holds the rows of all others, are the next kind (`beside_a_pass`); the statements of that pass go to the
+    row `WORK covered.pass_beside_requests`. The last kind is the one wait for a job a registration has: for the
+    insert of a job that adds the row of the same name with `repos.WRITE` others (`inside_inserts`)."""
     figures = timing.Timings()
     monkeypatch.setattr(timing, "TIMINGS", figures)
     monkeypatch.setattr(core_store, "review2_model", lambda repo, base: None)
@@ -393,7 +551,13 @@ def test_the_registration_of_a_release_pull_request_at_the_size_of_the_page(
         for _call in range(3):
             assert connection.execute(created.REVIVED, created.revived_by(now, ORG)).fetchall() == []
     holds = writer_holds(full)
-    beside_a_pass(full, monkeypatch, kept)  # last: every repository is another one by GitHub's ID afterwards
+    passing = beside_a_pass(full, monkeypatch, kept)  # every repository is another one by GitHub's ID afterwards
+    inserts = inside_inserts(full, kept)  # last: it adds thousands of rows of repositories
+    for statement, found in inserts.items():
+        said = f"the longest of {len(found)} insert transactions of {repos.WRITE} rows of a job ({statement})"
+        measured("covered.release_kept", max(found), said)
+    for item in passing.snapshot().statements:
+        measured("covered.pass_beside_requests", item.largest, "statement " + " ".join(item.shape.text.split())[:90])
     for kind, found in calls.items():
         measured("covered.release_kept", max(found), f"the slowest of {len(found)} registrations in {kind}")
     measured("covered.release_kept", max(reads), f"the longest of {len(reads)} full reads the reader wrote")
@@ -408,12 +572,24 @@ INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role
 SELECT {V7}, l.wg_id, l.epoch, l.tag, l.task_id, l.session_id, 'created', %(sealed)s, %(at)s, %(at)s
 FROM hub.pr_link l
 """
+ENDING = """
+UPDATE hub.covered_repo c SET only_created = true, github_id = 7000 + k.k
+FROM (SELECT id, row_number() OVER (ORDER BY full_name) AS k FROM hub.covered_repo) k WHERE k.id = c.id;
+UPDATE hub.covered_pull p SET state = 'closed', due_at = NULL
+FROM (SELECT id, row_number() OVER (ORDER BY full_name) AS k FROM hub.covered_repo) k
+WHERE k.id = p.repo_id AND k.k % 2 = 0 AND p.state = 'open'
+"""
+"""The hub keeps only what the platform created of every repository, each with an ID of GitHub, and every open pull
+request of every second repository ended."""
 
 
 def test_the_take_over_of_every_pull_request_the_platform_created(
     full: World, owner: psycopg.Connection[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The job `pulls.covered_created` (ADR-4675) at the same size: a third of all pull requests is one of a session."""
+    """The job `pulls.covered_created` (ADR-4675) at the same size: a third of all pull requests is one of a session.
+    Then the hub keeps only what the platform created of every repository, and the last such pull request of every
+    second one ended: a pass retires those (`created.RETIRED`), which looks for another row of the same repository by
+    GitHub's ID for each of them. The slowest run of each statement goes to the row `WORK covered.created_job`."""
     owner.execute(REGISTRATIONS, {"sealed": "I" * 378 + "Q", "at": full.clock() - timedelta(days=1)})
     owner.execute("ANALYZE hub.pr_involvement")
     figures = timing.Timings()
@@ -423,9 +599,14 @@ def test_the_take_over_of_every_pull_request_the_platform_created(
     for expected in (registered, 0):  # another process walks over all of them again and takes in none twice
         monkeypatch.setattr(created, "STATE", created._State())
         assert sum(created.run_job(full.context) for _pass in range(passes)) == expected
+    for statement in ENDING.split(";\n"):
+        owner.execute(statement)
+    assert created.run_job(full.context) == 0
+    assert full.one("SELECT count(*) FROM hub.covered_repo WHERE state = 'retired'") == (REPOS // 2,)
     kept = sorted(figures.snapshot().statements, key=lambda item: item.largest, reverse=True)
-    lines = [f"{item.largest * 1000:7.1f}  {' '.join(item.shape.text.split())[:110]}" for item in kept]
-    print("\nper statement, the slowest run in ms:\n" + "\n".join(lines))
+    assert timing.shape_of(created.RETIRED).digest in {item.shape.digest for item in kept}
+    for item in kept:
+        measured("covered.created_job", item.largest, "statement " + " ".join(item.shape.text.split())[:110])
     given = {"at": created.EPOCH, "id": created.NOBODY, "limit": created.BATCH}
     plan = "\n".join(row[0] for row in owner.execute("EXPLAIN " + created.INVOLVED, given).fetchall())
     assert "pr_involvement_created" in plan, plan
