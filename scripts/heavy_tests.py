@@ -40,17 +40,20 @@ harness of `e2e/platform`).
 
 A title the source does not spell out (`it(check.name, ...)`, a Playwright title with `${...}`) is a pattern: at least
 one row must fit it, and every row that fits is judged. So a value that is new in the data of such a title is not
-noticed as missing, and neither is a second test of the same name: both are cases of one row. A test function imported
-from another file, and a test that code of another file registers, is not seen; the row its run writes is one without a
-test, so the check says so then, but a run that skips it stays unnoticed.
+noticed as missing, and neither is a second test of the same name: both are cases of one row. A test that code of
+another file registers, or that a module imports through a third one, is not seen; the row its run writes is one without
+a test, so the check says so then, but a run that skips it stays unnoticed.
 
 A file with a form of a test this module knows of and does not follow is named as unreadable, never passed over:
 
 - pytest: a test inside of an `if` or `try`, a name `test*` or `Test*` assigned from something else than a plain value,
-  and a class with tests that has a base from another file or under another name.
+  a test imported from another file of the tests (also one that stands there below an `if` or `try` or is assigned,
+  and a subclass of `TestCase` of any name), and a class with tests that has a base from another file or under another
+  name, also a base of its base.
 - Vitest and Playwright: `it` or `test` used as a value (in a list, a condition, a bracket, an argument, a
-  destructuring), bound with `.bind`, called as a member of another object or under another name, a namespace import of
-  the runner, `mergeTests`, `.each` on the next line, and a skipped test with a computed title.
+  destructuring), bound with `.bind`, called as a member of another object or under another name, a namespace import or
+  an `import()` of the runner, `mergeTests`, `.each` on the next line, a skipped test with a computed title, and a test
+  behind an apostrophe in the text of JSX.
 """
 
 from __future__ import annotations
@@ -58,6 +61,7 @@ from __future__ import annotations
 import argparse
 import ast
 import contextlib
+import functools
 import json
 import multiprocessing
 import re
@@ -326,7 +330,7 @@ def agrees(definition: Definition) -> None:
     for kind in definition.kinds.values():
         if kind.suite not in suites:
             raise DefinitionError(f"{DEFINITION}: {kind.name}: no suite {kind.suite!r}")
-        if kind.job is None and kind.discovery not in FINDERS.keys() & definition.discovery.keys():
+        if kind.job is None and kind.discovery not in {"pytest", *WEB_FINDERS} & definition.discovery.keys():
             raise DefinitionError(f"{DEFINITION}: {kind.name}: no discovery {kind.discovery!r}")
     names = [run.name for run in definition.runs]
     if not names or len(set(names)) != len(names) or {LIGHT, OUTSIDE, ""} & set(names):
@@ -409,7 +413,8 @@ def tests_in(root: Path, files: Iterable[tuple[str, Path]]) -> list[tuple[list[F
         tests: list[Found] = []
         why = ""
         try:
-            tests.extend(FINDERS[kind](path.read_text(encoding="utf-8"), file))
+            source = path.read_text(encoding="utf-8")
+            tests.extend(pytest_tests(source, file, root) if kind == "pytest" else WEB_FINDERS[kind](source, file))
         except (SourceError, SyntaxError, UnicodeDecodeError) as error:
             why = f"{type(error).__name__}: {error}"
         except RecursionError as error:
@@ -585,17 +590,126 @@ def certain_bases(body: Sequence[ast.stmt], classes: Mapping[str, ast.ClassDef],
     for node in body:
         if isinstance(node, ast.ImportFrom) and node.module == "unittest":
             harmless.update(alias.name for alias in node.names if alias.name in UNITTEST and alias.asname is None)
-    for node in classes.values():
+
+    def unseen(node: ast.ClassDef) -> Iterator[str]:
+        """The bases of the class, and of its bases in this file, that this file does not show."""
         for base in map(ast.unparse, node.bases):
-            if base in harmless or (base in classes and base not in renamed):
-                continue
+            if base in classes and base not in renamed:
+                yield from unseen(classes[base])
+            elif base not in harmless:
+                yield base
+
+    for node in classes.values():
+        for base in unseen(node):
             if node.name.startswith("Test") or any(functions(node.body)) or re.search("Test|Case", base):
                 raise SourceError(f"line {node.lineno}: the class {node.name} may inherit tests of {base}")
 
 
-def pytest_tests(source: str, file: str) -> Iterator[Found]:
+def statements(body: Iterable[ast.stmt], classes: bool = True) -> Iterator[ast.stmt]:
+    """Every statement that runs when the module is imported, so none inside of a function; without `classes` none
+    inside of a class either."""
+    for node in body:
+        yield node
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) or (
+            classes and isinstance(node, ast.ClassDef)
+        ):
+            yield from statements(blocks(node), classes)
+
+
+def module_file(root: Path, file: str, node: ast.ImportFrom) -> Path | None:
+    """The file of the module `node` of the test file `file` imports from; None for a package of its own, which the
+    tests do not hold: a module of the source or of a dependency."""
+    own = (root / file).parent
+    parts = node.module.split(".") if node.module else []
+    for start in [own.joinpath(*[".."] * (node.level - 1))] if node.level else [root, own]:
+        place = start.joinpath(*parts)
+        for found in (place.with_name(f"{place.name}.py"), place / "__init__.py"):
+            if found.is_file():
+                return found
+    return None
+
+
+class Offered(NamedTuple):
+    """The names of a module that pytest collects where a test file imports them."""
+
+    named: frozenset[str]
+    """Under a name with `test` or `Test` in front: functions, classes with tests, and names assigned from something
+    else than a plain value."""
+    cases: frozenset[str]
+    """Under every name: subclasses of `TestCase` with tests."""
+
+    def collected(self, name: str, shown: str) -> bool:
+        """Whether pytest collects what is imported as `name` and called `shown` there; `*` stands for everything."""
+        if name == "*":
+            return any(item.startswith(("test", "Test")) for item in self.named) or any(
+                not item.startswith("_") for item in self.cases
+            )
+        return name in self.cases or (name in self.named and shown.startswith(("test", "Test")))
+
+
+def unittest_names(nodes: Iterable[ast.stmt]) -> set[str]:
+    """How a module may write the classes of `UNITTEST`, also under a name it imports them as."""
+    found = {*UNITTEST, *(f"unittest.{name}" for name in UNITTEST)}
+    for node in nodes:
+        if isinstance(node, ast.ImportFrom) and node.module == "unittest":
+            found.update(alias.asname for alias in node.names if alias.name in UNITTEST and alias.asname)
+        elif isinstance(node, ast.Import):
+            modules = [alias.asname for alias in node.names if alias.name == "unittest" and alias.asname]
+            found.update(f"{module}.{name}" for module in modules for name in UNITTEST)
+    return found
+
+
+@functools.cache
+def offered(source: str) -> Offered:
+    """What the module `source` offers, whether it stands in its body or below an `if`, a `try`, a `with` or a loop.
+    A class with a base from a third file counts as one with tests, and as a `TestCase` when that base is called so."""
+    nodes = list(statements(ast.parse(source).body, classes=False))
+    classes = {node.name: node for node in nodes if isinstance(node, ast.ClassDef)}
+    plain_cases = unittest_names(nodes)
+    named = {node.name for node in nodes if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)}
+    cases: set[str] = set()
+    for name in classes:
+        family = [name]
+        outside: set[str] = set()
+        for member in family:  # it grows by the bases of this file
+            for base in map(ast.unparse, classes[member].bases):
+                if base not in classes:
+                    outside.add(base)
+                elif base not in family:
+                    family.append(base)
+        unseen = outside - plain_cases - {"object"}
+        if unseen or any(any(functions(classes[member].body)) for member in family):
+            named.add(name)
+            if outside & plain_cases or any(re.search("Test|Case", base) for base in unseen):
+                cases.add(name)
+    for node in nodes:
+        if isinstance(node, ast.Assign | ast.AnnAssign):
+            names = {name for name, _node, plain in assigned([node]) if not plain}
+            named |= names
+            if isinstance(node.value, ast.Name) and node.value.id in cases:
+                cases |= names
+    return Offered(frozenset(named), frozenset(cases))
+
+
+def certain_imports(body: Iterable[ast.stmt], file: str, root: Path) -> None:
+    """Refuses a test of another file that pytest collects here as well, because this file imports it. A module, a
+    class without tests and a name of the source or of a dependency (`TestClient`) are none."""
+    for node in statements(body):
+        if not isinstance(node, ast.ImportFrom):
+            continue
+        module = module_file(root, file, node)
+        if module is None:
+            continue
+        found = offered(module.read_text(encoding="utf-8"))
+        for alias in node.names:
+            if found.collected(alias.name, alias.asname or alias.name):
+                raise SourceError(f"line {node.lineno}: a test imported from another file ({alias.name})")
+
+
+def pytest_tests(source: str, file: str, root: Path = ROOT) -> Iterator[Found]:
     body = ast.parse(source).body
     certain(body)
+    certain_imports(body, file, root)
     classes = {node.name: node for node in body if isinstance(node, ast.ClassDef)}
     names = list(assigned(body))
     for name, node, plain in names:
@@ -642,16 +756,28 @@ NAMED_LIKE_ONE = re.compile(r"(?<![\w$.])[\w$]*(?:Test|It|_test|_it)(?![\w$])")
 RUNNERS = {"describe", "suite", "it", "test"}
 IMPORT = re.compile(r"(?<![\w$.])(?:import|export)\b([^;'\"`()]*?)\bfrom\s*['\"]([^'\"\n]*)['\"]")
 NAMESPACE = re.compile(r"\*\s*as\s")
+LOADED = re.compile(r"(?<![\w$.])import\s*\(\s*['\"](?:vitest|@playwright/test)['\"]\s*\)(?!\s*\.\s*[A-Z])")
+"""The runner loaded with `import()`; `import('@playwright/test').Page` is a type."""
+DESTRUCTURED = re.compile(r"\{[^{}]*(?<![\w$.])(describe|suite|it|test)\s*:\s*[\w$]+[^{}]*\}\s*=(?![=>])")
+"""`const { it: run } = ...`: a runner's function under another name."""
 MEMBER = re.compile(
-    r"(?:\.\s*(?:describe|suite|it|test)|\[\s*['\"](?:describe|suite|it|test)['\"]\s*\])((?:\.\w+)*)\s*(?=[(`<])"
+    r"(?:\.\s*(?:describe|suite|it|test)(?:Only|Skip)?|\[\s*['\"](?:describe|suite|it|test)['\"]\s*\])((?:\.\w+)*)\s*(?=[(`<])"
 )
 """A runner's function as a member of another object: `v.it('...', f)`, `base.test('...', f)`."""
 BOUND = {".bind", ".call", ".apply"}
 MERGED = re.compile(r"(?<![\w$])mergeTests\s*\(")
 KEPT_NAME = re.compile(r"(?:const|let|var)\s+(?:describe|suite|it|test)\s*(?::[^=;(){}]*)?=\s*(?:[\w$]+\.)?$")
 """An assignment that gives a runner's function a name this module reads."""
-MEMBER_TARGET = re.compile(r"[\w$]\.[\w$]+\s*=\s*$")
-"""An assignment to a member, such as `RuleTester.it = it`: the tests its owner registers come from another file."""
+OWN_NAME = re.compile(
+    r"(?:const|let|var)\s+(describe|suite|it|test)\s*(?::[^=;(){}]*)?="
+    r"\s*(?:(?:[\w$]+\.)?(?:describe|suite|it|test)(?![\w$])|[\w$.]+\.extend\b|mergeTests\b)"
+)
+"""One of these names a file gives to a runner's function itself, beside those it imports."""
+MEMBER_TARGET = re.compile(r"\.(?:describe|suite|it|test)(?:Only|Skip)?\s*=\s*$")
+"""`RuleTester.it = it`: the tests it registers come from another file, and `MEMBER` finds a call of it here. Under
+another name such a call would stay unseen."""
+TAG_END = re.compile(r"</[\w>]")
+"""The end of an element of JSX; a string that holds one and a test is no string but text behind an apostrophe."""
 BEFORE_REGEX = {"return", "typeof", "case", "of", "in", "do", "else", "await", "yield", "void", "delete", "throw"}
 BEFORE_STRING = {"from", "import", "as", "extends", "keyof", "satisfies", "is", "default"}
 """Words with a string right behind them, also without a space (`from'./a'`), next to those of `BEFORE_REGEX`."""
@@ -703,7 +829,8 @@ def token_end(source: str, at: int, before: int) -> int:
             return at + 1  # the apostrophe of a word in the text of JSX (`don't`)
         end = string_end(source, at)
         behind = before < at and (operand(source, before) or source[before] == ">")
-        if behind and source[before - 1 : before + 1] != "=>" and CALL.search(source, at, end):
+        behind = behind and source[before - 1 : before + 1] != "=>"
+        if (behind or TAG_END.search(source, at, end)) and CALL.search(source, at, end):
             raise SourceError(f"line {line(source, at)}: a test behind a quote that may be text")
         return end
     if char == "`":
@@ -804,7 +931,13 @@ def as_values(source: str, places: set[int], calls: Mapping[int, re.Match[str]])
     for found in imports:
         if found.group(2) in ("vitest", "@playwright/test") and NAMESPACE.search(found.group(1)):
             raise SourceError(f"line {line(source, found.start())}: a namespace import of the test runner")
+    for form, what in ((LOADED, "the test runner loaded with import()"), (DESTRUCTURED, "a test under another name")):
+        for found in form.finditer(source):
+            if found.start() in places:
+                raise SourceError(f"line {line(source, found.start())}: {what}")
     taken = {name for found in imports for name in re.findall(r"[\w$]+", found.group(1))} & RUNNERS
+    if taken:
+        taken |= {found.group(1) for found in OWN_NAME.finditer(source) if found.start() in places}
     for word in WORD.finditer(source):
         inside = any(found.start() <= word.start() < found.end() for found in imports)
         if word.start() not in places or word.start() in calls or inside or word.group() not in (taken or RUNNERS):
@@ -974,7 +1107,7 @@ def found_of(file: str, titles: Sequence[Title], pattern: bool) -> Found:
     return Found(shown, re.compile(" > ".join([re.escape(file), *parts]), re.DOTALL), stand_in)
 
 
-FINDERS = {"pytest": pytest_tests, "vitest": vitest_tests, "playwright": playwright_tests}
+WEB_FINDERS = {"vitest": vitest_tests, "playwright": playwright_tests}
 
 
 def main(argv: Sequence[str] | None = None, root: Path = ROOT) -> int:

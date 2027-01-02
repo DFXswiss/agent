@@ -56,8 +56,9 @@ def expand(values: str) -> list[float | None]:
 
 
 @cache
-def tests() -> list[dict[str, Any]]:
-    """The tests of the operator's file."""
+def rule_tests() -> list[dict[str, Any]]:
+    """The tests of the operator's file. Its name does not start with `test`: pytest would collect it where it is
+    imported."""
     document = yaml.safe_load((ALERTING / "agent-platform.test.yaml").read_text(encoding="utf-8"))
     return list(document["tests"])
 
@@ -67,7 +68,7 @@ def cases() -> dict[str, tuple[int, str]]:
     evaluated = {item.id for item in rules.RULES if item.measure is not None}
     return {
         f"{name}-{index}": (index, name)
-        for index, test in enumerate(tests())
+        for index, test in enumerate(rule_tests())
         for name in sorted({case["alertname"] for case in test["alert_rule_test"]} & evaluated)
     }
 
@@ -119,7 +120,7 @@ def _series(test: Mapping[str, Any]) -> list[tuple[str, dict[str, str], list[flo
 
 def replay(index: int, item: rules.Rule, minutes: Collection[int]) -> dict[int, list[dict[str, str]]]:
     """The firing series of `item` at each of `minutes` in the test `index`, each with its `server`."""
-    test = tests()[index]
+    test = rule_tests()[index]
     assert test["interval"] == f"{INTERVAL}s"
     series = _series(test)
     of_devices = item.id.startswith("agent-runner-")
