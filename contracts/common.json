@@ -556,6 +556,13 @@
       ],
       "description": "the reason of a `resuming` session woken without a prompt of the runner's queue: for a person's terminal (ADR-544), for a Telegram text (ADR-706), or for a monitor run or a platform prompt (ADR-1495 section 7); the session is `idle` once its resumed agent is ready"
     },
+    "session_end_reason": {
+      "type": "string",
+      "enum": [
+        "job_done"
+      ],
+      "description": "the reason of a `stopping` session the hub ends by itself: a subagent whose job is done (ADR-5806 section 3, contracts/changes/PR-5819.md). A session a person, its parent or the close of its task stops has no reason."
+    },
     "model_stop_reason": {
       "type": "string",
       "enum": [

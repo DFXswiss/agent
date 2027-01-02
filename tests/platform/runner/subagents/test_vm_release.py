@@ -728,7 +728,7 @@ def test_a_kept_end_is_carried_out_as_soon_as_its_job_ended_without_a_reconcile(
             await over.wait()
             return SimpleNamespace(state="exited")
 
-        work.vms._wait = wait  # type: ignore[method-assign]
+        monkeypatch.setattr(work.vms, "_wait", wait)
         if what == "job":
             work.session[child] = work.vm("wvm-own", [{"job_id": "job-1", "state": "running"}])
         else:
@@ -770,7 +770,7 @@ def test_a_stop_goes_on_while_a_kept_end_is_followed(rig: Rig, monkeypatch: pyte
             await over.wait()
             return SimpleNamespace(state="exited")
 
-        work.vms._wait = wait  # type: ignore[method-assign]
+        monkeypatch.setattr(work.vms, "_wait", wait)
         work.session[child] = work.vm("wvm-own", [{"job_id": "job-1", "state": "running"}])
         await kept_end(found, child)
         assert found.controller.turns.end_waits == {child}

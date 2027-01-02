@@ -9003,7 +9003,8 @@ Integers reject booleans.
     A child on a guest before ADR-088 answers the former shapes (no `instruction_id`, `final_text` only once `stopped`)
     A failed child and a child that waits because a device refused it for capacity carry `reason?` (`{code, detail?}`) and `cause?` (one sentence) for a guest with SUBAGENT-RETRY; with the first child's ID the tool answers the hub's newest attempt of a refused child (`05-runner.md` §13)
     The `cause` of a waiting child with the hub's attempt listed says that the platform tries it again on another device; of one the hub has not decided about yet, only that the hub has not decided yet whether another device takes it
-    A child that waits after a refused turn or for an access is `idle` with the `cause` and the beginning of the wait and without `final_text`, also on another device (`remote_children[].wait`); a `stopping` child on another device whose end waits for a running job names that `cause` and its beginning as well (ADR-088 amendment PR-5819); a child on another device that rests with an open instruction and no named wait is `unknown`, never `working` (ADR-4686; a guest without that change reads `idle` or `suspended`)
+    A child that waits after a refused turn or for an access is `idle` with the `cause` and the beginning of the wait and without `final_text`, also on another device (`remote_children[].wait`); a child on another device that rests with an open instruction and no named wait is `unknown`, never `working` (ADR-4686; a guest without that change reads `idle` or `suspended`)
+    A `stopping` child on another device whose end waits for a running job names that `cause` and its beginning as well (ADR-088 amendment PR-5819)
 
 The work VM tools (`workvm_*`, `13-work-vm.md` §3) and the platform browser tools (`browser_navigate`,
 `browser_snapshot`, `browser_click`, `browser_hover`, `browser_type`, `browser_select`, `browser_press`,
@@ -10403,6 +10404,7 @@ and no replacement could be made, HOT-34), `guest_unreachable`, `sandbox_failed`
 also the operation code with which a cut turn's waiting `workvm.request` ends), `skills_unavailable` (the organization's skill source could not be resolved, read or validated, or the guest lacks the change `ADR-433-skills`; ADR-433 §5 - no automatic next attempt, the admins are notified with `skills.failed`).
 Stop reasons of an `idle` session and of its `idle` task (in `session.state_reason` and `task.state_reason`, ADR-4581): `model_rate_limit`, `model_overloaded`, `model_server_error`, `model_authentication_failed`, `model_billing_error`.
 The model provider refused the request of the turn that ended; `task.state_at` is the time the hub received the stop, and the next turn that works clears the reason.
+End reason of a `stopping` session (in `session.state_reason`, `contracts/common.json#/$defs/session_end_reason`): `job_done`, a subagent the hub ends because its job is done; its `meaning` names the wait `running_job` until that end is carried out (ADR-088 amendment PR-5819).
 A task row is `working` while a session of it works, a subagent of it starts or resumes, or an operation of a live session of it is `accepted` or `executing`; `idle` without a reason means that nothing of it works and nothing pending wakes it (02-data-model.md section 2.4.1).
 Additional operation codes: `tree_mismatch`, `no_changes`; `identity_forbidden` and `identity_unavailable` (KOR-47,
 ADR-078); `conflict_markers`, `conflicts_unresolved`, `merge_outdated`, `merge_pending`, `merge_unsupported`,

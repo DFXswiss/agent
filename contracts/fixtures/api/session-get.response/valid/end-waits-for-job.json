@@ -16,7 +16,7 @@
       "cause": "running_job",
       "since": "2026-11-21T12:20:00.000Z"
     },
-    "state_reason": null,
+    "state_reason": "job_done",
     "model_access": "api_key",
     "model_id": null,
     "agent_kind": "claude-code",

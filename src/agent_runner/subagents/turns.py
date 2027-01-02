@@ -441,9 +441,9 @@ class Turns:
         self.c.wake()
 
     async def job_ended(self, child_id: str) -> bool:
-        """Wait until something on this device that may keep the ordered end of the child (`end_ordered`) is over: a test
-        run of a session that goes with it, else a job in their work VMs (`WorkVms.job_ended`); at once when nothing of
-        the kind runs here. A work VM that does not say it is asked again after `JOBS_S`. True: the caller looks again.
+        """Wait until something on this device that may keep the ordered end of the child (`end_ordered`) is over: a
+        test run of a session that goes with it, else a job in their work VMs (`WorkVms.job_ended`); at once when none
+        runs here. A work VM that does not say it is asked again after `JOBS_S`. True: the caller looks again.
         False: a job runs below the child by the hub's word (`remote.jobs_below`), whose end brings the next device
         state, and with it the next look."""
         if child_id in remote.jobs_below(self.env.desired):

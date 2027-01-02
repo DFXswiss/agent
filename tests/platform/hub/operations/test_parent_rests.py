@@ -18,9 +18,8 @@ from agent_hub.sessions.derive import MODEL_STOP_REASONS
 from agent_hub.stream.publish import MemoryPublisher
 from agent_runner.subagents import remote as runner_remote
 from tests.platform.hub.operations.support import Ops
-from tests.platform.hub.operations.test_remote_children import SUBAGENT, _remote_child, _route, _state
+from tests.platform.hub.operations.test_remote_children import SUBAGENT, _remote_child, _route, _state, reconciled
 from tests.platform.hub.orgs.support import Actor, new_id
-from tests.platform.hub.tasks.support import hints
 
 
 def _set(ops: Ops, session: str, state: str, reason: str | None = None) -> None:
@@ -280,7 +279,7 @@ def test_the_end_of_a_job_below_a_kept_end_reaches_the_device_that_waits_for_it_
     _jobs(ops, ops.device, bottom, True)
     published.clear()
     _jobs(ops, ops.device, bottom, False)  # the child only rests: nothing waits for the job
-    assert hints(published, other, "reconcile") == []
+    assert other.id not in reconciled(published)
 
     _jobs(ops, ops.device, bottom, True)
     _set(ops, child, "stopping", job_end.REASON)
@@ -289,10 +288,10 @@ def test_the_end_of_a_job_below_a_kept_end_reaches_the_device_that_waits_for_it_
     assert _busy(ops, other) == set()
     _set(ops, child, "stopping", job_end.REASON)
     _jobs(ops, ops.device, bottom, False)
-    assert hints(published, other, "reconcile") == [{"type": "reconcile"}]
+    assert reconciled(published).count(other.id) == 1
     assert _busy(ops, other) == set()
     _jobs(ops, ops.device, bottom, False)
-    assert len(hints(published, other, "reconcile")) == 1
+    assert reconciled(published).count(other.id) == 1
 
     _jobs(ops, ops.device, bottom, True)
     _set(ops, bottom, "stopping", job_end.REASON)  # its own end waits for the job as well
@@ -300,7 +299,7 @@ def test_the_end_of_a_job_below_a_kept_end_reaches_the_device_that_waits_for_it_
     seq = ops.outbox.position(ops.device) + 1
     ended = ops.outbox.transition(seq, bottom, "stopped")
     assert ops.outbox.statuses(ended, device=ops.device) == [(seq, "ok", None)]
-    assert len(hints(published, other, "reconcile")) == 2
+    assert reconciled(published).count(other.id) == 2
     assert _busy(ops, other) == set()
 
 

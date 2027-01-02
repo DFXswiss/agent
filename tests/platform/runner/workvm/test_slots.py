@@ -1723,7 +1723,7 @@ def test_the_end_of_a_job_is_waited_for_with_one_open_question(
 
 
 def test_a_known_job_is_followed_wherever_it_runs(monkeypatch: pytest.MonkeyPatch) -> None:
-    """A job of the session in a VM that does not go with it, and a question that reached its time and is asked again."""
+    """A job of the session in a VM that does not go with it; a question that reached its time is asked again."""
     clock = iter([0.0, manager.FOLLOW_SECONDS, 100.0])
     monkeypatch.setattr(manager, "time", SimpleNamespace(monotonic=lambda: next(clock)))
     recorded: list[str] = []

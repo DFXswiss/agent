@@ -178,8 +178,8 @@ owner column holds one of the task's IDs is the task's. Every other column (a re
 `restored_object_id`, `duplicate_of`, `child_session_id`, `parent_id`, `wake_ref`, an author or actor) is never
 matched, but for those of `TABLE_OWNERS`."""
 TABLE_OWNERS: Mapping[str, frozenset[str]] = {"subagent_instruction": frozenset({"child_session_id"})}
-"""The further owner columns of single tables. A row of `subagent_instruction` is the child's and holds its sealed result
-text: on the device of a child whose parent runs elsewhere no operation of the task is known, so only the child's
+"""The further owner columns of single tables. A row of `subagent_instruction` is the child's and holds its sealed
+result text: on the device of a child whose parent runs elsewhere no operation of the task is known, so only the child's
 session says whose the row is."""
 SWEEP_S = 600.0
 """How often the device asks the hub for the state of the tasks it holds rows of without a listed session."""

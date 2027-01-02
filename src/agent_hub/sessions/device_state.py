@@ -186,8 +186,9 @@
   instruct the child, with which its device ends it before an outdated VM moves although it does not know the parent
   (05-runner.md section 3.6 step 0); an older runner reads past the field and keeps the VM.
 - `jobs_below: true` on a `suspended` child, and on a `stopping` one with `end_keeps_jobs`, while a job is reported
-  running for a session at any depth below it, on whatever device (`agent_hub.operations.resting.jobs_below`, ADR-093 addendum PR-5503): the end of the child would end
-  that session and its job, so its device keeps it; `parent_rests` is then left out. An older runner reads past it.
+  running for a session at any depth below it, on whatever device (`agent_hub.operations.resting.jobs_below`, ADR-093
+  addendum PR-5503): the end of the child would end that session and its job, so its device keeps it; `parent_rests` is
+  then left out. An older runner reads past it.
 - `end_keeps_jobs: true` on a `stopping` child the hub ended because its job is done (`state_reason`
   `job_end.KEEPS_JOBS`, ADR-5806 section 3, ADR-088 amendment PR-5819): the hub's order that this end ends no running
   job. Its device stops the child only once no job runs that the end would end (05-runner.md section 13) and leaves

@@ -100,9 +100,7 @@ def _end_job_done(ops: Ops, task: str, child: str) -> datetime:
     return cast(datetime, received)
 
 
-def test_an_end_that_waits_for_a_job_is_named_to_the_parent_and_to_people(
-    ops: Ops, published: MemoryPublisher
-) -> None:
+def test_an_end_that_waits_for_a_job_is_named_to_the_parent_and_to_people(ops: Ops, published: MemoryPublisher) -> None:
     """ADR-088 amendment PR-5819: cause and beginning stand in the child's row, in its frame and in the device state of
     its parent from the order on; the task does not wait with it. A stop that takes the reason away ends the wait."""
     task, parent, request, child = _remote_child(ops)

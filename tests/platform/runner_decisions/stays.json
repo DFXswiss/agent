@@ -239,6 +239,7 @@
       "WRITE_WAIT_S": "CT-33"
     },
     "agent_runner.subagents.controller": {
+      "FOLLOW_S": "SE-66",
       "TICK_S": "SE-55"
     },
     "agent_runner.subagents.remote": {
@@ -299,6 +300,7 @@
     "agent_runner.workvm.manager": {
       "END_AGAIN_SECONDS": "WV-20",
       "FLUSH_SECONDS": "WV-20",
+      "FOLLOW_SECONDS": "SE-66",
       "HELD_SECONDS": "WV-20",
       "LOCK_SECONDS": "WV-20",
       "OLDER_AGAIN_SECONDS": "SE-66",

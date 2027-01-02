@@ -138,9 +138,9 @@ JOBS_BELOW_SQL = (
 )
 """The sessions among some with a job reported running at any depth below them. The chain goes down and ends at a
 session that ends or ended: whatever is below it ends with it, not with the session asked for. One whose own end waits
-for its job (`agent_hub.sessions.job_end`) is no such end: the end of a session above it would end the job. Each step is one probe of
-the partial index `session_parent` and each session found one of `child_jobs_running`; the lateral subqueries keep the
-planner from turning them into scans, as in `RESTING_SQL`."""
+for its job (`agent_hub.sessions.job_end`) is no such end: the end of a session above it would end the job. Each step is
+one probe of the partial index `session_parent` and each session found one of `child_jobs_running`; the lateral
+subqueries keep the planner from turning them into scans, as in `RESTING_SQL`."""
 
 
 def jobs_below_read(children: list[str]) -> kept.Read:
