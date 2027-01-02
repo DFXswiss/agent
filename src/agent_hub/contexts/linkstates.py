@@ -1793,10 +1793,7 @@ class LinkStates:
             left: set[UUID] | None = None  # a pass that fails as a whole leaves every workgroup to the next one
             try:
                 back = self._retake(connection)
-                walk = self._walks(now)
-                if walk:
-                    self._owed.clear()  # every link that owes an obligation, whatever changed it without naming it
-                walked = self._ended(connection, walk=walk)
+                walked = self._ended(connection, walk=self._walks(now))
                 connection.execute(_GONE)
                 connection.commit()
                 found = connection.execute(_WGS, (NOBODY,)).fetchall()
@@ -1978,10 +1975,12 @@ class LinkStates:
         return changed
 
     def _walks(self, now: datetime) -> bool:
-        """Whether the pass that begins at `now` goes on with the walk; it then counts as the last one that did."""
+        """Whether the pass that begins at `now` goes on with the walk; it then counts as the last one that did, and it
+        works out every link that owes an obligation, whatever changed it without naming it (`_owed`)."""
         if self._walked is not None and timedelta(0) <= now - self._walked < timedelta(seconds=WALK_SECONDS):
             return False
         self._walked = now
+        self._owed.clear()
         return True
 
     def _ended(self, connection: Connection, *, walk: bool = True) -> dict[UUID, list[Key]]:
