@@ -28,10 +28,11 @@ from typing import Any
 
 from agent_hub.jobs import wakes
 from agent_hub.ops.store import Written
+from agent_hub.opssources.store import OUTDATED
 
 LOG = logging.getLogger("agent_hub.ops")
 LOST = "%s item=%s: its change was found by the timed pass, no event woke the job (a defect of the event path)"
-PASSED = frozenset({"unknown", "outdated"})
+PASSED = frozenset({"unknown", OUTDATED})
 """The states an item takes because time passed: no measurement holds any more, or the result of a source has ended."""
 
 
@@ -85,7 +86,8 @@ class Watch:
 class Reported(Watch):
     """The passes of the job of the sources. A line shows the one result that decides its colour, so here every result
     of a source is judged by what was last reported of it: a changed one counts under the key of its source, also where
-    another one decides, and one that ended and is reported again as it was does not."""
+    another one decides, and one that ended and is reported again as it was does not. Only `outdated` comes with time
+    here: the `unknown` of a probe is its result, stored with an event like any other."""
 
     def reset(self) -> None:
         super().reset()
@@ -99,7 +101,7 @@ class Reported(Watch):
             _name, before = self._reports.get(key, ("", {}))
             said = {
                 result["kind"]: before.get(result["kind"])
-                if result["state"] in PASSED
+                if result["state"] == OUTDATED
                 else (result["state"], result["colour"])
                 for result in source["items"]
             }

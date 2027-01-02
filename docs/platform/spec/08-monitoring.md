@@ -1835,7 +1835,8 @@ The clock that dates a value also judges its age: the hub's for heartbeats, for 
 Where that cannot be, as for the ends of the stored rows, a value dated after the judging clock counts as new.
 In every environment the platform runs, the hub and PostgreSQL share one machine and read the one clock of its kernel, so the two do not differ and a step of that clock reaches both at once.
 Clocks that are set back or more than a second apart are not provided for.
-After a step back the page may be wrong until the clock has caught up, and then the next pass, read or probe puts it right by itself; no alert is lost, for no rule of §6.5 reads these rows.
+After a step back the page may be wrong until the clock has caught up, and then the next pass, read or probe puts it right by itself.
+The evaluation of the rules (§6.5, ADR-4754) stands still at its newest time until then: a violation that ends before the clock has caught up may never fire and is not kept, one that still lasts then fires.
 Until then a row dated before the step counts as new beyond its end, a newer read of the backup or of a source is refused for its earlier time, so a failure shows late, and the log may name a lost event although none was lost.
 These are accepted limits.
 
@@ -1851,7 +1852,7 @@ Of a source it remembers what was last reported of each result, since the line o
 | a known state again after a pass had stored `unknown` | yes |
 | the same state in its colour again after its time had ended | no: nothing says something else |
 | a renewed measurement, the data volume, the version of the hub | no: these have no event |
-| `unknown` or `outdated` | no: time alone brings them |
+| `unknown` or `outdated` | no: time alone brings them; yes for the `unknown` of a source, which its probe reported |
 | a device offline by the clock, or back by a late heartbeat, before its connection ended | yes, though no event was lost |
 | another result of a source, also one that does not decide its line | yes, with the key of the source |
 | a source whose next result decides after the first one ended, or that reports the same result again after its end | no: no other result was reported |

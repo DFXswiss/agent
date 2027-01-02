@@ -43,8 +43,9 @@ def refresh_backup_state(context: Any) -> bool:
     directory = context.config.backup_status_dir
     if directory is None:
         return False
-    before = backup.STATES.served(directory, context.clock())
-    backup.STATES.put(directory, backup.compute(directory, context.clock))
+    found = backup.compute(directory, context.clock)
+    before = backup.STATES.served(directory, context.clock())  # after the read: what was held may have ended meanwhile
+    backup.STATES.put(directory, found)
     after = backup.STATES.served(directory, context.clock())
     if _shown(before) != _shown(after):
         wake(COLLECT_JOB)  # the operations page shows it now (ADR-4753)
