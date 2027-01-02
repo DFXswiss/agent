@@ -107,7 +107,8 @@ Answer handling:
   the range is open. An item written from then on gets a number behind it. The items of the range go on
   alone: one that is `replayed` is done, whatever its age, and the log names it (`item_unproven`). One the hub proves
   to be foreign moves behind the range (`item_moved`), and with it the later ones the hub does not have and that must
-  not go before it (`others`, `outbox._follow_aside`). Every other keeps its number, also when the hub is restored to a
+  not go before it (`others`, `outbox._follow_aside`). Such a one the hub may have is only compared, as a combined item
+  above (`outbox.follows`): a hub restored to right before it would store it at once. Every other keeps its number, also when the hub is restored to a
   position in the range: then the items go again from there. With no item left, and a position of the hub that came in
   time (`SERIES_S`), the range is closed and the outbox stops, in one commit. `outbox.step_range` alone decides
   all of it. Nothing behind the range is sent before, but for the steps of a start (`start_ahead`), which the hub
@@ -297,7 +298,7 @@ class _Batch:
     """The number of the divided item the batch ends at, whose other measurements are still to follow
     (`outbox.divide`)."""
     compare: bool = False
-    """The batch is one combined item the hub must only compare, never store (module docstring)."""
+    """The batch is one item the hub must only compare, never store (module docstring)."""
     waiting: str | None = None
     unsealable: outbox.StoredItem | None = None
 
@@ -501,6 +502,8 @@ class Pusher:
                 body = resync.per_tick(body)[0]
             had = item.origin_seq <= self._hub_has
             compare = asked or (had and resync.combined(item.item_kind, body))
+            if self._open and not compare:
+                compare = await outbox.follows(conn, self.storage_key, item)
             if compare and batch.wire:
                 break  # it is compared alone
             entry = {"origin_seq": item.origin_seq, "item_kind": item.item_kind, "body": body}
@@ -686,11 +689,11 @@ class Pusher:
         self.line(f"conflict_range from={first} to={through} hub={hub} items={items}")
 
     def _body(self, batch: _Batch) -> dict[str, Any]:
-        """The request body of a batch: with `needs` when it holds a combined item, or in a form no hub stores when that
-        one is only compared (module docstring)."""
+        """The request body of a batch: with `needs` when it holds a combined item, or in a form no hub stores when its
+        item is only compared (module docstring)."""
         if batch.compare:
-            [entry] = batch.wire
-            return {"items": [entry, entry | {"origin_seq": NEVER, "body": resync.per_tick(entry["body"])[0]}]}
+            never = {"origin_seq": NEVER, "item_kind": "audit", "body": outbox.lost_item()}
+            return {"items": [*batch.wire, never]}
         needs = any(resync.combined(entry["item_kind"], entry["body"]) for entry in batch.wire)
         return {"items": batch.wire} | ({"needs": [resync.NEEDS]} if needs else {})
 

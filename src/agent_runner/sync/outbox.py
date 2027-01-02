@@ -614,24 +614,52 @@ async def _set_aside(conn: AsyncConnection[Any], storage_key: bytes, hub_last: i
 
 async def _follow_aside(conn: AsyncConnection[Any], storage_key: bytes, hub_last: int, hub: int) -> None:
     """Keep the order of the items moved behind the open range (`ASIDE`) and the later ones of their sort (`_sort`).
-    Those the hub may have, up to its position `hub_last`, it compares first, so each of them that is foreign follows by
-    itself. Those behind it the hub does not have: it would take them under their numbers, before the ones they have to
-    follow. So they move as well."""
-    former = await aside(conn)
-    since: dict[str, int] = {}
-    for number, row in zip(former, await _rows(conn, hub + 1, hub + len(former)), strict=True):
-        if (sort := _sort(row[1], open_item(storage_key, *row))) is not None:
-            since.setdefault(sort, number)
+    Those the hub may have, up to its position `hub_last`, it only compares first (`follows`), so each of them that is
+    foreign follows by itself. Those behind it the hub does not have: it would take them under their numbers, before the
+    ones they have to follow. So they move as well."""
+    since = await _since(conn, storage_key, hub)
     if not since:
         return
-    lost = _alert(GAP, LOST_ALERT, 1)  # a number filled before (`_refill`): it follows nothing
-    following = []
-    for row in await _rows(conn, hub_last + 1, hub):
-        body = open_item(storage_key, *row)
-        if row[0] > since.get(_sort(row[1], body) or "", hub) and body != lost:
-            following.append(row)
+    rows = await _rows(conn, hub_last + 1, hub)
+    following = [row for row in rows if _behind(since, row[0], row[1], open_item(storage_key, *row))]
     if following:
         await _move(conn, storage_key, hub, following)
+
+
+async def follows(conn: AsyncConnection[Any], storage_key: bytes, item: StoredItem) -> bool:
+    """Whether an item of the open range must not go before one that moved behind it. The hub, restored to right before
+    the item, would store it at once, so it is only compared: one the hub does not have moves as well (`step_range`)."""
+    hub = await unproven(conn)
+    if item.origin_seq > hub:
+        return False
+    return _behind(await _since(conn, storage_key, hub), item.origin_seq, item.item_kind, item.body)
+
+
+async def _since(conn: AsyncConnection[Any], storage_key: bytes, hub: int) -> dict[str, int]:
+    """Sort (`_sort`) -> the former number of its first item behind the open range that ends at `hub`. Opens only the
+    `runtime` items there and the first other report, since the push loop asks before each item of the range."""
+    former = await aside(conn)
+    if not former:
+        return {}
+    span = (hub + 1, hub + len(former))
+    cur = await conn.execute(
+        "SELECT origin_seq, item_kind, body_ct FROM runner.outbox WHERE origin_seq BETWEEN %s AND %s"
+        " AND (item_kind = 'runtime' OR origin_seq = (SELECT MIN(origin_seq) FROM runner.outbox"
+        " WHERE origin_seq BETWEEN %s AND %s AND item_kind <> ALL(%s))) ORDER BY origin_seq",
+        (*span, *span, list(COUNTED)),
+    )
+    since: dict[str, int] = {}
+    for seq, kind, blob in await cur.fetchall():
+        if (sort := _sort(str(kind), open_item(storage_key, int(seq), str(kind), bytes(blob)))) is not None:
+            since.setdefault(sort, former[int(seq) - hub - 1])
+    return since
+
+
+def _behind(since: Mapping[str, int], seq: int, item_kind: str, body: Mapping[str, Any]) -> bool:
+    """Whether an item of the range has to follow one that moved (`since`). An audit that filled a number (`_refill`)
+    follows nothing."""
+    first = since.get(_sort(item_kind, body) or "")
+    return first is not None and seq > first and body != lost_item()
 
 
 def _sort(item_kind: str, body: Mapping[str, Any]) -> str | None:
@@ -703,7 +731,7 @@ async def _refill(conn: AsyncConnection[Any], storage_key: bytes, hub_last: int,
         (hub_last + 1, min(hub, hub_last + REFILL_BATCH)),
     )
     missing = [int(row[0]) for row in await cur.fetchall()]
-    raw = _json(check_item("audit", _alert(GAP, LOST_ALERT, 1)))
+    raw = _json(check_item("audit", lost_item()))
     blobs = [seal_local(storage_key, "outbox", outbox_context(seq, "audit"), raw) for seq in missing]
     await conn.execute(
         "INSERT INTO runner.outbox (origin_seq, item_kind, body_ct)"
@@ -713,6 +741,11 @@ async def _refill(conn: AsyncConnection[Any], storage_key: bytes, hub_last: int,
     await set_state(conn, PUSHED, str(hub_last))
     await settle(conn)
     return len(missing)
+
+
+def lost_item() -> dict[str, Any]:
+    """The body of the audit that stands for one number without an item (`_refill`), always the same."""
+    return _alert(GAP, LOST_ALERT, 1)
 
 
 def _alert(target_id: str, alert: str, value: int) -> dict[str, Any]:

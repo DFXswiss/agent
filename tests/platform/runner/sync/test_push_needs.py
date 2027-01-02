@@ -1523,6 +1523,47 @@ def test_the_first_runtime_of_a_mac_stays_the_first(harness: Harness) -> None:
     run(body)
 
 
+@pytest.mark.parametrize("kind", ["runtime", "session_transition"])
+@pytest.mark.parametrize("restored", [True, False], ids=["restored-to-right-before-it", "the-hub-has-it"])
+def test_what_follows_a_moved_item_is_only_compared(harness: Harness, kind: str, restored: bool) -> None:
+    """The finding of Review 2 of #5531: item 3 is foreign and moved, item 4 stayed, since the hub may have it. Restored
+    to item 3 before the next push, the hub expected just item 4 and stored it, before the one it has to follow."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            await adopt(env)
+            for _ in range(5 if restored else 3):
+                await env.enqueue("metrics", METRICS)
+            await env.sync.pusher.drain()
+            await power_cut(env, keep=2)
+            restart(env)
+            session = uuid()
+            sent = resync.per_tick(combined_runtime(wg_id=uuid()) | {"vm_kind": "mac"})
+            if kind != "runtime":
+                sent = [step(session, state, at) for at, state in enumerate(["working", "idle", "working"])]
+            for item in sent:
+                await env.enqueue(kind, item)
+            if not restored:
+                under_way = [{"origin_seq": number, "item_kind": kind, "body": sent[number - 3]} for number in (4, 5)]
+                assert env.hub.outbox({"items": under_way})[0] == 200
+            async with env.pool.connection() as conn, conn.transaction():
+                await outbox.set_unproven(conn, 5)
+            await env.sync.pusher.push_once()
+            assert "runner.sync item_moved origin_seq=3 to=6\n" in env.log()
+            if restored:
+                restore(env, 3)
+            with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                await env.sync.pusher.drain()
+            assert ("runner.sync range_again from=4 filled=2 others=2\n" in env.log()) is restored
+            await clear_and_drain(env)
+            stored = [item["body"] for item in env.hub.items() if item["item_kind"] == kind][:3]
+            assert stored == (sent if restored else [*sent[1:], sent[0]])
+            number = [item["origin_seq"] for item in env.hub.items() if item["body"] in sent]
+            assert number == ([6, 7, 8] if restored else [4, 5, 6])
+
+    run(body)
+
+
 @pytest.mark.parametrize("leaving", ["hold", "purge_recordings"])
 def test_a_moved_item_that_leaves_the_outbox_is_forgotten(harness: Harness, leaving: str) -> None:
     async def body() -> None:

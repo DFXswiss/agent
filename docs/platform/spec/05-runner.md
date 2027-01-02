@@ -696,6 +696,7 @@ Steps (each idempotent):
   `sync.outbox.step_range` is the only place that decides the numbers: an item of the range keeps its own, or gets one behind the range when the hub proved that it has a foreign one there (`item_moved origin_seq=… to=…`; `outbox_aside` keeps the former numbers of all that moved, and behind the range they stand in the order of these).
   The later items of the range whose order counts stay behind it, because one may need it or replace what it says: the end of an operation comes after its result event and after its `executing`, and the newest state of a session, an operation or a VM stays the last one the hub gets.
   Up to the hub's position the hub compares each of them first, so none it has already goes again under another number, and one that is foreign follows by itself.
+  That push holds a second item no hub can take, so nothing of it is ever stored: a hub restored to right before such an item names its position instead of taking the item before the one it has to follow, and the item moves as well.
   Those behind the hub's position the hub does not have: they move at once (`item_moved … others=…`), also when it is restored to before them later (`range_again … others=…`).
   The order of the kinds the hub adds up (`runtime`, `usage` and `run_usage`, `outbox.COUNTED`) does not count, since each names all it is charged by: they keep their numbers unless they are foreign themselves.
   The exception is the `runtime` of a Mac, whose first item starts a booking or its minimum time: with a foreign one move the later ones of Macs the hub does not have.
@@ -732,6 +733,7 @@ Steps (each idempotent):
   While a range is open, how far the hub is ahead does not matter (`too_far`).
   A runner from before the open range gives a new item a number inside it, so this behaviour raises the runner version (`runner_raises/PR-5531.json`, ADR-1299).
   Three cases stay as they are for every other repaired conflict, and the items are charged twice: after they were sent, a store loses also the commits from before the range was found, or a repair without an open range; or the hub is restored to before the range after its close, the items follow the restored position, and the store then loses that commit too.
+  A fourth one is the running time of a Mac that moved because the hub was restored to before it: a push still under way under its former number that reaches the hub right when it expects that number is charged as well.
   An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
   A conflict of its first measurement alone is none of the item: mostly the hub has the combined item of a late push, and a foreign item there, which leaves the runtime uncharged, cannot be told from it once the receipt is gone.
   After a conflict of several items the last number of that push stands in `runner.sync_state` (`outbox_narrowed`) until the conflict is settled: up to it also a later process sends single items, and asks in the same way for a combined one written less than 30 minutes ago that is answered `replayed` by a hub beyond it.

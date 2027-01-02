@@ -132,6 +132,8 @@ device can therefore neither cause nor avoid a charge.
   Nothing behind that position is sent before the stop, except the steps of a start that go ahead of the outbox (ADR-048): they carry no running time, and the hub stores them under no number.
   So a hub that is not beyond it has no item under a second number, whatever commits the store lost, and after the stop this conflict changes no number any more; the table in `05-runner.md` §2.3 names every state.
   When the hub is restored to before that position in between, the items go again from there under their own numbers, and a number without an item gets an audit that names it as lost, a bounded part of them in one commit, so that no moved item ever takes it.
+  Those that have to follow a moved item move as well instead: the hub is only asked about such an item before it may store it.
+  When a push of a Mac's running time is still under way under the former number and reaches the restored hub right when it expects that number, that time is charged twice.
   When a power cut takes that commit after the operator cleared the stop and items were sent, the hub is beyond the position the store kept: then no item gets another number, each up to the hub's position counts as acknowledged, and the outbox stops again.
   An item not sent before that power cut, or written only after it, may stay uncharged then, which its name in the log tells.
   A store that loses also the commits from before the conflict was found, or any other repair of a conflict after the items were sent, gives them new numbers once more, and they are charged twice.
