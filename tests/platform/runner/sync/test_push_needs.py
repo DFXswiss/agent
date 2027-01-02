@@ -1419,6 +1419,40 @@ def test_of_the_running_time_behind_a_range_and_a_waiting_event_the_last_is_char
     run(body)
 
 
+def test_a_range_closed_by_a_conflict_before_the_event_waits_again_charges_the_last_twice(harness: Harness) -> None:
+    """The same loss without the key: the foreign item 3 meets its conflict again before the runner comes to the two
+    events, and the hub is beyond the range, which closes with the running time under its former numbers."""
+
+    async def body() -> None:
+        async with harness.env() as env:
+            scope, sent = Scope(), [combined_runtime(session_id=uuid()) for _ in range(3)]
+            await behind_two_lost(env)
+            await env.enqueue("runtime", sent[0])
+            charged = book(env)
+            prune_once(env, {3})
+            while "conflict_range" not in env.log():
+                await env.sync.pusher.push_once()
+            for kind, item in (("event", scope.draft()), ("event", scope.draft()), *(("runtime", r) for r in sent[1:])):
+                await env.enqueue(kind, item)
+            steps = Steps(env)
+            await steps.keep()
+            for again in ([], sent[2:]):
+                with pytest.raises(SyncFatal, match="origin_seq_conflict"):
+                    await env.sync.pusher.drain()
+                async with env.pool.connection() as conn:
+                    await outbox.clear_fatal(conn)
+                await env.sync.pusher.drain()
+                assert charged() == expected(*sent, *again)
+                assert env.hub.last == (7 if again else 6)
+                if not again:
+                    await steps.keep()
+                    async with env.pool.connection() as conn:
+                        await conn.execute("DELETE FROM runner.outbox_held")
+                    await put_back(env, steps.kept[0], steps.kept[-1])
+
+    run(body)
+
+
 @pytest.mark.parametrize("updated", [False, True], ids=["older-runner", "updated-again"])
 def test_an_item_an_older_runner_numbers_inside_an_open_range_stays_uncharged(
     harness: Harness, monkeypatch: pytest.MonkeyPatch, updated: bool

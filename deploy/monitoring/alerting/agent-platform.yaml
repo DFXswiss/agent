@@ -2445,9 +2445,9 @@ groups:
           summary: A runner device's outbox has held more than 50 items for 15 minutes
           description: >-
             agent_runner_device_outbox_backlog has stayed above 50, not
-            necessarily with the same items: the hub acknowledges them more
-            slowly than the device writes them or not at all, so session states,
-            events and usage of this device reach it late. Without agent-runner-hub-disconnected
+            necessarily with the same items: the hub acknowledges them too
+            slowly to empty the outbox or not at all, so session states, events
+            and usage of this device reach it late. Without agent-runner-hub-disconnected
             the hub stores the items too slowly, or the runner asks it about an
             item in conflict and the answers come too slowly to prove whose item
             it has: then the runner log repeats runner.sync runtime_asked or

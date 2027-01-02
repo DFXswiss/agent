@@ -747,7 +747,7 @@ Steps (each idempotent):
   With a range open in the store, an event of the range is settled as in the table, and no running time of the range moves because the event moves or waits.
   Running time behind the range gets a lower number when an event, or an item that waits with it, leaves the numbers there.
   When the store loses that commit and the one that closed the range after the items were sent, the hub is beyond the stored position: the range is closed at the hub's position, and all that has a number up to there at that moment counts as acknowledged.
-  Running time that has a number behind it then, because the event now has its key and keeps its own, is sent under that number and charged twice when the hub has it under a lower one.
+  Running time that has a number behind it then is still to be sent, under that number or a lower one it gets later, and is charged twice when the hub has it already.
   The sealed bytes and the numbers are stored before anything is sent, so all of these need a power cut that takes confirmed commits.
   The event itself is not stored twice: the hub knows it by its ID and refuses other bytes under that ID alone.
   An item that met none counts as acknowledged, whatever its age (`runtime_taken … as=unproven`).
