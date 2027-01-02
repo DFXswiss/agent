@@ -1,17 +1,17 @@
 """How long a stopped outdated workgroup VM and a retired golden have kept their disk (ADR-093 addendum PR-5895;
 05-runner.md section 3.6).
 
-`runner.outdated_since` holds the time the runner first saw each of them so (`seen`), kept across restarts: a VM from the
-first pass of the golden switch that found it stopped on an older golden until it runs for its sessions, is current or is
-gone; a golden from the first clean-up pass that found it retired until it is gone (`keep` drops the others). The causes
-of `runner.golden_switch_hold` cannot tell it, since their `since` starts again whenever the cause changes.
+`runner.outdated_since` holds the time the runner first saw each of them so (`seen`), kept across restarts: a VM from
+the first pass of the golden switch that found it stopped on an older golden until it runs for its sessions, is current
+or is gone; a golden from the first clean-up pass that found it retired until it is gone (`keep` drops the others). The
+causes of `runner.golden_switch_hold` cannot tell it, since their `since` starts again whenever the cause changes.
 
 The bound is the hub's `decisions.vm_held_warn_s` (`bound`: one day, the same for every device), by which `agent-runner
 doctor` and the platform overview already judge a held VM: a device has no threshold of its own (rule E-76, ADR-820).
 Without it - an older hub, no device state yet - nothing counts as overdue.
 
-Older than the bound (`overdue`), the switch first does what it still can (`vm.golden_switch`); what stays is a defect and
-is reported: one alert line per VM or golden (`alert_due`: `runner.alert vm_outdated_held`, `runner.alert
+Older than the bound (`overdue`), the switch first does what it still can (`vm.golden_switch`); what stays is a defect
+and is reported: one alert line per VM or golden (`alert_due`: `runner.alert vm_outdated_held`, `runner.alert
 golden_retired_held`) and the metric `agent_runner_device_outdated_held{kind}` (`counts`), which the alert
 `agent-runner-outdated-held` watches as long as it lasts.
 """

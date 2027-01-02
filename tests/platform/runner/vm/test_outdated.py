@@ -1,7 +1,7 @@
-"""U-RUN-vm outdated VMs and goldens keep no disk in silence (`vm.outdated`, ADR-093 addendum PR-5895): a switch that only
-the disk refuses completes, every hold of a stopped outdated VM ends or is reported after the hub's bound, a refusal at a
-session start is logged once per change, and a retired golden older than the bound is reported. Lima is the fake of
-`guests.py`, the store a real PostgreSQL database."""
+"""U-RUN-vm outdated VMs and goldens keep no disk in silence (`vm.outdated`, ADR-093 addendum PR-5895): a switch that
+only the disk refuses completes, every hold of a stopped outdated VM ends or is reported after the hub's bound, a
+refusal at a session start is logged once per change, and a retired golden older than the bound is reported. Lima is
+the fake of `guests.py`, the store a real PostgreSQL database."""
 
 from __future__ import annotations
 
@@ -110,7 +110,7 @@ def test_a_held_vm_is_not_deleted_for_the_disk(harness: Harness) -> None:
     assert [row["id"] for row in harness.live()] == [old.id]
 
 
-# -- the log of a refused replacement -----------------------------------------------------------------------------------
+# -- the log of a refused replacement ------------------------------------------------------------------------------
 
 
 def test_a_repeated_refusal_is_logged_once_per_change_and_never_as_replaced(harness: Harness) -> None:
@@ -134,7 +134,7 @@ def test_a_repeated_refusal_is_logged_once_per_change_and_never_as_replaced(harn
     assert named(harness, "vm.golden_replaced") == []
 
 
-# -- the bound ----------------------------------------------------------------------------------------------------------
+# -- the bound -----------------------------------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(
@@ -162,7 +162,8 @@ def test_what_still_holds_a_vm_after_the_bound_is_reported_once_and_kept(harness
         await manager.golden_switch.run_pass()
         harness.now = NOW + DAY - timedelta(minutes=1)
         await manager.golden_switch.run_pass()
-        early, before = len(named(harness, "alert vm_outdated_held")), await outdated.counts(manager.env.db, harness.now)
+        early = len(named(harness, "alert vm_outdated_held"))
+        before = await outdated.counts(manager.env.db, harness.now)
         for hours in (24, 25, 50):
             harness.now = NOW + timedelta(hours=hours)
             await manager.golden_switch.run_pass()
