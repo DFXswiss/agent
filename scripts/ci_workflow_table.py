@@ -128,10 +128,13 @@ CHECKING = re.compile(
 """The plain form of a check, wherever it stands in a line, also in a quoted text: a refusal is seen, a missed check is
 not. What it does not find `runs_check` reads word by word."""
 TOOL = re.compile(
-    r"[\w-]*lint(?:-cli\d?)?|py\.?test|ruff|mypy|pyright|tox|nox|jest|vitest|cypress|shellcheck|trivy|semgrep|gitleaks"
+    r"[\w-]*lint(?:-cli\d?)?|py\.?test|unittest|ruff|mypy|pyright|tox|nox|jest|vitest|cypress|rspec|shellcheck|trivy"
+    r"|semgrep|gitleaks|(?:lint|tests?)\.(?:sh|py|m?js|ts)"
 )
 """A command that only checks."""
 TOOL_WITH = {
+    "node": {"--test"},
+    "cargo": {"--check"},
     "playwright": {"test"},
     "tsc": {"--noEmit", "-noEmit"},
     "vue-tsc": {"--noEmit", "-noEmit"},
@@ -139,13 +142,24 @@ TOOL_WITH = {
     "black": {"--check"},
 }
 """A command that checks only with one of these words: a plain `tsc` compiles, so it is a build."""
-RUNNERS = {"npm", "pnpm", "yarn", "bun", "go", "cargo", "dotnet", "flutter"}
-TARGETS = {"make", "mvn", "mvnw", "gradle", "gradlew"}
-"""The commands that run the script or target they name; those of `TARGETS` take several."""
+SUBCOMMANDS = {"go", "cargo", "dotnet", "flutter", "deno"}
+TARGETS = {"make", "mvn", "mvnw", "gradle", "gradlew", "turbo", "nx"}
+RUNNERS = {"npm", "pnpm", "yarn", "bun"} | SUBCOMMANDS | TARGETS
+"""The commands that run the script or target they name: those of `TARGETS` several, and for those of `SUBCOMMANDS`
+`run` starts a program, not a script."""
 VALUED = {"-C", "-f", "-F", "-x", "--prefix", "--filter", "--dir", "--cwd", "--workspace", "--exclude-task"}
 """The options of such a command whose next word is a value."""
 TARGET = re.compile(r"(?:type)?checks?|tests?(?:[A-Z]\w*)?|lint|vet|clippy|analyze|verify|e2e")
-SILENT = {"echo", "printf", "rm", "cp", "mv", "mkdir", "cat", "cd", "export", "grep", "git"}
+NO_CHECK = re.compile(r"build|migrate|release|push|seed|start|sync")
+"""The first part of a script whose last part `test` names an environment, as in `build:test`."""
+SILENT = {"echo", "printf", "rm", "cp", "mv", "mkdir", "cat", "cd", "export", "grep", "git"} | {
+    "aws",
+    "curl",
+    "gsutil",
+    "rsync",
+    "scp",
+    "wget",
+}
 """The commands whose words run nothing."""
 IMAGE = {"push", "pull", "tag", "image", "build", "buildx"}
 """The commands of docker that run nothing of what they name."""
@@ -339,11 +353,12 @@ def words_of(line: str) -> list[list[str]]:
 
 def is_target(word: str) -> bool:
     """Whether a script or target checks something: `test:e2e`, `check-deploy`, `test/unit` and `:app:testDebug`, not
-    `deploy:test`, which names an environment."""
+    `deploy:test` or `build:test`, which name an environment."""
     parts = [part for part in re.split(r"[:_.-]", re.split(r"[/$]", word)[0]) if part]
-    return bool(parts) and bool(
-        TARGET.fullmatch(parts[0]) or (TARGET.fullmatch(parts[-1]) and not DEPLOYMENT.search(word))
-    )
+    if not parts or TARGET.fullmatch(parts[0]):
+        return bool(parts)
+    environment = parts[-1] == "test" and NO_CHECK.fullmatch(parts[0])
+    return bool(TARGET.fullmatch(parts[-1])) and not DEPLOYMENT.search(word) and not environment
 
 
 def runs_check(words: list[str]) -> bool:
@@ -357,31 +372,39 @@ def runs_check(words: list[str]) -> bool:
     for at, (word, name) in enumerate(zip(words, names, strict=True)):
         if word in INSTALLING and words[at - 1] not in VALUED and INSTALLERS & set(names[:at]):
             return False
-        if TOOL.fullmatch(name) or (name in TOOL_WITH and TOOL_WITH[name] & set(words[at + 1 :])):
+        if TOOL.fullmatch(name) and words[at + 1 : at + 2] != ["install"]:
             return True
-        if name in RUNNERS | TARGETS and names_target(words[at + 1 :], several=name in TARGETS):
+        if name in TOOL_WITH and TOOL_WITH[name] & set(words[at + 1 :]):
+            return True
+        if name in RUNNERS and names_target(name, words[at + 1 :]):
             return True
         if " " in word and line_checks(word):
             return True  # the script of a shell, as in `sh -c "npx jest"`
     return False
 
 
-def names_target(words: list[str], *, several: bool) -> bool:
+def names_target(runner: str, words: list[str]) -> bool:
     """Whether the arguments of a runner name a script or target that checks something: no option, no value of one, no
-    variable, and nothing after `--` or an installation. What follows a deployment is its argument, as in `npm publish
-    --tag test`; only a command that takes `several` targets may name a check there."""
-    valued = deployed = False
+    variable, and nothing after `--`. What follows the script of a runner is its argument, as in `npm publish --tag
+    test` or `npm run build -w test`; only a command that takes several targets may name a check there."""
+    several = runner in TARGETS
+    valued = script = deployed = False
     for word in words:
-        if valued or word.startswith("-") or "=" in word:
+        if valued or word.startswith(("-", "+")) or "=" in word:
             if word == "--":
                 return False
-            valued = not valued and word in VALUED
+            valued = not valued and (word in VALUED or (word == "-w" and runner == "npm"))
             continue
-        if (TARGET.fullmatch(word) if deployed else is_target(word)) and (several or not deployed):
+        if word == "workspace":
+            valued = True
+            continue
+        if TARGET.fullmatch(word) if deployed else is_target(word):
             return True
-        if word in INSTALLING and not several:
-            return False
         deployed = deployed or DEPLOYMENT.search(word) is not None
+        named = script or word == "build" or (word == "run" and runner in SUBCOMMANDS)
+        if not several and (named or deployed or word in INSTALLING):
+            return False
+        script = word in ("run", "run-script")
     return False
 
 
@@ -399,7 +422,7 @@ def deploying_action(step: Json) -> bool:
 
 
 def checking_action(step: Json) -> bool:
-    uses = TO_TEST.sub("", str(step.get("uses") or "").split("@")[0])
+    uses = str(step.get("uses") or "").split("@")[0]
     return bool(CHECK.search(uses) or CHECKER.search(uses))
 
 
@@ -884,18 +907,35 @@ def spans(run: Json, jobs: list[Json], deploy: list[str]) -> tuple[Json | None, 
     )
 
 
-def listed(names: list[str]) -> str | None:
-    """The pattern of the names GitHub lists a job with, whose name and those of the jobs that call it are given:
-    `<name> / <job>` for a job of a called workflow, `<name> (<value>)` for one of a matrix, and any text for an
-    expression. None for a name that is only an expression: it would name every job, so its time counts as a check."""
+def matrix_values(expression: str, job: Json) -> str | None:
+    """The pattern of the values of `${{ matrix.<key> }}` where the job lists them; None: they are not known."""
+    key = re.fullmatch(r"\$\{\{\s*matrix\.([\w-]+)\s*\}\}", expression)
+    matrix = (job.get("strategy") or {}).get("matrix")
+    if key is None or not isinstance(matrix, dict):
+        return None
+    own, more = matrix.get(key[1]) or [], matrix.get("include") or []
+    if not isinstance(own, list) or not isinstance(more, list):
+        return None
+    values = [*own, *(entry[key[1]] for entry in more if isinstance(entry, dict) and key[1] in entry)]
+    texts = [str(value).lower() if isinstance(value, bool) else str(value) for value in values]
+    if not texts or any("${{" in text for text in texts):
+        return None
+    return f"(?:{'|'.join(map(re.escape, texts))})"
+
+
+def listed(steps: list[tuple[str, Json]], *, any_name: bool = False) -> str | None:
+    """The pattern of the names GitHub lists a job with, given with its name after the jobs that call it: `<name> /
+    <job>` for a job of a called workflow, `<name> (<value>)` for one of a matrix, and for an expression its values or
+    any text. None for a name of which nothing is known, unless `any_name` lets it stand for every name there."""
     any_text = r"(?:(?! / ).)*"
     patterns = []
-    for name in names:
-        parts = re.split(r"\$\{\{.*?\}\}", name)
-        if not "".join(parts).strip():
+    for name, job in steps:
+        texts = [text for text in re.split(r"(\$\{\{.*?\}\})", name) if text]
+        parts = [(matrix_values(text, job) or any_text) if text[:3] == "${{" else re.escape(text) for text in texts]
+        if not any_name and all(part == any_text or not part.strip("\\ ") for part in parts):
             return None
-        patterns.append(any_text.join(map(re.escape, parts)) + rf"(?: \({any_text}\))?")
-    return " / ".join(patterns) + r"(?: / .*)?"
+        patterns.append("".join(parts) + rf"(?: \({any_text}\))?")
+    return " / ".join(patterns) + (r"(?: / .*)?" if steps and "uses" in steps[-1][1] else "")
 
 
 def job_patterns(row: Json, files: dict[str, Json]) -> list[str]:
@@ -903,22 +943,18 @@ def job_patterns(row: Json, files: dict[str, Json]) -> list[str]:
     check is none of them: what cannot be told apart counts as a check."""
     jobs, deploy = jobs_in(files, row["files"]), row.get("deploy_jobs", [])
 
-    def names(path: str) -> list[str]:
-        return [str(beside[name].get("name", name)) for name, beside in resolve(path, jobs, files) or []]
+    def steps(path: str) -> list[tuple[str, Json]]:
+        found = resolve(path, jobs, files) or []
+        return [(str(beside[name].get("name", name)), beside[name]) for name, beside in found]
 
     checks = [
-        listed(names(path))
+        listed(steps(path), any_name=True)
         for path in check_paths(jobs, files, deploy)
         if not any(one.startswith(f"{path}/") for one in deploy)  # a caller whose other jobs cannot be read
     ]
-    known = "|".join(pattern for pattern in checks if pattern)
-    found = []
-    for path in deploy:
-        pattern = listed(names(path)) if names(path) else None
-        if pattern is None or (None in checks and "${{" in "".join(names(path))):
-            continue
-        found.append((rf"(?!(?:{known})$)" if known else "") + pattern)
-    return found
+    known = rf"(?!(?:{'|'.join(filter(None, checks))})$)" if checks else ""
+    patterns = [listed(steps(path)) for path in deploy if steps(path)]
+    return [known + pattern for pattern in patterns if pattern]
 
 
 def check_paths(jobs: dict[str, Json], files: dict[str, Json], deploy: list[str], above: str = "") -> list[str]:

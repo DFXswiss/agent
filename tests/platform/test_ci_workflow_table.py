@@ -223,6 +223,7 @@ def test_brackets_need_a_job_that_deploys() -> None:
         ("deploy", {"uses": "aquasecurity/trivy-action@v1"}, False),
         ("deploy", {"uses": "wagoid/commitlint-github-action@v6"}, False),
         ("deploy", {"uses": "ludeeus/action-shellcheck@v2"}, False),
+        ("deploy", {"uses": "o/deploy-test-action@v1"}, False),
         ("deploy", {"uses": "actions/checkout@v4"}, True),
     ],
 )
@@ -289,6 +290,19 @@ def test_a_job_is_a_deployment_by_what_it_does(name: str, step: dict[str, Any], 
         "npm run test.unit",
         "npm run test${{ matrix.suffix }}",
         "npx jest-cli",
+        "turbo run test",
+        "turbo run build lint",
+        "npm run build:check",
+        "cargo xtask test",
+        "nx run-many -t test",
+        "deno test",
+        "cargo +nightly test",
+        "cargo fmt --check",
+        "node --test",
+        "python -m unittest",
+        "bundle exec rspec",
+        "./scripts/lint.sh",
+        "npm run ci:test",
     ],
 )
 def test_a_command_that_tests_or_lints_is_a_check(line: str) -> None:
@@ -324,6 +338,15 @@ def test_a_command_that_tests_or_lints_is_a_check(line: str) -> None:
         "yarn deploy test",
         "dotnet publish -o test",
         "make deploy test-env",
+        "npm run build:test",
+        "npm run migrate:test",
+        "make build-test",
+        "npm run build -w test",
+        "npm -w test run build",
+        "yarn workspace test deploy",
+        "cargo build --target test",
+        "npx cypress install",
+        "aws s3 cp dist s3://b/eslint",
     ],
 )
 def test_a_command_that_only_names_a_check_is_none(line: str) -> None:
@@ -395,8 +418,9 @@ def test_the_measurement_keeps_the_tests_of_a_called_workflow_apart() -> None:
 
 
 def test_a_job_that_could_be_a_check_by_its_name_counts_as_one() -> None:
-    def deployed(check: str, deploy: str, name: str) -> bool:
-        inner = {"jobs": {"test": {"name": check}, "push": {"name": deploy}}}
+    def deployed(check: str, deploy: str, name: str, matrix: Any = None) -> bool:
+        strategy = {"strategy": {"matrix": matrix}}
+        inner = {"jobs": {"test": {"name": check, **strategy}, "push": {"name": deploy}}}
         files = {"x.yml": {"jobs": {"ship": {"uses": "./.github/workflows/in.yml"}}}, "in.yml": inner}
         patterns = m.job_patterns({"files": ["x.yml"], "deploy_jobs": ["ship/push"]}, files)
         return any(re.fullmatch(pattern, f"ship / {name}") for pattern in patterns)
@@ -406,7 +430,29 @@ def test_a_job_that_could_be_a_check_by_its_name_counts_as_one() -> None:
     assert deployed("Run tests", "Run ${{ matrix.target }}", "Run web")
     # the check may have any name, so a name that is not fixed proves nothing
     assert not deployed("${{ matrix.name }}", "Run ${{ matrix.target }}", "Run web")
-    assert deployed("${{ matrix.name }}", "Deploy", "Deploy")
+    assert not deployed("${{ matrix.name }}", "Deploy", "Deploy")
+    assert not deployed("${{ matrix.name }}", "Deploy", "Deploy", {"name": "${{ fromJSON(inputs.names) }}"})
+    assert not deployed("${{ matrix.name }}", "Deploy", "Deploy", {"name": ["unit"], "include": [{"name": "Deploy"}]})
+    # the matrix lists the names, and the deployment has none of them
+    assert deployed("${{ matrix.name }}", "Deploy", "Deploy", {"name": ["unit", "e2e"], "include": [{"os": "arm"}]})
+
+
+def test_a_check_of_any_name_is_told_apart_from_a_deployment_elsewhere() -> None:
+    checks = {"jobs": {"any": {"name": "${{ inputs.name }}"}}}
+    files = {
+        **CALLED,
+        "qa.yml": checks,
+        "x.yml": {
+            "jobs": {
+                "qa": {"name": "QA", "uses": "./.github/workflows/qa.yml"},
+                "ship": {"name": "Ship", "uses": "./.github/workflows/release.yml"},
+                "top": {"name": "${{ inputs.name }}"},
+            }
+        },
+    }
+    patterns = m.job_patterns({"files": ["x.yml"], "deploy_jobs": ["ship/push"]}, files)
+    jobs = [job("QA / Push", T0, T90), job("Ship / test", T0, T90), job("Push", T0, T90), job("Ship / Push", T90, T300)]
+    assert m.spans(run(0, "push", "main"), jobs, patterns) == ([0, "push", T0, T90], [0, "push", T90, T300])
 
 
 def test_a_build_is_exempt_when_the_job_that_waits_for_it_calls_a_named_deployment() -> None:
@@ -719,18 +765,20 @@ def test_the_action_runs_the_script_of_its_own_commit_and_no_code_of_the_checkou
 
 def test_a_job_of_a_called_workflow_or_a_matrix_is_known_by_its_name() -> None:
     jobs = [job("Deploy app / push", T0, T90), job("Deploy app (arm)", T90, T300), job("Deploy apples", T0, T90)]
-    assert m.spans(run(1, "push", "main"), jobs, [m.listed(["Deploy app"])]) == (
+    assert m.spans(run(1, "push", "main"), jobs, [m.listed([("Deploy app", {"uses": "x"})])]) == (
         [1, "push", "2027-01-01T10:00:01Z", T90],
         [1, "push", T0, T300],
     )
 
 
 def test_an_expression_in_the_name_of_a_deployment_job_stands_for_any_text() -> None:
-    pattern = m.listed(["Deploy ${{ matrix.app }} (${{ matrix.os }})"])
+    pattern = m.listed([("Deploy ${{ matrix.app }} (${{ matrix.os }})", {})])
     assert re.fullmatch(pattern, "Deploy web (linux/arm64)")
     assert not re.fullmatch(pattern, "Test web (linux/arm64)")
-    # such a name alone would name every job, so its time counts as a check
-    assert m.listed(["${{ matrix.name }}"]) is None
+    # such a name alone would name every job, so its time counts as a check, unless the matrix lists its values
+    assert m.listed([("${{ matrix.name }}", {})]) is None
+    pattern = m.listed([("${{ matrix.name }}", {"strategy": {"matrix": {"name": ["Web", True]}}})])
+    assert [name for name in ("Web", "true", "Test") if re.fullmatch(pattern, name)] == ["Web", "true"]
     row = {"files": ["x.yml"], "deploy_jobs": ["deploy", "gone"]}
     assert m.job_patterns(row, {"x.yml": {"jobs": {"deploy": {"name": "${{ matrix.name }}"}}}}) == []
 
