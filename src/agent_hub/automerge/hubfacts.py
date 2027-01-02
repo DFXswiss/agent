@@ -5266,16 +5266,13 @@ def _wake_merges(*, waited: bool) -> None:
         basewait.moved()
 
 
-LINK_STATES_JOB = "contexts.link_states"
-"""The job that stores what the rows of linked pull requests show (`agent_hub.contexts.linkstates.JOB`; that area
-imports auto-merge)."""
-
-
 def _wake_link_states(built: Built | None) -> None:
-    """Wake `LINK_STATES_JOB` for the kept facts of a pull request from a fork: the row of its link then says that the
-    hub starts no checks for it (`PR-LINK-FORK`)."""
+    """Begin the pass of the stored states (`agent_hub.contexts.linkstates`) for the kept facts of a pull request from a
+    fork: the row of its link then says that the hub starts no checks for it (`PR-LINK-FORK`)."""
+    from agent_hub.contexts import linkstates  # noqa: PLC0415 - that area imports auto-merge
+
     if built is not None and built.facts.get("fork") is True:
-        wake(LINK_STATES_JOB)
+        linkstates.wake()
 
 
 async def _build_one(context: Any, read: AppRead, org_of: Mapping[UUID, UUID], state: _Pass, job: _Job, *,
