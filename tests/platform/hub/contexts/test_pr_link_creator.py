@@ -354,10 +354,8 @@ def adoption(ops: Ops) -> tuple[str, str]:
 
 def outcomes(ops: Ops) -> list[tuple[Any, ...]]:
     """The audited outcomes of the pull request, with the task each was booked for."""
-    return ops.desk.rows(
-        "SELECT task_id::text, detail->>'outcome' FROM hub.audit WHERE action = 'pr.outcome' AND target_id = %s",
-        tag(1),
-    )
+    query = "SELECT task_id::text, detail->>'outcome' FROM hub.audit WHERE action = 'pr.outcome' AND target_id = %s"
+    return list(ops.desk.rows(query, tag(1)))
 
 
 def debts(ops: Ops) -> tuple[int, int]:

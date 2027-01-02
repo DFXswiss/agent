@@ -508,7 +508,7 @@ def test_a_find_stored_while_a_caller_waits_is_left_to_the_next_one(store_dsn: s
                 await w.store(older, "succeeded", {"number": 8, "id": 80, **waiting})
                 second = asyncio.create_task(settle())
                 await until_waiting(w, 2)
-            assert await asyncio.wait_for(asyncio.gather(first, second), 10) == [1, 1]
+            assert list(await asyncio.wait_for(asyncio.gather(first, second), 10)) == [1, 1]
             assert len(await w.creators()) == 2
 
     asyncio.run(main())
