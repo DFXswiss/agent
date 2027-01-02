@@ -551,7 +551,8 @@ class Turns:
     async def _end(self, child: LocalSession, going: set[str]) -> bool:
         """Stop the child while no job starts for the sessions `going` that end with it (`WorkVms.end_begins`, in one
         step with the look of `_ends_with`); they may start one again only once the child's row, locked and read as it
-        was committed last, says that it stays (`workvm.records.staying`). A stop that failed or that its guest did not
+        was committed last, says that it stays (`workvm.records.staying`). The rows of their work VMs say so before the
+        stop, for a restart of the daemon (`WorkVms.end_marks`); without that nothing is stopped. A stop that failed or that its guest did not
         confirm yet leaves the child `stopping`: it ends. When the row could not be read, the slot pass of the work VMs
         reads it (`WorkVms.end_unsure`)."""
         vms = self._work_vms()
@@ -561,6 +562,7 @@ class Turns:
 
         vms.end_begins(child.task_id, going)
         try:
+            await vms.end_marks(child.task_id, going)
             return await stop_session(self.env, child.id)
         finally:
             try:

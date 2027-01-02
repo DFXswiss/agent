@@ -43,7 +43,7 @@ from agent_runner.workvm.placed_source import Party, PlacedShell, PlacedSource
 from agent_runner.workvm.records import WorkVm
 from agent_runner.workvm.work_cap import Cap
 
-from .kit import ORG, SESSION, START, TASK, WG, World, session
+from .kit import CHILD, ORG, SESSION, START, TASK, WG, World, session
 from .test_remote_calls_stream import PLACEMENT, A, B
 from .test_remote_calls_stream import Hub as Sockets
 from .test_remote_processes import ECHO, Program
@@ -1008,6 +1008,32 @@ def test_a_vm_whose_session_ended_ends_with_it(world: World) -> None:
 
     ended, hub = world.run(body)
     assert (ended, hub.asked, hub.cancelled) == ([ID], [], [(PLACEMENT, "session_ended")])
+
+
+def test_a_hold_for_a_job_keeps_no_placed_vm_whose_session_ended(world: World) -> None:
+    """ADR-093 addendum PR-5764: a child of the task ends for a move and a job runs in the task VM elsewhere. The hub
+    ends the placement with the session that requested it, so the pass ends the VM all the same, and the hold ends with
+    the next slot pass."""
+    live_session(world)
+
+    async def body(vms: WorkVms) -> tuple[list[str], HubSide]:
+        hub = HubSide()
+        placed = wire(world, vms, hub)
+        await recorded(vms)
+        arguments = {"cpus": 4, "command": "sleep 600", "sync": "none", "wait_seconds": 0}
+        await vms.call(None, session(), "workvm_exec", arguments)
+        vms.end_begins(TASK, {CHILD})
+        await vms.end_marks(TASK, {CHILD})
+        live_session(world, "stopped")
+        ended = await placed.settle(vms)
+        assert vms.ending == {CHILD: TASK}
+        await vms.slot_pass()
+        assert vms.ending == {}
+        return ended, hub
+
+    ended, hub = world.run(body)
+    assert (ended, hub.cancelled) == ([ID], [(PLACEMENT, "session_ended")])
+    assert rows(world) == [("deleted", "session_ended", PLACEMENT, False)]
 
 
 def test_after_a_restart_a_start_and_a_run_vm_of_the_old_daemon_end(world: World) -> None:

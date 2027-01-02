@@ -537,6 +537,7 @@ class _Vms:
         vms = object.__new__(WorkVms)
         vms.runs, vms.starting, vms.queue, vms.hub_calls = {}, {}, [], {}
         vms.job_calls, vms.calls, vms.ending, vms.unsure = Counter(), Counter(), {}, {}
+        vms.marking = asyncio.Lock()
         vms.deps = SimpleNamespace(db=env.pool, log=self.logs.append)  # type: ignore[assignment]
 
         async def for_scope(_db: Any, *, task_id: str, session_id: str | None) -> Any:
@@ -952,6 +953,41 @@ def test_the_sessions_of_an_end_that_did_not_begin_may_start_jobs_again(
             assert await release(str(row.vm_id), [child]) == {child: False}
         # one that is `stopping` ends all the same
         assert work.vms.ending == ({child: row.task_id} if outcome == "unconfirmed" else {})
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("written", [True, False])
+def test_the_work_vms_keep_the_hold_before_anything_is_stopped(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, written: bool
+) -> None:
+    """ADR-093 addendum PR-5764: a daemon that restarts after the stop finds the hold on the rows of the work VMs. When
+    the store does not take it, nothing is stopped and the sessions may start jobs again."""
+    from agent_runner.workvm import records  # noqa: PLC0415
+
+    async def body(env: Any) -> None:
+        found = await setup(env)
+        _parent, child, _first = await resting(found)
+        row = await found.stored(child)
+        grand = await grandchild(found, child)
+        work = _Vms(env, monkeypatch)
+        marked: list[tuple[str, set[str], str]] = []
+
+        async def mark(_db: Any, task_id: str, session_ids: Any) -> None:
+            marked.append((task_id, set(session_ids), (await found.stored(child)).state))
+            if not written:
+                raise RuntimeError("store")
+
+        monkeypatch.setattr(records, "mark", mark)
+        release = found.controller.turns.release
+        if written:
+            assert await release(str(row.vm_id), [child]) == {child: True}
+        else:
+            with pytest.raises(RuntimeError, match="store"):
+                await release(str(row.vm_id), [child])
+            assert work.vms.ending == {}
+        assert marked == [(row.task_id, {child, grand}, "suspended")]
+        assert (await found.stored(child)).state == ("stopped" if written else "suspended")
 
     run(rig, body)
 
