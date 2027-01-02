@@ -12,7 +12,8 @@ stand in `EXCEPTIONS` with their reason; every entry names a command that exists
 end the account run last (`LAST`); the ones that take the account's only organization run for an agent alone
 (`ALONE`). An example that renames what later examples name is undone right after it
 (`RESTORE`). The commands of `LIVE_SESSION` get a live session of the account for `<session_id>`, the ones of `OWN_FORM`
-a value of their own form for the placeholder it names. The hub's limit of an agent is lifted, so no example is only
+a value of their own form for the placeholder it names, the ones of `OWN_STDIN` a text of their own form on stdin and
+the ones of `OWN_FILE` the file they name. The hub's limit of an agent is lifted, so no example is only
 refused with `429 rate_limited`. The examples run in `PARTS` tests, each on a hub and account of its own, a group of
 commands whole in one part (`parts`).
 """
@@ -89,9 +90,13 @@ LAST = ("task view delete", "task close", "wg archive", "member remove", "org le
 RESTORE = {
     "task view rename": 'agent-platform task view rename --org <org_id> --view "Security list" --name Security',
 }
-# Commands whose example waits for a device's answer for its default `--wait` (60 s), which the device double never
-# gives: the wait is cut to one second, as a written `--wait` is (the wait itself is not under test).
-SHORT_WAIT = ("mac restore",)
+# Commands whose example waits for a device for its default `--wait` (`mac restore` 60 s for its answer, `browser open`
+# 600 s until the sandbox's session has one), which the device double never gives: the wait is cut to one second, as a
+# written `--wait` is (the wait itself is not under test).
+SHORT_WAIT = ("mac restore", "browser open")
+# The longest default `--wait` in seconds a command outside `SHORT_WAIT` may have: a longer one could use up the time
+# limit of a whole part.
+LONGEST_WAIT = 60
 # Commands whose `<session_id>` is the live session of the account (`live_session`), not a well-formed unknown one:
 # the hub refuses an unknown agent of a booking as `request_invalid` (`agent_hub.macbooking.routes`). The other
 # examples keep an unknown session, which they refuse on the merits.
@@ -106,6 +111,10 @@ OWN_FORM = {
     "monitor list": {"<next_before>": CURSOR},
     "community mutes": {"<next_before>": CURSOR},
 }
+# Commands whose redirected file has a form of its own, unlike a prompt: its text, put in for `STDIN_TEXT`.
+OWN_STDIN = {"browser run": '[{"do": "navigate", "url": "https://example.com"}]'}
+# Commands whose example reads a file of this computer by its name: the test writes it and puts its path in.
+OWN_FILE = {"browser upload": "report.pdf"}
 REFUSED = {"invalid_argument", "internal"}
 # `rate_limited`: the example did not run (the test lifts the agent's limit, so it never is a refusal on the merits)
 HUB_REFUSED = {"request_invalid", "invalid_argument", "internal", "rate_limited"}
@@ -200,9 +209,15 @@ def test_the_examples_name_commands_and_the_exceptions_exist() -> None:
     assert set(ALONE) <= set(found) - set(EXCEPTIONS) - set(LAST)
     assert set(RESTORE) <= set(found) - set(EXCEPTIONS) - set(LAST)
     assert all(name in found and "--wait" not in found[name] for name in SHORT_WAIT)
+    # a command that waits long by default is named here, before its example uses up the time of its part
+    waits = {name: parser.get_default("wait") for name, parser in lookup.walk(cli.build_parser())}
+    long = {name for name, wait in waits.items() if isinstance(wait, int | float) and wait > LONGEST_WAIT}
+    assert {name for name in long - set(EXCEPTIONS) if "--wait" not in found[name]} <= set(SHORT_WAIT)
     assert all(name in found and "<session_id>" in found[name] for name in LIVE_SESSION)
     assert set(OWN_FORM) <= set(found) - set(EXCEPTIONS)
     assert all(placeholder in found[name] for name, values in OWN_FORM.items() for placeholder in values)
+    assert all(" < " in found[name] for name in OWN_STDIN)
+    assert all(f" {file}" in found[name] for name, file in OWN_FILE.items())
     # every command that runs is in exactly one part, a group of commands in one part, `LAST` at the end of its part
     made = parts()
     assert len(made) == PARTS
@@ -357,6 +372,11 @@ def test_every_example_runs_against_the_real_hub(real: RealHub, monkeypatch: pyt
             if name in LIVE_SESSION:
                 put = {**put, "<session_id>": values["live session"]}
             argv, stdin = split(example, {**put, **OWN_FORM.get(name, {})})
+            stdin = OWN_STDIN.get(name, stdin)
+            if name in OWN_FILE:
+                file = real.root / OWN_FILE[name]
+                file.write_bytes(b"An example file.")
+                argv = [str(file) if word == file.name else word for word in argv]
             if name in SHORT_WAIT:
                 argv = [*argv, "--wait", "1"]
             if name == "recover":  # the code of an agent alone: its account moves to this computer
