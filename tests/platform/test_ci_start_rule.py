@@ -7521,8 +7521,9 @@ def test_without_the_web_check_step_the_pin_fails() -> None:
 WEB_STATIC_STEP_RUN = "make -j4 --output-sync=target PYTHON=python3 platform-static-web"
 """Four workers for independent checks: one after the other they took 120 s on GitHub and pushed `check` to 326 s."""
 WEB_STATIC_RECIPES = {
-    "platform-static-web-lint": ("\tcd web && ./node_modules/.bin/eslint . --max-warnings 0",),
-    "platform-static-web-format": ("\tcd web && ./node_modules/.bin/prettier --check .",),
+    # the files of both: every one, or those the branch changed since `WEB_BASE` (tests/platform/test_web_lint.py)
+    "platform-static-web-lint": ("\t$(PYTHON) scripts/web_lint.py eslint",),
+    "platform-static-web-format": ("\t$(PYTHON) scripts/web_lint.py prettier",),
     "platform-static-web-types": ("\tcd web && npm run typecheck",),
     "platform-static-e2e-js": (
         "\tln -sfn ../../web/node_modules $(E2E)/node_modules",
