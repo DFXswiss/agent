@@ -448,6 +448,16 @@ describe('the auto-merge of a linked pull request', () => {
       expect(elsewhere!.getByTestId('pulls.auto-merge.held.link')).toHaveAttribute('data-link', 'other_workgroup');
     });
 
+    it('names nobody where the hub does not say who set a link of another workgroup', async () => {
+      const t = await taskWorld();
+      const row = await sealedRow(t, { task: TASK, ref: REF });
+      const held = { ...setOff(t.ada.id), link: 'other_workgroup', by: null, task_id: null };
+      await tab(t, [{ ...row, auto_merge: NO_STATE, auto_merge_held: held }]);
+      const line = opened().getByTestId('pulls.auto-merge.held');
+      expect(line).toHaveTextContent(/^set in another workgroup, \S/);
+      expect(line).toHaveAttribute('data-by', '');
+    });
+
     it('says that the task is closed, also with the default setting', async () => {
       const t = await taskWorld();
       const row = await sealedRow(t, { task: TASK, ref: REF });

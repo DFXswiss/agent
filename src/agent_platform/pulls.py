@@ -460,7 +460,8 @@ def valid_held(value: object) -> dict[str, Any] | None:
         return None
     if kind == "off" and not (
         value["link"] in tuple(HELD_LINKS)
-        and is_uuid7(value["by"])
+        # a support person is not told who set a link of another workgroup
+        and (is_uuid7(value["by"]) or (value["by"] is None and value["link"] == "other_workgroup"))
         and value["via"] in (None, "person", "session")
         # only a link of another workgroup names no task
         and (value["task_id"] is None if value["link"] == "other_workgroup" else is_uuid7(value["task_id"]))
@@ -484,7 +485,8 @@ def _held_text(held: dict[str, Any], *, task: str | None, pull: Pull | None, nam
         return f" - its task is closed since {_read_time(held['at'])}{last}; the hub merges only for an open task"
     whose = HELD_LINKS[held["link"]].format(task=held["task_id"])
     acted = {"person": "", "session": " through a session", None: ""}[held["via"]]
-    text = f" - {whose} was set off by {name or held['by']}{acted} on {_read_time(held['at'])}{last}"
+    by = "" if held["by"] is None else f" by {name or held['by']}"
+    text = f" - {whose} was set off{by}{acted} on {_read_time(held['at'])}{last}"
     if held["link"] == "other_workgroup":
         return f"{text}; a person who may write in that workgroup takes it back there"
     if task is None or pull is None:
@@ -639,7 +641,7 @@ def _with_holders(account: Account, links: list[dict[str, Any]]) -> None:
     organization; a person they do not name stays the ID. Nothing is read where no `off` holds a link."""
     for link in links:
         held = link["auto_merge_held"]
-        if held is None or held["kind"] != "off" or link["repo"] is None:
+        if held is None or held["kind"] != "off" or held["by"] is None or link["repo"] is None:
             continue
         name = account.names(str(link["org_id"])).members.get(held["by"])
         pull = (str(link["repo"]), int(link["number"]))

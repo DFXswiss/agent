@@ -16,8 +16,14 @@ addendum of 2027-01-02): the field `auto_merge_held` of a link's answer.
 the stop of an older head. A link that ended, is merged, or whose order is open has none of them: its view says what it
 is. Any other wait says its reason in the view.
 
-The job `contexts.link_states` stores the field with the rest of a row (KONZEPT E-101), so no request works it out. It
-decides nothing: a merge reads `store.PULL_OFF` and its siblings.
+The job `contexts.link_states` stores the field with the rest of a row (KONZEPT E-101). It alone reads who set an `off`
+and since when a task is closed: a request that stores a row asks `shown` without `read_holders`, which runs
+neither statement, keeps what the row said where that still holds, and leaves the rest to the pass it wakes
+(`linkstates`, "A change of a request"). The field decides nothing: a merge reads `store.PULL_OFF` and its siblings.
+
+**Who reads the person** (`for_reader`): whose `off` another workgroup's link has, a member learns as the person and the
+time, like every member's name. A support person reads a released workgroup without being a member (ADR-096) and learns
+only that another workgroup's link holds it, and when: `by` is null there.
 
 **Which `off`** (`_HOLDERS`): several links may hold one pull request. The own one is named first, then the newest
 of the same workgroup, which the person who reads it can take back, then any one of another workgroup. The rows are
@@ -35,11 +41,14 @@ import psycopg
 from agent_hub.automerge import rulesrelease, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.merging import requests as merge_requests
+from agent_hub.orgs import rights
 
 Connection = psycopg.Connection[Any]
 Place = tuple[int, str]
 """A link of the workgroup: `(epoch, tag)`."""
 Held = dict[str, Any]
+FIELD = "auto_merge_held"
+ELSEWHERE = "other_workgroup"
 
 _ROWS = (
     store.CORE_PULL.format(link="l")
@@ -118,13 +127,16 @@ def held_of(
     return None
 
 
-def shown(connection: Connection, wg: UUID, keys: Iterable[Place]) -> dict[Place, dict[str, Any]]:
+def shown(
+    connection: Connection, wg: UUID, keys: Iterable[Place], *, read_holders: bool = True
+) -> dict[Place, dict[str, Any]]:
     """`auto_merge` of each link `(epoch, tag)` of the workgroup that exists, and `auto_merge_held` where something
     holds it that `auto_merge` does not say: the statement of `store.views`, and one more for the links set `off` and
-    one for those of a closed task, only where there are any."""
+    one for those of a closed task, only where there are any. Without `read_holders` (a request) neither of these two
+    runs, and only the head that waits for a release is named, which the links' own statement says."""
     found = store.links(connection, ((str(wg), epoch, tag) for epoch, tag in keys))
     views = {(epoch, tag): (link, store.view(link)) for (_wg, epoch, tag), link in found.items()}
-    kinds = {place: _kind(link, view) for place, (link, view) in views.items()}
+    kinds = {place: _kind(link, view) if read_holders else None for place, (link, view) in views.items()}
     off = [place for place, kind in kinds.items() if kind == "off"]
     holders: dict[Place, tuple[Any, ...]] = {}
     if off:
@@ -136,5 +148,18 @@ def shown(connection: Connection, wg: UUID, keys: Iterable[Place]) -> dict[Place
     answer: dict[Place, dict[str, Any]] = {}
     for place, (link, view) in views.items():
         held = held_of(link, view, holders, closed)
-        answer[place] = {"auto_merge": view, **({} if held is None else {"auto_merge_held": held})}
+        answer[place] = {"auto_merge": view, **({} if held is None else {FIELD: held})}
     return answer
+
+
+def for_reader(connection: Connection, user: UUID, rows: Iterable[tuple[UUID, dict[str, Any]]]) -> None:
+    """Take the person out of `auto_merge_held` of the answered links `rows`, each with its workgroup, where the `off`
+    is another workgroup's and `user` reads the link's workgroup only under a support release (module docstring, "Who
+    reads the person"). One statement, only where such an `off` is among the rows."""
+    far = [(wg, row) for wg, row in rows if (row.get(FIELD) or {}).get("link") == ELSEWHERE]
+    if not far:
+        return
+    own = rights.own_wgs(connection, user, list({wg for wg, _row in far}))
+    for wg, row in far:
+        if wg not in own:
+            row[FIELD] = {**row[FIELD], "by": None}

@@ -56,7 +56,7 @@ from agent_hub.audit.chain import StoredAudit
 from agent_hub.audit.readwait import Waiting
 from agent_hub.audit.recorder import unchanged
 from agent_hub.automerge import asked as merge_asked
-from agent_hub.automerge import hubdecide, metrics
+from agent_hub.automerge import holding, hubdecide, metrics
 from agent_hub.automerge import store as automerge
 from agent_hub.automerge.models import ReportModel
 from agent_hub.cicontrol import waits
@@ -771,6 +771,7 @@ def _pr_link(context: HubContext, user: UUID, wg: UUID, epoch: int, tag: str) ->
         found = store.pr_link(connection, wg, epoch, tag)
         # the stored state and what the platform keeps of the link; the device route of CI-02 answers the row without it
         found.update(store.states(connection, wg, [(epoch, tag)])[(epoch, tag)])
+        holding.for_reader(connection, user, [(wg, found)])
         return found
 
     return snapshot.read(context.pool, work)  # a link removed between the two reads is not_found, not half a row
@@ -811,7 +812,7 @@ def _pr_links(
 ) -> dict[str, Any]:
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
-        return store.list_links(
+        answer = store.list_links(
             connection,
             wg,
             task_id=None if task is None else UUID(task),
@@ -823,6 +824,8 @@ def _pr_links(
             total=total,
             first_people=people,
         )
+        holding.for_reader(connection, user, ((wg, row) for row in answer["items"]))
+        return answer
 
     return snapshot.read(context.pool, work)  # the rows and the figures of one pass of the job
 
@@ -1395,10 +1398,13 @@ def _involvement(
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         now, online_seconds = context.clock(), context.config.device_online_seconds
         if page is None:
-            return involvement.read(connection, wg, epoch, tag, now=now, online_seconds=online_seconds)
-        place = (wg, epoch, tag)
-        part = took_part.read(connection, [place], page, now=now, online_seconds=online_seconds)
-        return {**part.answers.get(place, involvement.EMPTY), **part.extra()}
+            answer = involvement.read(connection, wg, epoch, tag, now=now, online_seconds=online_seconds)
+        else:
+            place = (wg, epoch, tag)
+            part = took_part.read(connection, [place], page, now=now, online_seconds=online_seconds)
+            answer = {**part.answers.get(place, involvement.EMPTY), **part.extra()}
+        holding.for_reader(connection, user, [(wg, answer["link"] or {})])
+        return answer
 
     if page is not None:  # one snapshot for the page and its total
         return snapshot.read(context.pool, work)

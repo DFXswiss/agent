@@ -304,7 +304,9 @@ RELEASE_COMMAND = f"agent-platform pr release-rules --repo Octo/Repo --pr 5 --he
 
 def test_valid_held() -> None:
     elsewhere = {**SET_OFF, "link": "other_workgroup", "task_id": None}
-    for right in (SET_OFF, {**SET_OFF, "via": None, "link": "other", "reason": None}, elsewhere, CLOSED, RELEASE):
+    unnamed = {**elsewhere, "by": None}  # a support person is not told who set a link of another workgroup
+    other = {**SET_OFF, "via": None, "link": "other", "reason": None}
+    for right in (SET_OFF, other, elsewhere, unnamed, CLOSED, RELEASE):
         assert pulls.valid_held(right) == right
     for wrong in (
         None,
@@ -316,6 +318,7 @@ def test_valid_held() -> None:
         {**SET_OFF, "extra": 1},
         {key: value for key, value in SET_OFF.items() if key != "by"},
         {**SET_OFF, "by": "Alice"},
+        {**SET_OFF, "by": None},
         {**SET_OFF, "at": "soon"},
         {**SET_OFF, "via": "agent"},
         {**SET_OFF, "link": "x"},
@@ -350,6 +353,12 @@ def test_valid_held() -> None:
             {"task": TASK, "pull": PULL},
             f" - a link of the pull request in another workgroup was set off by {PERSON} on 2027-01-02 00:51 UTC; a"
             " person who may write in that workgroup takes it back there",
+        ),
+        (
+            {**SET_OFF, "link": "other_workgroup", "by": None, "task_id": None, "reason": None},
+            {"task": TASK, "pull": PULL},
+            " - a link of the pull request in another workgroup was set off on 2027-01-02 00:51 UTC; a person who may"
+            " write in that workgroup takes it back there",
         ),
         # a link whose pull request the tool cannot open names no command
         (

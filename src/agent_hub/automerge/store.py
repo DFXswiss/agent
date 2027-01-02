@@ -3078,8 +3078,10 @@ def set_link(
     person's setting"): the device may have merged it already, so it is never ordered again and its outcome is taken
     when reported - `merged` ends auto-merge of the link, a refusal or an outdated attempt starts it afresh then. The
     same setting and conditions of a link that holds none of these (or whose attempt was restarted already) change
-    nothing. A `session` (an agent whose pairing belongs to a session, ADR-695 section 1) may only set `off` without
-    conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing.
+    nothing - except that a person who sets what a session had set confirms it, which is recorded like a change: who,
+    when and through what. A session that repeats a person's setting changes nothing. A `session` (an agent whose
+    pairing belongs to a session, ADR-695 section 1) may only set `off` without conditions - anything else is
+    `403 mode_needs_instruction`, as a session's working mode - and restarts nothing.
     Who set it is `set_by`, the person a session acts for too; `set_via` and the audit's `via` say which of the two.
     A person's `on` or `inherit` also takes back the `off` of every other link of the same pull request in the
     workgroup (`_TAKE_BACK`), each audited as that link's setting: an `off` holds for the pull request
@@ -3102,7 +3104,7 @@ def set_link(
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))  # the report's order (module)
     key: Key = (str(wg), epoch, tag)
     stored = connection.execute(
-        "SELECT setting, conditions FROM hub.pr_link_auto_merge WHERE wg_id = %s AND epoch = %s AND tag = %s"
+        "SELECT setting, conditions, set_via FROM hub.pr_link_auto_merge WHERE wg_id = %s AND epoch = %s AND tag = %s"
         " FOR UPDATE",
         key,
     ).fetchone()
@@ -3110,7 +3112,8 @@ def set_link(
     if conditions is None:  # none sent: the stored conditions stay (none without a row)
         conditions = conditions_of(None if stored is None else stored[1])
     wanted = conditions_json(conditions)
-    changed = stored is None or (stored[0], stored[1]) != (setting, wanted)
+    confirmed = not session and stored is not None and stored[2] == "session"  # a person takes over what a session set
+    changed = stored is None or (stored[0], stored[1]) != (setting, wanted) or confirmed
     restart = not session and restarts(state)
     via = "session" if session else "person"
     if changed:

@@ -1460,7 +1460,12 @@ No merge condition changes here: an `off` stays a hold, and a merge still needs 
   Of several `off` the own one is named first, then the newest of the same workgroup, then any one of another workgroup, of which no task ID is told.
 - **Beside, not inside**: released agent tools and pages refuse a row whose `auto_merge` holds an unknown key and ignore an unknown key of the row.
   So the field is new and optional on the row, and both clients leave out a form of it they do not know.
+- **Who sees it**: a reader of the workgroup sees, of an `off` of another workgroup, its person, time and origin, and no task ID.
+  A member may see that: every reader with access of their own is a member of the same organization and can list its members (`agent_hub.orgs.rights.wg_access`).
+  A support person reads a released workgroup without being a member ([ADR-096](096-support-release.md)), so `by` is null for them there: another workgroup's link holds it, and nobody is named (`holding.for_reader`).
 - **Stored with the row** ([KONZEPT E-101](../KONZEPT.md#e-101)): the job `contexts.link_states` reads the holders, one statement only for links set `off` and one only for those of closed tasks; no request and no decision reads them.
+  A request that stores a row keeps the stored holder while the link's `auto_merge` is the same and it changed no setting, and leaves it out otherwise; the pass it wakes after its commit stores the holder and sends the frame `pr_links`.
+- **A person confirms**: a person who sets what a session had set is recorded with their time and `person`, like a change; a session that repeats a person's setting changes nothing.
 - **Through what**: `hub.pr_link_auto_merge.set_via` and the audit detail `via` of `pr.auto_merge_setting` say `person` or `session`.
   The actor stays the person, and the hosted orchestrator, which sets with its user's word (ADR-1528), counts as the person.
 - **A reason that rests on the files of the head stays** (`protected_path`, `rules_mixed`, `rules_release`; `store._holds_rules`) while the facts of the same head are only too old, without an audit row or a notice.

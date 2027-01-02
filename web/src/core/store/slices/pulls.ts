@@ -439,7 +439,8 @@ export type AutoMergeHeld =
   | {
       readonly kind: 'off';
       readonly link: 'own' | 'other' | 'other_workgroup';
-      readonly by: string;
+      /** Null only for a link of another workgroup, for a support person who is no member. */
+      readonly by: string | null;
       readonly at: string;
       readonly via: 'person' | 'session' | null;
       readonly taskId: string | null;

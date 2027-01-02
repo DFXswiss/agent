@@ -64,7 +64,8 @@ export const shownLine = (autoMerge: AutoMerge, held?: AutoMergeHeld): boolean =
 
 type Stopped = Exclude<AutoMergeHeld, { readonly kind: 'rules_release' }>;
 
-/** Who set the pull request `off`, by name, and when; or since when its task is closed (module comment). */
+/** Who set the pull request `off`, by name, and when; a support person reads only that it was set in another workgroup.
+ *  Or since when its task is closed (module comment). */
 function HeldBy({ org, held }: { readonly org: string; readonly held: Stopped }) {
   const { t, locale } = useI18n();
   // read once: it only decides whether the time needs its date
@@ -75,16 +76,18 @@ function HeldBy({ org, held }: { readonly org: string; readonly held: Stopped })
   const words =
     held.kind === 'task_closed'
       ? t('pulls.auto-merge.held.task_closed', { time })
-      : t(held.via === 'session' ? 'pulls.auto-merge.held.off.session' : 'pulls.auto-merge.held.off', {
-          name: personName(t, directory, held.by),
-          time,
-        });
+      : held.by === null
+        ? t('pulls.auto-merge.held.off.elsewhere', { time })
+        : t(held.via === 'session' ? 'pulls.auto-merge.held.off.session' : 'pulls.auto-merge.held.off', {
+            name: personName(t, directory, held.by),
+            time,
+          });
   return (
     <span
       className="min-w-0 text-gray-700 [overflow-wrap:anywhere]"
       data-testid="pulls.auto-merge.held"
       data-held={held.kind}
-      data-by={held.kind === 'off' ? held.by : undefined}
+      data-by={held.kind === 'off' ? (held.by ?? '') : undefined}
       data-via={held.kind === 'off' ? (held.via ?? '') : undefined}
     >
       {words}

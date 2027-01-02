@@ -14,7 +14,8 @@ their pull request, as in production: the planner's estimate of a workgroup's li
 Measured, each call asserted below the maximum (ADR-1191 section 1): the facts of a batch of open links
 (`contexts.linkstates._facts_sql`, a statement of the job `contexts.link_states`; the open list reads the rows it
 stores) and what the rows show of their auto-merge (`store.views`) with who set the `off` that holds them
-(`holding.shown`, the same job), the links of a report of 50 links (`store.links`,
+(`holding.shown`, the same job, whose statement no request runs: the requests on a held link are measured in
+`test_read_reasons_watch_timing.py`), the links of a report of 50 links (`store.links`,
 `_LINKS` with `PULL_OFF`), the executor's check before its write and the opt-out of `github.merge`
 (`merging.requests.PULL_OFF`, `OPT_OUT`), the take-back of a person's `inherit` (`store._TAKE_BACK` and
 `store._TAKE_BACK_NAMED`, each rolled back after each call), and a new involvement row with its task link of a link with

@@ -213,6 +213,7 @@
   "auto-merge.next.stopped": "a person sets auto-merge again, or a new head comes",
   "auto-merge.held.off": "set by {name}, {time}",
   "auto-merge.held.off.session": "set by {name} through a session, {time}",
+  "auto-merge.held.off.elsewhere": "set in another workgroup, {time}",
   "auto-merge.held.task_closed": "its task is closed since {time}",
   "auto-merge.held.link.other": "This setting is on another link of the pull request in this workgroup.",
   "auto-merge.held.link.other_workgroup": "This setting is on a link of the pull request in another workgroup; a person takes it back there.",

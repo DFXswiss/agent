@@ -264,10 +264,11 @@ export function parseAutoMergeHeld(value: unknown): AutoMergeHeld | null {
   if (kind === 'task_closed') return { kind, ...last };
   if (link !== 'own' && link !== 'other' && link !== 'other_workgroup') return null;
   if (via !== null && via !== 'person' && via !== 'session') return null;
-  if (typeof by !== 'string' || !UUID.test(by)) return null;
-  // only a link of another workgroup names no task
-  if (link === 'other_workgroup' ? taskId !== null : !(typeof taskId === 'string' && UUID.test(taskId))) return null;
-  return { kind, link, by, via, taskId: taskId as string | null, ...last };
+  // only a link of another workgroup names no task, and to a support person not who set it
+  const elsewhere = link === 'other_workgroup';
+  if (!(typeof by === 'string' && UUID.test(by)) && !(by === null && elsewhere)) return null;
+  if (elsewhere ? taskId !== null : !(typeof taskId === 'string' && UUID.test(taskId))) return null;
+  return { kind, link, by: by as string | null, via, taskId: taskId as string | null, ...last };
 }
 
 /** The one command with which an admin of the repository releases the rules documents of `ref` at `headSha` (ADR-4767);

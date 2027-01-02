@@ -18,10 +18,12 @@ This contract names what holds it beside that answer.
 
 - `link` says whose link it is: `own`, `other` in the same workgroup, or `other_workgroup`.
 - `by` is the person who set it, and `via` how: `person`, `session`, or null for a setting of before this change.
+- `by` is null only for `other_workgroup`, and only for a reader who sees the workgroup through a support release and not as a member (ADR-096): they learn that another workgroup's link holds it, not whose it is.
 - `task_id` is the task of that link, null only for `other_workgroup`.
 - `reason` is the last reason the hub stored while it still decided the link, null without one or where it is the stop of an older head.
 - Where several links are set `off`, the link's own setting is named, then the newest of the same workgroup, then any one of another workgroup.
-- The job `contexts.link_states` works it out and stores it in `hub.pr_link_state.shown`; a request only reads the stored row (KONZEPT E-101).
+- The job `contexts.link_states` works it out and stores it in `hub.pr_link_state.shown`; no request reads who holds a link (KONZEPT E-101).
+- A request that stores a row keeps the field while the link's `auto_merge` is the same and it changed no setting, and leaves it out otherwise; the pass it wakes after its commit stores it and sends `pr_links`.
 - It explains and decides nothing: a merge reads the settings themselves.
 
 ## Audit
@@ -29,6 +31,7 @@ This contract names what holds it beside that answer.
 - `pr.auto_merge_setting` carries `via` in its detail: `session` where a session set the link, `person` otherwise.
 - It is optional in the contract, so the older rows stay valid.
 - `actor_kind` stays `user`: a session acts for its person.
+- A person who sets what a session had set confirms it: the row takes that person, the time and `person`, with an audit row of its own.
 
 ## Order of the rollout
 

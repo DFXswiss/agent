@@ -9185,7 +9185,15 @@
               "enum": ["own", "other", "other_workgroup"]
             },
             "by": {
-              "$ref": "../common.json#/$defs/uuid"
+              "description": "the person who set it; null only for one of another workgroup, for a support person who is no member (ADR-096)",
+              "anyOf": [
+                {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ]
             },
             "at": {
               "$ref": "../common.json#/$defs/time"

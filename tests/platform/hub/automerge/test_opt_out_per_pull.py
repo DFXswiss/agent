@@ -32,7 +32,7 @@ from tests.platform.hub.automerge.test_decision import (
 )
 from tests.platform.hub.automerge.test_executor_handover import kept, merging_policy_configure
 from tests.platform.hub.automerge.test_merge_orders import UNCLASSED, order, owner
-from tests.platform.hub.contexts.support import Checkpoints, error
+from tests.platform.hub.contexts.support import Checkpoints, error, shown_now
 from tests.platform.hub.contexts.test_pr_links import TAG
 from tests.platform.hub.contexts.test_pr_watch import links
 from tests.platform.hub.merging.support import Engine, Writer
@@ -607,6 +607,68 @@ def test_an_off_of_a_session_says_so_beside_its_person(checkpoints: Checkpoints)
     found = held(checkpoints)
     assert (found["link"], found["by"], found["via"]) == ("own", checkpoints.scene.writer.id, "session")
     assert audit_rows(checkpoints.outbox.desk, store.AUDIT_SETTING)[-1][3]["via"] == "session"
+
+
+def test_a_person_confirms_the_off_of_a_session(checkpoints: Checkpoints) -> None:
+    """The person who sets what a session had set takes it over: who, when and through what are theirs from then on,
+    with an audit row. The same again changes nothing, nor does a session that repeats the person's setting."""
+    covered(checkpoints)
+    [(session,)] = checkpoints.outbox.desk.rows("SELECT session_id::text FROM hub.pr_link WHERE tag = %s", TAG)
+    agent, admin = session_agent(checkpoints, session), checkpoints.scene.admin
+    path = f"/v1/workgroups/{checkpoints.scene.wg}/pr-links/1/{TAG}/auto-merge"
+
+    def after(who: Any) -> tuple[Any, ...]:
+        checkpoints.outbox.hub.clock.advance(60)
+        assert error(who.put(path, json={"setting": "off"}))[0] == 200
+        found = held(checkpoints)
+        return found["by"], found["via"], found["at"], len(audit_rows(checkpoints.outbox.desk, store.AUDIT_SETTING))
+
+    by, via, at, rows = after(agent)
+    assert (by, via) == (checkpoints.scene.writer.id, "session")
+    confirmed = after(admin.browser)
+    assert (confirmed[0], confirmed[1], confirmed[3]) == (admin.id, "person", rows + 1)
+    assert confirmed[2] > at
+    assert audit_rows(checkpoints.outbox.desk, store.AUDIT_SETTING)[-1][3]["via"] == "person"
+    assert after(admin.browser) == confirmed
+    assert after(agent) == confirmed
+
+
+def test_only_a_member_learns_who_set_a_link_of_another_workgroup_off(checkpoints: Checkpoints, world: Any) -> None:
+    """A support person reads the released workgroup without being a member of the organization (ADR-096): every read
+    that carries the field says that another workgroup's link holds it, and names nobody. An `off` of the workgroup
+    itself keeps its person for them, since they read that workgroup."""
+    task = covered(checkpoints)
+    other_link(checkpoints, task, epoch=2, value="off", wg=str(uuid7()))
+    shown_now(checkpoints)
+    desk, scene, support = checkpoints.outbox.desk, checkpoints.scene, world.user()
+    desk.execute("INSERT INTO hub.support_person (user_id, active, changed_at) VALUES (%s, true, now())", support.id)
+    desk.execute(
+        "INSERT INTO hub.support_release (wg_id, org_id, access, granted_seq, granted_at)"
+        " VALUES (%s, %s, 'read', 0, now())",
+        scene.wg,
+        scene.org,
+    )
+    base = f"/v1/workgroups/{scene.wg}"
+
+    def read(who: Any) -> list[Any]:
+        def get(path: str) -> Any:
+            status, body = error(who.browser.get(path))
+            assert status == 200, body
+            return body
+
+        [row] = [row for row in get(f"{base}/pr-links")["items"] if row["tag"] == TAG]
+        answers = [get(f"{base}/pr-involvement/1/{TAG}{query}") for query in ("", "?limit=5")]
+        answers += [place["answer"] for place in get(f"/v1/me/pr-involvement?at={scene.wg}.1.{TAG}")["places"]]
+        links = [row, get(f"{base}/pr-links/1/{TAG}"), *(answer["link"] for answer in answers)]
+        assert len(links) == 5
+        return [link["auto_merge_held"] for link in links]
+
+    known = read(scene.reader)
+    assert {(found["link"], found["by"]) for found in known} == {("other_workgroup", scene.writer.id)}
+    assert read(support) == [{**found, "by": None} for found in known]
+    other_link(checkpoints, task, epoch=3, value="off")
+    shown_now(checkpoints)
+    assert {(found["link"], found["by"]) for found in read(support)} == {("other", scene.writer.id)}
 
 
 def test_an_off_of_another_workgroup_names_no_task(checkpoints: Checkpoints) -> None:

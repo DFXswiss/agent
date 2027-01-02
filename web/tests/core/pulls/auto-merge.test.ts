@@ -210,6 +210,11 @@ describe('what holds the auto-merge of a link (contracts/changes/PR-LINK-HELD.md
       via: null,
       taskId: null,
     });
+    // a support person is not told who set a link of another workgroup
+    expect(parseAutoMergeHeld({ ...OFF, link: 'other_workgroup', by: null, task_id: null })).toMatchObject({
+      link: 'other_workgroup',
+      by: null,
+    });
     expect(parseAutoMergeHeld(CLOSED)).toEqual({ kind: 'task_closed', at: AT, reason: null });
     expect(parseAutoMergeHeld(RELEASE)).toEqual({ kind: 'rules_release', headSha: 'a'.repeat(40) });
   });
@@ -228,6 +233,8 @@ describe('what holds the auto-merge of a link (contracts/changes/PR-LINK-HELD.md
       withoutPerson,
       { ...OFF, by: 'Ada' },
       { ...OFF, by: 5 },
+      { ...OFF, by: null },
+      { ...OFF, link: 'other', by: null },
       { ...OFF, at: 'soon' },
       { ...OFF, at: null },
       { ...OFF, via: 'agent' },
