@@ -2,15 +2,16 @@
 same that all have a name of their own, at the volume of `test_pr_link_pull_timing.seed`, with the seed's repositories
 as core ones of which every second one was taken off the organization's list. In the distribution `tied` every link has
 a watch row of its group's root's pull request that `hub.core_pull_task` ties to its task; in `named` no record of the
-hub ties a link.
+hub ties a link; in `one name` every link has the name of the root, in a repository off the list. What holds for the
+pull request is asked once for it and not once for each of its links: asked per link, a call took 1.0 s (`tied`) and
+4.5 to 5.0 s (`one name`), which a measuring run fails for (a statement of the hub over the maximum). An `off` of one
+link is shown by every link of the pull request (`OFF_SHOWN`).
 
 The slowest call is the row `WORK automerge.links_one_group` of the response times (`tests/platform/hub/measured.py`),
 which alone judges it. Marked `timing`: it runs only in a measuring run (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
 
-import json
-import os
 import time
 from typing import Any
 
@@ -89,39 +90,18 @@ def group(request: pytest.FixtureRequest, checkpoints: Checkpoints, migrated_db:
     return tags
 
 
-def plan(database: HubDatabase, named: dict[str, Any]) -> None:
-    """The dearest nodes of the plan of `_LINKS`, printed (only with `LINKS_PLAN` set: the look for a cause)."""
-    with database.admin() as admin:
-        admin.execute("SET jit = off")
-        [(found,)] = admin.execute("EXPLAIN (ANALYZE, FORMAT JSON) " + store._LINKS, named).fetchall()
-    tree = found if isinstance(found, list) else json.loads(found)
-    nodes: list[tuple[float, str]] = []
-
-    def walk(node: dict[str, Any], depth: int) -> None:
-        total = float(node.get("Actual Total Time", 0.0)) * float(node.get("Actual Loops", 0))
-        where = node.get("Index Name") or node.get("Relation Name") or node.get("Alias") or ""
-        name = node.get("Subplan Name") or node.get("Parent Relationship") or ""
-        text = f"{node['Node Type']} {where} [{name}] alias={node.get('Alias', '')} loops={node.get('Actual Loops')}"
-        nodes.append((total, f"{depth:>2} {text} rows={node.get('Actual Rows')}"))
-        for child in node.get("Plans", []):
-            walk(child, depth + 1)
-
-    walk(tree[0]["Plan"], 0)
-    print(f"plan: {tree[0]['Execution Time']:.1f} ms, planning {tree[0]['Planning Time']:.1f} ms")
-    for total, text in sorted(nodes, reverse=True)[:40]:
-        print(f"  {total:9.1f} ms {text}")
+OFF_SHOWN = {"named": 1, "tied": GROUP, "one name": GROUP}
+"""The links that show the `off` of one link of the group: the link alone where every link names a pull request of its
+own, and every link of the pull request where the ties or the one name say which pull request they all are."""
 
 
 @pytest.mark.timing
 def test_the_read_of_one_pull_request_of_200_named_links_is_measured(
-    checkpoints: Checkpoints, group: list[str], migrated_db: HubDatabase, request: pytest.FixtureRequest
+    checkpoints: Checkpoints, group: list[str], request: pytest.FixtureRequest
 ) -> None:
     hub, scene = checkpoints.outbox.hub, checkpoints.scene
     keys = [(str(scene.wg), 1, tag) for tag in group]
     which = request.node.callspec.params["group"]
-    if os.environ.get("LINKS_PLAN"):
-        named = {"mode": store.MODE, "wgs": [scene.wg] * GROUP, "epochs": [1] * GROUP, "tags": group}
-        plan(migrated_db, named)
     found: dict[Any, Any] = {}
     for _ in range(ROUNDS):
         with hub.pool.connection() as connection:
@@ -144,5 +124,7 @@ def test_the_read_of_one_pull_request_of_200_named_links_is_measured(
             took = time.perf_counter() - began
         measured(WORK, took, f"the same with one link set off, {which}")
         desk.execute(SET, "inherit", scene.wg, tag)
+        assert sorted(found) == sorted(keys)
         shown.append(sum(link.setting == store.OFF for link in found.values()))
-    print(f"{which}: off shown by {shown} links")
+        assert found[(str(scene.wg), 1, tag)].setting == store.OFF
+    assert shown == [OFF_SHOWN[which]] * 2

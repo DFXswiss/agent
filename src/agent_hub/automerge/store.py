@@ -597,9 +597,10 @@ class Link:
         return self.task_open and self.state is not None and self.state.untold is not None
 
 
-def _pull_off(group_tie: str, named_pull: str) -> str:
+def _pull_off(group_tie: str, named_pull: str, links_off: str = merge_requests.LINKS_OFF) -> str:
     """`PULL_OFF` with the pull request the ties of the link's group say (`group_tie`) and the one the link says by a
-    name (`named_pull`), each a sub-select of `(org_id, repo, number)` for the link `{link}`."""
+    name (`named_pull`), each a sub-select of `(org_id, repo, number)` for the link `{link}`, and with whether a link
+    set `off` holds such a pull request `p` (`links_off`)."""
     return (
         "EXISTS (SELECT 1 FROM (SELECT {link}.wg_id, {link}.epoch, {link}.tag, {link}.task_id) g LEFT JOIN LATERAL ("
         + merge_requests.TIE
@@ -612,7 +613,7 @@ def _pull_off(group_tie: str, named_pull: str) -> str:
         + " gt WHERE mp.repo_id IS NULL UNION ALL SELECT np.org_id, np.repo, np.number FROM "
         + named_pull
         + " np OFFSET 0) p(org_id, repo, number) WHERE "
-        + merge_requests.LINKS_OFF
+        + links_off
         + "))"
     )
 
@@ -635,7 +636,8 @@ the newest one was `off`)."""
 _ASKED = "(l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]))"
 """The links `l` a call of `links` asks for."""
 _LINKS = (
-    # what `PULL_OFF` asks of the group of a link, once per group and not once per link (`merge_requests.read_groups`)
+    # what `PULL_OFF` asks of the group of a link and of a pull request, once per group and once per pull request and
+    # not once per link (`merge_requests.read_groups`)
     merge_requests.read_groups(_ASKED) + " SELECT l.wg_id, l.epoch, l.tag, l.task_id, t.org_id, t.state <> 'closed',"
     " l.outcome IS NOT NULL OR w.state IS NOT DISTINCT FROM 'merged', s.setting, s.conditions,"
     " EXISTS (SELECT 1 FROM hub.task_mode m WHERE m.task_id = l.task_id AND m.mode = %(mode)s AND m.state = 'on'),"
@@ -647,7 +649,9 @@ _LINKS = (
     " a.untold, a.noted, "
     + orders.COVERING.format(link="l", task="t")
     + ", "
-    + _pull_off(merge_requests.READ_GROUP_TIE, merge_requests.READ_NAMED_PULL).format(link="l")
+    + _pull_off(merge_requests.READ_GROUP_TIE, merge_requests.READ_NAMED_PULL, merge_requests.READ_LINKS_OFF).format(
+        link="l"
+    )
     + ", CASE WHEN a.state = 'stopped' THEN EXISTS (SELECT 1 FROM ("
     + merge_requests.NEWEST_ROW.format(alias="h", wg="l.wg_id", epoch="l.epoch", tag="l.tag")
     + ") hn WHERE "

@@ -1140,8 +1140,10 @@ def _settle_sql() -> LiteralString:
     state0, state1 = _STATE.format(**first), _STATE.format(**second)
     return (
         # 0. the links that would change, each with its group's root and its name, read without a lock
-        "WITH changing AS MATERIALIZED (SELECT l.wg_id, l.epoch, l.tag, coalesce(l.same_epoch, l.epoch) AS root_epoch,"
-        " coalesce(l.same_tag, l.tag) AS root_tag, p0.org_id, p0.repo, p0.number FROM hub.pr_link l"
+        # and numbered in key order (`rn`)
+        "WITH RECURSIVE changing AS MATERIALIZED (SELECT l.wg_id, l.epoch, l.tag,"
+        " coalesce(l.same_epoch, l.epoch) AS root_epoch, coalesce(l.same_tag, l.tag) AS root_tag, p0.org_id, p0.repo,"
+        ' p0.number, row_number() OVER (ORDER BY l.wg_id, l.epoch, l.tag COLLATE "C") AS rn FROM hub.pr_link l'
         " JOIN hub.task t ON t.id = l.task_id"
         " JOIN hub.pr_link_pull p0 ON p0.wg_id = l.wg_id AND p0.epoch = l.epoch AND p0.tag = l.tag"
         + _PULL.format(**first)
@@ -1150,12 +1152,29 @@ def _settle_sql() -> LiteralString:
         + _CHANGES.format(s=state0, w="w0")
         # which pull request a group is, only for the groups of links that would change, and once for each group and
         # name and not for each link: the ties of a group are read for all its links (for each of 200 links of one
-        # pull request they took 2.6 s)
-        + "), own AS MATERIALIZED (SELECT d.wg_id, d.root_epoch, d.root_tag, d.org_id, d.repo, d.number"
-        " FROM (SELECT DISTINCT wg_id, root_epoch, root_tag, org_id, repo, number FROM changing) d WHERE "
+        # pull request they took 2.6 s). No more groups are judged than the pass needs: the links are walked in key
+        # order in steps of `max`, each step judging the groups of its links, until `max` links have a name that is
+        # their group's (`found`) or no link is left - so a backlog above `max` costs no more than its first `max`
+        # links, the links `links` takes are the same first `max` as without the steps, and links with a wrong name
+        # never keep the ones behind them from settling. One row of each step is its `last` and carries the walk on;
+        # a step without such a group has that row alone.
+        + "), walk AS (SELECT NULL::uuid AS wg_id, NULL::int AS root_epoch, NULL::text AS root_tag,"
+        " NULL::uuid AS org_id, NULL::text AS repo, NULL::int AS number, 0 AS upto, 0 AS found, true AS last"
+        " UNION ALL SELECT x.wg_id, x.root_epoch, x.root_tag, x.org_id, x.repo, x.number, x.upto, x.found, x.last"
+        " FROM walk k CROSS JOIN LATERAL (WITH step AS MATERIALIZED (SELECT c.wg_id, c.root_epoch, c.root_tag,"
+        " c.org_id, c.repo, c.number, count(*) AS links FROM changing c"
+        " WHERE c.rn > k.upto AND c.rn <= k.upto + %(max)s"
+        " GROUP BY c.wg_id, c.root_epoch, c.root_tag, c.org_id, c.repo, c.number),"
+        " judged AS MATERIALIZED (SELECT d.* FROM step d WHERE "
         + _GROUPS_OWN.format(wg="d.wg_id", root="(d.root_epoch, d.root_tag)", pull="d.org_id, d.repo, d.number")
+        + ") SELECT j.wg_id, j.root_epoch, j.root_tag, j.org_id, j.repo, j.number, (k.upto + %(max)s)::int AS upto,"
+        " (k.found + coalesce(sum(j.links) OVER (), 0))::int AS found, row_number() OVER () = 1 AS last"
+        " FROM (SELECT 1 FROM step LIMIT 1) any_link LEFT JOIN judged j ON true) x"
+        " WHERE k.last AND k.found < %(max)s"
+        "), own AS MATERIALIZED (SELECT DISTINCT k.wg_id, k.root_epoch, k.root_tag, k.org_id, k.repo, k.number"
+        " FROM walk k WHERE k.root_tag IS NOT NULL"
         # 1. the links, `FOR KEY SHARE` in key order without waiting (a link a person changes is left to the next pass)
-        + "), links AS (SELECT l.wg_id, l.epoch, l.tag, c.root_epoch, c.root_tag FROM hub.pr_link l"
+        "), links AS (SELECT l.wg_id, l.epoch, l.tag, c.root_epoch, c.root_tag FROM hub.pr_link l"
         " JOIN changing c ON c.wg_id = l.wg_id AND c.epoch = l.epoch AND c.tag = l.tag"
         " JOIN own o ON o.wg_id = c.wg_id AND o.root_epoch = c.root_epoch AND o.root_tag = c.root_tag"
         " AND (o.org_id, o.repo, o.number) = (c.org_id, c.repo, c.number)"

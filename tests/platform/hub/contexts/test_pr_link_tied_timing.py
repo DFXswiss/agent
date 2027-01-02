@@ -107,6 +107,14 @@ READ_MERGED = (
     "UPDATE hub.pr_link_pull SET state = 'merged', github_at = %s, read_at = %s WHERE wg_id = %s AND tag = ANY(%s)"
 )
 """The names `spread` stored, read as merged."""
+UNADOPTED = (
+    "DELETE FROM hub.pr_involvement i USING hub.task t WHERE t.id = i.task_id AND t.state <> 'closed'"
+    " AND i.wg_id = %s AND i.tag = ANY(%s)"
+)
+"""No open task watches the given links any more (the seed's adopted ones, `ADOPTED_EVERY`): as the test database's
+superuser, the hub's own role deletes no involvement row."""
+READ_OPEN = "UPDATE hub.pr_link_pull SET state = 'open' WHERE wg_id = %s AND number <= %s AND state = 'merged'"
+"""The names the seed gave the open links, read as open again: such a link is not settled."""
 ENDED_AGAIN = "UPDATE hub.pr_link_watch SET state = 'merged' WHERE wg_id = %s AND tag = ANY(%s)"
 """The ends a rename took back, stored again."""
 ROOTS = (
@@ -244,7 +252,11 @@ def test_the_transactions_of_the_link_job_with_tied_groups_are_measured(
     )
     assert sorted(str(row[0]) for row in desk.rows(as_root, wg)) == tied.members
 
-    # 2. `settle`: the named pull requests read merged, each link's name the one its group is tied to
+    # 2. `settle`: the named pull requests read merged, each link's name the one its group is tied to; the links
+    # marked same are the only ones to settle (no open task watches one, the other open links read open again)
+    with migrated_db.admin() as admin:
+        admin.execute(UNADOPTED, (wg, tied.members))
+    desk.execute(READ_OPEN, wg, OPEN)
     desk.execute(READ_MERGED, hub.clock(), hub.clock(), wg, tied.members)
     settled: list[int] = []
     written: list[tuple[str, str]] = []
@@ -257,11 +269,9 @@ def test_the_transactions_of_the_link_job_with_tied_groups_are_measured(
 
     figures("settling 200 links, tied groups among them", settle, lambda: desk.execute(UNSETTLED, wg))
     assert set(settled) == {linked.SETTLE_MAX}
-    # the links settled: each once and as merged, links marked same among them
-    among = {tag for tag, _state in written} & set(tied.members)
-    print(f"settled: {len(written)} links, {len(among)} of them marked same")
+    # the links settled: each once and as merged, and they are exactly the 200 links marked same
     assert (len({tag for tag, _state in written}), {state for _tag, state in written}) == (len(written), {"merged"})
-    assert among
+    assert sorted(tag for tag, _state in written) == tied.members
 
     # 3. a member's rename of links whose old name put its end on the group's root: taken back where no tie holds it
     desk.execute(
