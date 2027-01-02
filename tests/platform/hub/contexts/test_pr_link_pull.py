@@ -2781,7 +2781,7 @@ def test_an_installation_github_ended_is_no_writer_any_more(ops: Ops, core_org: 
     def told() -> tuple[Any, ...]:
         clock[0] += github_access.INSTALLED_SECONDS
         ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
-        linked.installation_told()
+        linked.installation_told(frozenset())
         job(ops, GitHub(), scope)
         return tuple(ops.desk.rows("SELECT repos, read_only, writable FROM hub.installation_reach")[0])
 
@@ -2796,6 +2796,53 @@ def test_an_installation_github_ended_is_no_writer_any_more(ops: Ops, core_org: 
     assert len(asked) == asks
     answers[0] = True
     assert told() == (both, [], both)
+
+
+@pytest.mark.parametrize("told", ["never", "before", "right behind", "of another account"])
+def test_an_ended_installation_only_the_timed_ask_found_is_logged_once(
+    ops: Ops, core_org: CoreOrg, caplog: pytest.LogCaptureFixture, told: str
+) -> None:
+    """KONZEPT E-105 point 6: GitHub suspended the installation and its delivery is lost, so the timed ask finds it and
+    the hub logs it, once however often the ask fails; so is the return nobody told of, whatever was told of the end.
+    Red before: the rights were taken back without a word."""
+    core_org(ops.scene.org)
+    account = NAME.partition("/")[0]
+    fact = RepositoryFacts(1, False, False, "main", writes=True)
+    facts = {NAME: fact, "another-org/tool": fact}
+    ended, clock = list[str | None]([None]), [0.0]
+    scope = github_access.Scope(
+        ops.scene.org,
+        reach=lambda: None if ended[0] else (frozenset(facts), False, facts),
+        clock=lambda: clock[0],
+        wall=wall_of(ops),
+        renew=lambda: True,
+        ended=lambda: ended[0],
+    )
+
+    def timed() -> int:
+        clock[0] += github_access.INSTALLED_SECONDS
+        ops.hub.clock.advance(github_access.INSTALLED_SECONDS)
+        job(ops, GitHub(), scope)
+        lines = [record.getMessage() for record in caplog.records if "event path" in record.getMessage()]
+        assert set(lines) <= {linked.UNTOLD % (ops.scene.org, 1)}
+        return len(lines)
+
+    def suspended(name: str) -> None:
+        linked.installation_told(frozenset({("right", name), ("name", name)}))
+
+    assert timed() == 0
+    ended[0] = account
+    if told == "before":
+        suspended(account)
+    if told == "of another account":
+        suspended("another-org")
+    assert timed() == 0  # judged by the next pass
+    if told == "right behind":
+        suspended(account)
+    missed = 1 if told in {"never", "of another account"} else 0
+    assert [timed(), timed()] == [missed, missed]
+    ended[0] = None
+    assert [timed(), timed(), timed()] == [missed, missed + 1, missed + 1]
 
 
 def test_a_change_of_an_installation_is_asked_for_and_kept_at_once(ops: Ops, core_org: CoreOrg) -> None:

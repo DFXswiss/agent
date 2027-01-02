@@ -1354,6 +1354,12 @@ def _without(changes: frozenset[Change], told: frozenset[Change]) -> frozenset[C
     )
 
 
+def _ended(known: dict[str, bool | None], account: str) -> dict[str, bool | None]:
+    """What is known once GitHub said that the installation of `account` ended: it writes none of its repositories."""
+    lost = [name for name, writes in known.items() if writes and name.partition("/")[0] == account]
+    return known | dict.fromkeys(lost, False)
+
+
 def _keep(context: Any, scope: github_access.Scope) -> None:
     """Ask GitHub what the installations reach and may do, at once after a delivery about one (`installation_told`) and
     else when due, and keep a new answer (`keep_installed`).
@@ -1363,7 +1369,9 @@ def _keep(context: Any, scope: github_access.Scope) -> None:
     after it judges: a delivery that came by then was on its way while GitHub was asked, and nothing is logged of what
     it told. A delivery answers only for the changes it names (`_without`), so one about another account, another
     repository or another kind of change hides no missed one. Not judged are the first answer of a process, which takes
-    over what changed while the hub was stopped, and one that may lack a further installation (`Answer.partial`)."""
+    over what changed while the hub was stopped, and one that may lack a further installation (`Answer.partial`).
+    That GitHub called the installation ended (`Answer.ended`) is a change of its rights like any other: it is judged
+    once, and it answers what was told of that account, so a later return nobody told of is one of its own."""
     told = TOLD.take()  # before the ask: a change GitHub tells of meanwhile is asked for by the next pass
     untold, STATE.untold = _without(STATE.untold, told or frozenset()), frozenset()
     STATE.owed |= told or frozenset()
@@ -1382,6 +1390,11 @@ def _keep(context: Any, scope: github_access.Scope) -> None:
         if STATE.known is not None:
             STATE.untold = _without(_changed(STATE.known, said), STATE.owed)
         STATE.known, STATE.owed = said, frozenset()
+    if answer.ended and STATE.known is not None:
+        left = _ended(STATE.known, answer.ended)
+        STATE.untold |= _without(_changed(STATE.known, left), STATE.owed)
+        STATE.known = left
+        STATE.owed = frozenset(change for change in STATE.owed if change[1].partition("/")[0] != answer.ended)
     STATE.kept = counts
 
 
