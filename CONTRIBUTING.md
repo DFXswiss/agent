@@ -215,6 +215,18 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The inventory [runner-host-inventory.md](docs/platform/runner-host-inventory.md) lists what runs on macOS today and the work packages ML-01 to ML-22 that move it; fixes of what runs there until its package are allowed, extending it is not.
   The owner's one exception of 2026-12-25 ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96) point 5, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device installs exactly the approved, signed release of the platform's own runner software by itself, with one service that does nothing else.
   Only the owner changes the rule.
+- **A runner device manages its Lima VMs and nothing inside them** ([KONZEPT E-113](docs/platform/KONZEPT.md#e-113), [ADR-5880](docs/platform/adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)): the software on the operating system of a runner device has one subject, the Lima VMs of that device.
+  It creates, starts, stops and deletes a VM on the hub's order, measures the device and each VM from outside, and reports.
+  What runs inside a VM - a session, an agent, a command, a test - is never its subject.
+  Never let code that runs on the operating system of a device choose the VM of a session, judge whether a VM has room for a session, or admit, refuse, defer, queue, move, pass over or repeat a session.
+  The hub names the VM in every order that starts or continues a session, and the software inside the VM starts, runs, ends and reports its sessions and speaks to the hub itself.
+  An order that names no VM is refused as incomplete, never completed by a choice of the device.
+  For want of room a device refuses only the order to create or start a VM for which memory or disk is short at that moment; it names the measured figures and the figure the VM needs, and nothing in it names, weighs or ranks a session.
+  The licence limit of two macOS VMs per Mac stays as a limit of the VM (ADR-819 section 8).
+  Beside it stay the refusal of an incomplete or malformed order and the refusal of an order that fails the checks which protect the device against a dishonest hub (ADR-820 sections 3 and 4); neither weighs anything.
+  The hub's own check before it orders a VM counts what the refusal for want of room counts, so that this refusal is reached only when the device changed after its last report.
+  What still chooses or judges on a device today is an open deviation listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen): fixes of it are allowed, extending it is not, and it is no permission for new code.
+  No part of this rule and no step towards it is built behind a feature switch.
 - **Every VM is self-contained; one device or two makes no difference** ([KONZEPT E-92](docs/platform/KONZEPT.md#e-92), [ADR-1774](docs/platform/adr/1774-every-vm-is-self-contained-and-placed-independently.md)): a VM is always self-contained; it makes no difference whether two VMs run on the same device or on two separate devices, and no element makes such a difference.
   It covers every VM and every interaction between VMs: session, development work VM, `test.run`, browser, subagent, CI and image builds.
   The hub places each VM on its own on the least loaded eligible device, and when that device cannot admit it, gives that VM alone to another eligible device, automatically; it never moves the session or task for it.
