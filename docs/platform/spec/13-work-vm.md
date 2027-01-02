@@ -1101,6 +1101,12 @@ machine-id at first boot (cloud-init new instance-id).
   On a safe release (ADR-631) the old session withdraws its request and the successor requests a fresh grant.
   A busy session retains its workspace.
   The hub never forwards commands or workspace content to another runner.
+- **A work VM works or is deleted** ([ADR-5782](../adr/5782-a-work-vm-works-or-is-deleted.md), 2027-01-02): the runner never stops a work VM of its own accord to keep its disk.
+  Wherever this document says so - idle, a session that ended or was suspended, a slot or memory given to another VM, an organization without credit -, the runner deletes the VM instead, with that reason and without a look for unsaved work (`WorkVms.retire`).
+  The log line is `runner.workvm deleted workvm_id=<id> … reason=<reason>`.
+  A VM on another device ends with its placement.
+  A stopped VM that still exists - one from before this rule, or one a failure left stopped - is deleted by the next idle pass without a keep time, while the network boundary holds and the volume of the slot homes is in place.
+  What this document says of a stopped VM (its resume, its keep time `decisions.idle.workvm_keep_stopped_s`, the give-back for suspended sessions) holds only for those until that pass, and for the disk of a placement the hub keeps on its target.
 - **Slots** (ADR-059 addendum 4, 05-runner.md §3.7): a slot is held only by a VM that is not stopped.
   An idle VM (no
   call, no call in progress and no running job for `decisions.idle.workvm_s`, default 600) is **stopped**

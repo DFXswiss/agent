@@ -215,6 +215,18 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The inventory [runner-host-inventory.md](docs/platform/runner-host-inventory.md) lists what runs on macOS today and the work packages ML-01 to ML-22 that move it; fixes of what runs there until its package are allowed, extending it is not.
   The owner's one exception of 2026-12-25 ([KONZEPT E-96](docs/platform/KONZEPT.md#e-96) point 5, [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 14): a runner device installs exactly the approved, signed release of the platform's own runner software by itself, with one service that does nothing else.
   Only the owner changes the rule.
+- **A runner device manages its Lima VMs and nothing inside them** ([KONZEPT E-113](docs/platform/KONZEPT.md#e-113), [ADR-5880](docs/platform/adr/5880-a-runner-device-manages-lima-vms-and-nothing-inside-them.md)): the software on the operating system of a runner device has one subject, the Lima VMs of that device.
+  It creates, starts, stops and deletes a VM on the hub's order, measures the device and each VM from outside, and reports.
+  What runs inside a VM - a session, an agent, a command, a test - is never its subject.
+  Never let code that runs on the operating system of a device choose the VM of a session, judge whether a VM has room for a session, or admit, refuse, defer, queue, move, pass over or repeat a session.
+  The hub names the VM in every order that starts or continues a session, and the software inside the VM starts, runs, ends and reports its sessions and speaks to the hub itself.
+  An order that names no VM is refused as incomplete, never completed by a choice of the device.
+  For want of room a device refuses only the order to create or start a VM for which memory or disk is short at that moment; it names the measured figures and the figure the VM needs, and nothing in it names, weighs or ranks a session.
+  The licence limit of two macOS VMs per Mac stays as a limit of the VM (ADR-819 section 8).
+  Beside it stay the refusal of an incomplete or malformed order and the refusal of an order that fails the checks which protect the device against a dishonest hub (ADR-820 sections 3 and 4); neither weighs anything.
+  The hub's own check before it orders a VM counts what the refusal for want of room counts, so that this refusal is reached only when the device changed after its last report.
+  What still chooses or judges on a device today is an open deviation listed in [KONZEPT part D](docs/platform/KONZEPT.md#d-offen): fixes of it are allowed, extending it is not, and it is no permission for new code.
+  No part of this rule and no step towards it is built behind a feature switch.
 - **Every VM is self-contained; one device or two makes no difference** ([KONZEPT E-92](docs/platform/KONZEPT.md#e-92), [ADR-1774](docs/platform/adr/1774-every-vm-is-self-contained-and-placed-independently.md)): a VM is always self-contained; it makes no difference whether two VMs run on the same device or on two separate devices, and no element makes such a difference.
   It covers every VM and every interaction between VMs: session, development work VM, `test.run`, browser, subagent, CI and image builds.
   The hub places each VM on its own on the least loaded eligible device, and when that device cannot admit it, gives that VM alone to another eligible device, automatically; it never moves the session or task for it.
@@ -282,7 +294,12 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   The one place where file contents the session read or wrote remain is the conversation a checkpoint carries: a checkpoint holds only what the hub needs to continue a session - the transcript (with its tool results and tool inputs) and the session metadata, encrypted -, never the workspace or a repository.
   By the owner's decision of 2026-12-26 the hub also keeps the read values of exactly two lists per core repository, its test runs and its response times, never the file itself and no other file ([ADR-2784](docs/platform/adr/2784-the-hub-reads-the-lists-of-test-runs-and-response-times.md)).
   There is no other exception; only the owner changes the rule.
-  Work that git does not hold yet is pushed by the session (`github.commit`, `github.push`), not saved by the hub.
+  Changed by [E-112](docs/platform/KONZEPT.md#e-112) ([ADR-5898](docs/platform/adr/5898-a-vm-leaves-nothing-and-a-session-lies-centrally.md)): the local files of a session are stored centrally, each once, in the central store outside the hub database.
+  What git holds is kept there as a reference (repository, commit, path) and never as a second copy, and git data lies in the Git mirror.
+  The hub database still holds no copy of code: everything above holds unchanged for a checkpoint, an event, a journal record, a log, a result and every other object the hub stores.
+  Never build a second place that takes file contents of a session: the central store of ADR-5898 is the only one, and it stores nothing twice.
+  The central store is step 4 of ADR-5898 and the synchronization its step 8.
+  Until each of them is merged, work that git does not hold yet is pushed by the session (`github.commit`, `github.push`) and is not saved by the platform.
 - **Calm pages** ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70), [ADR-796](docs/platform/adr/796-calm-pages.md)): every page of the web client, when it is opened, shows only data that is easy to understand, clearly arranged and professionally presented.
   Everything that does not meet this principle, such as a long list that needs scrolling, is a bug.
   A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change.
@@ -1071,7 +1088,7 @@ It is posted only once every one of these runs has its row: while a run is still
 **No automatic CI on staging that is not automatic on develop** (ADR-1921): no CI run may start automatically for `staging` unless it also starts automatically for `develop`.
 `tests/platform/test_staging_ci_parity.py` compares the triggers of every workflow event by event and fails on an automatic event that starts a workflow for `staging` but not for `develop`.
 Only `platform-release-source.yml`, which runs no test and fails a pull request into `staging` that the release bot did not open, is allowed by name, and the test asserts that it still needs the entry.
-Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, normally under about five minutes; everything else is heavy, and borderline is heavy.
+Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, in a run of at most 3 minutes ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md)); everything else is heavy, and borderline is heavy.
 The fast consistency tests are light: a test file that checks repository files (closed lists, contracts, ADR anchors, documentation, hygiene, pins), alone, together with the code they describe or through a double on the loopback interface, needs no PostgreSQL, browser, Docker or internet and passes in at most 20 s in one process.
 Such a test runs in a part of `platform-pr-check` whose token only reads: a platform test in `platform consistency tests 1 of 2`, `2 of 2` or `platform tests`, a web test in `web checks and release build`.
 The job `check` runs no test itself; it is red unless every part is green, and every merge the platform makes into develop requires it, so the platform does not merge a pull request that breaks one.
@@ -1138,7 +1155,7 @@ A run whose red result is known in advance proves nothing and holds a test VM th
 The platform checks of `.agent/ci.json` follow the same rule while the CI controller serves this repository.
 The file names only `static`, which is light and starts by itself.
 No heavy check runs in the platform's CI, in no repository and on no order ([ADR-4552](docs/platform/adr/4552-no-heavy-check-runs-in-the-ci.md)); the CI only checks the rows of the heavy runs.
-`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller does not start it here, and [docs/ci-workflows.md](docs/ci-workflows.md) shows `—` for it.
+`PLATFORM_CI` in `tests/platform/ci_workflows.py` says whether it does: while that is `False`, as it is today, the controller does not start it here, and [docs/ci-workflows.md](docs/ci-workflows.md) names it in the line of those that start nothing by themselves.
 A person with write access starts a light check again with a comment on the pull request:
 
 ```text
@@ -1214,8 +1231,10 @@ The limits, the sum of each event and the seconds of each of its automatic jobs,
 The figure of a job is its longest measured run: a longer measurement replaces it, and a shorter one lowers it only when the job itself changed in kind.
 A pull request that changes which automatic jobs an event starts, or a figure, changes `tests/platform/test_ci_budget.py` and that document together ([ADR-3413](docs/platform/adr/3413-every-a38-repository-states-its-ci-runner-budget.md)).
 `tests/platform/test_ci_budget.py` sums every automatic job of every automatic workflow per event, fails above the budget, checks that it names exactly the automatic jobs the workflow files run for each event, and fails when the document is missing or says otherwise.
-What starts each workflow and platform check by itself on each long-lived branch, and its mean measured runtime, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone.
-A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py` and that table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
+How long a run of each workflow takes from its start to its end, on a pull request and on each long-lived branch, is in the table [docs/ci-workflows.md](docs/ci-workflows.md) alone, with the total of each column.
+No run takes longer than 3 minutes and no total is more than 10 minutes; only the time of a deployment stands in round brackets and counts in neither.
+`scripts/ci_workflow_table.py` makes the table from `docs/ci-workflow-runs.json` and renews its times from recorded runs; nobody writes them by hand.
+A pull request that adds, removes or renames a workflow or a platform check, or changes what starts one, changes `tests/platform/ci_workflows.py`, that record and the table together ([ADR-3816](docs/platform/adr/3816-every-a38-repository-has-a-ci-workflow-table.md), rule 8 of the [pull request quality rules](docs/a38.md#pull-request-quality-rules)).
 `tests/platform/test_ci_workflows.py` fails when the table, the records of that module and the workflow files differ.
 The job `check` of `platform-pr-check` compares the whole event with the budget ([ADR-2775](docs/platform/adr/2775-caches-of-the-light-checks-and-the-budget-of-the-event.md)).
 It sums the running time of the jobs of its run, the static checks included, the jobs of the run of `platform-static` for the same head and event, and the longest measured other automatic work of a dispatch or of a push.

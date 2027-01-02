@@ -5549,9 +5549,10 @@ Assignments are snapshots: a later change of a definition never changes them.
 The **effective profile** of a session
 is the intersection of the task's snapshot and every snapshot along its chain of parents (a child started with a
 `profile` of its own keeps it in `session.agent_profile`): the types all allow, the narrowest reach.
-The one exception
-(ADR-1012 §2): the main session of a task whose `handling` is `orchestrator` also has the built-in `task_orchestrator`
+Two exceptions.
+ADR-1012 §2: the main session of a task whose `handling` is `orchestrator` also has the built-in `task_orchestrator`
 as its innermost snapshot, computed from the task's handling and never stored, so its children do not inherit it.
+ADR-094 §1: a child with the built-in `review` also has `review.verdict` when the effective profile of its parent may open or change a pull request (`subagent.request` and one of `github.create_pull_request`, `github.push`, `github.rebase`).
 Task and session rows carry `agent_profile` (null without).
 The device state carries the section `agent_profiles` (§6.1): the effective profile of every session of the device and
 what every name resolves to in each assigned workgroup.
@@ -5560,7 +5561,9 @@ To a device that announced `profile.tools` a profile there and in the registrati
 `withheld_tools` (the agent's own tools the guest withholds), `brief` (the brief of the rules the guest gives a main
 session) and `children_at_hub` (the runner leaves the check of a child profile to the hub) - for the computed
 `task_orchestrator` `["Edit","NotebookEdit","Write"]`, `"orchestrator_session"` and `true`, so only the main session of
-a task handled by an orchestrator session gets them; an older device gets the profile without them.
+a task handled by an orchestrator session gets all three.
+A profile that may order a reviewer (above) carries `children_at_hub` alone.
+An older device gets the profile without them.
 
 ### 4.14 Support **(new, ADR-096)**
 
@@ -8082,7 +8085,8 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
     a `pull` of a session outside that organization (or on a hub without it) is refused `400 request_invalid` at `/pull` before anything is stored, so a device that breaks another organization's opaque tag is visible;
     a `pull` of a repository not or no longer listed writes no `core_pull_task`.
     **CREATION-PULL-ID (ADR-695, addendum of 2026-12-31):** `pull` may carry `id`, GitHub's ID of the pull request (1–9007199254740991), only for the roles `created` and `adopted` (another role is `400 request_invalid` at `/pull/id`);
-    the hub keeps it with the task link (`core_pull_task.pull_id`), and such a link counts for an exemption as the creation only of the pull request the mirror holds under that ID with the reader's creation time and author's login, apart from the gaps the addendum names, while a link of anybody else counts against it whatever it names (`agent_hub.automerge.admins.creation_counts`);
+    the hub keeps it with the task link (`core_pull_task.pull_id`), and such a link counts for an exemption as the creation only of the pull request the mirror holds under that ID with the reader's creation time and author's login, without that comparison by the times,
+    and never when it names another ID than the reader's row (`core_pull.github_id`, addendum of 2027-01-02), while a link of anybody else counts against it whatever it names (`agent_hub.automerge.admins.creation_counts`);
     an older hub refuses it at `/pull` and a device then sends the row once more without it.
     **PR-LINK-PULLS (ADR-1316 D-2):** with a new row the hub keeps every `pull` of a session of that organization, also of such a repository, with the row's tag (`hub.pr_link_pull`, source `device`; a tag named already keeps its first name; `agent_hub.pulls.linked.name`).
     **Pull request records, last step (switch `pull_records_all_repositories` with `pull_records`, contracts/changes/PULL-RECORDS-ALL-REPOSITORIES.md):** `pull` may carry `head_sha` (40 or 64 lower-case hex);
@@ -9313,6 +9317,7 @@ Rights profiles (KOR-51, ADR-094 §3): check **H2b**, right after H2a, denies (`
 effective profile (§4.13) does not allow, and for `subagent.request` a `child_profile` (the profile name of the
 request, plaintext) that does not resolve in the task's workgroup, allows more than the requesting session or names the
 built-in `orchestrator` (only the creation of a hosted orchestrator gives it, §4.13).
+The built-in `review` is accepted from every session that may open or change a pull request, although it holds `review.verdict` (ADR-094 §1).
 An
 accepted request that named a `child_profile` stores its snapshot on the child and answers the child's effective
 profile as `child_profile` (`null` = every right); without one the answer has no such field and the child has its
