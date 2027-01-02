@@ -1951,6 +1951,8 @@ WORK tasks.counts_backlog,0,0,,500,
 
 WORK taskstate.device_tasks,0,0,,500,
 
+WORK taskstate.first_pass,0,0,,500,
+
 WORK taskstate.lagging,0,0,,500,
 
 WORK taskstate.settle_batch,0,0,,500,

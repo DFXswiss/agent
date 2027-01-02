@@ -198,7 +198,7 @@ The state is derived at every write that can change it, and its frame is sent at
 - the word of a runner about the VM of its test (`operation.test_vm`), in the transaction that stores it;
 - the beginning of a hold for a confirmation and the decision of the person, each in the transaction that stores it (`agent_hub.vault.hold.waits_changed`);
 - the placement, the start, the end and the cancellation of a test attempt (`run.placement`), after the commit that stores it;
-- the presence of a device (`device.presence`, `device.retired`), for every task with a working session or a running operation on it, or a test attempt that runs there.
+- the presence of a device (`device.presence`, `device.retired`), for every task with a working session or a running operation on it, or a test attempt that runs there, and after a retirement for every task with an open session on it.
 
 The job of the operations compares the stored states every 30 seconds beside this path in batches, logs each difference as a defect of the path and repairs it.
 Only the known end of a wait for GitHub, for a continued turn or for a confirmation nobody gave passes without an event, so the same job ends that wait without the log entry.
@@ -210,6 +210,8 @@ An attempt whose lease ends before its start sends no signal either; the compari
 The job that cancels the attempts after a switch-off of the placement of test runs sends `run.placement` for each of their tasks after its commit.
 The comparison also finds a resting task by its sessions (the partial index `session_unsettled`): one whose session waits although no hub derived it yet, and one of which a meaning could not be written because another transaction held the session.
 In both cases the row of the session itself keeps the task in the comparison until the derivation is stored.
+A session at rest on a retired device has ended, but its own row does not show that the stored meaning is outdated.
+So the retirement and the comparison also look for the open sessions of retired devices whose stored meaning is not `end`, from the devices by the partial index `session_device_open` (`agent_hub.sessions.work.RETIRED_SQL`).
 The first passes after the release bring the stored tasks to the new states, and `attention.recheck` derives every record again whose category and reason only an earlier hub stored.
 
 ### 7. Compatibility
