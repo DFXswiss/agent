@@ -365,8 +365,10 @@ REALLY = {
     "the pull request changes it",
     "the pull request deletes it",
     "the pull request renames it",
+    "the comparison may be cut",
 }
-"""Those of `STAYS` that prove the skipped run a check of the head; after any other one nobody knows what it is."""
+"""Those of `STAYS` that prove the skipped run a check of the head, or that no later build can leave it out; after any
+other one nobody knows what it is."""
 
 
 def known(facts: dict[str, Any], *, red: bool) -> None:
@@ -814,7 +816,8 @@ def test_an_answer_that_proves_nothing_is_asked_again_by_the_next_build(app: Rul
 
 @pytest.mark.parametrize("count", [hubfacts.COMPARE_FILES, hubfacts.COMPARE_FILES + 1])
 def test_a_pull_request_of_a_full_page_stays_held_without_a_comparison(app: Rules, count: int) -> None:
-    """Its page could not be used, so no build asks for it, and none is repeated for an answer that cannot change."""
+    """Its page could not be used, so no build asks for it or for anything else that could not leave the run out without
+    it, and none is repeated for an answer that cannot change."""
     read = head(GONE)
     read.pulls = [pulled(changed_files=count)]
     faults: list[str] = []
@@ -823,7 +826,7 @@ def test_a_pull_request_of_a_full_page_stays_held_without_a_comparison(app: Rule
         known(built.build(read).facts, red=True)  # no later build reads it either, so the task is told of the check
     finally:
         hubfacts.FAULTS.reset(token)
-    assert read.of_base() == [(tip_at(), None), (listing_at(), {"ref": TIP})]
+    assert read.of_base() == []
     assert faults == []
 
 
@@ -1374,7 +1377,7 @@ def test_a_head_costs_one_comparison_for_each_commit_of_the_base() -> None:
         github.world.answers[f"/repos/{requests.REPO}/compare/{base}...{requests.HEAD}"] = {"files": FILES}
         read = requests.reader(github, cache)
         found = asyncio.run(hubfacts._changed_at(read, requests.STORED, base, requests.HEAD, pulled()))
-        assert found == ["src/a.py", "b.md", "c.md"]
+        assert found == (["src/a.py", "b.md", "c.md"], False)
     assert github.asked == 2
 
 

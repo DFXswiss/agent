@@ -1926,26 +1926,28 @@ async def _base_workflows(read: Any, repo: str, tip: str) -> frozenset[str] | No
     return frozenset(found)
 
 
-async def _changed_at(read: Any, repo: str, tip: str, head: str, pull: Mapping[str, Any]) -> list[str] | None:
+async def _changed_at(
+    read: Any, repo: str, tip: str, head: str, pull: Mapping[str, Any]
+) -> tuple[list[str] | None, bool]:
     """Every path the pull request changes against the base at `tip`, the old one of a rename too, from the comparison
     of the two commits, which GitHub makes from their merge base; None where it does not read or does not name all files
     of `pull` in form by the judgement of the build's own list (`_file_facts`): at GitHub's `base.sha` both read the
     very same answer, and one that lacks the workflow the pull request adds would make it look deleted.
     GitHub's list of the pull request names no commit of the base, so a base that moved can give it another merge base
     with the same figures. Kept in `SETTLED`: one request for each head and commit of the base. An answer that proves
-    nothing is not kept and notes `UNFIT`, so each later build asks once more. A pull request of `COMPARE_FILES` files
-    or more asks nothing, as its page could not be used."""
+    nothing is not kept and notes `UNFIT`, so each later build asks once more.
+    Beside them whether the comparison did read and its page is full (`COMPARE_FILES`): it has too many entries to
+    prove anything, as of a pull request with that many files (`_full_page`)."""
     path = f"/repos/{repo}/compare/{tip}...{head}"
-    if _full_page(pull):
-        return None
+    files: Any = None
     try:
-        found = _file_facts(_obj(await read.get(path)).get("files"), pull)
+        files = _obj(await read.get(path)).get("files")
     except GitHubAppError as error:
         _swallow(error)
-        found = None
+    found = _file_facts(files, pull)
     if found is None:
         _unfit(read, path)
-    return paths_of(found)
+    return paths_of(found), isinstance(files, list) and len(files) >= COMPARE_FILES
 
 
 def _unfit(read: Any, path: str, query: tuple[tuple[str, str], ...] = ()) -> None:
@@ -2003,8 +2005,8 @@ async def _left_out(
     """The check suites of the skipped runs of workflows the base deleted (module docstring, "Skipped runs of deleted
     workflows"), with the branches and their commits this was judged at, which the last read of the build must find
     again (`_still`); both empty without one. Beside them those nobody could judge, since an answer did not read or is
-    out of form (`LeftOut.unsure`); a pull request whose comparison names too many files to prove anything is none of
-    these, as no later build judges it either. `runs` are all workflow runs of the head and the merge commit,
+    out of form (`LeftOut.unsure`); those of a pull request whose comparison names too many files to prove anything are
+    none of these, as no later build judges them either. `runs` are all workflow runs of the head and the merge commit,
     `check_runs` their check runs, none of these lists cut; `pull` is GitHub's answer of the pull request, whose figures
     prove its files (`_changed_at`), `ignored` are the suites left out already, `config` the trusted configuration the
     build read by the name of the `default` branch, `trusted` reads it at a commit, `tip` is the base's tip where the
@@ -2012,7 +2014,7 @@ async def _left_out(
     Each answer is asked only while a suite may still be left out, so without a candidate nothing is asked, and the jobs
     of the runs (`_jobs_alone`) only once all else holds. A workflow run whose suite is not known may be one of any
     suite, so nothing is left out beside it; a check run without one stays a check itself."""
-    left = _may_be_deleted(config, runs, check_runs, ignored=ignored)
+    left = _may_be_deleted(config, runs, check_runs, ignored=ignored, pull=pull)
     if any(run["suite"] is None for run in runs):
         return LeftOut(ignored, unsure=left)
     gone: dict[int, set[str]] = {}
@@ -2024,9 +2026,9 @@ async def _left_out(
     if at is None or present is None:
         return LeftOut(ignored, unsure=frozenset(gone))
     gone = {suite: found for suite, found in gone.items() if found.isdisjoint(present)}
-    changed = await _changed_at(read, repo, at, head, pull) if gone else None
+    changed, full = await _changed_at(read, repo, at, head, pull) if gone else (None, True)
     if changed is None:
-        return LeftOut(ignored, unsure=frozenset() if _full_page(pull) else frozenset(gone))
+        return LeftOut(ignored, unsure=frozenset() if full else frozenset(gone))
     gone = {suite: found for suite, found in gone.items() if found.isdisjoint(changed)}
     trusted_at = at if default == base_ref else await _tip(read, repo, default)
     counted = None if trusted_at is None else await _configured_at(trusted, trusted_at)
@@ -2044,11 +2046,20 @@ async def _left_out(
 
 
 def _may_be_deleted(
-    config: Mapping[str, Any], runs: list[dict[str, Any]], check_runs: list[dict[str, Any]], *, ignored: frozenset[int]
+    config: Mapping[str, Any],
+    runs: list[dict[str, Any]],
+    check_runs: list[dict[str, Any]],
+    *,
+    ignored: frozenset[int],
+    pull: Mapping[str, Any],
 ) -> frozenset[int]:
     """The check suites of `check_runs` that may be of a skipped run of a workflow the base deleted, by what is known
     without a further read: every check run of the suite is skipped, and so is each of its workflow `runs`, all of a
-    workflow file the trusted `config` does not name. A suite without a workflow run here is among them."""
+    workflow file the trusted `config` does not name. A suite without a workflow run here is among them.
+    None of a `pull` with too many files to prove that (`_full_page`): whatever did not read, no later build leaves one
+    out there, so a skipped run is a failure of the head, and nothing is asked for it."""
+    if _full_page(pull):
+        return frozenset()
     configured = _configured(config)
 
     def may_go(run: Mapping[str, Any]) -> bool:
@@ -2167,7 +2178,7 @@ async def _suites_left_out(
         return LeftOut(named)
     if runs is None or cut:  # a cut list may lack a failed run of the suite
         listed = known if runs is None else [*runs, *others]
-        return LeftOut(named, unsure=_may_be_deleted(config, listed, check_runs, ignored=named))
+        return LeftOut(named, unsure=_may_be_deleted(config, listed, check_runs, ignored=named, pull=pull))
     with _only_here(True):
         return await _left_out(
             read, repo, head, pull=pull, base_ref=base_ref, default=default, tip=tip, config=config,
@@ -2718,7 +2729,7 @@ def _part_red(
     runs, statuses = lists
     workflows, names = checks.required_lifecycle(config, base_ref, _labels(pull))
     ignored = None if _obj(config.get("lifecycle")).get("ignored_workflows") else frozenset[int]()
-    unsure = _may_be_deleted(config, [], runs, ignored=frozenset())
+    unsure = _may_be_deleted(config, [], runs, ignored=frozenset(), pull=pull)
     ended = checks.workflow_red(workflows, names, None, runs, verdicts=verdicts, ignored=ignored, unsure=unsure)
     counted = checks.counting(runs, names, ignored=ignored)
     return (

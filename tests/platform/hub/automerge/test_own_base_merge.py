@@ -45,7 +45,7 @@ from tests.platform.hub.automerge.test_heavyrows import LIGHT, RUNS, STATUSES, b
 from tests.platform.hub.automerge.test_heavyrows import running as head_of
 from tests.platform.hub.automerge.test_hubdecide import finished, hub_pass, hub_rows, requests, state_of
 from tests.platform.hub.automerge.test_hubdecide_again import end, handed, reported, untold
-from tests.platform.hub.automerge.test_hubfacts_build import CONFIG, MERGE, NUMBER, REPO, Rules, rules, run_
+from tests.platform.hub.automerge.test_hubfacts_build import CONFIG, MERGE, NUMBER, REPO, Rules, pull, rules, run_
 from tests.platform.hub.automerge.test_hubfacts_build import HEAD as BUILT
 from tests.platform.hub.contexts.support import Checkpoints
 from tests.platform.hub.contexts.test_pr_links import TAG
@@ -586,6 +586,46 @@ def test_a_check_without_a_result_is_told_where_only_one_list_reads(
     assert (seen["checks"], checks.UNREAD in seen) == ("failure", not red)
     assert tells == [told("checks") if red else None, None]
     assert shows(checkpoints, failed, running=False)[1] == [None, None]
+
+
+TIP = "7" * 40
+TREE, COMPARED = f"/repos/{REPO}/contents/.github/workflows", f"/repos/{REPO}/compare/{TIP}...{BUILT}"
+PAGE = {"files": [{"filename": f"{at}.md", "status": "added"} for at in range(hubfacts.COMPARE_FILES)]}
+
+
+@pytest.mark.parametrize(
+    ("count", "lasting", "answer"),
+    [
+        (hubfacts.COMPARE_FILES, TREE, GitHubAppError("not_found", 404)),
+        (hubfacts.COMPARE_FILES, RUNS, GitHubAppError("unavailable", 502)),
+        (hubfacts.COMPARE_FILES, MERGED, GitHubAppError("unavailable", 502)),
+        (2, COMPARED, PAGE),  # fewer files than entries: a type change is two entries
+    ],
+    ids=["no listing", "no workflow runs", "no merge commit", "full comparison"],
+)
+def test_a_skipped_check_no_build_can_ever_leave_out_is_told_after_an_unread_list(
+    checkpoints: Checkpoints, rules: Rules, count: int, lasting: str, answer: Any
+) -> None:
+    """One report after the other: the checks of the head do not read, then they do and name a skipped run, while
+    `lasting` gives `answer` for good. With that many files no later build can prove that the base deleted its workflow.
+    Red before (#5589): it stayed unread for ever, so no notice named the check after the first one."""
+    rules.config = {**CONFIG, "lifecycle": REQUIRED_ONLY}
+    moved(checkpoints, handed(checkpoints))
+    read = passed()
+    [passing] = read.answers[RUNS]["workflow_runs"]
+    gone = {"id": 9, "path": ".github/workflows/gone.yml", "check_suite_id": 9, "conclusion": "skipped"}
+    read.answers[RUNS] = {"workflow_runs": [passing, {**passing, **gone}]}
+    read.answers[f"/repos/{REPO}/git/ref/heads/develop"] = {"object": {"sha": TIP}}
+    read.answers[TREE] = [{"name": "check.yml", "path": ".github/workflows/check.yml"}]
+    read.answers[lasting] = answer
+    read.pulls = [pull(changed_files=count)]
+    read.answers[LIGHT] = GitHubAppError("unavailable", 502)
+    seen, tells = shows(checkpoints, read, running=False)
+    assert (seen["checks"], seen[checks.UNREAD], tells) == ("failure", True, [told(checks.UNREAD), None])
+    read.answers[LIGHT] = {"check_runs": [run_("check"), run_("lint", "skipped", suite=9, ident=13)]}
+    for tell in (told("checks"), None):
+        seen, tells = shows(checkpoints, read, running=False)
+        assert (seen["checks"], checks.UNREAD in seen, tells) == ("failure", False, [tell, None])
 
 
 @pytest.mark.parametrize("lost", [LIGHT, MERGED], ids=["head unread", "merge commit unread"])
