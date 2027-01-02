@@ -147,8 +147,8 @@ RETRIES = (0.1, 0.2, 0.4, 0.8)
 """The seconds after which that job looks again for a row another transaction held, one entry per try, the last one for
 every later try: the row follows within a second after that transaction ended."""
 WAKE_SECONDS = 2.0
-"""How long after the end of a timed pass a wake may belong to a row that pass found behind: a writer wakes the job right
-after its commit (`_lost`)."""
+"""How long after the end of a timed pass a wake may belong to a row that pass found behind: a writer wakes the job
+right after its commit (`_lost`)."""
 AGAIN_ROWS = 10
 """The most rows one transaction of `judge_again` judges, each with `ROW` and one write."""
 LIMIT = 20
