@@ -218,6 +218,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "subscriptions.addresses,program.sessions,start.confirmed,"
                 "subagent.beside,log.capacity,child.program,work.placed,login.program_options,"
                 "subscriptions.own_words,child.refusal,idle.live,rerun.heavy,hold.files,"
+                "notice.checks_unread,"
                 "ci.central_build,ci.placed_check,ci.measuring,ci.hub_check,"
                 "central.requests,central.measurement,central.program_renewal,central.renewal_freshness,"
                 "central.revocation"

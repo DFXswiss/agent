@@ -83,7 +83,7 @@ Since rule [E-96](KONZEPT.md#e-96) (2026-12-22) what a package of this inventory
 | low | 95 | 24 | 95 | 214 |
 | total | 427 | 69 | 113 | 609 |
 
-609 items in 1094 modules; 569 modules decide nothing (their line in the module table names why).
+609 items in 1096 modules; 570 modules decide nothing (their line in the module table names why).
 The figures were counted again from the summary and the module table on 2026-12-21, when the four items RG-01 to RG-04 (the GitHub gates, [additions-github-gates.md](runner-logic-inventory/additions-github-gates.md), ADR-1932) were added; their line numbers refer to b4a8ee6, and six module lines that had called them "decides no work" name them now.
 The item AP-01 (the admission of an admin's private organization's order, [additions-admin-private.md](runner-logic-inventory/additions-admin-private.md), ADR-1907) has the verdict `stays`; its line numbers refer to the head of #1907 that adds it, and the four modules it names had a line already.
 AP-01 also names `src/agent_runner/model/ordered.py` (`_program_org`, `_served_opened`): the session's device opens an organization's subscription of the second program and admits the record of an organization the private organization is served for by the same check; its module line names AP-01 beside MQ-33.
@@ -135,7 +135,11 @@ On 2027-01-01 the module line of `src/agent_runner/contexts/rest.py` (ADR-4681 s
 The item SE-65 (the suspension of a child whose refused turn waits, before its own unit's runtime ends, which #4686 added and the inventory had missed) was added with the verdict "stays", and the module lines of `subagents/turns.py` and `subagents/controller.py` name it: 607 items, 1094 module lines, of which 570 name no item.
 The item SE-66 (the hold of the end of a resting child for a move while a job runs for it in a work VM, which #4761 added and the inventory had missed) was added with the verdict "stays", and the module line of `subagents/turns.py` names it: 608 items, 1094 module lines, of which 570 name no item.
 The item SE-67 (until when the answer about a local child whose refused turn waits names the time of its next try, a copy of a bound of the hub in `src/agent_runner/subagents/retries.py`, which #5063 added and the inventory had missed) was added with the verdict "moves" to WP-22.
-Its line numbers refer to 5f99e350, the decision exists on `develop` since 9bf092c5, and the module line names it: 609 items, 1094 module lines, of which 569 name no item.
+Its line numbers refer to 5f99e350, the decision exists on `develop` since 9bf092c5, and the module line names it: 609 items, 1096 module lines, of which 570 name no item.
+On 2027-01-02 two names the guard's lists had held as deciding nothing got the stricter verdict of the item that judges what they decide (ADR-820 section 6), both in code that exists on `develop` at b725ce36.
+`_scheduled` of `src/agent_runner/model/retry.py` takes the device's own waits and counts when the hub sends no schedule: MQ-37, verdict "moves", WP-22.
+`RECEIPT_S` of `src/agent_runner/sync/push.py` is the age of an item up to which a conflict whose receipt the hub deleted is repaired instead of stopping the push: CT-26, verdict "moves", WP-17.
+No item and no module line was added, and the figures were counted again from the summary and the module table, which held two module lines more than the counts above said, one of them without an item: 609 items, 1096 module lines, of which 570 name no item.
 The items of the handover of test runs and CI checks (EA-01 to EA-04) and of the log upload (CT-11) are removed with their code:
 the hub stores no copy of code (owner decision of 2026-12-12, ADR-631 and ADR-080, addenda).
 Their modules (`src/agent_runner/handover/`, `src/agent_runner/contexts/logs.py`) are gone and have no line in the module table.
@@ -274,7 +278,7 @@ are their own tasks already and only referenced here.
   - State: planned
 - Package: [WP-22](runner-logic-inventory/work-packages.md)
   - Title: Pausing, continuing and retrying a session for model reasons is ordered by the hub
-  - Items: 4
+  - Items: 5
   - Depends on: WP-00, WP-SUB, ADR-538 P3 (MQ-36), ADR-538 P7 (MQ-35)
   - State: planned
 - Package: [WP-23](runner-logic-inventory/work-packages.md)
@@ -1784,8 +1788,9 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: fallback, threshold, local-state
-  - Where: `src/agent_runner/sync/push.py` `Pusher._gap` (347), `_realign` (366), `_conflict` (391), `_conflict_reason` (421); `src/agent_runner/sync/outbox.py` `realign` (482), `adopt_after_loss` (525), `rewind` (472)
+  - Where: `src/agent_runner/sync/push.py` `Pusher._gap` (347), `_realign` (366), `_conflict` (391), `_conflict_reason` (421), `RECEIPT_S` (195), `_answered_asked` (611-612), `_unproven` (631-636), `_young` (638-641; these four at b725ce36); `src/agent_runner/sync/outbox.py` `realign` (482), `adopt_after_loss` (525), `rewind` (472)
   - Decides: after `origin_seq_gap` or `origin_seq_conflict` whether the device renumbers its items and gives pruned ones up as lost, whether a conflict is a "lost tail" after a power cut (only before the first answered push of the process, at most 500 items ahead) or real.
+    Also that a conflict of a combined `runtime` item whose receipt the hub deleted is repaired only when the item was written less than 1800 s ago (`RECEIPT_S`) and stops the push for good otherwise, and that only an item that young is asked for with its first measurement.
   - Package: WP-17
 - ID: CT-34
   - Risk: medium
@@ -2043,7 +2048,7 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: choose, fallback, retry-policy, threshold
-  - Where: `src/agent_runner/github/fork.py` `route` (269), `pull_route` (296), `find` (210), `ensure` (332), `_ready` (319), `sync` (359), `may_push` (145), `READY_DELAYS` (57); `src/agent_runner/github/branch_home.py` `writes_here` (92), `changes_here` (124), `_place` (151), `_named` (170)
+  - Where: `src/agent_runner/github/fork.py` `route` (269), `pull_route` (296), `find` (210), `ensure` (332), `_ready` (319), `sync` (359), `may_push` (145), `READY_DELAYS` (57); `src/agent_runner/github/branch_home.py` `writes_here` (96), `changes_here` (126), `_place` (153), `_decided` (172)
   - Decides: that a write goes through a fork once the hub named no account that writes the repository.
     `branch_home.writes_here` asks `GET /v1/device/core-writer/{owner}/{name}` and carries the answer out.
     Without a decision of the hub it refuses the operation; it reads nothing at GitHub.
@@ -2535,11 +2540,12 @@ covers that.
   - Risk: medium
   - Verdict: moves
   - Kind: retry-policy, schedule, local-state
-  - Where: `src/agent_runner/model/retry.py` `observe` (82), `run_once` (123), `_continue` (139)
+  - Where: `src/agent_runner/model/retry.py` `observe` (82), `run_once` (123), `_continue` (139), `_scheduled` (243-258 at b725ce36)
   - Decides: an idle main session with `rate_limit`, `overloaded` or `server_error` is continued after 10 (60 until 2026-12-11), 180 and 600 s, never before the provider's `Retry-After` of the turn's last refusal (a later answered request of the session - status below 400, no `Retry-After` - forgets the noted wait, `retry.answered`; otherwise it is kept until the turn ends), at most three times;
     dropped when a person's prompt waits.
     After a refused login only a subagent is continued, by the hub's schedule (`model_fallback.child_login`), never without it.
     Since 2026-12-11 the device reports the time it continues (`session_wait` cause `model_retry`): a report, no new decision.
+    When the hub sends no schedule (`model_fallback.retry`), the device takes its own waits and counts instead of leaving the turn open (`_scheduled`).
   - Package: WP-22
 - ID: MQ-43
   - Risk: medium
@@ -5073,6 +5079,7 @@ covers that.
   - Items: GU-01, GU-02
 - Module: `src/agent_guest/early_stop.py`
   - Items: none - applies the hub's early-stop rule - its patterns and its numbers `closing_sentences` and `question_sentences` - to the last instruction of a person and a turn's final text without the lines `Other work worth doing: ...` that park nothing on a person and names only the rule's version and the kind (#2194).
+    It keeps one word per session, what that instruction asked for (`work` or `only`), in the journal database (`contracts/changes/EARLY-STOP-KEPT-SCOPE.md`).
     It holds no policy value of its own: only the physical bounds of what it reads (`PROMPT_MAX`, `SENTENCES_MAX`, and `moved_target.TEXT_MAX` and `SENTENCE_MAX`).
 - Module: `src/agent_guest/fault.py`
   - Items: GU-29

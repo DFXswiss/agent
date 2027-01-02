@@ -16,7 +16,7 @@ from agent_hub.alerts.figures import TIMESTAMP, Figures, grouped, increase, labe
 from agent_hub.http import maximum, timing
 from agent_hub.mirror import server
 from agent_hub.storage import textfile
-from tests.platform.hub.alerts.support import EPOCH, Hub, cases, expand, replay, rule, tests
+from tests.platform.hub.alerts.support import EPOCH, Hub, cases, expand, replay, rule, rule_tests
 
 CASES = cases()
 VOLUME = "agent-hub-data-volume-warning"
@@ -33,7 +33,7 @@ def one(value: float) -> dict[tuple[tuple[str, str], ...], float]:
 @pytest.mark.parametrize("case", list(CASES))
 def test_a_case_of_the_operators_tests_gives_the_same_alerts(case: str) -> None:
     index, name = CASES[case]
-    looks = [look for look in tests()[index]["alert_rule_test"] if look["alertname"] == name]
+    looks = [look for look in rule_tests()[index]["alert_rule_test"] if look["alertname"] == name]
     minutes = {int(look["eval_time"].removesuffix("m")): look["exp_alerts"] for look in looks}
     found = replay(index, rule(name), set(minutes))
     for minute, alerts in minutes.items():

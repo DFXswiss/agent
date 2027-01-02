@@ -1,0 +1,9 @@
+{
+  "pull": 42,
+  "head": "2222222222222222222222222222222222222222",
+  "basis": "org_member",
+  "role": "admin",
+  "role_read_at": null,
+  "agent_id": null,
+  "session_id": null
+}

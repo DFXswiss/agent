@@ -28,7 +28,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.db import kept
 from agent_hub.measuring import settings
 from agent_hub.prflow import unled
-from agent_hub.pulls import review_source
+from agent_hub.pulls import result_rows, review_source
 
 Connection = psycopg.Connection[Any]
 
@@ -61,11 +61,15 @@ UNLED = (
 """Whether the checks of the pull request wait for no Review 1, because no task leads it. Narrower than `unled.IS_ONE`:
 an open task responsible for it without a link that drives it orders the review too, and the definition of the checks
 comes from the base, which only the default branch proves to be reviewed."""
+DEFECT = "coalesce(p.review1_result = 'defects' AND p.review1_head_sha = p.head_sha, false)"
+"""Whether a Review 1 of exactly the head of `p` recorded a defect: it holds the light checks of a head that is owed no
+review as well."""
 PULLS = {
     records: (
         "SELECT r.org_id, r.id, r.full_name, p.number, p.head_sha, p.base, p.head, p.title, p.labels, p.draft,"
         " p.responsible_task, b.head_sha,"
-        f" coalesce(p.review1_result = 'no_defect' AND {review_source.held(1, records)}, false), {starts.RELEASE},"
+        f" coalesce(p.review1_result = 'no_defect' AND {review_source.held(1, records)}, false)"
+        f" OR ({result_rows.KEPT} AND NOT {DEFECT}), {starts.RELEASE},"
         f" {UNLED}"
         " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.state = 'open'"
         " JOIN hub.core_branch b ON b.repo_id = r.id AND b.name = p.base AND b.unlisted_at IS NULL"
@@ -75,8 +79,9 @@ PULLS = {
     )
     for records in (False, True)
 }
-"""The open pull requests of the repositories whose checks the platform runs, by the switch `records_decide`. The last
-column is `UNLED`."""
+"""The open pull requests of the repositories whose checks the platform runs, by the switch `records_decide`. A head
+whose whole change is result rows of test runs counts as reviewed: it is owed no review (`result_rows.KEPT`), unless a
+Review 1 given at that head all the same recorded a defect (`DEFECT`). The last column is `UNLED`."""
 OF_ONE = " AND r.id = %s AND p.number = %s"
 """`PULLS` for one pull request."""
 SETTLES = (
@@ -112,8 +117,9 @@ class Pull:
 
     @property
     def cleared(self) -> bool:
-        """Its light checks may run: its Review 1 is clean, or it is a release that is ready or carries the label, or no
-        task leads it, so nobody orders a Review 1 (ADR-1921, amendment of 2027-01-01)."""
+        """Its light checks may run: its Review 1 is clean or its change owes none (`PULLS`), or it is a release that
+        is ready or carries the label, or no task leads it, so nobody orders a Review 1 (ADR-1921, amendment of
+        2027-01-01)."""
         if self.release:
             return not self.draft or CI_LABEL in self.labels
         return self.reviewed or self.unled
