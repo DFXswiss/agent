@@ -278,6 +278,30 @@ describe('stale rows', () => {
     // another VM still takes its place, and an older hub names none at all
     expect(shown([named, sessionRow(T, { state: 'vm_ready', vm_id: 'vm-0000e002' }) as never])).toBe('vm-0000e002');
   });
+
+  it('keeps a corrected VM in whatever order the frames of the same step arrive (#5765)', () => {
+    const step = (seq: number, state: string) => ({ seq, state, reason: null, at: 'a', received_at: 'b' });
+    const frame = (vm: string, seq = 6, state = 'prompt_delivering') => ({
+      session: sessionRow(T, { state, vm_id: vm }),
+      transition: step(seq, state),
+    });
+    const [old, next] = ['vm-0000e001', 'vm-0000e002'];
+    const correction = (vm: string) => ({ ...frame(vm), vm_corrected: true });
+    const shown = (...told: readonly unknown[]) => {
+      const store = createStore();
+      told.forEach((each, at) => frames.session!(store, each, at));
+      const entry = store.getState().tasks.sessions[sessionRow(T).session_id as string]!;
+      return [entry.row.vm_id, entry.vmCorrected];
+    };
+    expect(shown(frame(old), correction(next))).toEqual([next, true]);
+    expect(shown(correction(next), frame(old))).toEqual([next, true]);
+    expect(shown(correction(next), frame(old), frame(next))).toEqual([next, true]);
+    // another correction of the same step takes its place, and so does the VM of the next step
+    expect(shown(correction(next), correction(old))).toEqual([old, true]);
+    expect(shown(correction(next), frame(old, 7, 'working'))).toEqual([old, undefined]);
+    // a correction of an earlier step says nothing any more
+    expect(shown(frame(old, 7, 'working'), correction(next))).toEqual([old, undefined]);
+  });
 });
 
 describe('sessions and launches', () => {
