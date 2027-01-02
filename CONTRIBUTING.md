@@ -102,6 +102,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
 - **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device.
   Never build something that keeps it only on one device, only in one browser or only with one local agent.
   "Centrally" means at the central executor of the platform, never on a runner device ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), next point).
+  Only the login that renews a subscription runs elsewhere, in an ordinary work VM of a runner device ([KONZEPT E-110](docs/platform/KONZEPT.md#e-110)); its result is stored centrally like everything else.
 - **An agent with full access is never restricted compared with its person** ([KONZEPT E-107](docs/platform/KONZEPT.md#e-107), [ADR-4749](docs/platform/adr/4749-a-full-access-agent-is-never-restricted-compared-with-its-person.md)): an agent to which its person has given full access can do everything on the platform that the person can do.
   The platform never refuses, limits, delays or silently ignores an action of that agent that the person may do.
   There are no exceptions: a step that only the person can do is a defect and a merge blocker, and no text permits one, whatever it says.
@@ -150,8 +151,18 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it.
   Never build anything that makes a runner device hold, store, open, renew, measure or log in a subscription or credential, run an operation with a credential, or need Claude Code or another login program on its host.
   Such functions belong to the central executor of the platform, never to a runner device; this applies to devices that run today as well.
+  [KONZEPT E-110](docs/platform/KONZEPT.md#e-110) changes this for the subscription login alone ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a): a runner device carries it out, in an ordinary work VM of the kind every task session gets, from the same devices and through their queue.
+  The hub host runs no login, neither in a container nor in a VM nor as a process.
+  Never build a separate kind of login VM, a login container, or a proxy or a list of destinations for logins alone.
+  A login takes its room from the existing pool and queue of the work VMs: never build a capacity bound for logins alone, such as a limit of their memory, a limit of how many run at the same time, or a pool or queue of their own.
+  A limit on how often the platform repeats its own login after failures is no such bound.
+  The login program and the token stay outside the VM, and so does the password of the mailbox.
+  Tokens, mailbox passwords and codes stay out of every log and every rest of the VM, and the VM is deleted after the login, also after one that failed or was cancelled.
+  A check for humans that a login waits at opens the native screen of its work VM to the person, as the takeover of a session's browser does.
+  The platform never answers, automates or gets past such a check, never hides that a browser is automated and never fakes the identity of a browser.
+  For that login alone the device opens the record and seals the new login; measuring and renewing stay with the central executor.
   Scope and exceptions as in [REVIEW.md](REVIEW.md#a-runner-device-is-only-hardware-e-62) and ADR-538 §6: "runner device" means a runner device of the platform, by its role; the central executor's code is not a runner device; devices of an organization keep their functions until open decision D-538-1, except subscriptions;
-  since [E-95](docs/platform/KONZEPT.md#e-95) (2026-12-21) only the central executor measures and renews any subscription and, among devices, reads an organization's key;
+  since [E-95](docs/platform/KONZEPT.md#e-95) (2026-12-21) only the central executor measures and renews any subscription and, among devices, reads an organization's key, except a runner device that serves a login of that organization's subscription, for as long as the login cannot be stored without the key (ADR-538 section 2a);
   the former exception for the registry token of the CI controller is withdrawn ([E-78](docs/platform/KONZEPT.md#e-78)); fixes of the functions that still exist on runner devices until the strip are allowed.
 - **A device decides nothing** ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76), [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)): a device is only a runner and holds no logic beyond doing what the hub orders it to do.
   The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes the CI jobs, sessions and VMs the hub sends and reports back.
@@ -196,6 +207,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   Everything else on such a device is as for a runner device, and P6 strips it like every other runner device; the exception covers nothing else.
   For exactly these devices this exception overrides the next sentence; it covers nothing else.
   A second exception of the owner of 2026-12-25 ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78), [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 13): the one canary task of a production rollout stays bound to the canary device it checks; it runs in a Lima VM, and nothing else is bound to a device.
+  The owner's change for the subscription login ([KONZEPT E-110](docs/platform/KONZEPT.md#e-110), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a) holds here too: a runner device carries out that login in an ordinary work VM, within the bounds the point on E-62 above sets, and it covers nothing else.
   What contradicts it today (KONZEPT part D) is being removed and is no permission: never set it up on a device and never extend it.
   All private keys and the whole key management lie centrally (those that open content at the central executor; the hub application stays blind), never on a runner device; the key a device signs in with is none of them as long as it only shows that it is a device of the platform, opens nothing and can be re-issued at any time without loss ([A25](docs/platform/KONZEPT.md#a-25)).
   Changed by [E-83](docs/platform/KONZEPT.md#e-83) (2026-12-14): for the pull requests of the core repositories the hub application is not blind; it reads them itself with the key of a read-only GitHub App and keeps their state in the clear ([ADR-1137](docs/platform/adr/1137-the-hub-keeps-the-pull-requests-of-the-core-repositories.md)).
