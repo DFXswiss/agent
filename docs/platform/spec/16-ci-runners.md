@@ -3041,7 +3041,7 @@ A session that adopted the pull request first and turns out to have opened it ge
 transaction of that row.
 A runner sends every link of a creation that was refused before this change once more (runner migration
 `20270102023000_creation_links_again`).
-Every order with every pair of versions: [PR-LINK-CREATOR](../../../contracts/changes/PR-LINK-CREATOR.md).
+Every order with every pair of versions: `contracts/changes/PR-LINK-CREATOR.md`.
 A creator's
 registration that comes later than that bound comes too late for the controller as well (it has refused the pull
 request by then).

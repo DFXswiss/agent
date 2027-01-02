@@ -12,7 +12,8 @@ registered anything.
   comes when the hub has the creator's row - the row itself, or the link after it.
 - `POST /v1/device/pr-links` of a session whose row has not come yet, or says `adopted` for less than a day, answers
   `404 not_found` while an adoption of another session holds the tag (before: `409 id_conflict` for another task and
-  `replayed` for the same one). Every runner asks again after a `404`, and an older one takes a `409` for final.
+  `replayed` for the same one).
+  Every runner asks again after a `404`, and an older one takes a `409` for final.
 - A session that adopted first and turns out to be the creator gets its own link sealed as created with its row, not
   only with its link.
 - `POST /v1/device/pr-outcomes` of a session whose link was taken over while the report waited answers `found: false` for
@@ -23,8 +24,8 @@ registered anything.
 Hub: **H0** before #5454 (an adoption's row links nothing), **H1** with #5454, **H2** this version.
 Runner of the creator: **R0** before #5454, **R1** with #5454 (a refused link is sent again after the row), **R2** this
 version.
-"Row" and "link" are the creator's; the adopter of another task came first. The result is who holds the link, and
-whether the creator's outcomes reach the hub.
+"Row" and "link" are the creator's; the adopter of another task came first.
+The result is who holds the link, and whether the creator's outcomes reach the hub.
 
 | Hub | Runner | Row, then link | Link, then row |
 | --- | --- | --- | --- |
@@ -42,8 +43,8 @@ whether the creator's outcomes reach the hub.
   `20270102023000_creation_links_again`).
 - The adopter's runner needs no change: its link of a pull request that became the creator's is `409 id_conflict` in
   another task and `replayed` in the same one, as before.
-- **Deploy order: the hub before the runners** (as CI-02). R2 on H0 or H1 loses nothing R1 kept there, but its one more
-  attempt of a refused link is used up.
+- **Deploy order: the hub before the runners** (as CI-02).
+  R2 on H0 or H1 loses nothing R1 kept there, but its one more attempt of a refused link is used up.
 
 Tests: `tests/platform/hub/contexts/test_pr_link_creator.py` (each order at the hub),
 `tests/platform/runner/contexts/test_link_versions.py` (each pair).
