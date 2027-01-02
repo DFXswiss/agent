@@ -54,7 +54,7 @@ class Shown:
         return self.tool.home / state.KEPT_DIR / kept.file_name(path)
 
     def log_path(self) -> str:
-        found = [json.loads(file.read_text())["path"] for file in (self.tool.home / state.KEPT_DIR).iterdir()]
+        found = [str(json.loads(file.read_text())["path"]) for file in (self.tool.home / state.KEPT_DIR).iterdir()]
         return next(path for path in found if path.startswith("/v1/orgs/"))
 
     def change(self, path: str, edit: Callable[[dict[str, Any]], None]) -> None:
