@@ -54,7 +54,7 @@ from websockets.exceptions import ConnectionClosed, WebSocketException
 
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.mac.screen import mac_offer
-from agent_runner.requests.service import Flow, FollowUp, RequestClosed
+from agent_runner.requests.service import UNREACHABLE, Flow, FollowUp, RequestClosed
 from agent_runner.requests.shape import CODES
 from agent_runner.sessions import records
 from agent_runner.sync.ws import websocket_connect
@@ -333,10 +333,6 @@ async def _offered(flow: Flow, offer: Offer, watch: Watch | None, opts: VncOptio
         await screens.stop(offer, mine)
     _line(flow, f"closed reason={reason}")
     await flow.respond({"step": "done", "reason": reason}, final=True)
-
-
-UNREACHABLE = "hub_unreachable"
-"""The code of `RequestClosed` when the hub could not be reached (`RequestService.confirm`): no refusal."""
 
 
 async def _joiners(flow: Flow, offered: Mapping[str, object]) -> None:

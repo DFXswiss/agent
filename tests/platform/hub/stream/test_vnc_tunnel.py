@@ -210,10 +210,11 @@ def _own_identity(hub: HubHarness, agent: TestAgent, gen: int = 1) -> None:
         )
 
 
-def _paired(hub: HubHarness, user: Actor) -> SigningKey:
-    """The key of the tool on the person's computer: an agent of the user with its own identity."""
+def _paired(hub: HubHarness, user: Actor, gen: int = 1) -> SigningKey:
+    """The key of the tool on the person's computer: an agent of the user with its own identity, of the generation
+    `gen` (a user has one agent per generation, index `agent_user_gen`)."""
     agent = stored_agent(hub, uuid.UUID(user.id), state="active")
-    _own_identity(hub, agent)
+    _own_identity(hub, agent, gen)
     return agent.signing_key()
 
 
@@ -580,8 +581,9 @@ def test_after_a_gap_a_key_revoked_on_its_way_is_not_paired(
     hub: HubHarness, live: LiveHub, desk: Desk, monkeypatch: pytest.MonkeyPatch, last: str
 ) -> None:
     """The agent is revoked right after the signature gate admitted its end, and the word of it is lost in a gap of the
-    live bus: the hub looks the key up again before the pairing and closes both ends, whichever comes last; a key that
-    is still valid is paired."""
+    live bus. A client end that comes last is looked up again before the pairing, and the hub closes both ends. A device
+    end that comes last is refused at its upgrade, because no device is served for a request a revoked agent signed
+    (`store.serves`, ADR-4880), so the agent's end is told of no pairing. A key that is still valid is paired."""
     writer, device = desk.scene.writer, desk.scene.device
     agent, load = _agent(hub, writer), routes.client_row
     monkeypatch.setattr(relay.TUNNELS, "gap_at", None)  # the gap of this test ends with it
@@ -604,7 +606,15 @@ def test_after_a_gap_a_key_revoked_on_its_way_is_not_paired(
     _sent_by(hub, refused, agent)
     with monkeypatch.context() as patch:
         patch.setattr(routes, "client_row", revoked_meanwhile)
-        ends = joined(agent.signing_key(), refused)
+        if last == "client":
+            ends = joined(agent.signing_key(), refused)
+        else:
+            ends = []
+            alone = _connect(live, agent.signing_key(), f"/v1/vnc/{refused}")
+            _refused(live, _device_key(desk, device), f"/v1/device/vnc/{refused}")
+            with pytest.raises(TimeoutError):
+                alone.recv(timeout=2)
+            alone.close()
     for end in ends:
         with pytest.raises(ConnectionClosed) as closed:
             end.recv(timeout=10)
@@ -672,7 +682,7 @@ def test_the_agent_with_full_access_takes_the_pass_and_its_helper_joins(
     taken = actor.browser.post(f"/v1/vnc/{request_id}/passes", json={})
     assert taken.status_code == 200, taken.text
     token = str(taken.json()["pass"])
-    helper = _paired(hub, admin)
+    helper = _paired(hub, admin, 2)  # the admin's agent with full access holds generation 1
     device_end = _connect(live, _device_key(desk, device), f"/v1/device/vnc/{request_id}")
     helper_end = _helper(live, helper, request_id, token)
     assert device_end.recv(timeout=10) == PAIRED
@@ -697,7 +707,7 @@ def test_nobody_but_the_persons_agent_with_full_access_joins_the_persons_screen(
     assert actor.browser.post(f"/v1/vnc/{writers}/passes", json={}).status_code == 404
     assert _asked(desk, actor, writers).status_code >= 400  # no follow-up of another user's request
     # an agent of the person whose certificate is not the person's
-    _refused(live, _agent(hub, admin).signing_key(), f"/v1/vnc/{admins}")
+    _refused(live, _agent(hub, admin, 2).signing_key(), f"/v1/vnc/{admins}")  # generation 1 is the agent's above
     # a request that ended is not joined again
     ended = _open(desk, admin, slot=uuid7())
     with hub.pool.connection() as connection:
@@ -714,6 +724,9 @@ def test_nobody_but_the_persons_agent_with_full_access_joins_the_persons_screen(
         assert _audit(hub, request_id) == []
     assert _told(hub, admin) == []
     assert _told(hub, writer) == []
+
+
+# --- a browser operated through the same tunnel (ADR-5285) ------------------------------------------------------------
 
 
 def _ended(hub: HubHarness, request_id: str, area: str) -> list[tuple[str, str, dict[str, Any]]]:
