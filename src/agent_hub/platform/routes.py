@@ -27,7 +27,8 @@
 - `POST /v1/platform/devices/{device}/retire` (browser, `platform:operator` or, for a device of the organization,
   `org:admin`, feature `device_retirement`): retire a device for good, online or offline (`agent_hub.platform.retire`,
   ADR-1006, ADR-5845); after a retirement that changed the device the hint `decertified` to it, which closes its socket,
-  and the signal `device.retired` (the device-failure sweep at once, then the scheduler);
+  the signal `device.presence` when it ended a connection, and the signal `device.retired` (the
+  device-failure sweep at once, then the scheduler);
 - `POST /v1/invites/lookup` (anon): lookup of platform and org invitations (`agent_hub.invites.lookup`).
 
 The request bodies are closed (`extra="forbid"`, strict types): an unknown field or a wrong type is
@@ -83,6 +84,7 @@ from agent_hub.platform import (
 from agent_hub.platform import log as platform_log
 from agent_hub.scheduler import waiting as scheduler_waiting
 from agent_hub.sessions import work_cap
+from agent_hub.stream import presence
 from agent_hub.stream.publish import Audience, close_keys, publish
 from agent_hub.support import people as support_people
 from agent_hub.workgroups.routes import path_id
@@ -625,6 +627,8 @@ async def post_device_retire(
                 publish(Audience(kind="device", id=key_device), "reconcile", {})
         except Exception:
             LOG.error("device retire: the hints could not be published", exc_info=True)
+        if done.disconnected:  # as the end of a socket (`stream.service`): in a thread, before the sweep's signal
+            await asyncio.to_thread(presence.announce_presence, device_id, False)
         signals.emit("device.retired", device_id=device_id)
         await _lay_over_fleet(request, context)
     return done.answer

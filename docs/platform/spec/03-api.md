@@ -2706,7 +2706,7 @@ stays.
 - **Queue.**
   `GET /v1/tasks/{task}/queue`: `waiting_for_device` when the session holding the prompt has no device
   or its device is offline (the author of a follow-up gets the notification `prompt.waiting_for_device` once, also when
-  the device goes offline later; a new task's first prompt shows its reason in the countdown instead); `withdrawing` while a requested withdrawal is open.
+  the device goes offline later, but not when it is retired, for it never returns; a new task's first prompt shows its reason in the countdown instead); `withdrawing` while a requested withdrawal is open.
   A prompt that is not being withdrawn and still waits 5 minutes after the hub received it (the watchdog's
   `PROMPT_SECONDS`, `agent_hub.failover.watchdog`, HOT-51) carries `undelivered {since, reason}` (`device_offline`, `session_held`,
   `session_working`, `session_paused`, `session_starting`, `not_taken`, `session_ending`), shown on the task in the
@@ -5163,7 +5163,7 @@ row a reader does not see.
     `sessions` counts its sessions that had not ended (resting ones included), `vms` its VM rows this retirement marked deleted; both are 0 with `changed: false`, and an older hub sends neither.
     The hub, in one transaction: `state = removed` with `retired_at`/`retired_by`/`retire_reason` (the row stays, E-66; final, no route clears it), the presence row of a connection that has not ended `disconnected_at`, every live VM row of the device `deleted`, every open device request `failed`, its DFX key revoked;
     audit `device.retire {kind,state_before,sessions,vms,requests,dfx_keys}` (actor: the user; `org_id` the owning org of an org device), `device.disconnect` for an ended connection and, for every failed request, `device_request.failed {kind,error_code:"device_not_assigned"}` (actor: the hub, as for a device that is no longer eligible; every request transition is audited).
-    After the commit the hint `decertified` to the device, which closes its socket (1008), and the signal `device.retired`, which runs the device-failure sweep at once (§4.6.5: a retired device is failed at once and its sessions end also without another device) and the scheduler for the waiting sessions of its workgroups.
+    After the commit the hint `decertified` to the device, which closes its socket (1008), the signal `device.presence` when the retirement ended a connection, and the signal `device.retired`, which runs the device-failure sweep at once (§4.6.5: a retired device is failed at once and its sessions end also without another device) and the scheduler for the waiting sessions of its workgroups.
     The sessions end after the answer: `GET /v1/tasks/{task}` shows each of them `stopped` with `device_failed`.
     From the commit on the device is refused (`401 key_revoked`, also every new connection) and in no device list.
     `owed` names what only a key holder can do: `platform_decertify` (a platform device the verified platform log still certifies: the root's `agent-hub platform decertify`, then `agent-hub platform key`) and `org_removal` (an org device still an active member of its org: an admin of that org removes it with the rotation, "Unpair" or `agent-platform member remove`).

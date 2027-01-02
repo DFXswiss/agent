@@ -15,9 +15,10 @@ Whether the device is online is no condition: the device takes no step and is no
 
 **Lock order.** The device row first (`FOR NO KEY UPDATE`, `agent_hub.platform.pause.DEVICE_ROW_LOCK`), then the
 presence row (as the connect and the heartbeat), then the rows the effects change (the device's VM rows, its open
-device requests, the DFX keys the revocation ends), then the global audit lock (`AUDIT_LOCK`), when `append_audit`
-writes the rows. Device and VM rows come before the audit lock in every writer that changes them and then audits - the
-connect, heartbeat, disconnect and expiry of a presence (`agent_hub.stream.presence`), the pause
+device requests, the DFX keys the revocation ends), then the global audit lock (`AUDIT_LOCK`), when the audit rows are
+appended, all with one append (`agent_hub.audit.chain.held`). Device and VM rows come before the audit
+lock in every writer that changes them and then audits - the connect, heartbeat, disconnect and expiry of a presence
+(`agent_hub.stream.presence`), the pause
 (`agent_hub.platform.pause`), a device request's change (`agent_hub.requests.store`), the VM and DFX items of the
 outbox. The rows of the one order of `agent_hub.sessions.taskstate` that follow the audit lock (task rows, session
 rows, audit rows) are no rows a retirement locks: it only counts the sessions. The writers that take the audit lock
@@ -41,10 +42,10 @@ refuses the device's key (`401 key_revoked`, `agent_hub.device.keys`), a connect
 The route sends after the commit the hint `decertified` to the device, which closes its socket (code 1008,
 `agent_hub.stream.service`), the hint `reconcile` to every device whose DFX key was revoked and, when one was, to the
 elected issuer (`Retired.key_hints`, what the job `models.dfx_keys` sends after its pass, so the issuer deletes the
-provider key at once), and the signal `device.retired` (`agent_hub.scheduler.signals`: the device-failure sweep at
-once, then the scheduler for its workgroups). The signal `device.presence` is not sent for the ended connection: every
-area that follows a device that went away follows `device.retired` too, and the one that does not would tell the
-authors of pending prompts that these wait for a device that never returns (`agent_hub.notifications.signals`).
+provider key at once), the signal `device.presence` (`online` 0) when a connection ended, as for every connection that
+ends - the operations page follows only that one -, and the signal `device.retired` (`agent_hub.scheduler.signals`: the
+device-failure sweep at once, then the scheduler for its workgroups). The authors of prompts pending at the device are
+not told that these wait for it: it never returns (`agent_hub.notifications.signals`).
 
 **The work on the device** ends outside the request: the sweep (`agent_hub.failover.sweep`) moves each task to another
 device or, without one, ends its sessions there; either way every live session there ends `stopped` with
@@ -69,7 +70,7 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, held, hold
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
 from agent_hub.log.platform import CERTIFIED
@@ -90,11 +91,12 @@ NOT_ELIGIBLE = "device_not_assigned"
 
 @dataclass(frozen=True)
 class Retired:
-    """What `retire` did: the answer of the route and the devices to hint `reconcile` after the commit
-    (`_key_hints`; none for a repeat)."""
+    """What `retire` did: the answer of the route, the devices to hint `reconcile` after the commit (`_key_hints`; none
+    for a repeat) and whether it ended a connection, which the route then announces."""
 
     answer: dict[str, Any]
     key_hints: tuple[UUID, ...] = ()
+    disconnected: bool = False
 
 
 def allowed(connection: Connection, user: UUID, device: UUID) -> bool:
@@ -200,36 +202,35 @@ def retire(
     # the audit lock and the audit rows after every row of the effects (the lock order): the retirement, the end of its
     # connection, then one `device_request.failed` per request, in the form the job `requests.expire` writes for a
     # device that is no longer eligible (`requests.store.fail_ineligible`)
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="user",
-            actor_id=user,
-            action=RETIRE,
-            result="ok",
-            org_id=cast(UUID, owner_org) if kind == "org" else None,
-            device_id=device,
-            target_kind="device",
-            target_id=str(device),
-            detail={
-                "kind": kind,
-                "state_before": state_before,
-                "sessions": sessions,
-                "vms": vms,
-                "requests": len(failed),
-                "dfx_keys": dfx_keys,
-            },
-        ),
+    own = AuditRow(
+        at=now,
+        actor_kind="user",
+        actor_id=user,
+        action=RETIRE,
+        result="ok",
+        org_id=cast(UUID, owner_org) if kind == "org" else None,
+        device_id=device,
+        target_kind="device",
+        target_id=str(device),
+        detail={
+            "kind": kind,
+            "state_before": state_before,
+            "sessions": sessions,
+            "vms": vms,
+            "requests": len(failed),
+            "dfx_keys": dfx_keys,
+        },
     )
-    if disconnected:
-        presence.audit_end(connection, device, now)
-    for request in failed:
-        requests_store.audit_state(
-            connection, request, requests_store.FAILED, now=now, actor=requests_store.HUB, error_code=NOT_ELIGIBLE
-        )
+    with held(connection):  # one append for all of them, however many requests failed
+        hold(connection, own)
+        if disconnected:
+            presence.audit_end(connection, device, now)
+        for request in failed:
+            requests_store.audit_state(
+                connection, request, requests_store.FAILED, now=now, actor=requests_store.HUB, error_code=NOT_ELIGIBLE
+            )
     answer = _answer(connection, root, device, True, (kind, owner_org, now, user, reason), sessions=sessions, vms=vms)
-    return Retired(answer, _key_hints(connection, revoked, now, online_seconds))
+    return Retired(answer, _key_hints(connection, revoked, now, online_seconds), disconnected)
 
 
 def _key_hints(connection: Connection, revoked: list[UUID], now: datetime, online_seconds: int) -> tuple[UUID, ...]:

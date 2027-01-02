@@ -43,9 +43,11 @@ After the commit the hint `decertified` closes the socket with code 1008.
 Every later request of the device is `401 key_revoked`, and every new connection is refused.
 A refused request writes no audit row and the one log line of every request, bounded by the rate limit of its key.
 
-The signal `device.presence` is not sent for this end.
-Every area that follows a device that went away follows `device.retired` as well.
-The one that does not would tell people that their prompt waits for the device, which never returns.
+The end is announced once with the signal `device.presence`, as every end of a connection, before `device.retired`.
+Some areas follow only that signal, such as the operations page, which shows the change at once by it.
+The authors of prompts pending at the device are not told that these wait for it, because a retired device never returns; the sweep settles their tasks (§4).
+
+The audit rows of a retirement are written with one append, so the time the global audit lock is held does not grow with one append per failed device request.
 
 ### 4. The work on the device
 

@@ -13,7 +13,8 @@
 - `notification.written` (models): the `notification` frame and the push of a row the access decision of a placement,
   a new child or a runner that starts to obey wrote (`model.access_none`, `model.switched`);
 - `device.presence` (stream) with `online` 0: `prompt.waiting_for_device` to the authors of the prompts still pending
-  at that device (`agent_hub.sessions.prompts.device_pending`), unless it is online again by the time the work runs.
+  at that device (`agent_hub.sessions.prompts.device_pending`), unless it is online again by the time the work runs or
+  was retired: a retired device never returns, and the failover moves its tasks or ends their sessions (ADR-5845).
 
 Owed rotations (`log.appended`, `device.decertified`) no longer notify anybody: the admins' browsers run them silently
 (KOR-34, ADR-058 section 3).
@@ -297,12 +298,19 @@ def on_invite_accepted(_name: str, ids: Mapping[str, Any]) -> None:
     _queue(_rows(lambda connection, now: rules.invite_rule(connection, org, invite, subject, now)))
 
 
+def _returns(connection: Any, device: UUID) -> bool:
+    """The device may come back: it was not retired."""
+    query = "SELECT 1 FROM hub.device WHERE id = %s AND retired_at IS NOT NULL"
+    return connection.execute(query, (device,)).fetchone() is None
+
+
 def _offline(device: UUID) -> Work:
     def work(context: Any) -> None:
         rows: list[rules.Notification] = []
         with transaction(context.pool) as connection:
             now = context.clock()
-            if not presence.is_online(connection, device, now, context.config.device_online_seconds):
+            online = presence.is_online(connection, device, now, context.config.device_online_seconds)
+            if not online and _returns(connection, device):
                 pending = prompts.device_pending(connection, device)
                 rows = rules.waiting_rule(connection, pending, now)
         rules.publish_rows(rows, context.pool)

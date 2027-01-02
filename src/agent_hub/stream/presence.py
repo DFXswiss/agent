@@ -59,8 +59,8 @@ unset: the first moment counts); the failover of ADR-087 measures its deadline f
 
 Audit rows carry the device as actor and target and, for org devices, the owning org.
 
-Every change of the online state (the one by `end` alone as `device.retired`) or of the capacity is announced after the
-commit as the internal signal `device.presence` (`device_id`, `online` 1/0) or `device.capacity` (`device_id`) through
+Every change of the online state (the one by `end` by its caller) or of the capacity is announced after the commit as
+the internal signal `device.presence` (`device_id`, `online` 1/0) or `device.capacity` (`device_id`) through
 `agent_hub.signals`; the scheduler (HUB-09) subscribes in `scheduler/signals.py` to re-run placement. A heartbeat whose
 measurement gives the device a fresh load score again (it had none, or one older than `LOAD_FRESH_SECONDS` when the
 heartbeat is recorded) announces `device.capacity` as well, also when the capacity did not change: the device became
@@ -87,7 +87,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 
 from agent_hub import signals
-from agent_hub.audit.chain import AuditRow, append_audit
+from agent_hub.audit.chain import AuditRow, hold
 from agent_hub.device import runner_version
 from agent_hub.device.features import MODEL_ACCESS_ORDER, announced, record_features
 from agent_hub.device.host_name import record_host
@@ -244,7 +244,7 @@ def _audit(connection: Connection, action: str, device_id: UUID, now: datetime) 
         target_id=str(device_id),
         detail=CHANNEL_DETAIL,
     )
-    append_audit(connection, row)
+    hold(connection, row)  # at once, but for the retirement, which appends all its rows together
 
 
 def _fresh(last_heartbeat_at: datetime | None, now: datetime, window: int) -> bool:
@@ -476,8 +476,8 @@ def end(connection: Connection, device_id: UUID, now: datetime) -> bool:
     """End whatever connection of the device has not ended, fresh or not, for a caller that holds the device row
     (`agent_hub.platform.retire`): the row gets `disconnected_at` and the device its offline time. True when a row
     ended; the caller then audits it with `audit_end` after its other row locks, because that takes the audit lock, and
-    announces the change after its commit (the retirement with `device.retired`). The socket of that connection finds
-    its row ended and audits and announces nothing (`disconnect`)."""
+    announces the change after its commit (`announce_presence`). The socket of that connection finds its row ended and
+    audits and announces nothing (`disconnect`), so both happen once."""
     ended = connection.execute(
         "UPDATE hub.device_presence SET disconnected_at = %s WHERE device_id = %s AND disconnected_at IS NULL"
         " RETURNING 1",

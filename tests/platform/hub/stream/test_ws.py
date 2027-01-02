@@ -194,7 +194,7 @@ def test_the_retirement_of_a_connected_device_ends_its_connection_for_good(
     scene: Scene, hub: HubHarness, live: LiveHub, emitted: Emitted
 ) -> None:
     """ADR-5845: the retirement ends the presence row and its audit once, the hint closes the socket, and every later
-    connect is refused. Nobody is told that the device is offline: `device.retired` stands for it."""
+    connect is refused. That the device is offline is announced once, by the retirement and not again by its socket."""
     key = device_key(hub.keys, scene.device, scene.org)
     device = uuid.UUID(scene.device.id)
     client = live.device(key)
@@ -216,7 +216,7 @@ def test_the_retirement_of_a_connected_device_ends_its_connection_for_good(
         "device.retire",
         "device.disconnect",
     ]
-    assert [ids["online"] for name, ids in emitted if name == "device.presence"] == [1]
+    assert [ids["online"] for name, ids in emitted if name == "device.presence"] == [1, 0]
 
 
 def test_a_device_that_is_no_longer_active_is_closed_at_its_heartbeat(hub: HubHarness, live: LiveHub) -> None:
