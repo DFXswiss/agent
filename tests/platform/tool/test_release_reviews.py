@@ -520,7 +520,7 @@ def test_a_failing_hub_that_names_a_refusal_keeps_the_task_id_of_the_send(scene:
     assert (code != 0, failed["ok"], failed["error"], "reason" in failed) == (True, False, "hub_refused", False)
     assert (failed["hub_error"], failed["status"], failed["next"]) == ("conflict", status, NOT_TAKEN)
     sent = [json.loads(request.raw)["task_id"] for request in scene.sent()]
-    assert sent and set(sent) == {failed["task_id"]}  # the ID every send of the start used
+    assert set(sent) == {failed["task_id"]}  # the start was sent, and every send used this ID
 
 
 @pytest.mark.parametrize(("method", "path"), [("POST", TASKS), ("GET", ME)])
