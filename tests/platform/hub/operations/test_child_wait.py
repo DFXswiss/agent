@@ -114,7 +114,7 @@ def test_an_end_that_waits_for_a_job_is_named_to_the_parent_and_to_people(ops: O
     named = {"kind": "wait", "cause": "running_job", "since": format_time(since)}
     row = ops.desk.session(child)
     assert (row["state"], row["meaning"]) == ("stopping", named)
-    assert [frame["meaning"] for frame in frames(published, "session")] == [named]
+    assert [frame["session"]["meaning"] for frame in frames(published, "session")] == [named]
     assert ops.device.id in reconciled(published)  # the parent's device reads it at once
     [entry] = _state(ops, ops.device)["remote_children"]
     assert (entry["state"], entry["wait"]) == ("stopping", _wait("running_job", since))
@@ -125,7 +125,7 @@ def test_an_end_that_waits_for_a_job_is_named_to_the_parent_and_to_people(ops: O
     assert _route(ops, stop, child)[0][1] == "ok"
     ends = {"kind": "end", "cause": None, "since": None}
     assert ops.desk.session(child)["meaning"] == ends
-    assert [frame["meaning"] for frame in frames(published, "session")] == [ends]
+    assert [frame["session"]["meaning"] for frame in frames(published, "session")] == [ends]
     [entry] = _state(ops, ops.device)["remote_children"]
     assert (entry["state"], "wait" in entry) == ("stopping", False)
 

@@ -207,7 +207,7 @@ def test_a_persons_stop_ends_at_once_a_session_whose_end_kept_its_jobs(desk: Des
     # it waits for no job any more, and everybody who looks at it reads that
     ends = {"kind": "end", "cause": None, "since": None}
     assert desk.session(session)["meaning"] == ends
-    assert [frame["meaning"] for frame in frames(published, "session")] == [ends]
+    assert [frame["session"]["meaning"] for frame in frames(published, "session")] == [ends]
     assert hints(published) == [{"type": "session.control", "session_id": session, "action": "stop"}]
 
 

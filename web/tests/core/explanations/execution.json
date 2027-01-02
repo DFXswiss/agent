@@ -834,6 +834,7 @@
     "task.close.confirm": "warning",
     "task.review_running": "state",
     "task.sessions.device_failed": "error",
+    "task.sessions.end_waits": "state",
     "task.sessions.runner_not_updated": "state",
     "task.sessions.tmux.missing": "action",
     "task.sessions.tmux.title": "label",

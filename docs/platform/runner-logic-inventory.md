@@ -135,6 +135,7 @@ On 2027-01-01 the module line of `src/agent_runner/contexts/rest.py` (ADR-4681 s
 The item SE-65 (the suspension of a child whose refused turn waits, before its own unit's runtime ends, which #4686 added and the inventory had missed) was added with the verdict "stays", and the module lines of `subagents/turns.py` and `subagents/controller.py` name it: 607 items, 1094 module lines, of which 570 name no item.
 The item SE-66 (the hold of the end of a resting child for a move while a job runs for it in a work VM, which #4761 added and the inventory had missed) was added with the verdict "stays", and the module line of `subagents/turns.py` names it: 608 items, 1094 module lines, of which 570 name no item.
 The item SE-66 was extended with the amendment PR-5819 of ADR-088: the look also holds back the stop of a `stopping` child the hub lists with `end_keeps_jobs`, on the hub's order; no item and no module line was added.
+The module line of `subagents/controller.py` names it too, for the pause between two looks at such a stop (`FOLLOW_S`).
 The item SE-67 (until when the answer about a local child whose refused turn waits names the time of its next try, a copy of a bound of the hub in `src/agent_runner/subagents/retries.py`, which #5063 added and the inventory had missed) was added with the verdict "moves" to WP-22.
 Its line numbers refer to 5f99e350, the decision exists on `develop` since 9bf092c5, and the module line names it: 609 items, 1096 module lines, of which 570 name no item.
 On 2027-01-02 two names the guard's lists had held as deciding nothing got the stricter verdict of the item that judges what they decide (ADR-820 section 6), both in code that exists on `develop` at b725ce36.
@@ -4663,6 +4664,7 @@ covers that.
     Whether the child is ended for the move at all is SE-58, which moves; this item only holds that end back for a fact of the device's own work VMs, as SE-33 does for a main session that leaves the device.
     Since ADR-088 amendment PR-5819 the same look, with the test runs of the sessions that would go, holds back the stop of a `stopping` child the hub lists with `end_keeps_jobs`.
     That hold is the hub's order; the device decides neither which end is held nor for how long.
+    While it holds, the device waits for the end of the job or the test run itself (`Turns.job_ended`, `WorkVms.job_ended`, a question open for at most `FOLLOW_SECONDS`) and then looks again at once.
   - Package: -
 - ID: VM-20
   - Risk: low
@@ -6801,7 +6803,7 @@ covers that.
 - Module: `src/agent_runner/subagents/consumers.py`
   - Items: none - registers the inbox consumer of the subagent area
 - Module: `src/agent_runner/subagents/controller.py`
-  - Items: DV-05, SE-15, SE-27, SE-52, SE-53, SE-55, SE-56, SE-59, SE-65
+  - Items: DV-05, SE-15, SE-27, SE-52, SE-53, SE-55, SE-56, SE-59, SE-65, SE-66
 - Module: `src/agent_runner/subagents/executors.py`
   - Items: none - executor wiring only
 - Module: `src/agent_runner/subagents/extensions.py`
