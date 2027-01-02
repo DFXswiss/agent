@@ -1,5 +1,6 @@
 -- 20270102140412_context_use: which context objects are subagents' archives, and the stored bytes of an organization's checkpoints and archives, each counted apart
 -- requires: 20261214164822_narrow_archives
+-- requires: 20270101060003_session_archive_lock_order
 --
 -- ADR-5806 step 4 (`agent_hub.contexts.store.put_chunk`): since every ended subagent leaves an archive in
 -- `hub.context_object`, the quota of an organization is checked for the two apart - the checkpoints of its main sessions
@@ -7,10 +8,10 @@
 -- rows of this table instead of every object of the organization for each chunk, a sum that grew with every archive.
 --
 -- `hub.context_object.child` marks an archive: written with the object, never changed, kept in
--- `hub.context_object_removed` (NULL in the rows removed before, which were no archives of subagents). Every object stored before is a checkpoint, a log or a workspace copy of a main session
--- (the hub refused a subagent's), so the default is their value. The partial index `context_object_main` holds the
--- complete checkpoints of main sessions alone: what reads "the newest checkpoint of the task" no longer passes the
--- archives of the task's subagents.
+-- `hub.context_object_removed` (NULL in the rows removed before, which were no archives of subagents). Every object
+-- stored before is a checkpoint, a log or a workspace copy of a main session (the hub refused a subagent's), so the
+-- default is their value. The partial index `context_object_main` holds the complete checkpoints of main sessions
+-- alone: what reads "the newest checkpoint of the task" no longer passes the archives of the task's subagents.
 --
 -- The sum of `bytes` of the rows of an organization is the sum of `size` of its live objects of kind `context`:
 -- `archive` false those with `child` false, true the others. The statement triggers below only ever add a row with the

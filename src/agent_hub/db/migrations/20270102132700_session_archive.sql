@@ -1,5 +1,6 @@
 -- 20270102132700_session_archive: what became of the final archive of a subagent's session
 -- requires: 0001_hub
+-- requires: 20270101060003_session_archive_lock_order
 --
 -- ADR-5806 step 4 (`agent_hub.contexts.archives`): the device a subagent ran on takes the final export of its
 -- conversation when it ends, seals it like a checkpoint and sends it. The archive itself is a row of
