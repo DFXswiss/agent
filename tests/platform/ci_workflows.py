@@ -7,8 +7,8 @@ labels joined by ` + `, or `—`:
 - `push`: a push to that branch that a job condition lets run;
 - `PR`: a pull request into that branch (the target branch) that a job condition lets run; `release PR`: only the
   release pull request into it (develop -> staging, staging -> main), when every job condition that lets a pull request
-  run provably refuses each other head (release_only), else `PR`; a trigger of the activity type `closed` alone starts
-  no work on a pull request;
+  run provably refuses each other head (release_only), else `PR`; the close of a pull request starts work as well,
+  unless the workflow is a canceller (is_canceller);
 - `PR after Review 1`: a pull request into develop once its Review 1 exists. The reviews of this repository are records,
   and the hub of agent.dfx.swiss dispatches the light workflows (HUB_DISPATCHES) on the record itself; the gate
   ci-after-review-1.yml starts on a Review 1 comment and dispatches the same files. A dispatched file counts only while
@@ -537,8 +537,7 @@ def release_only(condition: Any, event: str, branch: str) -> bool:
 
 def _pull_label(cfg: Any, conditions: list[Any], event: str, branch: str) -> set[str]:
     """`PR` or `release PR` of a pull request trigger, or nothing."""
-    types = (cfg if isinstance(cfg, dict) else {}).get("types")
-    if not matches(cfg, branch) or types in ("closed", ["closed"]):
+    if not matches(cfg, branch):
         return set()
     allowed = [condition for condition in conditions if condition_allows(condition, event, branch)]
     if not allowed:

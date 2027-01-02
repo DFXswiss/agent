@@ -93,7 +93,7 @@ def _every_read_is_the_first(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> Non
     It stays the hub's own log and no second one beside it: the hub's sweeper goes on, and beside it a flush of a second
     log would find the audit lock held and leave rows waiting, while `flush_read_log` first lets a sweep that runs at
     this moment end. The rows of the reads before are in the chain when this returns, so no count takes them for new."""
-    monkeypatch.setattr(desk.hub.app.state.hub.read_log, "window", 0.000001)
+    monkeypatch.setattr(desk.hub.app.state.hub.read_log, "read_window", 0.000001)
     desk.hub.flush_read_log()
 
 

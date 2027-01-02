@@ -650,6 +650,21 @@ describe('the lists on the screen', () => {
     }
   });
 
+  it('reads a list without its order from a hub that does not know one', async () => {
+    const t = await taskWorld();
+    const asked: (string | null)[] = [];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, (_body, target) => {
+      const sort = new URLSearchParams(target.split('?')[1]).get('sort');
+      asked.push(sort);
+      if (sort !== null) throw new HubError('request_invalid', 400, { pointers: ['/sort'] });
+      return { items: [], next_cursor: null };
+    });
+    const search = 'sort=oldest&limit=10';
+    await loadQuery(t.context, t.org, t.wg, search, 'first', true, true);
+    expect(asked).toEqual(['oldest', null]);
+    expect(t.store.getState().pulls.lists[queryKey(t.wg, search)]).toMatchObject({ status: 'ready', viewed: false });
+  });
+
   it('reads as many pages again as the list holds, and shows them at once', async () => {
     const t = await taskWorld();
     const rows = await Promise.all(

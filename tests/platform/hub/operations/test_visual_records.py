@@ -120,7 +120,7 @@ def test_with_both_switches_off_everything_is_as_before(ops: Ops) -> None:
     assert told(ops.register(visual_verdict(ops, session)).json()) == PLAIN
     assert told(ops.register(visual_comment(ops, session)).json()) == PLAIN
     assert stored(ops) == []
-    assert audited(ops) == [("operation.accepted", None)]
+    assert audited(ops) == []  # a plain acceptance leaves no row of its own (ADR-063 section 4)
 
 
 @in_addition
@@ -156,7 +156,7 @@ def test_with_records_deciding_the_record_alone_counts_and_the_comment_is_refuse
     assert told(ops.register(visual_comment(ops, session)).json()) == COMMENT_REFUSED
     assert told(ops.register(visual_comment(ops, session, repo="invented-org/elsewhere")).json()) == PLAIN
     assert audited(ops) == [("operation.accepted", "decides")]
-    assert audited(ops, COMMENT) == [("operation.rejected", "visual_recorded"), ("operation.accepted", None)]
+    assert audited(ops, COMMENT) == [("operation.rejected", "visual_recorded")]
 
 
 @pytest.mark.parametrize(
@@ -210,8 +210,8 @@ def test_with_the_kinds_switch_off_the_visual_review_is_as_before(ops: Ops) -> N
     assert told(ops.register(visual_verdict(ops, session)).json()) == PLAIN
     assert told(ops.register(visual_comment(ops, session)).json()) == PLAIN
     assert stored(ops) == []
-    assert audited(ops) == [("operation.accepted", None)]
-    assert audited(ops, COMMENT) == [("operation.accepted", None)]
+    assert audited(ops) == []  # a plain acceptance leaves no row of its own (ADR-063 section 4)
+    assert audited(ops, COMMENT) == []
 
 
 @pytest.mark.parametrize("switches", [DECIDE_WITHOUT_STORE], ids=["records-decide-without-pull-records"])

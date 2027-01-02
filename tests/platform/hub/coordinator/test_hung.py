@@ -408,7 +408,7 @@ SESSIONS, OF_TASK = 20_000, 400
 
 
 @pytest.mark.timing
-def test_the_reads_of_a_task_that_hangs_or_ends_reviews_stay_below_100_ms(
+def test_the_reads_of_a_task_that_hangs_or_ends_reviews_stay_below_the_maximum(
     ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase
 ) -> None:
     """The four reads of ADR-4700, each in every one of `CALLS` calls (ADR-1191 section 6): whether nothing of the task

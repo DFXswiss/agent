@@ -3,6 +3,8 @@
 Status: Accepted (2026-12-26).
 Amends [ADR-1193](1193-reduced-review-of-merge-only-and-markdown-only-heads.md), [ADR-1417](1417-coordinator-mode-the-pull-request-process-on-the-hub.md), [ADR-1468](1468-carry-over-of-reviews-in-the-coordinator-mode.md),
 [ADR-1476](1476-scoped-review-1-of-a-later-round-in-the-coordinator-mode.md) and [ADR-1153](1153-a-merge-never-waives-review-2-or-its-fixes.md) for pull requests whose reviews are records.
+Amended on 2027-01-02 by [ADR-2930](2930-a-review-stays-valid-when-the-head-only-takes-develop-in.md#amendment-of-2027-01-02-every-clean-merge-keeps-the-reviews): of a conflict resolved by hand only the resolved hunks need a review.
+Where a missing proof leads to the full review of a branch that holds nothing but merges of its unchanged base, this decision describes a defect of the hub and no rule.
 
 - [KONZEPT](../KONZEPT.md): [E-76](../KONZEPT.md#e-76), [E-88](../KONZEPT.md#e-88)
 - Deviates from DESIGN.md: no

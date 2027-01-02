@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 
-from agent_guest import codex_runtime, contexts, sessions, transcript
+from agent_guest import codex_runtime, contexts, sessions, shown, transcript
 from agent_guest.control import ControlContext
 from agent_guest.files import FilesError
 from agent_guest.sandbox import unit
@@ -327,7 +327,7 @@ def test_a_checkpoint_of_the_second_program_holds_no_picture_and_restores_its_th
     """ADR-072 addendum 2026-12-12 (a checkpoint holds no picture) for the second program: the screenshot of a tool,
     the picture of a message and a data URL in a text leave the export; every line stays JSON of the program's own
     shape, the turn stays complete, and the staged and restored rollout is the thread a resume continues."""
-    base = build_codex_session(manager, context, lines=pictured(Path(manager.paths.sessions_root, OLD, "work")))
+    build_codex_session(manager, context, lines=pictured(Path(manager.paths.sessions_root, OLD, "work")))
     reply = export(control_client)
     assert reply.status == 200, reply.body
     rollout = members(reply.body)[f"transcript/{ROLLOUT}"]
@@ -349,7 +349,7 @@ def test_a_checkpoint_of_the_second_program_holds_no_picture_and_restores_its_th
     contexts.restore(staged, str(new), recorder([]))
     restored = (new / unit.CODEX_STATE_DIR / ROLLOUT).read_bytes()
     assert b"base64," not in restored
-    assert str(base) not in restored.decode()
+    assert restored == rollout  # the new sandbox is shown under the old name: no byte of the thread changes
     fd = os.open(new, os.O_RDONLY)
     try:
         assert contexts.rollout(fd, CID, os.getuid()) == ROLLOUT  # what `thread/resume` names as its `path`
@@ -538,9 +538,9 @@ def test_stage_and_restore_put_the_rollout_back_and_hand_over_only_its_directory
     seen: list[Entry] = []
     contexts.restore(staged, str(base), recorder(seen))
     restored = (state_dir / ROLLOUT).read_bytes()
-    # the stage rewrote the old session directory to the new one
-    assert restored == conversation(base / "work")
-    assert str(old) not in restored.decode()
+    # the thread keeps the work directory it was recorded with: the new sandbox is shown under the old name
+    assert restored == conversation(old / "work")
+    assert shown.read_root(str(base)) == OLD
     assert (base / transcript.BASELINE_FILE).exists()
     assert (state_dir / unit.CODEX_CONFIG_TARGET).read_text() == ""  # the root's placeholder stays as it was
     assert entry(state_dir / "sessions") in seen
