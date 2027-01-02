@@ -16,12 +16,20 @@ from agent_runner.store.migrate import MIGRATIONS_DIR
 from ..prompts.kit import run
 from ..reconcile.rig import Rig
 from ..sessions.kit import TASK, WG, session_id
-from .test_checkpoint import AT, due_rows, objects, objects_due, observe, prepared
+from .test_checkpoint import AT, due_rows, objects, objects_due, observe, prepared, turn_start
+from .test_rest import api
 
 
 async def make_orchestrator(env: Any, sid: str, at: Any) -> None:
     async with env.pool.connection() as conn:
         await orchestrator_store.register(conn, sid, session_id(9), at)
+
+
+async def updated(conn: Any) -> None:
+    """The store of the runner before meets the migrations of this update."""
+    await conn.execute("ALTER TABLE runner.session DROP COLUMN was_orchestrator")
+    for name in ("20270101234653_rest_modes_proof", "20270102052000_session_was_orchestrator"):
+        await conn.execute((MIGRATIONS_DIR / f"{name}.sql").read_bytes())
 
 
 @pytest.mark.parametrize(("way", "asked"), [("never", 1), ("forget", 0), ("move", 0)])
@@ -84,7 +92,7 @@ def test_a_request_dropped_after_the_pairing_ended_is_not_made_again(rig: Rig, w
                 await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (sid,))
             await store.drop_due(conn, sid, due_seq=due.due_seq, at=now - rest.AGAIN)
             if way == "restored":
-                await conn.execute((MIGRATIONS_DIR / "20270101234653_rest_modes_proof.sql").read_bytes())
+                await updated(conn)
         async with env.pool.connection() as conn:
             assert await store.mark_unanswered(conn, at=now, after=rest.AGAIN) == asked
         assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
@@ -92,9 +100,54 @@ def test_a_request_dropped_after_the_pairing_ended_is_not_made_again(rig: Rig, w
     run(rig, body)
 
 
+LEFT = {
+    "git": "due_at = NULL",
+    "dropped": "due_at = NULL, workspace_state = NULL, checkpoint_state = 'dropped'",
+    "due": "due_at = last_at, workspace_state = NULL",  # the runner before kept it when the pairing moved on
+    "terminal": "due_at = NULL, terminal_open = true",
+}
+"""What the runner before may have left of a former orchestrator's requests."""
+
+
+@pytest.mark.parametrize("left", LEFT)
+def test_the_update_asks_for_nothing_of_a_former_orchestrator(rig: Rig, left: str) -> None:
+    """An export listed before the pairing ends after a turn of the orchestrator, and nothing numbered a new request
+    meanwhile, so its `git` counts for the rest of that turn. The session ends, and the runner before deletes the row.
+    Red before for `git`: the update made a dropped request of that answer, and the next round asked for the
+    orchestrator's conversation. The same for everything else such a runner may have left."""
+
+    async def body(env: Any) -> None:
+        ck, sid = await prepared(env, state="idle")
+        api(ck, rest.BOUND_API)
+        await observe(ck, sid, state="idle", at=AT)
+        vm = await ck.pk.vm()
+        [due] = await due_rows(ck)  # its export begins
+        now = ck.contexts.now()
+        await make_orchestrator(env, sid, now)
+        await turn_start(ck, sid)
+        await observe(ck, sid, state="idle", at=AT)
+        async with env.pool.connection() as conn:
+            await store.taken(conn, sid, due_seq=due.due_seq, sha256="0" * 64, workspace="git", at=now)
+        found = await env.rows("SELECT workspace_state, due_at FROM runner.context_session WHERE session_id = %s", sid)
+        assert found == [("git", None)]
+        async with env.pool.connection() as conn:
+            await conn.execute("UPDATE runner.vm SET state = 'running' WHERE id = %s", (vm.id,))
+            await conn.execute("UPDATE runner.session SET state = 'stopped', ended_at = %s WHERE id = %s", (now, sid))
+            await conn.execute("DELETE FROM runner.orchestrator WHERE session_id = %s", (sid,))
+            await conn.execute(f"UPDATE runner.context_session SET {LEFT[left]} WHERE session_id = %s", (sid,))
+            await updated(conn)
+            await conn.execute("UPDATE runner.context_session SET last_at = %s", (now - rest.AGAIN,))
+        for _ in range(2):
+            await rest.round(ck.contexts)
+        assert await Checkpointer(ck.contexts).round() == 0
+        assert await objects_due(ck, vm.id) == []
+        assert all(name != "export_context" for name, _value in ck.guest.calls)
+
+    run(rig, body)
+
+
 def test_a_pairing_whose_end_is_rolled_back_stays(rig: Rig) -> None:
-    """The mark and the deleted row are one transaction: without the one there is not the other, and the session is not
-    asked either way."""
+    """The mark and the deleted row are one transaction: without the one there is not the other."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, state="idle")

@@ -7445,7 +7445,7 @@ the keys only while the session runs; the guest ends the orchestrator only when 
 when the runner ends it).
 The runner deletes the row once the session ended, together with a checkpoint still due
 for it.
-In the same transaction it marks the session (`runner.session.was_orchestrator`), so a request that ends `dropped` only afterwards is not made again.
+In the same transaction it marks the session (`runner.session.was_orchestrator`), so nothing asks for a checkpoint of it again, also when a request still being carried out ends only afterwards.
 The relay also stops once the verified log no longer shows the organization private with the task owner as
 its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pairing id hex>`) is relayed.
 

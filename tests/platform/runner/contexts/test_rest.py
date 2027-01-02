@@ -212,12 +212,10 @@ def test_a_proof_from_contents_alone_ends_with_the_restart_of_the_update(rig: Ri
     run(rig, body)
 
 
-@pytest.mark.parametrize(("vm_state", "asked"), [("running", True), ("stopped", False)])
-def test_a_proof_of_an_ended_session_is_checked_again_while_its_vm_runs(
-    rig: Rig, *, vm_state: str, asked: bool
-) -> None:
-    """Red before for the running VM: the update ended the answer of a session that had ended, and only an idle or
-    suspended one was asked again, so its task stayed open for ever. Nothing starts a VM for an ended session."""
+@pytest.mark.parametrize("vm_state", ["running", "stopped"])
+def test_a_proof_of_a_session_that_ended_before_the_update_ends_without_a_new_check(rig: Rig, vm_state: str) -> None:
+    """It may have been the main orchestrator, which is never checkpointed, and its answer does not tell. So its rest
+    is unknown until its VM is deleted."""
 
     async def body(env: Any) -> None:
         ck, sid = await prepared(env, state="idle")
@@ -232,7 +230,7 @@ def test_a_proof_of_an_ended_session_is_checked_again_while_its_vm_runs(
             await conn.execute("UPDATE runner.context_session SET last_at = %s", (ck.contexts.now() - rest.AGAIN,))
         assert await rest.round(ck.contexts) == 1
         assert await reports(ck) == [("unknown", False)]
-        assert [row.session_id for row in await objects_due(ck, vm.id)] == [sid] * asked
+        assert await objects_due(ck, vm.id) == []
 
     run(rig, body)
 

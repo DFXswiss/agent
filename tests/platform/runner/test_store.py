@@ -171,7 +171,7 @@ TABLES = {
         "served_record",
         # 20261227150500_session_held_records (ADR-103): the subscription records the session may have been served by
         "held_records",
-        # 20270102050600_session_was_orchestrator (ADR-4681 section 8): the session was the main orchestrator
+        # 20270102052000_session_was_orchestrator (ADR-4681 section 8): the session was the main orchestrator
         "was_orchestrator",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
@@ -1030,9 +1030,9 @@ def test_the_terminal_migration_checks_every_session_at_rest_again(runner_dsn: s
 
 def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: str, tmp_path: Path) -> None:
     """`20270101234653_rest_modes_proof` (ADR-4681 section 8): no answer `git` outlasts the update. A session at rest
-    whose VM exists is asked again like one whose request was dropped, also when it ended; `git_unsaved` and the
-    checkpoint's own state stay. An ended one whose request was dropped before is not asked: it may have been the main
-    orchestrator, whose row is deleted."""
+    whose VM exists is asked again like one whose request was dropped; `git_unsaved` and the checkpoint's own state
+    stay. One that ended is not asked, whatever its last request left: it may have been the main orchestrator, whose
+    row is deleted."""
     early = tmp_path / "early"
     early.mkdir()
     for path in sorted(MIGRATIONS_DIR.glob("*.sql")):
@@ -1083,8 +1083,8 @@ def test_the_modes_migration_ends_every_proof_from_contents_alone(runner_dsn: st
         suspended: (None, None, "dropped", "git", 8, True),
         gone: (None, None, "git", "git", 7, None),
         unsaved: ("git_unsaved", "git_unsaved", "git_unsaved", "git_unsaved", 7, None),
-        ended: (None, None, "dropped", "git", 8, True),
-        former: (None, None, None, "git", 7, None),
+        ended: (None, None, "git", "git", 8, None),
+        former: (None, None, None, "git", 8, None),
     }
 
 

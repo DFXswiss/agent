@@ -221,8 +221,10 @@ The first of these that holds keeps the task open and is the reason of its recor
   When the bits do not fit the names are tried, which are shorter for few executable files.
   Known modes that fit in no form the guest takes leave the workspace uncounted (`files_unsaved`), which also holds the switch of the VM: without the modes a changed execute bit would count as saved, and the switch would delete the only copy.
   A `git` stored before the update may rest on contents alone, so the update ends each one: the device reports `unknown` at once, behind every report that still waits, and then checks the workspace again while its VM exists.
-  A session that ended is checked again while its VM runs, since nothing starts a VM for it.
-  A resting session whose VM is gone stays `files_unknown`; a person closes its task.
+  A session that ended before the update is not checked again: it may have been the main orchestrator, which is never checkpointed, and nothing the runner before stored tells it apart.
+  It stays `files_unknown`, like a resting session whose VM is gone; a person closes its task.
+  A checkpoint still due for it ends as well; the next session of the task continues from the newest one taken before and from the messages of the task.
+  Since the update the runner marks a former orchestrator for good (`runner.session.was_orchestrator`), so every other session that ends is checked while its VM runs.
 - A session without a repository has nothing in git to compare: an empty workspace counts as saved, and files it left count as unsaved.
   Such a task closes when it left none, and names the reason otherwise.
 - A task whose main sessions never worked and never had a terminal has no files and needs no proof.
