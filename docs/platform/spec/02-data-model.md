@@ -1047,6 +1047,9 @@ transitional states measures a placed `requested` session from it).
 
 #### 2.4.1 Session states
 
+> Target of [ADR-5806](../adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)): the states `suspended` and `resuming` are removed with the pull request of step 9 of ADR-5806.
+> Until it is merged, the states below are the built state.
+
 `requested` → `vm_assigning` → `vm_ready` → `sandbox_ready` → `agent_starting` → `prompt_delivering` →
 `working` ⇄ `idle` → (`suspended` ⇄ `resuming` → `working`) → `stopping` → `stopped`; any state → `failed`.
 `ready_at` = first `prompt_delivering`; `first_working_at` = first `working` (= prompt accepted by the
