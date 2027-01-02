@@ -146,11 +146,11 @@ While the hub leads (ADR-4700 point 10) the same holds for a job whose session a
 the work it took over (`Facts.lost_at`), and before that turn all the time of its start (`Facts.starting`), within the
 longest wait of the step. Until then the job is left to it (`_left`): nothing orders it again, however often it was
 offered, and no other job takes its place that would not take it from a session at work: neither the job for the other
-cause of a red head (`_red`) nor `fix_checks` in place of a `rerun` (`_rerun_left`). What the job does not name yet, such
-as a conflict or a row refused since, is ordered at once, as beside a session at work. Work of the task that cannot be
-for the job holds nothing. A job `rerun` is offered again only for the runs the hub still reads as red, and ends once
-their retry has shown, also before a session got it or confirmed it (`_rerun_over`, `_renewed`). A triage that names no
-run of a red head proves no retry.
+cause of a red head (`_red`) nor `fix_checks` in place of a `rerun` (`_rerun_left`). What the job does not name yet,
+such as a conflict or a row refused since, is ordered at once, as beside a session at work. Work of the task that
+cannot be for the job holds nothing. A job `rerun` is offered again only for the runs the hub still reads as red, and
+ends once their retry has shown, also before a session got it or confirmed it (`_rerun_over`, `_renewed`). A triage
+that names no run of a red head proves no retry.
 
 **A job nobody works on** (ADR-3364, while the hub leads): a delivered fix, conflict or ask job (`REST_KINDS`) whose
 head did not change while nobody works on the pull request - the session's turn ended, and no subagent, operation or

@@ -482,7 +482,7 @@ def test_the_guest_s_answer_tells_which_jobs_its_prompt_holds(
     ],
     ids=["id_conflict", "both unknown", "state_conflict", "second taken", "first refused"],
 )
-def test_a_notice_of_an_open_pull_request_reports_only_the_marks_its_session_surely_got(
+def test_a_notice_of_an_open_pull_request_reports_only_the_marks_its_session_surely_got(  # noqa: PLR0917 - the cases
     store_dsn: str, rig: Any, hub: Any, first: Any, second: Any, kept: list[str]
 ) -> None:
     """The order is listed again before its session took it, and its text names another refused row by now. The report

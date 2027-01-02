@@ -859,7 +859,7 @@ def test_the_newest_review_decides_whether_an_order_after_a_hand_over_is_doubled
 
 
 FIXES = (
-    Step(at(61),"fixing", "fix_checks", SECOND, cause="light"),
+    Step(at(61), "fixing", "fix_checks", SECOND, cause="light"),
     Step(at(62), "fixing", delivery=True),
     Step(at(64), "fixing", "fix_checks", SECOND, cause="light_findings"),
 )
