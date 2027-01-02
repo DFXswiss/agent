@@ -45,9 +45,9 @@ A state only a device reports, `clean` or `conflict`, never makes a link open: t
 A link is tied to its pull request (`pulls.held.TIE`) by the one its setting row keeps, as its `off` is
 (`merging.requests.off_at`), else by its newest involvement row with a task link (`merging.requests.NEWEST_ROW`), else
 by the pull request its conflict watch kept, where the hub's own record ties that to the link's task (as
-`watch.reader_ended`). Without a tie its name in the clear says which one it is (`hub.pr_link_pull`). A name of another pull request than the one
-the link is tied to says nothing of it. Why a state is unknown (`_reason_of`): `not_core` (the repository is no longer
-listed, or the installation does not reach it), `read_failed`, `not_read_yet`, `not_tied`.
+`watch.reader_ended`). Without a tie its name in the clear says which one it is (`hub.pr_link_pull`). A name of another
+pull request than the one the link is tied to says nothing of it. Why a state is unknown (`_reason_of`): `not_core` (the
+repository is no longer listed, or the installation does not reach it), `read_failed`, `not_read_yet`, `not_tied`.
 
 **Which pull request a group is** (`_pulls`) is decided over all its links before anything is read of any of them: the
 one its links are tied to, and only where none is tied the one their names say. What the hub holds of another pull

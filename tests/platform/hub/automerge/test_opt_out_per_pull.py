@@ -333,8 +333,8 @@ def test_the_stored_state_of_such_a_link_is_that_of_the_pull_request_its_setting
     checkpoints: Checkpoints,
 ) -> None:
     """Review 2 of #5367: the facts of the stored state left the kept pull request out, so the link showed the `off` of
-    one pull request and the state of the one it is named as. Without a setting row nothing keeps the first, and the
-    name says which one it is."""
+    one pull request and the state of the one it is named as. Without the kept one nothing ties the link, and the name
+    says which one it is."""
     task, wg = covered(checkpoints), str(checkpoints.outbox.desk.wg)
     assert setting(checkpoints, "off")[0] == 200
     for _ in range(merge_requests.NEWEST_ROWS):
@@ -352,7 +352,9 @@ def test_the_stored_state_of_such_a_link_is_that_of_the_pull_request_its_setting
         "SELECT number FROM hub.pr_link_auto_merge WHERE wg_id = %s AND epoch = 1 AND tag = %s", wg, TAG
     ) == [(NUMBER,)]
     assert fact() == (True, NUMBER)
-    checkpoints.outbox.desk.execute("DELETE FROM hub.pr_link_auto_merge WHERE epoch = 1 AND tag = %s", TAG)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.pr_link_auto_merge SET repo_id = NULL, number = NULL WHERE epoch = 1 AND tag = %s", TAG
+    )
     assert fact() == (False, NUMBER + 1)
 
 

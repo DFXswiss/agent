@@ -280,7 +280,7 @@ def test_the_transactions_of_the_link_job_with_tied_groups_are_measured(
         assert response.status_code == 200, response.text
         found.append(response.json())
         taken_back()
-    print(f"POST pr-links/pulls of 50 links of tied groups: max {max(took):.1f} ms, slowest statement {SLOWEST.taken()}")
+    print(f"POST pr-links/pulls, 50 links of tied groups: max {max(took):.1f} ms, slowest statement {SLOWEST.taken()}")
     assert max(took) <= BUDGET_MS
 
 

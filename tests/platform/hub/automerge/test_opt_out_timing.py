@@ -34,6 +34,7 @@ import pytest
 
 from agent_hub.automerge import store
 from agent_hub.contexts import linkstates
+from agent_hub.contexts.store import NO_JIT
 from agent_hub.crypto.ids import uuid7
 from agent_hub.merging import requests
 from tests.platform.hub.autofix.test_autofix_timing import BOUND_SECONDS, figures
@@ -230,7 +231,7 @@ def test_the_links_of_a_settings_pull_request_are_found_beside_many_links_of_its
 
         def peers(asked: dict[str, Any] = asked, found: list[int] = found) -> None:
             with desk.hub.pool.connection() as connection, connection.transaction():
-                connection.execute(store.NO_JIT)
+                connection.execute(NO_JIT)
                 found.append(len(connection.execute(linkstates._PEERS, asked, prepare=False).fetchall()))
 
         durations = timed(peers)
