@@ -31,15 +31,30 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.autofix import store as autofix
 from agent_hub.automerge.rules import checks
-from agent_hub.coordinator import carry, enrol, failing, jobs, machine, nextstep, nextstore, standstill, store, texts
+from agent_hub.coordinator import (
+    carry,
+    enrol,
+    failing,
+    jobs,
+    machine,
+    nextstep,
+    nextstore,
+    standstill,
+    store,
+    texts,
+    withdraw,
+)
 from agent_hub.crypto.ids import uuid7
 from agent_hub.db.pool import HubPool, transaction
 from agent_hub.http import maximum
 from agent_hub.modes import catalog
 from agent_hub.notices import coordinator as coordinator_notices
+from agent_hub.openpulls import store as guard
 from agent_hub.prflow.facts import time_limited
 from agent_hub.pulls import handoff, overview
 from agent_hub.sessions.effects import Effects
+from agent_hub.sessions.taskstate import read_task
+from tests.platform.hub import statement_budget
 from tests.platform.hub.autofix.test_autofix_timing import ok
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.coordinator.support import lead
@@ -834,6 +849,135 @@ def test_the_enrolment_stays_below_the_maximum(
     _timed((("wanted", found, lambda: None), ("switch on", switched, removed)))
 
 
+ENROLLED = 20_000
+"""Tasks of other workgroups in the mode, switched on by the hub (the way back's timing test)."""
+_ENROLLED = f"""
+INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at, number, status_at,
+  rank)
+SELECT md5('led-' || n)::uuid, %(org)s, md5('led-wg-' || (n %% 100))::uuid, %(owner)s, 'idle', now(), now(), now(),
+  1000000 + n, now(), 'a' || lpad(n::text, 8, '0') || '1' FROM generate_series(1, %(count)s) n;
+INSERT INTO hub.task_mode (task_id, wg_id, mode, version, state, chosen_by, way, changed_at, driver_state)
+SELECT md5('led-' || n)::uuid, md5('led-wg-' || (n %% 100))::uuid, 'coordinator', 1, 'on', %(owner)s, 'hub', now(),
+  %(state)s FROM generate_series(1, %(count)s) n;
+INSERT INTO hub.wg_hub_leads (wg_id, org_id, enabled, set_by, set_at)
+SELECT md5('led-wg-' || n)::uuid, %(org)s, true, %(owner)s, now() FROM generate_series(0, 99) n;
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
+SELECT gen_random_uuid(), %(org)s, %(repo)s, 1000 + n, md5('led-' || n)::uuid, 'title', now()
+  FROM generate_series(1, %(count)s) n;
+INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)
+SELECT gen_random_uuid(), %(org)s, %(repo)s, {NUMBER}, md5('led-' || n)::uuid, 'title', now()
+  FROM generate_series(1, {JOBS}) n
+"""
+
+
+def _led_beside(ops: Ops, migrated_db: HubDatabase, task: str, repo: str) -> tuple[datetime, machine.State]:
+    """The rows of the way back's timing test, the task in the mode by the hub and its workgroup's setting off again:
+    the time and the state of the measured pull request in the driver state of every other task."""
+    kept = {store.key_of(REPO, 100 + n): {"repo": REPO, "number": 100 + n, "head": f"{n:040x}"} for n in range(KEPT)}
+    now = _now(ops)
+    state = machine.State(step="review_1", repo=REPO, number=NUMBER, head=HEAD, since=store.in_ms(now))
+    named = {"org": ops.desk.org, "owner": ops.scene.writer.id, "repo": repo, "count": ENROLLED}
+    with statement_budget.fixture_setup("volume"), migrated_db.admin(autocommit=False) as admin, admin.transaction():
+        admin.execute("SET LOCAL session_replication_role = replica")  # rows of the past: no trigger runs for them
+        for statement in _ENROLLED.split(";"):
+            admin.execute(statement, {**named, "state": Jsonb({**state.json(now), store.OTHERS: kept})})
+    lead(ops.desk)
+    assert enrol._switch_on(
+        SimpleNamespace(pool=ops.hub.pool, clock=ops.hub.app.state.hub.clock),
+        UUID(task),
+        cast(Any, catalog.find(store.MODE, False)),
+        Effects(),
+    )
+    lead(ops.desk, enabled=False)
+    tables = ("task", "task_mode", "wg_hub_leads", "core_pull_task", "core_pull", "core_repo", "core_pull_order")
+    quiet(migrated_db, *(f"hub.{table}" for table in tables))
+    return now, state
+
+
+@pytest.mark.timing
+def test_the_way_back_stays_below_100_ms(
+    ops: Ops, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1417, addendum "The way back": the page of the withdrawal and the switch-off of one task
+    (`coordinator.withdraw`), the states other tasks keep and whether one is still awaited (`store._elsewhere`,
+    `store._awaited`), whether the hub stopped leading a pull request (`openpulls.store._left_by_hub`), whether it leads
+    it for another task (`openpulls.store._held`), and what a noted task that left the mode makes due: the pull requests
+    to tell of (`openpulls.store.owed`) and the tasks that share one (`jobs._NOTED_TASKS`). Each in every one of `CALLS`
+    calls: beside `ENROLLED` tasks of workgroups that lead, each with a driver state of `KEPT` other pull requests,
+    `JOBS` of them with the measured pull request too."""
+    task, _session_id = ops.session()
+    repo = _pull(ops, task)
+    now, state = _led_beside(ops, migrated_db, task, repo)
+    pool, task_id = ops.hub.pool, UUID(task)
+    context = SimpleNamespace(pool=pool, clock=ops.hub.app.state.hub.clock)
+    found = SimpleNamespace(repo=REPO, number=NUMBER, head=HEAD)
+    monkeypatch.setattr(withdraw, "wake", lambda *_args, **_options: None)
+
+    def page() -> None:
+        assert list(withdraw._pages(context)) == [task_id]
+
+    def switched() -> None:
+        assert withdraw._switch_off(context, task_id, Effects())
+
+    def on_again() -> None:
+        ops.desk.execute("UPDATE hub.task_mode SET state = 'on', reason = NULL WHERE task_id = %s", task)
+
+    def taken() -> None:
+        with transaction(pool) as connection:
+            elsewhere = store._elsewhere(connection, task_id)
+        assert store._taken_from(elsewhere, cast(Any, found), None, now) == state
+
+    def awaited() -> None:
+        with transaction(pool) as connection:
+            assert not store._awaited(connection, task_id, state.json(now))  # the others hold it already
+
+    def left() -> None:
+        with transaction(pool) as connection:
+            assert guard._left_by_hub(connection, pulled)
+
+    def held() -> None:
+        with transaction(pool) as connection:
+            row = cast(Any, read_task(connection, task_id))
+            step, _newest = guard._held(connection, row, now, pulled)
+        assert step is not None  # the hub drives it for one of the others
+        assert step.why == "working"
+
+    def owed() -> None:
+        with transaction(pool) as connection:
+            assert guard.owed(connection, [task_id]) == ({(UUID(repo), NUMBER): {task_id}}, [])
+
+    def sharing() -> None:
+        noted = {"mode": store.MODE, "tasks": [task_id], "repos": [], "numbers": []}
+        with transaction(pool) as connection:
+            assert len(connection.execute(jobs._NOTED_TASKS, noted).fetchall()) == JOBS
+
+    def unchanged() -> None:
+        return None
+
+    _timed(
+        (
+            ("withdraw._PAGE", page, unchanged),
+            ("withdraw._switch_off", switched, on_again),
+            ("store._elsewhere", taken, unchanged),
+            ("store._awaited", awaited, unchanged),
+        )
+    )
+    ops.desk.execute(
+        "UPDATE hub.task_mode SET state = 'off', driver_state = %s WHERE task_id = %s", Jsonb(state.json(now)), task
+    )
+    ops.desk.execute("UPDATE hub.core_pull SET responsible_task = %s WHERE repo_id = %s", task, repo)
+    with transaction(pool) as connection:
+        pulled = cast(guard.Pull, guard.read_pull(connection, UUID(repo), NUMBER))
+    _timed(
+        (
+            ("openpulls._left_by_hub", left, unchanged),
+            ("openpulls._held", held, unchanged),
+            ("openpulls.owed", owed, unchanged),
+            ("jobs._NOTED_TASKS (a task that left the mode)", sharing, unchanged),
+        )
+    )
+
+
 REVIEWS, MANY_REVIEWS = 20, 1_000
 """Resting review subagents of each task of `_jobs` and of the measured one, each with one running review subagent of
 its own (the lanes' timing test)."""
@@ -928,12 +1072,12 @@ OPERATIONS = 1_000
 """Ended operations of the measured task."""
 
 
-def _leading(pool: HubPool, task_id: UUID, pull_id: UUID, led: bool) -> None:
+def _leading(pool: HubPool, pull_id: UUID, led: bool) -> None:
     """Whether auto-fix leaves the pull request's conflict to the machine (`store.leading`), as `led` says: one
     statement (`store._LEADING`), which reads the setting of the task's workgroup as a column of its row, so it runs
     the same once the workgroup leads no longer."""
     with transaction(pool) as connection:
-        assert store.leading(connection, task_id, pull_id) is led
+        assert store.leading(connection, pull_id) is led
 
 
 def _step_row(pool: HubPool, task_id: UUID, leads: bool) -> None:
@@ -992,8 +1136,7 @@ def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
     task, session_id = _on(ops)
     repo = _pull(ops, task, mergeable="conflict")
     [(pull_id,)] = ops.desk.rows("SELECT id FROM hub.core_pull WHERE repo_id = %s", repo)
-    org = ops.desk.org
-    link = "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
+    org, link = ops.desk.org, "INSERT INTO hub.core_pull_task (id, org_id, repo_id, number, task_id, source, at)"
     owner.execute(
         f"{link} SELECT gen_random_uuid(), %s, %s, 1000 + n, gen_random_uuid(), 'title', now()"
         " FROM generate_series(1, %s) n",
@@ -1087,7 +1230,7 @@ def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
         (
             ("checking", checking, unchanged),
             *_writes(pool, handoff.Repo(repo_id, UUID(str(org)), None, frozenset())),
-            ("leading", partial(_leading, pool, task_id, pull_id, True), unchanged),
+            ("leading", partial(_leading, pool, pull_id, True), unchanged),
             ("time_limited", limited, unchanged),
             ("repairing", repairing, unchanged),
             ("working_of and work_on", worked, unchanged),
@@ -1100,7 +1243,7 @@ def test_what_a_hub_that_leads_reads_stays_below_the_maximum(
     lead(ops.desk, enabled=False)
     _timed(
         (
-            ("leading (the workgroup leads no longer)", partial(_leading, pool, task_id, pull_id, False), unchanged),
+            ("leading (the workgroup leads no longer)", partial(_leading, pool, pull_id, False), unchanged),
             ("STEP_ROW (the workgroup leads no longer)", partial(_step_row, pool, task_id, False), unchanged),
         )
     )

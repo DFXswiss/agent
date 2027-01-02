@@ -4531,12 +4531,13 @@ async def build_due(context: Any, app: GitHubApp, org_of: Mapping[UUID, UUID], *
     pass. The links of a pull request a build found finished are decided by the hub right after that build
     (`_follow`, `agent_hub.automerge.hubdecide`, ADR-695 section 10 point 9, ADR-3487), while the others still build; a
     decision that fails ends none of them and is raised at the end of the call (`_decide`).
-    With `urgent` the call first measures what waits (`watch`). The number of builds kept."""
+    With `urgent` the call first measures what waits (`watch`), also with no repository in scope, so what was observed
+    of the repositories that left it is forgotten (`waiting`, Review 2 of #5222). The number of builds kept."""
+    if urgent:
+        watch(context, org_of.keys())
     if not org_of:
         return 0
     held_back = slow(app, context.clock())
-    if urgent:
-        watch(context, org_of.keys())
 
     state = _Pass(began=_monotonic(), renewals=not held_back)
     read = AppRead(app, context.clock, settled=SETTLED, stands=standing.STANDING)
