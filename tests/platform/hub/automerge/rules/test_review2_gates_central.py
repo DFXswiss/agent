@@ -36,6 +36,7 @@ import ast
 import importlib
 import importlib.util
 from collections.abc import Callable
+from functools import cache
 from pathlib import Path
 from typing import Any
 
@@ -204,13 +205,19 @@ def pin_problems() -> list[str]:
     return found
 
 
+@cache
+def _readings() -> frozenset[str]:
+    """The modules the scan of the runner and the guest finds, once for the tests of this file: no test changes a source."""
+    return frozenset(minimum.reading(minimum._modules()))
+
+
 def strict_problems() -> list[str]:
     """Once `GATE_WORK_MINIMUM` is raised: everything that keeps the preferred model from taking effect safely (module
     docstring), each finding prefixed with `ORDER`; empty when nothing does."""
     found: list[str] = []
     if minimum.PENDING:
         found.append(f"runner gates still pending: {sorted(minimum.PENDING)}")
-    if READY_RULE in minimum.reading(minimum._modules()):
+    if READY_RULE in _readings():
         found.append(f"{READY_RULE} still decides Ready on the runner")
     develop = _develop()
     if not acceptance.accepted(CODEX):

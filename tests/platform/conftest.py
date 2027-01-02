@@ -62,6 +62,14 @@ def pytest_unconfigure(config: pytest.Config) -> None:
         os.close(fd)
 
 
+def pytest_collection_finish(session: pytest.Session) -> None:
+    """A run without the plugin of `tests/platform/heap.py` (`-p no:heap`, the light check) freezes the heap once, when
+    every test file is loaded. Else each full collection in a test walks all of them again, which took the tests that
+    parse the whole repository about a tenth longer."""
+    if session.config.inipath == PLATFORM_INI and session.config.pluginmanager.is_blocked(heap.PLUGIN):
+        heap.freeze()
+
+
 @pytest.hookimpl(tryfirst=True)
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     """A test marked `timing` that the search of the files (`timing_files`) misses stops the run

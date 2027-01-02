@@ -34,7 +34,9 @@ NONE = "{}: the branch changes no file it reads\n"
 
 
 def git(root: Path, *args: str) -> str:
-    names = {f"GIT_{role}_{part}": "t@example.invalid" for role in ("AUTHOR", "COMMITTER") for part in ("NAME", "EMAIL")}
+    names = {
+        f"GIT_{role}_{part}": "t@example.invalid" for role in ("AUTHOR", "COMMITTER") for part in ("NAME", "EMAIL")
+    }
     done = subprocess.run(["git", *args], cwd=root, env={**os.environ, **names}, check=True, capture_output=True)
     return done.stdout.decode().strip()
 

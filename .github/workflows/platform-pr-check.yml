@@ -839,8 +839,8 @@ jobs:
   # base the step asks for first. The web checks: a dispatch on a feature branch whose own commits change nothing they
   # read (`web_paths`) runs only the Python checks of the E2E harness, whose mypy follows imports into src/. The
   # release build checks (Makefile `platform-web-check`, web/scripts/build-check.mjs): such a dispatch skips them when
-  # the branch changes neither the web client nor a file its build reads (`paths`, all of them among `web_paths`). ESLint
-  # and Prettier judge each file alone, so they read only those the branch changed since the same merge base
+  # the branch changes neither the web client nor a file its build reads (`paths`, all of them among `web_paths`).
+  # ESLint and Prettier judge each file alone, so they read only those the branch changed since the same merge base
   # (`WEB_BASE`, scripts/web_lint.py), and every file where there is none or a setting of theirs changed. So
   # wherever they run, the web checks installed web/node_modules with the same `npm ci` and they run `npm run
   # build:check` on it; a checkout without it runs `make platform-web-check`, which installs its own. A push skips both

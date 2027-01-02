@@ -2296,12 +2296,12 @@ def judged(registry: Registry, python: Python, files: Sequence[str], processes: 
         sender.close()
         others.append((process, answer))
     found = judge(files[::count])
-    for number, (process, answer) in enumerate(others, start=1):
+    for number, (other, answer) in enumerate(others, start=1):
         try:
             found |= {source: [Found(*place) for place in places] for source, places in answer.recv().items()}
         except EOFError:  # it broke: this process judges the files and meets the same error, or none
             found |= judge(files[number::count])
-        process.join()
+        other.join()
     return found
 
 
@@ -2339,9 +2339,7 @@ def scan(
     files = [
         source
         for source in texts
-        if source.endswith(".py")
-        and module_name(source) in python.modules
-        and (wanted is None or source in wanted)
+        if source.endswith(".py") and module_name(source) in python.modules and (wanted is None or source in wanted)
     ]
     # the longest first, so that every process gets about the same
     places = judged(registry, python, sorted(files, key=lambda source: -len(texts[source])), processes)

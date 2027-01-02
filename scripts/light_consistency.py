@@ -232,7 +232,8 @@ def command(suite: str, tests: list[str]) -> list[str]:
             "-p",
             "no:cacheprovider",
             # No listed test times a statement of a hub, for which tests/platform/heap.py collects the whole heap before
-            # every test: 48 s of worker time over the 24,377 tests of the list
+            # every test: 48 s of worker time over the 24,377 tests of the list. Without it tests/platform/conftest.py
+            # freezes the heap once, after the collection of the tests
             "-p",
             "no:heap",
             "-n",
