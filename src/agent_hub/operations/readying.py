@@ -100,6 +100,7 @@ from agent_hub.prflow import live, plan
 from agent_hub.prflow import store as pull_store
 from agent_hub.prflow.facts import FactsAssessor
 from agent_hub.records import outside_ready
+from agent_hub.sessions.effects import Effects
 
 LOG = logging.getLogger("agent_hub.operations.readying")
 LOGGED_MAX = 4096
@@ -123,6 +124,8 @@ FIELD = "ready_target"
 MODE = "hub"
 """The mode of a `ready` intent the hub's own writer carries out (`agent_hub.prflow.ready`)."""
 KIND: Final[Literal["ready"]] = "ready"
+ORDERED = "ready.ordered"
+"""The signal of a session's recorded Ready after its commit, with `repo_id` and `number` (`tell`)."""
 SUMMARY_MISSING = "summary_missing"
 CHECKS_NOT_GREEN = "checks_not_green"
 """The reason while the check of the rows of the heavy runs is red, open or not judged (`Assessment.heavy_rows_open`,
@@ -837,6 +840,12 @@ def record(connection: Connection, decision: Decision | None, operation: UUID, n
         values = {"head": head, "repo": pull.repo_id, "number": pull.view.number, "task": decision.task}
         connection.execute(MARK, values)
     return True
+
+
+def tell(decision: Decision | None, effects: Effects) -> None:
+    """A `ready` intent `record` recorded begins after the commit (`ORDERED`, `hubdecide.begin_ready`)."""
+    if decision is not None and decision.pull is not None:
+        effects.signal(ORDERED, repo_id=decision.pull.repo_id, number=decision.pull.view.number)
 
 
 def ordered(

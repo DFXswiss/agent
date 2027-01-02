@@ -417,6 +417,7 @@ def test_rows_name_the_handling_while_the_switch_is_on(tool: Tool, on: HubFake, 
     todo = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]["task_id"]
     wanted = {coordinated: "orchestrator", single: "session", todo: "todo"}
     assert tool.run("task", "show", "--task", coordinated)[1]["task"]["handling"] == "orchestrator"
+    tool.forget_kept()
     seen = len(on.requests)
     listed = tool.run("task", "list", "--wg", wg)[1]["tasks"]
     assert {row["task_id"]: row["handling"] for row in listed} == wanted
