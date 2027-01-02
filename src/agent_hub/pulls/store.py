@@ -956,6 +956,21 @@ def stored_pulls(connection: Any, repo: Repo, *, records: bool = False, number: 
     return found
 
 
+HEAD_RUNS = (
+    "SELECT p.head_sha, c.workflow, c.name, c.github_id, c.conclusion, c.completed_at FROM hub.core_pull p"
+    " JOIN hub.core_check c ON c.repo_id = p.repo_id AND c.head_sha = p.head_sha AND c.kind = 'check_run'"
+    " WHERE p.repo_id = %s AND p.number = %s AND NOT starts_with(c.workflow, %s)"
+)
+
+
+def head_runs(connection: Any, repo: Repo, number: int) -> tuple[str | None, list[derive.CheckRow]]:
+    """The stored head of the pull request `number` and its check runs as the hub holds them now, for a read that is
+    about to ask GitHub (`reader.Reader._learn`): one statement by the unique keys of both tables, no lock. None and no
+    run where the head has none. A run that stands apart (`derive.apart`) is left out: no answer settles it."""
+    rows = connection.execute(HEAD_RUNS, (repo.id, number, derive.APART)).fetchall()
+    return (rows[0][0] if rows else None), [derive.CheckRow("check_run", *row[1:]) for row in rows]
+
+
 @dataclass(frozen=True)
 class Context:
     """What a pull request's computed state reads of its repository, and when its read began."""

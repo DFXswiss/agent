@@ -1575,6 +1575,7 @@ a claim on the VM (`vm/claims.py`; a session start waits for it at most 30 s, §
    It asks those work VMs in `rests` and again in `release`, directly before the end; no answer within 5 s for all of them together and an unreadable answer count as a running job, and the next pass of task `vm-pool` tries again.
    A call that may start a job, and a start of a work VM in flight, count as a running job; the device looks for them after its last wait.
    From then on a call of a session that goes starts no job (tool error `unavailable`).
+   It may start one again only once the child's row says that the child stays; when that row could not be read, the slot pass reads it (§3.7).
    A task VM that another session leaves while the child is being stopped stays as long as a job runs in it; the slot pass deletes it afterwards (§3.7).
    The device still keeps a named child while an instruction is listed for it or being handed over, and for every reason above that it sees itself.
    Without the field - an older hub, no device state yet - such a child holds the VM as before.
@@ -1836,6 +1837,11 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   - a `running` or `stopped` task VM whose task has no active session on the device, or session VM whose session is
     final or unknown → deleted (`session_ended`; the end was missed).
     After an end for a move of the workgroup VM (§3.6 step 0) it goes only once no job runs in it.
+    Only a session that neither ended nor is ending takes this hold away.
+    Its row is locked and checked again in the transaction that removes the hold, so an end under way is waited for.
+    A session that ended without a report of its guest holds nothing after this pass (ADR-093 addendum PR-5608).
+    Its hold stays only while a VM of the task, on this or another device, is neither gone nor marked and no session keeps it.
+    A session VM is kept by its own session until that ended, the task VM by any session of the task that neither ended nor is ending.
     Log `runner.workvm slot_released workvm_id= state= cause=instance_missing|start_interrupted|not_running|sessions_ended`
     and `slot_settled`.
 - **Sweep** (task `workvm`, every minute after the slot pass; held while the volume of the slot homes is away): rows
@@ -7099,6 +7105,9 @@ Until the wiring follows (the registration at the hub, `central.transfers`, the 
   All of this only while the device state carries `capacity_move` (`remote.moving`): to another hub the runner
   sends no item `child_prompt` and no `jobs` (an instruction or stop of a remote child then fails `upstream_error`),
   starts no child listed with `parent_elsewhere` and keeps no `operation.params` of other devices.
+- **Jobs over a restart** (ADR-093 addendum PR-5608, `WorkVms.older_job`): after a restart of the daemon the child's device asks the work VMs of the child, of the sessions below it there and of their task for jobs of the daemon before.
+  It sends no `jobs` until they answered, counts an unreadable answer as a running job and asks again every 5 s until none runs.
+  A work VM that runs no more is forgotten within the same 5 s, and the questions under way end with the daemon task `subagents`.
 - **Beside its parent** (ADR-2928, gap V5 (a) of ADR-1774, `subagents.remote.BESIDE`): the runner announces `subagent.beside`.
   The hub may then place a child that waited since its registration, or an attempt, on the parent's own device; `sessions` lists it with `child_prompts` and without `parent_elsewhere`.
   The runner starts it from the parameters of the request it already holds, exactly as a child its session requested here, and follows it as a local child from then on: its turn marks, its pings and `get_subagent_result` are those of a local one, and an instruction or a stop that waited for it is handed over here.

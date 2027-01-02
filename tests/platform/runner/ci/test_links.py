@@ -184,20 +184,61 @@ def test_the_newer_of_two_links_of_one_session_says_whether_it_created_the_pull_
     """A link registered before CI-02 carries no adopted mark; once the runner registered the pull request again as
     adopted under its then current epoch, the old link names no creator. The other way round the session's find was
     registered as adopted, the key rotated, and the find was decided to be the session's creation: the newer link names
-    its creator."""
+    its creator, by whichever link the hub says that the session created the pull request."""
 
     async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
         hub.link(OLD_KEY, WG, 1, number=7)  # sealed as created before the update
         hub.link(NEW_KEY, WG, 2, number=7, adopted=True)  # registered again after it
-        hub.link(OLD_KEY, WG, 1, number=8, adopted=True)  # an undecided find
-        hub.link(NEW_KEY, WG, 2, number=8)  # decided after the rotation
         assert await pulls.find(REPO, 7) is None
-        assert await pulls.find(REPO, 8) == Owner(ORG, WG, PR_TASK, PR_SESSION)
-        assert logs == [
-            f"runner.ci pull_link_adopted wg_id={WG} epoch=2",
+        assert logs == [f"runner.ci pull_link_adopted wg_id={WG} epoch=2", "runner.ci pull_link_no_creator links=1"]
+        logs.clear()
+        for number, (first, second) in ((8, ("adopted", "created")), (9, ("created", "adopted"))):
+            hub.link(OLD_KEY, WG, 1, number=number, adopted=True, opened_as=first)  # an undecided find
+            hub.link(NEW_KEY, WG, 2, number=number, opened_as=second)  # decided after the rotation
+            assert await pulls.find(REPO, number) == Owner(ORG, WG, PR_TASK, PR_SESSION)
+        assert logs == 2 * [
             f"runner.ci pull_link_adopted wg_id={WG} epoch=1",
             f"runner.ci pull_found source=hub task_id={PR_TASK} session_id={PR_SESSION}",
         ]
+        # what the hub says of the creation lifts no mark under the same or a newer key
+        hub.link(OLD_KEY, WG, 1, number=10, opened_as="created")
+        hub.link(NEW_KEY, WG, 2, number=10, adopted=True, opened_as="created")
+        assert await pulls.find(REPO, 10) is None
+
+    _run(world, body, (ORG, WG))
+
+
+@pytest.mark.parametrize("says", ["adopted", "worked", None, "older hub"])
+def test_later_work_on_an_adopted_pull_request_names_no_creator(world: World, says: str | None) -> None:
+    """The session adopted the pull request, the key rotated, and its later work on it made a link under the new key,
+    which is sealed without the mark: the session is no creator, whatever the hub knows of it."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, logs: list[str]) -> None:
+        said: dict[str, Any] = {} if says == "older hub" else {"opened_as": says}
+        hub.link(OLD_KEY, WG, 1, adopted=True, **said)
+        hub.link(NEW_KEY, WG, 2, **said)
+        assert await pulls.find(REPO, 7) is None
+        assert logs == [f"runner.ci pull_link_adopted wg_id={WG} epoch=1", "runner.ci pull_link_no_creator links=1"]
+
+    _run(world, body, (ORG, WG))
+
+
+@pytest.mark.parametrize(
+    ("says", "counts"), [("created", True), (None, True), ("older hub", True), ("adopted", False), ("worked", False)]
+)
+def test_a_link_alone_names_its_creator_unless_the_hub_says_otherwise(
+    world: World, says: str | None, *, counts: bool
+) -> None:
+    """The only link this device can read: a link sealed as adopted may lie under a key it does not hold."""
+
+    async def body(pulls: HubPulls, hub: FakeHub, _logs: list[str]) -> None:
+        said: dict[str, Any] = {} if says == "older hub" else {"opened_as": says}
+        hub.link(NEW_KEY, WG, 2, **said)
+        # the creator's own link under the older key counts beside another session's later work
+        hub.link(OLD_KEY, WG, 1, number=8, opened_as="created")
+        hub.link(NEW_KEY, WG, 2, number=8, session=OTHER_SESSION, **said)
+        assert await pulls.find(REPO, 7) == (Owner(ORG, WG, PR_TASK, PR_SESSION) if counts else None)
+        assert await pulls.find(REPO, 8) == Owner(ORG, WG, PR_TASK, OTHER_SESSION if counts else PR_SESSION)
 
     _run(world, body, (ORG, WG))
 
