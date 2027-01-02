@@ -14,9 +14,9 @@ report waited for its locks (`_displaced`, contracts/changes/PR-LINK-CREATOR.md)
 certificate (rule E-62, ADR-538 section 4, step P1; `agent_hub.central.store`) may also report for a session that ran
 on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (the workgroup checked
 as for the own sessions), since the outcome reads move to the central executor. The same outcome again changes nothing;
-a change is audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and that this
-request does not complete gets its `task` frame (`contexts.store.mark_frames`): the row carries the number of the
-task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
+a change is audited `pr.outcome {epoch, outcome}` (actor the device, target the link). A task whose outcome changed and
+that this request does not complete gets its `task` frame (`contexts.store.mark_frames`): the row carries the number of
+the task's links without an outcome (`pr_open`, contracts/changes/PR-LINKS.md), and a pull request closed without a
 merge can bring the "no PR" mark back (contracts/changes/DRAFT-PR.md).
 
 **Outcomes the watch settles** (`watched_outcomes`, `settle_watched`; ADR-608, amendment of 2026-12-12, point 6): a
