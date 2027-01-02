@@ -40,8 +40,10 @@ one of the organization's own devices, and under these rules:
 - **An urgent renewal goes before test runs** (`_preferred`): the VMs that renew a row which is soon too old
   (`renewal.urgent`) come first in a pass (`store.waiting`). While no free device takes one, it goes to a device that
   test runs alone wait for, without the pause and beyond the guaranteed share, on one device per run, and so per
-  repository, at a time. A CI check keeps its turn, every other rule holds for it too, and nothing ends for it: it waits
-  until the device has room. The run of the night has no such VM.
+  repository, at a time. A CI check keeps its turn but for the guaranteed share, which an urgent VM has like every
+  other, every other rule holds for it too, and nothing ends for it: it waits until the device has room. Whether it is
+  still urgent is asked again under the placement lock (`renewal.still_urgent`): one whose row somebody renewed since
+  the pass read what waits is left to the next pass. The run of the night has no such VM.
 - **Undistorted times:** a VM that measures endpoints goes to a device with a low load and without another measuring VM,
   and no other measuring VM joins it there. People's work may still arrive beside it, so the VM checks itself for a
   disturbance and reports a disturbed row as not finished.
@@ -91,6 +93,12 @@ _ENDED = (
 """Whether the device wrote the end of the VM `g` the hub gave up, after it deleted the VM
 (`agent_runner.ci.measuring`; the target of the row is that of `agent_runner.ci.central_build.target`). A scalar,
 so that its plan stays the index `audit_org_target_action_newest`."""
+
+
+class Gone(Exception):
+    """The job does not wait any more as the pass read it: it is not urgent now, or a device would take it but a pass
+    beside this one placed it, a stop holds it or its run is past its last limit (`store.place`). The next pass has its
+    new place among those that wait."""
 
 
 @dataclass(frozen=True)
@@ -302,9 +310,12 @@ def _held_out(job: store.Job, now: datetime) -> frozenset[str]:
 
 
 def _place(connection: store.Connection, job: store.Job, now: datetime, online_seconds: int) -> store.Placement | None:
-    """Place one waiting job; None while no device takes it. `AuditHeld` while the audit lock or the placement
-    lock is held. The setting is read under these locks: a wait for them would leave an older one behind."""
+    """Place one waiting job; None while no device takes it, `Gone` when it does not wait any more as the pass read it.
+    `AuditHeld` while the audit lock or the placement lock is held. The setting and whether the job is still urgent are
+    read under these locks: a wait for them would leave an older answer behind."""
     occupancy.tried(connection)
+    if job.due_at is not None and not renewal.still_urgent(connection, job.id, now):
+        raise Gone
     setting = settings.read(connection, job.org_id)
     owner = None if setting is None else owners(connection, [str(setting.task_id)]).get(str(setting.task_id))
     if setting is None or owner is None:
@@ -338,7 +349,12 @@ def _place(connection: store.Connection, job: store.Job, now: datetime, online_s
         ),
         found=found,
     )
-    return None if device is None else store.place(connection, job.id, UUID(device), now, UUID(owner["session_id"]))
+    if device is None:
+        return None
+    placement = store.place(connection, job.id, UUID(device), now, UUID(owner["session_id"]))
+    if placement is None:
+        raise Gone
+    return placement
 
 
 def _watch(pool: Any, now: datetime, online_seconds: int) -> set[UUID]:
@@ -417,6 +433,8 @@ def place_waiting(context: Any) -> int:
             placement = _step(context, job, until)
         except AuditHeld:
             break
+        except Gone:  # it says nothing of the room for the next one
+            continue
         if placement is None:
             full.add(shape)
             continue

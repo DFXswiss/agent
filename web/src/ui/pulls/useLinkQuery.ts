@@ -27,8 +27,8 @@ export function useLinkQuery(org: string, wg: string, query: LinkQuery | null, r
   const items = useStore(select, app.store);
   const fixOn = useStore(autoFixOn, app.store);
   const read = useCallback(
-    async (mode: QueryRead) => {
-      if (search !== null) await loadQuery(app.tasks, org, wg, search, mode, rows, asks);
+    async (mode: QueryRead, signal?: AbortSignal) => {
+      if (search !== null) await loadQuery(app.tasks, org, wg, search, mode, rows, asks, signal);
     },
     [app, org, wg, search, rows, asks],
   );
@@ -37,7 +37,8 @@ export function useLinkQuery(org: string, wg: string, query: LinkQuery | null, r
   useEffect(() => {
     if (search === null) return undefined;
     reload();
-    return watchQuery(app.store, wg, () => read(rows ? 'again' : 'fresh'));
+    // a read that still runs when the list leaves the screen is ended, and its request cancelled (`watchQuery`)
+    return watchQuery(app.store, wg, (signal) => read(rows ? 'again' : 'fresh', signal));
   }, [app, wg, search, rows, read, reload, fixOn]);
   return { list, items, more, reload };
 }

@@ -636,7 +636,15 @@ def read(account: Account, prepared: dict[str, Any]) -> dict[str, Any]:
     responses = [_open(account, prepared, item) for item in rows_of(view, "responses")]
     responses.sort(key=lambda item: int(item["seq"]))
     found = {"state": view["state"], "expires_at": view.get("expires_at"), "responses": responses}
-    return {**found, "picture": picture(account, prepared, view.get("picture"))}
+    return {**found, "picture": picture(account, prepared, view.get("picture")), "waits": waits(view.get("waits"))}
+
+
+def waits(item: object) -> dict[str, Any] | None:
+    """Since when an automatic login waits for memory on its device and its place in the queue, as the hub stored them
+    (`agent_hub.requests.places`); None when it does not wait (also an older hub)."""
+    if not isinstance(item, dict) or not isinstance(item.get("since"), str) or type(item.get("place")) is not int:
+        return None
+    return {"place": item["place"], "since": item["since"]}
 
 
 def picture(account: Account, prepared: dict[str, Any], item: object) -> dict[str, Any] | None:
@@ -707,7 +715,8 @@ def latest(view: dict[str, Any]) -> dict[str, Any] | None:
 
 def progress(view: dict[str, Any]) -> dict[str, Any]:
     """The flow's state: the newest verified response decides; a hub state that ended the request without a final
-    answer is `failed` with `timeout` (expired) or `request_failed`."""
+    answer is `failed` with `timeout` (expired) or `request_failed`. Without an answer yet it is `waiting`, or `queued`
+    with its `place` and `since` while the login waits for memory on its device (`waits`)."""
     body = latest(view)
     if body is not None and body["step"] in ("done", "failed"):
         return body
@@ -715,7 +724,10 @@ def progress(view: dict[str, Any]) -> dict[str, Any]:
         return {"step": "failed", "code": "timeout"}
     if view["state"] == "failed":
         return {"step": "failed", "code": REQUEST_FAILED}
-    return body if body is not None else {"step": "waiting"}
+    if body is not None:
+        return body
+    queued = view.get("waits")
+    return {"step": "waiting"} if queued is None else {"step": "queued", **queued}
 
 
 def check_wait(seconds: int) -> None:

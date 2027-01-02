@@ -204,6 +204,12 @@ def urgent(now: datetime) -> tuple[str, dict[str, Any]]:
     return _URGENT, _asked(now)
 
 
+def still_urgent(connection: store.Connection, job_id: UUID, now: datetime) -> bool:
+    """Whether the VM is an urgent one (`_URGENT`) in this transaction."""
+    asked = {**_asked(now), "job": job_id}
+    return connection.execute(f"SELECT 1 FROM ({_URGENT}) u WHERE u.job_id = %(job)s", asked).fetchone() is not None
+
+
 def _due(
     connection: store.Connection, repo_id: UUID, until: datetime, now: datetime, *, repaired: bool
 ) -> dict[publish.Entry, datetime]:

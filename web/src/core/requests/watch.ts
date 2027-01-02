@@ -1,10 +1,12 @@
 // Waiting for the responses of a device request (03-api.md sections 4.10 and 5): the `device_response` frame is a hint
 // (`requests` slice), pull is the truth. `watchRequest` reads the request once at start, again whenever the announced
-// `seq` grows and on a fallback timer (frames can be lost), one read at a time, and stops by itself when the request
+// `seq` grows, and on a fallback timer (frames can be lost), one read at a time, and stops by itself when the request
 // is over: a final verified response, or a hub state that ends it (`answered`, `failed`, `expired`). A failed read is
 // reported and tried again on the next tick. The fallback reads of all open watches of a store together stay within
 // `FALLBACK_READS_PER_MINUTE` (2026-12-04: "add several" follows up to 200 logins at once): with many open watches each
 // one reads only on every `tickEvery`-th tick; a read for a growing `seq` is never held back.
+// A frame that names the new place of a login that waits is shown as it is, without a read: one login that ends moves
+// every one behind it. The first place and the end of the wait are read.
 import { subscribe } from '../store/store';
 import { type PreparedRequest, readRequest, requestErrorCode, type RequestsContext, type RequestView } from './client';
 
@@ -55,6 +57,7 @@ export function watchRequest(context: RequestsContext, prepared: PreparedRequest
   let stopped = false;
   let running = false;
   let again = false;
+  let waits: RequestView | null = null;
   const read = async (): Promise<void> => {
     if (stopped) return;
     if (running) {
@@ -65,6 +68,7 @@ export function watchRequest(context: RequestsContext, prepared: PreparedRequest
     try {
       const view = await readRequest(context, prepared);
       if (stopped || context.store.generation !== generation) return;
+      waits = view.waits ? view : null;
       options.onView(view);
       if (ended(view)) stop();
     } catch (error) {
@@ -88,17 +92,30 @@ export function watchRequest(context: RequestsContext, prepared: PreparedRequest
     void read();
   };
   const handle = timer.start(tick, pollMs);
-  const unsubscribe = subscribe(
+  const unsubscribeSeq = subscribe(
     context.store,
-    (state) => state.requests.seqs[prepared.id] ?? 0,
+    ({ requests }) => requests.seqs[prepared.id] ?? 0,
     () => void read(),
+  );
+  const unsubscribePlace = subscribe(
+    context.store,
+    ({ requests }) => requests.places[prepared.id] ?? 0,
+    (place) => {
+      if (running || place === 0 || !waits?.waits) {
+        void read();
+        return;
+      }
+      waits = { ...waits, waits: { ...waits.waits, place } };
+      options.onView(waits);
+    },
   );
   function stop(): void {
     if (stopped) return;
     stopped = true;
     countWatches(store, -1);
     timer.stop(handle);
-    unsubscribe();
+    unsubscribeSeq();
+    unsubscribePlace();
   }
   void read();
   return stop;

@@ -123,7 +123,7 @@ TOLD: LiteralString = (
     " WHEN NOT %(archived)s AND c.state = 'archived' THEN 'covered' ELSE c.state END AS next"
     " FROM hub.covered_repo c WHERE c.full_name = %(name)s"
     " AND (%(github_id)s::bigint IS NULL OR c.github_id IS NULL OR c.github_id = %(github_id)s::bigint)"
-    " AND (c.archive_told_at IS NULL OR c.archive_told_at <= %(at)s) ORDER BY c.id FOR NO KEY UPDATE)"
+    " AND (c.archive_told_at IS NULL OR c.archive_told_at <= %(at)s) ORDER BY c.org_id FOR NO KEY UPDATE)"
     " UPDATE hub.covered_repo c SET archived = %(archived)s, archive_told_at = %(at)s, state = old.next,"
     " due_at = CASE WHEN old.next = old.state THEN c.due_at ELSE %(now)s END,"
     " reconciled_at = CASE WHEN old.next = old.state THEN c.reconciled_at END,"
@@ -139,7 +139,12 @@ reconciliation. A row of another state (`not_installed`, `retired`) keeps it and
 it again (`repos._state`). `archive_told_at` holds the word against an older list of the installations
 (`repos._with`).
 
-The rows are held in the order of their IDs with the lock an update takes, not the one of a key change: the statement
+The rows are held in the order of their organizations, the one order in which every writer takes the rows of several
+repositories: by the organization, then by the name (`created.KEEP_REPO`), and a name has one row per organization. By
+the rows' IDs the statement could hold the row of a later organization and wait for that of an earlier one, which a
+statement of the job `pulls.covered_created` holds while it waits for the later one (`created.REVIVED`).
+
+They are held with the lock an update takes, not the one of a key change: the statement
 changes no key, and the transaction goes on to store the row of the repositories outside the figures
 (`shown.keep_outside`). The insert of a pull request, by a delivery or by the registration of a release pull request
 (`created.keep`, a request), only needs the row of its repository to stay and so waits for none of this (`store.HOLD`).

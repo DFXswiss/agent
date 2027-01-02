@@ -355,7 +355,7 @@ def test_an_error_of_the_frames_themselves_is_at_the_run(
 
     with monkeypatch.context() as patched:
         patched.setattr(store, "tell", broken)
-        patched.setattr(notification_rules, "tell", broken)
+        patched.setattr(notification_rules, "tell_all", broken)
         for _look in range(2):
             assert watch(scene) == 0
             later(scene, MINUTE)
