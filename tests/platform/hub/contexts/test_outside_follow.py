@@ -464,8 +464,11 @@ def test_a_failure_in_a_later_batch_loses_no_find_and_names_none_twice(
     def seen() -> list[str]:
         return [line.getMessage() for line in job.caplog.records if "behind without a wake" in line.getMessage()]
 
+    limit = f"LIMIT {outside_follow.FOLLOW_ROWS}"
+    assert limit in outside_follow.FOLLOW
     with monkeypatch.context() as patch:
         patch.setattr(outside_follow, "FOLLOW_ROWS", 1)  # one row fills a batch
+        patch.setattr(outside_follow, "FOLLOW", outside_follow.FOLLOW.replace(limit, "LIMIT 1"))
         patch.setattr(outside_follow, "follow", batch)
         patch.setattr(outside_hold, "moved", commit)
         with pytest.raises(RuntimeError, match="the second batch fails"):
