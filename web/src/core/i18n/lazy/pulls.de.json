@@ -423,7 +423,7 @@
   "one.kinds.info": "Ein Release-Pull-Request ist einer, dessen Head-Branch develop oder staging ist, egal welche Basis er hat; jeder andere ist ein Feature-Pull-Request.",
   "one.kinds.no-task": "Ohne verantwortlichen Task",
   "one.repos": "Gezählte Repositories",
-  "one.uncounted": "Repositories ohne aktuellen Lesestand: {count}. Ihre Pull Requests stehen in keiner Zahl, bis der Hub sie wieder liest.",
+  "one.uncounted": "Repositories ohne aktuellen Lesestand: {count}. Von ihren Pull Requests stehen nur die in den Zahlen, die die Plattform erstellt hat, bis der Hub sie wieder liest.",
   "one.linked.info": "Hier zählen nur die Pull Requests, die mit einem Task dieser Workgroup verknüpft sind, auch in Repositories, die die Zahlen oben nicht zählen; darum unterscheiden sich die beiden.",
   "one.linked.nobody": "Keine: Ein Pull Request, der mit einem Task dieser Workgroup verknüpft ist, hat immer eine verantwortliche Person, die du sehen kannst.",
   "one.linked.people": "Verantwortliche Personen",
