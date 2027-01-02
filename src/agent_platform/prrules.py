@@ -47,20 +47,21 @@ TEXTS = {
     "stale_head": "The head of the pull request moved: look at the new head and release that one.",
     "account_unknown": (
         "The hub does not know you as an admin of the organization this repository belongs to, and no GitHub account of"
-        " yours is connected that could be an admin of the repository instead. An admin of that organization releases it."
+        " yours is connected that could be an admin of the repository instead. An admin of that organization releases"
+        " it."
     ),
     "account_unconfirmed": (
         "The hub does not know you as an admin of the organization this repository belongs to, and GitHub has not"
-        " confirmed your connected account, which could be an admin of the repository instead. Run the command again, or"
-        " an admin of that organization releases it."
+        " confirmed your connected account, which could be an admin of the repository instead. Run the command again,"
+        " or an admin of that organization releases it."
     ),
     "right_unread": (
         "The hub does not know you as an admin of the organization this repository belongs to, and it has not read your"
         " right on GitHub yet, which could count instead; run the command again in two minutes."
     ),
     "right_missing": (
-        "You are no admin of the organization this repository belongs to, and GitHub does not name your account an admin"
-        " of the repository, so you cannot release it."
+        "You are no admin of the organization this repository belongs to, and GitHub does not name your account an"
+        " admin of the repository, so you cannot release it."
     ),
     "facts_missing": (
         "The hub does not know all changed files of this head: it has not read them yet, or could not read all of them."
@@ -169,8 +170,8 @@ def register(tree: Tree) -> None:
         group,
         "release-rules",
         _command,
-        "release one pull request that changes rules documents, as an admin of the organization its repository belongs to"
-        " or of the repository on GitHub, at exactly its head; only on your user's explicit order for exactly this pull"
+        "release one pull request that changes rules documents, as an admin of the organization its repository belongs"
+        " to or of the repository on GitHub, at exactly its head; only on your user's explicit order for exactly this pull"
         " request",
         writes=True,
         example="agent-platform pr release-rules --repo <owner>/<name> --pr <n>",

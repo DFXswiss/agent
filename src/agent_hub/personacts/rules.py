@@ -9,8 +9,8 @@ It is refused with `409 conflict` and a reason, in this order:
 
 - `pull_unknown`, `not_open`: the hub keeps no open pull request of that number in a listed core repository.
 - `stale_head`: its head is another one than the one released.
-- An active admin of the organization the repository belongs to needs nothing more (`rulesrelease.by_org_admin`): the row
-  names no account, and no GitHub account is asked for. Everybody else is judged by their right at GitHub:
+- An active admin of the organization the repository belongs to needs nothing more (`rulesrelease.by_org_admin`): the
+  row names no account, and no GitHub account is asked for. Everybody else is judged by their right at GitHub:
   - `account_unknown`, `account_unconfirmed`: the person connected no GitHub account, or GitHub has not named it for
     their own record yet (`rights`).
   - `right_unread`, `right_missing`: the hub has no read of their right in the repository within `rights.MAX_AGE`, or
@@ -52,7 +52,9 @@ BY_ORG, BY_REPO = "org_admin", "repo_admin"
 """`basis` of the audit row: which of the two roles the release rests on."""
 _PULL = (
     "SELECT r.id, p.state, p.head_sha, CASE WHEN f.head_sha = p.head_sha AND f.base_ref = p.base"
-    " THEN f.facts ->> 'rules_files' END, " + by_org_admin("%(person)s", "r.id") + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
+    " THEN f.facts ->> 'rules_files' END, "
+    + by_org_admin("%(person)s", "r.id")
+    + " FROM hub.core_repo r JOIN hub.core_pull p ON p.repo_id = r.id AND p.number = %(number)s"
     " LEFT JOIN hub.core_pull_facts f ON f.repo_id = p.repo_id AND f.number = p.number"
     " WHERE r.org_id = %(org)s AND r.full_name = %(repo)s AND r.unlisted_at IS NULL AND r.coordinated"
 )

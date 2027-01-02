@@ -71,11 +71,10 @@ RELEASED = "rules_released"
 """The fact that an admin released exactly this head, read by the deciding statement (`CORE`)."""
 
 
-
 def by_org_admin(person: LiteralString, repo: LiteralString) -> LiteralString:
-    """The SQL condition that `person` is an active admin, on the platform, of the organization the repository row `repo`
-    (an ID of `hub.core_repo`) belongs to (module docstring, "Who"). Each row is read by its key; `OFFSET 0` as in
-    `CORE`."""
+    """The SQL condition that `person` is an active admin, on the platform, of the organization the repository row
+    `repo` (an ID of `hub.core_repo`) belongs to (module docstring, "Who"). Each row is read by its key; `OFFSET 0` as
+    in `CORE`."""
     return (
         "EXISTS (SELECT 1 FROM hub.core_repo ro JOIN hub.org_member rm ON rm.org_id = ro.org_id"
         " AND rm.principal_id = " + person + " AND rm.kind = 'user' AND rm.role = 'admin' AND rm.removed_seq IS NULL"

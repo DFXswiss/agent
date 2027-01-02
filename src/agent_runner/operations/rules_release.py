@@ -25,12 +25,12 @@ MESSAGES = {
     "not_open": "The pull request is not open.",
     "stale_head": "The pull request has another head now. A release counts for one head only: show the person what"
     " changed and pass on their release of the new head.",
-    "account_unknown": "The hub does not know the person as an admin of the organization this repository belongs to, and"
-    " they connected no GitHub account that could be an admin of the repository instead.",
-    "account_unconfirmed": "The hub does not know the person as an admin of the organization this repository belongs to,"
-    " and GitHub has not confirmed their account yet. Ask again in a few minutes.",
-    "right_unread": "The hub does not know the person as an admin of the organization this repository belongs to, and it"
-    " has not read their right at GitHub lately. Ask again in a few minutes.",
+    "account_unknown": "The hub does not know the person as an admin of the organization this repository belongs to,"
+    " and they connected no GitHub account that could be an admin of the repository instead.",
+    "account_unconfirmed": "The hub does not know the person as an admin of the organization this repository belongs"
+    " to, and GitHub has not confirmed their account yet. Ask again in a few minutes.",
+    "right_unread": "The hub does not know the person as an admin of the organization this repository belongs to, and"
+    " it has not read their right at GitHub lately. Ask again in a few minutes.",
     "right_missing": "The person is an admin neither of the organization this repository belongs to nor of the"
     " repository on GitHub, so their release does not count.",
     "facts_missing": "The hub does not know all changed files of this head: it has not read them yet, or could not read"

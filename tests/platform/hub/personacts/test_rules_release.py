@@ -396,7 +396,7 @@ def test_a_release_of_the_organization_counts_for_its_head_alone(checkpoints: Ch
     set_pull(checkpoints, NUMBER, head_sha=NEW_HEAD)
     acts.desk.execute("UPDATE hub.core_pull_facts SET head_sha = %s WHERE number = %s", NEW_HEAD, NUMBER)
     assert (held(checkpoints, NEW_HEAD), core(checkpoints)) == ("rules_release", False)
-    acts.desk.execute("UPDATE hub.core_pull_facts SET facts = facts || '{\"rules_files\": \"mixed\"}'")
+    acts.desk.execute("UPDATE hub.core_pull_facts SET facts = facts || jsonb_build_object('rules_files', 'mixed')")
     assert reason(release(acts, head=NEW_HEAD, client=admin.browser)) == (409, "conflict", "rules_mixed")
 
 
