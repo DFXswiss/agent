@@ -2957,6 +2957,8 @@ agent-platform release keys                                      # your approval
 agent-platform release request --wg <wg_id> --pull <n>           # the release's newest proposal, checked, and the hub's approvals
 agent-platform release overview --wg <wg_id> --pull <n>          # what the release brings, its open checks, the one reason that locks it and whether you may except them
 agent-platform release rollout --wg <wg_id> --pull <n>           # the ordered release's rollout steps as the target signed them
+agent-platform release reviews --pull <n>                        # the release review and the security review of the release pull request: state, can_start, the workgroups a start goes to; --repo <owner>/<name>, --org <org_id>
+agent-platform release review-start --pull <n> --type release_review   # start that review (or security_review) as a task with the fixed order; --wg <wg_id>, --head <sha>
 agent-platform deploy targets --wg=<wg>                          # deploy targets: fingerprints, reader line, people to ask
 agent-platform deploy target-add --wg=<wg> --label=<label> --repository=<owner/name> --target=<gate target> --device-sig="<ssh-ed25519 line>" --device-kem=<b64u> --check
 agent-platform deploy target-ask --wg=<wg> --id=<target> --ask=<person>   # or --nobody; at the version read
