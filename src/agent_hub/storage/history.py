@@ -1021,6 +1021,8 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 bumped=(
                     *("read_at", "written_by", "delivery_seq", "claimed", "changed_at", "responsible_task"),
                     *("decision_hold", "merge_hold", "shown_merge_ready", "shown_class"),
+                    # the marks of a write of GitHub's IDs (20270102060500_core_pull_identity_seq)
+                    *("identity_seq", "unidentified_since"),
                 ),
             ),
         ),

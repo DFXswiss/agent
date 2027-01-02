@@ -322,11 +322,48 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   - Only GitHub's immutable IDs prove it, never a time or an author: a replacement can have the same author and the same second, and the end of an operation can arrive late.
     A missing ID on either side releases nothing.
   - The release of one pull request keeps the node ID of the one it was given to (migration `20270101234500_merge_release_identity`, `mergerules.released_to`) and holds only while the present one has that ID.
-    While the hub holds no node ID of the pull request the write refuses the release with `409 conflict` and the reason `pull_unread`, since a row without it would never hold; the next delivery or read brings the ID.
+    While the hub holds no node ID of the pull request the write refuses the release with `409 conflict` and the reason `pull_unread`, since a row without it would never hold; the next read of GitHub brings the ID.
     Taking back is never refused for it.
     A row without an ID, from before that migration, releases nothing until an admin releases again; production held none.
   - A task's operation counts only when the ID it reported (`hub.core_pull_task.pull_id`) is the one the hub read of the present pull request (`hub.core_pull.github_id`, same migration, `mergerules.TASK_RELEASE`).
     A pull request the hub kept before that migration gets its ID with its next delivery or read; until then its task's release waits, and an admin can release the pull request itself.
+  - Only a read of GitHub gives a kept pull request other IDs, never a webhook delivery (amended 2027-01-02, `pulls.handoff._same_pull`).
+    A delivery of the replaced pull request can arrive after the new one was read, and neither GitHub's times nor the order of arrival tell the two apart, since a repository moved to the name can be the older one.
+    So a delivery that names another ID, or that no ID proves to be of the same pull request, leaves the row without IDs, also where another field of it cannot be read and nothing else of it is written (`pulls.handoff.take_ids`).
+    Every release stops holding at once, the stored level is asked for again after the commit, and the read queued with the delivery brings the IDs of the present pull request.
+  - The database orders a read and a delivery, no clock of a process (migration `20270102060500_core_pull_identity_seq`).
+    `hub.core_pull.identity_seq` grows under the lock of the row with every `pull_request` delivery that writes it, also one that leaves it without IDs again, and with every read that gives it other IDs.
+    A read notes it before it asks GitHub (`store.identity_of`); where the row has another one when the answer comes, the read writes nothing and is queued again.
+    `delivery_seq` is no such number: a read sets it to NULL, so after a delivery and a read the row would look as it did before both.
+  - `hub.core_pull.unidentified_since` is the database's time of the delivery that first left the row without a node ID; further ones keep it, and the read that brings the ID clears it.
+    A read no event asked for that ends such a time of at least `reader.QUEUED_SECONDS` logs one change the event path lost (`pulls_reconcile_lost`), whatever GitHub's own times say; a shorter one may still have its queued read on the way and logs nothing.
+  - The orders the code holds (A is the pull request the row held, B the one that replaced it; each row is a test in `tests/platform/hub/pulls`, its name in the last column):
+
+    | Order of events | What holds | Test |
+    |---|---|---|
+    | read begins, delivery of B, answer A | nothing written, read queued again | `before_the_answer` |
+    | the row has no IDs; the relay takes its time, read begins, delivery of B with that earlier time, answer A | the same | `with_the_relay_s_earlier_time` |
+    | read begins, delivery of A, answer A | the same | `of_the_same_pull_request` |
+    | no row; read begins, delivery of B makes the row, answer A | the same | `that_makes_the_row` |
+    | read begins, delivery of B or one without IDs, with another field that cannot be read, answer A | no IDs, the other fields as before, read queued again, which writes the IDs of B | `test_a_delivery_with_a_field_that_cannot_be_read_takes_the_ids_all_the_same`, `another`, `no_ids` |
+    | the same, but the delivery is one of A | IDs of A stay, the answer is written | the same, `the_same` |
+    | delivery of B with a later time than the read, read begins, answer B | IDs of B written | `test_a_read_that_began_after_a_delivery_writes_whatever_the_clocks_say` |
+    | first read begins, delivery of B, second read begins and writes B, first read ends with A | IDs of B stay, first read queued again | `test_an_earlier_read_writes_nothing_after_a_delivery_and_a_later_read` |
+    | delivery of B, its read waits, the reconciliation reads first | IDs of B, nothing logged, the queued read asks GitHub no more | `test_a_healthy_queued_read_the_reconciliation_beats_logs_nothing` |
+    | the same after a hold of GitHub | the same, however long the hold was | `test_after_a_hold_the_queued_reads_have_their_time_again` |
+    | delivery of B, its read is lost, the reconciliation reads | IDs of B, logged once, also beside a check of this second | `test_ids_a_lost_read_did_not_bring_are_logged_once` |
+    | the same, and a second delivery during the reconciliation's read whose own read is lost too | read again, IDs of B, logged once | `both_lost` |
+    | the same, but the second delivery's read comes first | nothing read again, nothing logged | `second_read_came` |
+    | another event is lost, a delivery comes during the reconciliation's read, its read is lost | read again, logged once | `test_what_was_found_stays_until_the_read_that_writes_it` |
+    | the same, and the read that is queued again fails | the next reconciliation reads it, logged once | the same, `failed` |
+    | the pull request ended; older delivery of B, its read is lost, the reconciliation reads | IDs of B, logged once | `test_an_ended_pull_request_has_its_ids_read_again`, `read_lost` |
+    | the same, but the queued read fails | the same | the same, `read_failed` |
+    | the same, but the queued read comes | IDs of B, nothing read again, nothing logged | the same, `read_came` |
+    | the same, but the queued read still waits | IDs of B, nothing logged | the same, `read_waits` |
+    | delivery of B, its read waits; B is open where A ended, or ended where A is open; the reconciliation reads first | IDs and state of B, nothing logged | `test_a_waiting_read_is_no_loss_where_the_state_is_another_one` |
+
+    The reconciliation reads the IDs of an ended pull request again only where a delivery took them (`unidentified_since`), with the rows it reads anyway and through the same bounded queue as every other read.
+    One that ended before the hub kept IDs is not read for them.
 - **Which pull requests.**
   Those of a listed, coordinated core repository, never a release pull request and never one into `staging` or `main`.
   The write refuses the others with `409 conflict` and the reason `not_core`, `release_pull` or `release_base`, and every decision asks again, so one retargeted there since waits for both reviews.
@@ -353,8 +390,23 @@ The setting of 2026-12-26 speaks for a repository and base as a whole; an admin 
   The save of a pull request's own release writes it in its transaction.
   Every other event that may change it - a task's release, the setting, a person of the merge owners, a new, reopened or retargeted pull request, a task's new link, a change of the core repositories or of whose work the head is - wakes the job `automerge.merge_after` after its commit (`automerge.asked` names each one).
   The job stores the pull requests concerned at once, in bounded pages outside the request, and only then sends the frame `pulls`, so a page that reads on the frame finds the new level ([KONZEPT E-105](../KONZEPT.md#e-105)).
-  When more is asked for than its queue keeps, the job goes through every open pull request and through those of every release, closed ones too (`asked.RELEASES`).
+  When more is asked for than its queue keeps, the job goes through every pull request in bounded pages: where a release was asked for, first those of every release (`asked.RELEASES`), then every open one, and last every one that ended (`asked.ENDED`), since a single ask can concern a closed one whose level nothing else would store again.
+  The ended ones are by far the most, so each page of them (`mergestore.PAGE`, 50 pull requests) is an ask of its own: its frames go out after its commit, and the rest goes to the end of the queue.
+  So what is asked for during that walk waits for one page of it at most, and for what was asked for before it.
   It asks the job `evaluation.decide` for a new decision of each, and that job's queue drops no name either: when more is asked for than it keeps, its next pass, begun at once, decides every open pull request and every ended one whose decision is still shown again (`decide.again`).
+  A failure in that job loses nothing either: what the committed decisions owe the pages and the job `evaluation.hold` is sent all the same, and a named pull request it could not decide, or whose decision it could not end, is decided again a few seconds later (`decide.RETRY_SECONDS`).
+  A look at the ageing views that failed is repeated within the same time, and what it had found before is decided all the same.
+  Where more names come or more decisions fail than it keeps (`decide.ASKED_MAX`), a pass over every pull request stands for them, in these orders, each with its test in `tests/platform/hub/evaluation/test_decide.py`:
+
+  | Order of events | When the pass over all begins | Test |
+  |---|---|---|
+  | events name more than are kept | at once | `test_more_names_than_are_kept_begin_a_pass_over_every_pull_request` |
+  | more decisions fail than are kept, once | after `RETRY_SECONDS`, whatever events come meanwhile; nothing is left after it | `test_more_failures_than_are_kept_begin_their_walk_at_the_time_of_the_retry`, `once` |
+  | the same, and they fail every time | once per `RETRY_SECONDS`, and the worker is free between them | the same, `every time` |
+  | the same, and the read of the batch fails before that pass over all, once or every time | `RETRY_SECONDS` later, or with the next event; never at once | `test_the_walk_for_failures_is_tried_again_when_the_batch_cannot_be_read` |
+  | more decisions failed than are kept, then events name more than are kept | at once for the events, and again at the time of the failures | `test_more_names_of_events_than_are_kept_wait_for_no_retry` |
+  | events name more than are kept while a sweep decides what a look found | with the next sweep; what the sweep committed is told, and what failed keeps its own time | `test_a_tail_that_leaves_for_a_walk_tells_and_keeps_what_it_owes` |
+
   The job `coordinator.next_steps` works every open one out again every few seconds, only as the safety net for a wake a restart lost.
   The stored decision keeps the level, the person and the time of the release it was taken with (`release` in `hub.core_pull_decision.rules`), and the tree names that one.
   So an old decision is never shown beside another admin or another release; a later one shows with the next decision, which every change of a release orders: the job `evaluation.decide` begins its pass at once and not with its timer.

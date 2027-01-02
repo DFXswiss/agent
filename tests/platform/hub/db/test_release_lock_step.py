@@ -52,6 +52,7 @@ PENDING = frozenset(
         "pull_overview_unsettled",
         "core_branch_place_bounds",
         "merge_release_identity",
+        "core_pull_identity_seq",
         "core_base_move_repo",
         "core_pull_awaited",
         "task_mode_reason_hub_leads_off",

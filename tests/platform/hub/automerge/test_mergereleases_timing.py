@@ -245,6 +245,11 @@ CROSS JOIN (SELECT repo_id, number, github_id FROM hub.core_pull WHERE org_id = 
 ALTER TABLE hub.core_pull_task ENABLE TRIGGER USER
 """
 """A page of released tasks that each have 1,000 links, two to each of 500 pull requests."""
+ENDED_ONES = """
+UPDATE hub.core_pull SET state = 'merged', merged_at = updated_at, closed_at = updated_at
+WHERE org_id = %(org)s AND number %% 4 = 1
+"""
+"""A quarter of the seed's pull requests, all of them open before, ended: 250 pages that pass over the open ones."""
 ALL_DUE = """
 UPDATE hub.core_pull SET review1_on_head = true, review1_result = 'no_defect', review2_on_head = false,
   review2_result = NULL, ci = 'success', draft = false, mergeable = 'clean' WHERE repo_id = ANY(%(repos)s);
@@ -353,15 +358,32 @@ def test_the_store_of_what_the_page_shows_is_measured(
     assert released_.fetchone() != (0,)
 
 
+def released_tasks(connection: psycopg.Connection[Any]) -> tuple[list[tuple[UUID, bool]], list[float]]:
+    """The rows of every page of `mergestore._RELEASED_TASKS`, and the seconds of each."""
+    after = mergestore.NOWHERE
+    seen: list[float] = []
+    tasks: list[tuple[UUID, bool]] = []
+    while len(tasks) % mergestore.PAGE == 0:
+        started = time.perf_counter()
+        values = {"after": after, "page": mergestore.PAGE}
+        rows = connection.execute(mergestore._RELEASED_TASKS, values).fetchall()
+        seen.append(time.perf_counter() - started)
+        if not rows:
+            break
+        tasks += rows
+        after = rows[-1][0]
+    return tasks, seen
+
+
 @pytest.mark.timing
 def test_the_pages_an_event_asks_for_are_measured(
     checkpoints: Checkpoints, owner: psycopg.Connection[Any], migrated_db: HubDatabase, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every page of the job `automerge.merge_after` as its pass runs it, read and stored in one transaction: of two
     repositories with 1,000 open pull requests each, of a released task, of one pull request, and, as after a queue that
-    ran over, of every release beside 50,000 others of each kind, in the end with 50 released tasks that each have
-    1,000 links; each once with every answer new and once with none changed, as after most events. And the statement
-    that reads the released tasks, over all of them."""
+    ran over, of every pull request that ended and of every release beside 50,000 others of each kind, in the end with
+    50 released tasks that each have 1,000 links; each once with every answer new and once with none changed, as after
+    most events. And the statement that reads the released tasks, over all of them."""
     hub, org, now, (five, _ones) = released(checkpoints, owner, migrated_db, monkeypatch)
     context = hub.app.state.hub
     durations: list[float] = []
@@ -389,10 +411,15 @@ def test_the_pages_an_event_asks_for_are_measured(
         "a task": lambda: asked.task(task, UUID(org)),
         "one pull request": lambda: asked.pulls(keys),
         "every release": lambda: asked.ask([(asked.RELEASES,)]),
+        "every ended one": lambda: asked.ask([(asked.ENDED,)]),
     }
     many = f"every release, {LINKED_TASKS} tasks with {2 * LINKED_PULLS} links each"
     asks[many] = asks["every release"]
+    ended = 0
     for name, ask in asks.items():
+        if name == "every ended one":
+            ended = owner.execute(ENDED_ONES, {"org": org}).rowcount
+            quiet(migrated_db, "hub.core_pull")
         if name == many:
             for statement in MANY_LINKS.split(";"):
                 owner.execute(statement, {"org": org, "now": now} if "%(" in statement else None)
@@ -405,20 +432,11 @@ def test_the_pages_an_event_asks_for_are_measured(
             ask()
             mergestore.run_job(context)
             assert durations
+            if name == "every ended one":
+                assert len(durations) == ended // mergestore.PAGE + 1 > 1, "a page of the ended ones is missing"
             tell("merge_releases.asked", f"a page of mergestore, {name}, {case}", list(durations))
-    after = mergestore.NOWHERE
-    seen: list[float] = []
-    tasks: list[tuple[UUID, bool]] = []
     with hub.pool.connection() as connection:
-        while len(tasks) % mergestore.PAGE == 0:
-            started = time.perf_counter()
-            values = {"after": after, "page": mergestore.PAGE}
-            rows = connection.execute(mergestore._RELEASED_TASKS, values).fetchall()
-            seen.append(time.perf_counter() - started)
-            if not rows:
-                break
-            tasks += rows
-            after = rows[-1][0]
+        tasks, seen = released_tasks(connection)
     assert sum(linked for _task, linked in tasks) == LINKED_TASKS + 1
     tell("merge_releases.asked", "mergestore._RELEASED_TASKS, a page", seen)
 

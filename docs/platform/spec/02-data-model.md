@@ -3014,8 +3014,11 @@ The backup exports none of them: a restored hub projects its audit again.
     `review2_model` NULL (migration `20261221172108_core_review_model`: the policy's Review 2 model the runs were counted under; another one now makes a reconciliation read the pull request again),
     `responsible_task` uuid NULL (migration `20261222190503_core_pull_responsible_task`, ADR-1137 section 6 amendment of 2026-12-22: the responsible task of the rule, kept by the database),
     `changed_files` NULL and `changed_files_head` NULL (both or neither, migration `20261222223012_core_pull_changed_files`, ADR-1417 addendum of 2026-12-22: GitHub's `changedFiles` of the reader's read of the pull request and the head SHA of that answer; the coordinator reads a head without change only while the count is 0 for exactly the row's `head_sha`),
-    `node_id` NULL and `github_id` bigint NULL (above 0, hub migration `20270101234500_merge_release_identity`): GitHub's two immutable IDs of the pull request, as the newest delivery or read that wrote the row names them, so the release of an older pull request of the number never counts for it (ADR-1153);
+    `node_id` NULL and `github_id` bigint NULL (above 0, hub migration `20270101234500_merge_release_identity`): GitHub's two immutable IDs of the pull request, so the release of an older pull request of the number never counts for it (ADR-1153);
+    a new row takes them from its delivery or read, and a kept row other ones only from a read: a delivery that does not prove the same pull request by one of them sets both to NULL until the read queued with it;
     a row from before has no `github_id` until its next delivery or read,
+    `identity_seq` bigint NOT NULL default 0 (at least 0) and `unidentified_since` timestamptz NULL (hub migration `20270102060500_core_pull_identity_seq`, [ADR-1153](../adr/1153-a-merge-never-waives-review-2-or-its-fixes.md)):
+    the number that grows with every `pull_request` delivery that writes the row and every read that gives it other IDs, so a read writes only beside the one it began with, and the database's time of the delivery that first left the row without a node ID, null while it has one; the reconciliation reads such a row again, also of a pull request that ended,
     `open_blockers`, `todos_left` and `contained_open_todos` integer default 0, each CHECK >= 0 (migration `20261223134000_pull_records`, [pull request records](../pull-request-records.md)):
     the merge blockers of the review records of runs 1 and 2 at the current head
     (the sum of both records' counts: a finding has no identity across records, so a blocker both runs name counts twice;
@@ -3037,7 +3040,7 @@ The backup exports none of them: a restored hub projects its audit again.
     `core_pull_ended_marked` with `class` after `repo_id`, only those with another class than `waiting`, `release`, `mergeable` = `conflict` or `merge_ready`, and `core_pull_ended_unclaimed` as the first one and with `title`, only those NOT `claimed`
     one index of the open ones for the filters of their list and its count, `core_pull_open_list` (`repo_id` DESC, `class`, `number` DESC, `release`, `author`, `mergeable`, `merge_ready`, `claimed`, `id`, `title`) WHERE `state` = `open` (migration `20261226185500_core_pull_open_list`)
     Hub migration `20261217171330_core_pull_open_counts` built `core_pull_open_counts` in place of `core_pull_open_class` of the same key, so the summary's counts read the index alone.
-  - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`, `claimed`, `changed_at`, `responsible_task`, `decision_hold`, `merge_hold`, `shown_merge_ready`, `shown_class`).
+  - Notes: the current state of one pull request of a core repository, in the clear (ADR-1137 section 8); every overwrite is kept by `hub.keep_row()` (bump columns `read_at`, `written_by`, `delivery_seq`, `claimed`, `changed_at`, `responsible_task`, `decision_hold`, `merge_hold`, `shown_merge_ready`, `shown_class`, `identity_seq`, `unidentified_since`).
     `decision_hold` is what the hub's merge decision holds an open one with, null while it holds nothing; a page reads what follows from it:
     `merge_hold` (the same while the row is `merge_ready`, else null), `shown_merge_ready` (`merge_ready` and nothing holds it) and `shown_class` (`waiting` for a held one of the class `merge_ready`, else `class`).
     The trigger `core_pull_merge_state` (always enabled, after `core_pull_changed`) keeps the three, and in a coordinated repository sets `decision_hold` to `new_commit` for a new row or head and to `facts_waiting` when `changed_at` moved; it takes no lock.
@@ -3057,7 +3060,8 @@ The backup exports none of them: a restored hub projects its audit again.
     the check runs with which the hub shows a run (ADR-3794, `agent_hub.dfx_app.display`) have no row in `core_check` at all;
     nor does a change of only `ci`, `ci_counts` and the `class` and `merge_ready` derived from them, which a check moves through its own row (hub migration `20261218204032_core_pull_changed_ci`);
     nor does a change of only the derived `responsible_task` (hub migration `20261222190503_core_pull_responsible_task`, also during its back-fill),
-    or of only `decision_hold` and the three columns that follow from it (hub migration `20261231145500_core_pull_merge_state`);
+    or of only `decision_hold` and the three columns that follow from it (hub migration `20261231145500_core_pull_merge_state`),
+    or of only `identity_seq` and `unidentified_since` (hub migration `20270102060500_core_pull_identity_seq`);
     the facts of auto-merge built before it are stale (`hub.core_pull_facts`).
     `claimed` is true when a `core_pull_task` row makes the rule of ADR-1137 §6 name a task (a `created` or `title` row of a task of the hub, or a row of a working role of a task that is not closed).
     The database keeps it (`hub.core_pull_claimed()`: before the insert of the pull request, after the insert of such a row, after a task is closed or opened again);

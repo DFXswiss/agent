@@ -43,7 +43,17 @@ from tests.platform.hub.automerge.test_decision import facts
 from tests.platform.hub.automerge.test_hubdecide import hub_pass
 from tests.platform.hub.automerge.test_merge_owners import PROTECTED, authored, on_line, owner_role
 from tests.platform.hub.automerge.test_merge_owners import put as put_owner
-from tests.platform.hub.automerge.test_mergereleases import pull_path, read, save, task_of, task_path
+from tests.platform.hub.automerge.test_mergereleases import (
+    NEW_IDS,
+    given,
+    holds,
+    pull_path,
+    read,
+    replace,
+    save,
+    task_of,
+    task_path,
+)
 from tests.platform.hub.automerge.test_mergerules import put as put_rule
 from tests.platform.hub.automerge.test_mergerules import waiting_for_review_2
 from tests.platform.hub.automerge.test_selfmerge import OTHER, fresh_memory, pull_of, switched
@@ -188,8 +198,9 @@ def test_the_release_of_a_pull_request_is_shown_with_its_own_save(checkpoints: C
 # --------------------------------------------------------------------------------------------- the pull request
 
 
-def deliver(checkpoints: Checkpoints, action: str, at: int, **pull: Any) -> None:
-    """GitHub's `pull_request` delivery of `GITHUB`, handed to the reader and enqueued as the relay does it."""
+def deliver(checkpoints: Checkpoints, action: str, at: int, *, lacks: str = "", **pull: Any) -> None:
+    """GitHub's `pull_request` delivery of `GITHUB`, without its field `lacks`, handed to the reader and enqueued as the
+    relay does it."""
     repo = Repo("DFXswiss", "API", 7, 70, "Organization", False, "main", None, 0)
     repo.refs["refs/heads/feature"], repo.refs["refs/heads/develop"] = "a" * 40, "d" * 40
     values: dict[str, Any] = {
@@ -206,6 +217,7 @@ def deliver(checkpoints: Checkpoints, action: str, at: int, **pull: Any) -> None
         "labels": [],
     }
     payload = gh.pull_request(repo, Pull(**{**values, **pull}), action, int(time.time()) + 3600 + at)
+    payload["pull_request"].pop(lacks, None)
     desk = checkpoints.outbox.desk
     with storing(desk.hub.pool) as connection:
         reads = handoff.hand_off_safely(connection, "pull_request", payload, 900 + at, desk.hub.clock())
@@ -243,6 +255,68 @@ def test_a_new_and_a_reopened_pull_request_show_with_their_delivery(checkpoints:
     deliver(checkpoints, "reopened", 2, number=new, id=9900)
     page.run()
     assert page.shown(new) == (None, True)
+
+
+def held_ids(checkpoints: Checkpoints) -> tuple[Any, Any]:
+    """GitHub's IDs of the pull request as the hub holds them."""
+    [found] = checkpoints.outbox.desk.rows("SELECT node_id, github_id FROM hub.core_pull WHERE number = %s", NUMBER)
+    return found[0], found[1]
+
+
+@pytest.mark.parametrize("older", [False, True], ids=["a newer time", "an older time"])
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_late_delivery_of_the_replaced_pull_request_brings_no_release_back(
+    checkpoints: Checkpoints, page: Page, level: str, *, older: bool
+) -> None:
+    """ADR-1153: a delivery that names another pull request than the one last read leaves the row without IDs until a
+    read confirms them, so no release counts meanwhile. Whatever GitHub's times say, and however many of them come."""
+    given(checkpoints, level)
+    replace(checkpoints, NEW_IDS)  # the reader found the replacement
+    if older:
+        replace(checkpoints, "updated_at = now() + interval '1 day'")
+    page.settle()
+    assert (holds(checkpoints), page.shown()) == ((False, False), (None, True))
+    for at in range(2):
+        deliver(checkpoints, "edited", at, id=111)
+        assert (holds(checkpoints), held_ids(checkpoints)) == ((False, False), (None, None))
+        page.run()
+        assert page.shown() == (None, True)
+    replace(checkpoints, NEW_IDS)  # the read queued with the delivery
+    assert holds(checkpoints) == (False, False)
+
+
+@pytest.mark.parametrize("lacks", ["", "user"], ids=["a whole one", "one without an author"])
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_the_first_delivery_of_a_replacement_ends_every_release_at_once(
+    checkpoints: Checkpoints, page: Page, level: str, lacks: str
+) -> None:
+    """The stored level and the page follow the delivery, also one of which nothing but the IDs can be read, and the
+    read that brings the new IDs gives no release back."""
+    given(checkpoints, level)
+    page.settle()
+    assert (holds(checkpoints), page.shown()) == ((True, True), (level, True))
+    deliver(checkpoints, "opened", 0, lacks=lacks, id=222)
+    assert (holds(checkpoints), held_ids(checkpoints)) == ((False, False), (None, None))
+    page.run()
+    assert page.told == [(None, True)]
+    replace(checkpoints, NEW_IDS)
+    assert holds(checkpoints) == (False, False)
+
+
+@pytest.mark.parametrize("level", ["pull", "task"])
+def test_a_delivery_of_the_released_pull_request_keeps_its_release(
+    checkpoints: Checkpoints, page: Page, level: str
+) -> None:
+    """Also where the row is from before the hub kept GitHub's database ID, which the delivery then brings."""
+    given(checkpoints, level)
+    page.settle()
+    deliver(checkpoints, "edited", 0, id=111)
+    page.run()
+    assert (holds(checkpoints), page.shown(), page.told) == ((True, True), (level, True), [])
+    replace(checkpoints, "github_id = NULL")
+    assert holds(checkpoints) == ((True, True) if level == "pull" else (False, False))
+    deliver(checkpoints, "edited", 1, id=111)
+    assert (holds(checkpoints), held_ids(checkpoints)) == ((True, True), ("PR_111", 111))
 
 
 def test_a_new_link_to_a_released_task_shows_at_once(
@@ -501,14 +575,16 @@ def test_the_queue_is_bounded_and_drops_nothing() -> None:
     found.ask((asked.ORG, org), (org,))
     found.ask((asked.LINKED, OTHER, asked.KEYS_MAX))
     told = frozenset({org})
-    assert [found.take() for _ in range(3)] == [((asked.RELEASES,), told), ((asked.EVERY,), told), None]
-    for number in range(asked.KEYS_MAX + 1):  # none of a release
-        found.ask((asked.MIRRORED, 1, number))
-    assert (found.take(), found.take()) == (((asked.EVERY,), frozenset()), None)
+    every = [(asked.EVERY,), (asked.ENDED,)]
+    assert [found.take() for _ in range(4)] == [*((key, told) for key in ((asked.RELEASES,), *every)), None]
+    for kind in (asked.PULL, asked.MIRRORED):  # none of a release, but each may be a pull request that ended
+        for number in range(asked.KEYS_MAX + 1):
+            found.ask((kind, 1, number))
+        assert [found.take() for _ in range(3)] == [*((key, frozenset()) for key in every), None]
     found.ask((asked.RELEASES,))
     for number in range(asked.KEYS_MAX):  # it runs over again before its releases were worked out
         found.ask((asked.MIRRORED, 1, number))
-    assert [item and item[0] for item in (found.take(), found.take())] == [(asked.RELEASES,), (asked.EVERY,)]
+    assert [item and item[0] for item in (found.take() for _ in range(4))] == [(asked.RELEASES,), *every, None]
 
 
 def test_a_queue_that_ran_over_still_decides_every_release_and_stores_closed_ones(
@@ -540,12 +616,113 @@ def test_a_queue_that_ran_over_still_decides_every_release_and_stores_closed_one
         assert save(checkpoints, pull_path(checkpoints, number=own), wanted)[0] == 200
         asked.org(desk.org)
         looks.clear()
-        assert page.run() == 2
+        assert page.run() == 3
         assert sorted(named) == [(repo, number) for number in (NUMBER, closed, own)]
         assert looks == [0, 3]
         levels = [page.shown(number) for number in (NUMBER, closed, own, other)]
         assert levels == [(of_task, True), (of_task, True), (of_pull, True), (None, True)]
         named.clear()
+
+
+@pytest.mark.parametrize("kind", [asked.PULL, asked.MIRRORED])
+def test_an_overrun_of_single_pull_requests_alone_stores_the_answers_of_closed_ones(
+    checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """Review 2 of #5053, KONZEPT E-105. Red before: an overrun without the ask of a release became `EVERY` alone, so a
+    closed pull request kept the old stored level for good: here one whose release no longer holds, since another pull
+    request has the number, and one without a release whose level the organization's rule gave."""
+    waiting_for_review_2(checkpoints)
+    desk, repo = checkpoints.outbox.desk, pull_of(checkpoints)[0]
+    released, ruled = NUMBER + 1, NUMBER + 2
+    seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
+    seed.pull(str(repo), released, state="merged", node_id="PR_released")
+    seed.pull(str(repo), ruled, state="closed")
+    merge_rule(desk, OTHER)
+    assert save(checkpoints, pull_path(checkpoints, number=released))[0] == 200
+    asked.ask([(asked.ENDED,)])
+    page.settle()
+    assert [page.shown(number) for number in (released, ruled)] == [("pull", True), ("org", True)]
+    desk.execute("UPDATE hub.core_pull SET node_id = 'PR_another' WHERE number = %s", released)
+    desk.execute("UPDATE hub.core_pull SET base = 'staging' WHERE number = %s", ruled)
+    decide._ASKED.clear()
+    monkeypatch.setattr(asked, "KEYS_MAX", 2)
+    monkeypatch.setattr(mergestore, "PAGE", 1)
+    asked.ask([(kind, repo if kind == asked.PULL else 1, number) for number in (released, ruled, NUMBER)])
+    assert page.run() == 2
+    assert [page.shown(number) for number in (released, ruled)] == [("org", True), (None, False)]
+    assert set(decide._ASKED) == {(repo, released), (repo, ruled)}
+
+
+def ended_ones(checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """Three pull requests that ended, whose stored answers a rule changed past every event, in pages of one; how many
+    pages of them were read, as the only element."""
+    waiting_for_review_2(checkpoints)
+    desk, repo = checkpoints.outbox.desk, pull_of(checkpoints)[0]
+    seed = Seed(desk.hub.pool, desk.org, desk.hub.clock())
+    for number in range(NUMBER + 1, NUMBER + 4):
+        seed.pull(str(repo), number, state="merged")
+    asked.ask([(asked.ENDED,)])
+    page.settle()
+    merge_rule(desk, OTHER)
+    monkeypatch.setattr(mergestore, "PAGE", 1)
+    count, kept = [0], mergestore._page
+
+    def counted(context: Any, statement: Any, values: Any, **how: Any) -> Any:
+        count[0] += statement == mergestore._ENDED
+        return kept(context, statement, values, **how)
+
+    monkeypatch.setattr(mergestore, "_page", counted)
+    return count
+
+
+def test_an_ask_during_the_walk_over_the_ended_ones_waits_for_one_page(
+    checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """KONZEPT E-105. Red before: the walk went through its last page before any frame and before the next ask."""
+    count = ended_ones(checkpoints, page, monkeypatch)
+    told: list[tuple[int, Shown]] = []  # the pages of the ended ones read by then, and what the open one shows
+
+    def send(orgs: Collection[Any]) -> list[UUID]:
+        if found := page.send(orgs):
+            told.append((count[0], page.told[-1]))
+            if len(told) == 1:  # during the walk: after its first page
+                asked.org(checkpoints.outbox.desk.org)
+            return found
+        return []
+
+    monkeypatch.setattr(frames, "send", send)
+    asked.ask([(asked.ENDED,)])
+    assert page.run() == 2  # a walk of several turns is one ask
+    assert told == [(1, (None, True)), *((read, ("org", True)) for read in (1, 2, 3))]
+    assert [page.shown(number) for number in range(NUMBER, NUMBER + 4)] == [("org", True)] * 4
+    assert count == [4]  # the last one finds no more
+
+
+def test_the_walk_over_the_ended_ones_goes_on_with_the_page_that_failed(
+    checkpoints: Checkpoints, page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    count, store = ended_ones(checkpoints, page, monkeypatch), mergereleases.store
+
+    def broken(connection: Any, pulls: Any, now: Any) -> Any:
+        if count[0] == 2:
+            raise psycopg.OperationalError("the database does not answer")
+        return store(connection, pulls, now)
+
+    monkeypatch.setattr(mergereleases, "store", broken)
+    asked.ask([(asked.ENDED,)])
+    with pytest.raises(psycopg.OperationalError):
+        page.run()
+    assert len(page.told) == 1
+    assert (page.run(), count, len(page.told)) == (1, [5], 3)
+
+
+def test_the_rest_of_the_ended_ones_is_no_ask_beside_all_of_them() -> None:
+    found, org, after = asked.Asked(), uuid4(), uuid4()
+    found.ask((asked.ENDED, after))
+    assert found.take() == ((asked.ENDED, after), frozenset())
+    found.ask((asked.ENDED,))  # the queue ran over during a page
+    found.ask((asked.ENDED, after), (org,))
+    assert [found.take(), found.take()] == [((asked.ENDED,), frozenset({org})), None]
 
 
 def test_no_decision_of_a_release_is_lost_where_both_queues_run_over(

@@ -234,7 +234,7 @@ def test_an_awaited_result_outlasts_a_failed_read_of_the_hub_s_reader(
     scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 2)
     failed: list[int] = []
 
-    async def fails(*_: Any) -> bool:
+    async def fails(*_: Any, **_named: Any) -> bool:
         failed.append(1)
         raise GitHubAppError("invalid_answer")
 
@@ -277,7 +277,7 @@ def test_reads_without_an_answer_are_not_repeated_every_minute(
     scene.github.repos[NAME].pulls[11].contexts = run_22("FAILURE", 2)
     at: list[datetime] = []
 
-    async def fails(_context: Any, _repo: store.Repo, number: int, *_: Any) -> bool:
+    async def fails(_context: Any, _repo: store.Repo, number: int, *_: Any, **_named: Any) -> bool:
         if number == 11:
             at.append(scene.clock())
         if without == "an_error":

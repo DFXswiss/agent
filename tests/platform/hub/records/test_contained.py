@@ -615,6 +615,7 @@ def test_the_reader_passes_the_switch_of_its_job_to_its_write(monkeypatch: pytes
     monkeypatch.setattr(pull_reader, "parse_pull", lambda node, **wanted: release)
     monkeypatch.setattr(pull_store, "write_pull", write_pull)
     monkeypatch.setattr(moves, "newest", lambda connection, repo_id: 0)
+    monkeypatch.setattr(pull_store, "identity_of", lambda connection, repo_id, number: 0)
     monkeypatch.setattr(pull_store, "head_runs", lambda connection, repo, number: (None, []))
     monkeypatch.setattr(awaiting, "of_pull", lambda connection, repo_id, number: None)
     monkeypatch.setattr(pull_reader, "transaction", lambda pool: nullcontext())

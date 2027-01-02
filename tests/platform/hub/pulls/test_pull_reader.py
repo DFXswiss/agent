@@ -27,7 +27,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 
 from agent_core.record.connection import parse_connection_string
 from agent_hub import features
-from agent_hub.automerge import asked
+from agent_hub.automerge import asked, mergerules
 from agent_hub.contexts import linkstates
 from agent_hub.db.pool import open_pool
 from agent_hub.jobs import check_jobs
@@ -544,25 +544,32 @@ def test_a_delivery_that_comes_after_the_reconciliation_outdates_once_more(scene
     ("by_reconcile", "reason"), [(True, "reconcile"), (False, "pull_request")], ids=["reconciliation", "single-read"]
 )
 def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothing_and_is_read_again(
-    scene: Scene, *, by_reconcile: bool, reason: str
+    scene: Scene, monkeypatch: pytest.MonkeyPatch, *, by_reconcile: bool, reason: str
 ) -> None:
     """Follow-up of #4731 and #4777 (to-do 210, MEDIUM): a read of a pull request that began before the hand-off of a
-    `pull_request` delivery wrote the row (`read_at` the hub's time of the hand-off, `written_by` `delivery`) wrote its
-    older answer over it; after a repository was replaced under its name that answer can be the old pull request of
-    the number, whose author and creation time then counted for the new one. Reads are ordered by when they began: the
-    older read writes nothing, is no read its reconciliation counts (`Reader.overtaken`) and is queued again
-    (`store.Written.refused`): a reconciliation's read as `reconcile`, a read that is no reconciliation's as
-    `pull_request`. Red on develop at 12dfc55b: the row took the older answer's title and author."""
+    `pull_request` delivery wrote the row wrote its older answer over it; after a repository was replaced under its name
+    that answer can be the old pull request of the number, whose author and creation time then counted for the new one.
+    The row's `identity_seq` says that the delivery came after the read began: the older read writes nothing, is no read
+    its reconciliation counts (`Reader.overtaken`) and is queued again (`store.Written.refused`): a reconciliation's
+    read as `reconcile`, a read that is no reconciliation's as `pull_request`. Red on develop at 12dfc55b: the row took
+    the older answer's title and author."""
     scene.run()
     repo, delivered = scene.repo(), scene.clock() + timedelta(seconds=30)
-    with scene.writer.transaction():  # the hand-off of the delivery, after the read below began
-        scene.writer.execute(
-            "UPDATE hub.core_pull SET title = 'Replaced', author = 'newcomer', read_at = %s, written_by = 'delivery',"
-            " delivery_seq = 7 WHERE repo_id = %s AND number = 11",
-            (delivered, repo.id),
-        )
-    older = SimpleNamespace(**{**vars(scene.context), "clock": lambda: delivered - timedelta(seconds=1)})
-    changed = scene.reader.loop.run_until_complete(scene.reader.read_pull(older, repo, 11, by_reconcile))
+    answer = scene.github._pull
+
+    def late(fake: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        found = answer(fake, variables)
+        with scene.writer.transaction():  # the hand-off of the delivery, after the read below began
+            scene.writer.execute(
+                "UPDATE hub.core_pull SET title = 'Replaced', author = 'newcomer', read_at = %s,"
+                " written_by = 'delivery', delivery_seq = 7, identity_seq = identity_seq + 1"
+                " WHERE repo_id = %s AND number = 11",
+                (delivered, repo.id),
+            )
+        return found
+
+    monkeypatch.setattr(scene.github, "_pull", late)
+    changed = scene.reader.loop.run_until_complete(scene.reader.read_pull(scene.context, repo, 11, by_reconcile))
     found = scene.pull(11, "title, author, read_at, written_by")
     assert tuple(found) == ("Replaced", "newcomer", delivered, "delivery"), "the older read wrote over the delivery"
     assert changed is False
@@ -570,6 +577,82 @@ def test_a_read_that_began_before_a_delivery_wrote_the_pull_request_writes_nothi
     scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
     again = [item for item in scene.reader.queue.take(1000) if item.key == Key.pull(repo.id, 11)]
     assert [(reason in item.reasons) for item in again] == [True], "the refused read was not queued again"
+
+
+@pytest.mark.parametrize("lost", [False, True], ids=["the queued read", "the reconciliation after a lost read"])
+def test_the_read_brings_the_ids_a_delivery_took_and_asks_for_the_stored_level(
+    scene: Scene, caplog: pytest.LogCaptureFixture, *, lost: bool
+) -> None:
+    """Review 2 of #5053 (ADR-1153): a delivery that does not prove the row's pull request leaves it without GitHub's
+    IDs. The read queued with it writes those of the present one, and that alone is a change, so the level stored for
+    the page follows; where the queue was lost, the reconciliation orders the read although GitHub lists nothing new,
+    once, and only then the log names a change the event path lost (KONZEPT E-105, point 6)."""
+    scene.run()
+    scene.run(30)
+    scene.reader.beside = True  # as the reconciliation runs in the hub: only then a reader keeps what it found
+    repo = scene.repo().id
+    scene.writer.execute(
+        "UPDATE hub.core_pull SET node_id = NULL, github_id = NULL, written_by = 'delivery', delivery_seq = 7,"
+        " unidentified_since = clock_timestamp() - interval '1 minute' WHERE number = 11"
+    )
+    asked.ASKED.clear()
+    if not lost:
+        scene.queue.enqueue(Key.pull(repo, 11), "pull_request")
+    scene.run(60 if lost else 1)
+    assert scene.pull(11, "node_id, github_id") == ("PR_node11", 900011)
+    found = []
+    while (item := asked.ASKED.take()) is not None:
+        found.append(item[0])
+    assert (asked.PULL, repo, 11) in found
+    count = len(scene.github.queries)
+    scene.run(60)
+    scene.reader.under_way.release()
+    assert "pull" not in scene.operations()[count:]
+    said = [record.getMessage() for record in caplog.records if reader.LOST_METRIC in record.getMessage()]
+    assert [f"repo={repo} pull=11:" in line for line in said] == [True] * lost
+
+
+def test_a_read_that_began_before_an_older_delivery_of_another_pull_request_brings_no_ids_back(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-1153: a delivery took the row's IDs, and a further one of the other pull request, older by GitHub's time,
+    comes while a read is under way. The row holds no ID to compare it with, yet it counts as the newest write: the
+    read writes nothing, its pull request's release does not count, and the read is queued again."""
+    scene.run()
+    repo = scene.repo()
+    scene.writer.execute(
+        "INSERT INTO hub.core_pull_merge_release (repo_id, number, org_id, released, set_by, set_at, pull_node_id)"
+        " SELECT repo_id, number, org_id, true, org_id, now(), node_id FROM hub.core_pull WHERE number = 11"
+    )
+    counts = "SELECT EXISTS (SELECT 1 " + mergerules.PULL_RELEASE + ") FROM hub.core_pull p WHERE p.number = 11"
+    assert (scene.pull(11, "node_id"), scene.one(counts)) == (("PR_node11",), (True,))
+
+    def deliver(seq: int) -> None:
+        other = pull_payload(id=99, node_id="PR_other", updated_at="2026-11-21T10:00:00Z")
+        scene.clock.advance(5)
+        with scene.writer.transaction():
+            handed = handoff.hand_off_safely(scene.writer, "pull_request", other, seq, scene.clock())
+        assert isinstance(handed, handoff.Reads)
+
+    deliver(1)
+    assert (scene.pull(11, "node_id, github_id"), scene.one(counts)) == ((None, None), (False,))
+    scene.clock.advance(5)
+    answer = scene.github._pull
+
+    def late(of: FakeRepo, variables: dict[str, Any]) -> dict[str, Any] | None:
+        found = answer(of, variables)
+        deliver(2)
+        return found
+
+    with monkeypatch.context() as patch:
+        patch.setattr(scene.github, "_pull", late)
+        changed = scene.reader.loop.run_until_complete(scene.reader.read_pull(scene.context, repo, 11, False))
+    assert changed is False
+    assert scene.pull(11, "node_id, github_id, written_by, delivery_seq") == (None, None, "delivery", 2)
+    assert scene.one(counts) == (False,)
+    scene.clock.advance(3600)  # past the queue's least interval between two reads of a key
+    again = [item for item in scene.reader.queue.take(1000) if item.key == Key.pull(repo.id, 11)]
+    assert [("pull_request" in item.reasons) for item in again] == [True], "the refused read was not queued again"
 
 
 def meanwhile(scene: Scene, patch: pytest.MonkeyPatch, work: Any) -> None:
@@ -1046,8 +1129,8 @@ def test_a_reconciliation_completes_once_its_refused_read_is_read_again(
             delivered.append(scene.clock() + timedelta(seconds=1))
             with scene.writer.transaction():
                 scene.writer.execute(
-                    "UPDATE hub.core_pull SET read_at = %s, written_by = 'delivery', delivery_seq = 7"
-                    " WHERE repo_id = %s AND number = 12",
+                    "UPDATE hub.core_pull SET read_at = %s, written_by = 'delivery', delivery_seq = 7,"
+                    " identity_seq = identity_seq + 1 WHERE repo_id = %s AND number = 12",
                     (delivered[0], repo.id),
                 )
         return found
@@ -2792,7 +2875,7 @@ def test_a_read_that_did_not_happen_is_ordered_again(scene: Scene, monkeypatch: 
 
     with monkeypatch.context() as patched:
 
-        async def fails(*_: Any) -> bool:
+        async def fails(*_: Any, **__: Any) -> bool:
             if lost == "failed_read":
                 raise GitHubAppError("invalid_answer")
             patched.setattr(scene.queue, "bound", 0)

@@ -28,9 +28,9 @@ head and follows the merge. It lifts nothing else.
 - **Which pull request takes a release**: an open or closed one of a listed, coordinated core repository, never a
   release pull request and never one into `staging` or `main` (`mergerules.RELEASABLE`). The write refuses the others
   with their reason (`NOT_CORE`, `RELEASE_PULL`, `RELEASE_BASE`), and the decision asks again, so one retargeted there
-  since waits as before. It also refuses one whose node ID the hub does not hold yet (`PULL_UNREAD`): the next delivery
-  or read brings it, and a release stored without it would hold for nothing. Taking back is refused for none that the
-  hub keeps.
+  since waits as before. It also refuses one whose node ID the hub does not hold yet (`PULL_UNREAD`): the next read
+  brings it, and a release stored without it would hold for nothing. Taking back is refused for none that the hub
+  keeps.
 - **Who**: an admin of the organization, never a session of a task; the routes check it before `put_pull` and `put_task`
   (`agent_hub.automerge.routes`), as for the setting.
 - The tables keep one row per released pull request or task. A change overwrites it, the trigger keeps the old one in
