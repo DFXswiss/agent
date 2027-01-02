@@ -344,6 +344,9 @@ class FakeVms:
     async def wait_reconciled(self) -> None:
         return None
 
+    def handles_unhealthy(self, vm_id: str) -> bool:
+        return False
+
 
 async def add_golden(env: Env, version: str = GOLDEN, claude: str = CLAUDE, guest: str = GUEST_VERSION) -> None:
     async with env.pool.connection() as conn:
