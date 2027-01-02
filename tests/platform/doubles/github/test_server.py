@@ -14,7 +14,7 @@ import pytest
 
 from agent_doubles.common.client import DoubleClient
 from agent_doubles.github.objects import EMPTY_TREE, object_id
-from agent_doubles.github.server import ROUTES, match_route
+from agent_doubles.github.server import DELETION_REFUSED, ROUTES, match_route
 
 REPO = "/repos/octo-org/hello"
 OTHER = "double-other-token"
@@ -120,6 +120,7 @@ def test_write_needs_the_installation_permission(start_github: Callable[..., Any
     for method, path, body in (
         ("POST", f"{REPO}/git/refs", {"ref": "refs/heads/x", "sha": main}),
         ("PATCH", f"{REPO}/git/refs/heads/main", {"sha": main}),
+        ("DELETE", f"{REPO}/git/refs/heads/feature", None),
         ("POST", f"{REPO}/git/blobs", {"content": "x"}),
         ("POST", f"{REPO}/git/trees", {"tree": []}),
         ("POST", f"{REPO}/git/commits", {"message": "m", "tree": EMPTY_TREE}),
@@ -376,6 +377,24 @@ def test_refs(github: Any) -> None:
     for sha in ("0" * 40, EMPTY_TREE, None):
         response = github.api("POST", f"{REPO}/git/refs", {"ref": "refs/heads/y", "sha": sha})
         assert (response.status, response.json()["message"]) == (422, "Object does not exist")
+    assert github.state()["ok"] is True
+
+
+def test_a_deleted_branch_is_gone_and_its_open_pull_request_closed(github: Any) -> None:
+    """`DELETE …/git/refs/{ref}` answers `204` without a body, and GitHub closes the open pull request of the branch;
+    a ref that does not exist and a branch a rule of type `deletion` protects are `422` with GitHub's message."""
+    opened = github.api("POST", f"{REPO}/pulls", {"title": "t", "head": "feature", "base": "main"})
+    assert (opened.status, opened.json()["number"], opened.json()["state"]) == (201, 1, "open")
+    deleted = github.api("DELETE", f"{REPO}/git/refs/heads/feature")
+    assert (deleted.status, deleted.body) == (204, b"")
+    assert github.api("GET", f"{REPO}/git/ref/heads/feature").status == 404
+    assert github.get(f"{REPO}/pulls/1")["state"] == "closed"
+    again = github.api("DELETE", f"{REPO}/git/refs/heads/feature")
+    assert (again.status, again.json()["message"]) == (422, "Reference does not exist")
+    github.double.world.repo("octo-org", "hello").branch_rules["main"] = [{"type": "deletion"}]
+    ruled = github.api("DELETE", f"{REPO}/git/refs/heads/main")
+    assert (ruled.status, ruled.json()["message"]) == (422, DELETION_REFUSED)
+    assert github.get(f"{REPO}/git/ref/heads/main")["object"]["sha"] == head(github)
     assert github.state()["ok"] is True
 
 
@@ -799,7 +818,7 @@ def test_seeded_pull_requests_and_comments(start_github: Callable[..., Any], see
 
 
 def test_unknown_routes_and_bad_bodies_are_failures(github: Any) -> None:
-    unknown = github.api("DELETE", f"{REPO}/git/refs/heads/main")
+    unknown = github.api("DELETE", f"{REPO}/git/blobs/0")
     assert unknown.status == 404
     assert github.api("PUT", "/nowhere").status == 404
     assert github.api("HEAD", "/user").status == 404
@@ -811,7 +830,7 @@ def test_unknown_routes_and_bad_bodies_are_failures(github: Any) -> None:
     assert chunked.status == 411
     state = github.state()
     assert state["failures"] == [
-        "unhandled route DELETE /repos/octo-org/hello/git/refs/heads/main",
+        "unhandled route DELETE /repos/octo-org/hello/git/blobs/0",
         "unhandled route PUT /nowhere",
         "unhandled route HEAD /user",
         "POST /login/device/code: request body without content-length",
@@ -819,7 +838,7 @@ def test_unknown_routes_and_bad_bodies_are_failures(github: Any) -> None:
     assert state["requests"] == 6
     journal = github.client.journal()
     assert [e["route"] for e in journal if "route" in e] == ["POST /repos/{owner}/{repo}/git/blobs"] * 2
-    assert journal[0]["note"] == "unhandled route DELETE /repos/octo-org/hello/git/refs/heads/main"
+    assert journal[0]["note"] == "unhandled route DELETE /repos/octo-org/hello/git/blobs/0"
     assert journal[0]["headers"]["authorization"] == "Bearer <redacted 17 chars>"
 
 

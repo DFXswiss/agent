@@ -1,0 +1,6 @@
+{
+  "repo": "example-org/example-repo",
+  "branch": "feature/merged-change",
+  "expected_sha": "2222222222222222222222222222222222222222",
+  "github_identity": "01890f3e-7b2a-7c3d-8e4f-5a6b7c8d9e0f"
+}

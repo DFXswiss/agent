@@ -98,6 +98,33 @@ def test_a_task_profile_limits_its_sessions(ops: Ops) -> None:
     }
 
 
+def test_deleting_a_branch_has_the_rights_of_a_push_and_its_audit_rows(ops: Ops) -> None:
+    """`github.delete_branch` is a write on the repository like `github.push`: a session whose profile lacks the class
+    `write` is denied both alike (`rights_denied`, audited), one with it gets both accepted, and the deletion's
+    transitions are audited with its type."""
+    task, session = ops.session()
+    _task_profile(ops, task, "read_only")
+    for op_type in ("github.push", "github.delete_branch"):
+        operation, answer = ops.decide(session, op_type)
+        assert answer == {"state": "denied", "error_code": "rights_denied"}, op_type
+        action, result, _kind, _actor, detail = ops.audit(operation)[0]
+        assert (action, result, detail["type"]) == ("operation.denied", "denied", op_type)
+    _task_profile(ops, task, "development")
+    for op_type in ("github.push", "github.delete_branch"):
+        operation, answer = ops.decide(session, op_type)
+        assert answer == {"state": "accepted"}, op_type
+        assert ops.operation(operation)[:2] == ("accepted", None)
+        action, result, _kind, _actor, detail = ops.audit(operation)[0]
+        assert (action, result, detail["type"]) == ("operation.accepted", "ok", op_type)
+    ops.finish(operation)
+    rows = [(row[0], row[4]["type"]) for row in ops.audit(operation) if row[0].startswith("operation.")]
+    assert rows == [
+        ("operation.accepted", "github.delete_branch"),
+        ("operation.executing", "github.delete_branch"),
+        ("operation.succeeded", "github.delete_branch"),
+    ]
+
+
 def test_a_child_inherits_and_never_exceeds_its_parent(ops: Ops) -> None:
     task, session = ops.session()
     _task_profile(ops, task, "development")

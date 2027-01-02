@@ -323,6 +323,7 @@ SESSION_WORK = frozenset(
         "github.commit",
         "github.create_branch",
         "github.create_pull_request",
+        "github.delete_branch",
         "github.merge",
         "github.merge_base",
         "github.push",

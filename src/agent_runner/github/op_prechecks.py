@@ -39,6 +39,7 @@ PRECHECKS: dict[str, Callable[..., Any]] = {
     "github.list_repositories": identity.resolved(precheck.list_repositories),
     "github.get_pull_request": identity.resolved(precheck.repo_access),
     "github.create_branch": identity.resolved(precheck.repo_access),
+    "github.delete_branch": identity.resolved(precheck.repo_access),
     "github.create_pull_request": identity.resolved(text_gate.checked),
     "github.comment": identity.resolved(review_once.checked),
     "github.checkout": identity.resolved(checkout.check),

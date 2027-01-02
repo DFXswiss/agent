@@ -1109,6 +1109,8 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "ci.rerun": ("repo number head_sha checks", "id repo number head_sha checks state created_at", "", None),
     # ADR-4767: the release of a pull request that changes rules documents, at one head
     "github.release_rules": ("repo number head_sha", "number head_sha released_at", "", None),
+    # a branch is deleted only at the head the session names; the result names the commit it had
+    "github.delete_branch": ("repo branch expected_sha github_identity", "branch sha pull_requests", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

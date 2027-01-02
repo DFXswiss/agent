@@ -91,7 +91,8 @@
     "pull.note": "ask",
     "pull.note_list": "read",
     "ci.rerun": "write",
-    "github.release_rules": "merge"
+    "github.release_rules": "merge",
+    "github.delete_branch": "write"
   },
   "rights": {
     "browser.input": "run"

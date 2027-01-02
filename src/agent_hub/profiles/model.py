@@ -45,6 +45,8 @@ CLASSES: Mapping[str, str] = MappingProxyType(
         "github.create_branch": WRITE,
         "github.create_issue": WRITE,
         "github.create_pull_request": WRITE,
+        # a write on the repository like a push: whoever may push a branch may delete it, as at GitHub
+        "github.delete_branch": WRITE,
         "github.get_issue": READ,
         "github.get_pull_request": READ,
         "github.list_identities": READ,

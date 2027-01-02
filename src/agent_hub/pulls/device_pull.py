@@ -32,9 +32,9 @@ with the unique key `(repo_id, number)` of `hub.core_pull`, and `operation_task`
   never GitHub's UNKNOWN), and every pull request the base commit that state was computed for (`mergeable`; a merged
   or closed one keeps the last one);
 - the session's task has no write that changes what the answer names (`WRITES`: a push, a rebase, a change of a pull
-  request or an issue, a dispatch or re-run, a merge) running, nor one that finished after `as_of` less `SKEW_S`
-  (`written`): the hub may not have read its effect yet. A write the reader read after it is in `as_of` already, so the
-  review that follows a push takes the hub's state once the hub has read the pushed head.
+  request or an issue, a dispatch or re-run, a merge, the deletion of a branch) running, nor one that finished after
+  `as_of` less `SKEW_S` (`written`): the hub may not have read its effect yet. A write the reader read after it is in
+  `as_of` already, so the review that follows a push takes the hub's state once the hub has read the pushed head.
 
 **The answer**: `{kept: true, pull: {number, title, state, draft, head: {ref, sha}, base: {ref, sha}, mergeable, ci,
 as_of}}` with `state` `open`, `merged` or `closed`, `mergeable` `clean`, `conflict` or null (a closed pull request) and
@@ -84,9 +84,11 @@ WRITES = (
     "github.workflow_dispatch",
     "github.rerun",
     "github.merge",
+    "github.delete_branch",
 )
 """Operation types that change what the answer names on GitHub (head, state, draft, title, merge state, checks);
-`github.merge_base` and `github.commit` change nothing there until the push."""
+`github.merge_base` and `github.commit` change nothing there until the push. `github.delete_branch` is one of them:
+GitHub closes the open pull requests of a deleted branch."""
 FACT_WRITES = (*WRITES, "github.comment")
 """The writes the facts of a write look for: also a comment, which may add the label `ci`
 (`agent_runner.github.comments`, ADR-1145)."""

@@ -179,6 +179,7 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     # parameters or the merge's gates add is read (`scope_of`), what a draft change adds is written (`writes_of`).
     **dict.fromkeys(("github.create_branch", "github.commit", "github.push", "github.rebase"), BRANCH),
     "github.merge_base": ON_BRANCH,  # the pull request's head and base (`GET /pulls/{n}`), then git objects
+    "github.delete_branch": ON_BRANCH,  # the branch's tip, its open pull requests (`GET /pulls`), then the ref
     # the pre-check's GET /pulls/{n} and contents (the pull request text rule, the migration declaration); the gates'
     # reads come from the settings (`reading`). Since ADR-1905 the device writes no merge (`merge_answer`): read only
     "github.merge": {**META, "contents": "read", "pull_requests": "read"},

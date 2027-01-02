@@ -43,6 +43,7 @@ EXECUTORS: dict[str, Callable[..., Any]] = {
     "github.list_repositories": repos.execute,
     "github.get_pull_request": pulls.execute_get,
     "github.create_branch": branches.execute,
+    "github.delete_branch": branches.execute_delete,
     "github.create_pull_request": pulls.execute_create,
     "github.comment": comments.execute,
     "github.checkout": checkout.execute,
