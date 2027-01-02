@@ -8,6 +8,7 @@ no event. A check for humans offers the VM's own screen to the owner; no test an
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import io
 from collections.abc import Awaitable, Callable
 from pathlib import Path
@@ -19,15 +20,17 @@ import pytest
 
 from agent_cli.account_login import Mailbox
 from agent_runner.central import role
-from agent_runner.login import automation, container, requests
+from agent_runner.login import automation, container, memory, requests
 from agent_runner.login.automation import AutomationFailed, Plan
 from agent_runner.login.pages import parse
 from agent_runner.login.relay import LoginOptions
 from agent_runner.login.sandbox import SandboxError
+from agent_runner.operations.extensions import OperationFailed
 from agent_runner.vnc.screens import screens_for
 from agent_runner.workvm.manager import WorkVms
 
 from ..workvm.kit import World
+from .conftest import FAST, Login, Provider, Run, mailbox_body, run_request
 
 LOGIN = "0193000a-0000-7000-8000-0000000000f2"
 URL = "https://auth.example.test/authorize?state=state-of-the-login"
@@ -131,6 +134,77 @@ def test_the_work_vm_of_a_login_goes_with_it_however_it_ends(
     assert outcome == CODE if end == "done" else isinstance(outcome, wanted[end])
     assert len({vm for vm, _request in world.browser.requests}) == 1  # one VM drove the whole login
     nothing_left(world, flow)
+
+
+def test_a_login_on_a_device_without_free_memory_stands_in_the_queue_of_the_work_vms(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No place and no memory bound of the logins comes before that queue (rule E-110): the login stands there like
+    every other start and goes on as soon as the device has room."""
+    monkeypatch.setattr(memory, "available_mib", lambda: 0)
+    world.settings = dataclasses.replace(world.settings, queue_seconds=900)
+    world.free_mib = 0
+    looks: list[int] = []
+
+    def look(found: World) -> None:
+        looks.append(len(found.instances))
+        if len(looks) == 3:
+            found.free_mib = 1_000_000
+
+    async def pages(_given: Any) -> str:
+        return CODE
+
+    world.on_sleep = look
+    flow = Flow()
+    assert automate(world, monkeypatch, flow, pages) == CODE
+    assert looks == [0, 0, 0]
+    assert any("runner.workvm admission_wait" in line and "reason=memory" in line for line in world.logs)
+    nothing_left(world, flow)
+
+
+def test_a_login_asks_the_hub_for_no_place_and_gets_the_link_when_no_work_vm_comes(
+    store_dsn: str,
+    tmp_path: Path,
+    doubles: Callable[..., Login],
+    provider: Provider,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A whole login of either program, on a host without free memory and with a hub that would give no place: it asks
+    the queue of the work VMs at once, for the time its request leaves beside a sign-in mail, and then falls back."""
+    monkeypatch.setattr(memory, "available_mib", lambda: 0)
+    login = doubles()
+    asked: list[tuple[str, float]] = []
+
+    class Full:
+        """A device whose work VMs are all in use."""
+
+        async def obtain_login(self, request_id: str, *, patience: float) -> Any:
+            asked.append((request_id, patience))
+            raise OperationFailed("timeout", retryable=True)
+
+    async def check(run: Run) -> None:
+        bodies = await run.wait_bodies(1)
+        assert bodies == [provider.asked(bodies[0], automation="failed", reason="no_sandbox")]
+        [(request_id, patience)] = asked
+        assert request_id == run.root
+        assert 0 < 900 - FAST.mail_wait - patience < 60
+        assert run.env.hub.place_reports == []
+        await provider.by_hand(run, login, bodies[0])
+        assert run.env.hub.place_reports == []
+
+    monkeypatch.setattr(requests, "workvms_for", lambda _context: Full())
+    run_request(
+        store_dsn,
+        tmp_path,
+        provider.request,
+        provider.root(mode="automatic", extended=True),
+        check,
+        **provider.primary(login),
+        automation=True,
+        records={"mailbox": mailbox_body(login)},
+        config={"login_sandbox": "vm"},
+        before=lambda env: setattr(env.hub, "places", lambda _body: (404, {"error": "not_found"})),
+    )
 
 
 @pytest.mark.parametrize("executor", ["container-host", "certified"])

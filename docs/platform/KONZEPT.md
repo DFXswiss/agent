@@ -5114,7 +5114,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Keeps [E-39](#e-39).
 - **Umsetzung:** teils – [ADR-538](adr/538-a-runner-is-only-hardware.md) section 2a (pull request #5756): every login a person starts runs this way.
   The hub offers a login only to a device that reports work VMs and is no central executor; a device without them answers with the link for the person's own browser.
-  A following pull request removes the container parts.
+  A runner asks the hub for no place before a login and never looks at the free memory of its host for one; the queue of the work VMs alone decides when the login gets its VM.
+  What is still in the tree and what a following pull request removes is in [Offene Abweichungen](#d-offen).
   The gap: a login the platform starts by itself after a refused renewal does not run while a central executor measures; the person is asked instead.
 
 <a id="e-112"></a>
@@ -5614,6 +5615,13 @@ ist eine erfasste Ausnahme mit ihrem Grund.
     The hub ends only a finished review subagent, and only where it leads the pull requests.
     Subagents have no archive at the hub, a device keeps stopped VMs and the directories of resting agents, and the states `suspended` and `resuming` and the refusal `vm_full` exist.
   - Schließt: the steps 2 to 10 of [ADR-5806](adr/5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md), each a pull request of its own and none behind a feature switch
+- Regel / Stelle: [E-110](#e-110) A subscription login in an ordinary work VM
+  - Gebauter Stand heute: No login runs in a container and no current runner asks for a place, but the parts of both are still in the tree.
+    Of the container these are `agent_runner.login.container`, `src/agent_runner/login/image`, the settings `LOGIN_SANDBOX=container` and `LOGIN_CONTAINER_IMAGE` and the checks of the login image in `scripts/release/runner_update.py`.
+    Of the places these are `agent_runner.login.slots` and `agent_runner.login.memory`, which no login calls, and at the hub `agent_hub.requests.places`, `POST /v1/device/sign-in-places`, the table `hub.sign_in_place` and the field `waits` of a request.
+    The hub still decides over the places an older runner asks for, so such a runner bounds its logins by the free memory of its host until its update.
+    A login the platform starts by itself after a refused renewal does not run while a central executor measures; the person is asked instead
+  - Schließt: the pull request after #5756 removes both groups of parts, once every runner has the release of #5756; the platform's own logins need an order of the hub to a runner device that holds the record's key ([ADR-538](adr/538-a-runner-is-only-hardware.md) section 2a)
 - Regel / Stelle: [E-112](#e-112) A VM leaves nothing, and everything of an agent session lies centrally
   - Gebauter Stand heute: An idle work VM is stopped and stays on its device with its disk, and a stopped VM of a workgroup stays with the sessions that rest on it.
     A session cannot order a work VM kept, and no VM is stored centrally or opened again on another device.

@@ -1,16 +1,15 @@
 """The memory a device has left for the browsers of its automatic sign-ins (05-runner.md section 11.3).
 
-The runner measures and reports it (`login.slots`); how many sign-ins may run with it the hub decides
-(`agent_hub.requests.places`, rule E-76).
+No login reads it any more: a login runs in an ordinary work VM, whose queue alone decides about room (rule E-110,
+ADR-538 section 2a). Only `login.slots`, which no login uses either, still does; both go with the login container.
 
 - **Linux**: `MemAvailable` of `/proc/meminfo`. The containers of the sign-ins belong to the account of the runner, so a
   memory limit on that account's slice bounds them as well: where it has one, its room counts when it is smaller - the
   limit less what the slice uses, without the file cache the kernel gives back first.
 - **macOS**: the installed memory less what the newest `vm_stat` probe names as used (`vm.capacity.fresh_used_mib`).
 
-`low` is the one bound the device keeps itself: it starts no browser container with less than `LAST_MIB` free, whatever
-it was told. It orders and prefers nothing, and it lies below everything the hub admits, so it only speaks when memory
-ran out between the hub's answer and the start.
+`low` was the bound of the login container (less than `LAST_MIB` free: no start); nothing calls it since no login starts a
+container.
 """
 
 from __future__ import annotations

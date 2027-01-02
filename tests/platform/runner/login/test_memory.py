@@ -1,18 +1,13 @@
-"""U-RUN-login: the free memory a device reports for its automatic sign-ins (`login.memory`), and the one bound it keeps
-itself: no browser container with less than `LAST_MIB` free."""
+"""U-RUN-login: the reading of a device's free memory (`login.memory`). No login uses it any more (rule E-110); the module
+stays until the change that removes the login container."""
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
-from types import SimpleNamespace
-from typing import Any, cast
 
 import pytest
 
-from agent_runner.login import container, memory, requests
-from agent_runner.login.relay import LoginOptions
-from agent_runner.login.sandbox import SandboxError
+from agent_runner.login import memory
 from agent_runner.vm import capacity
 
 MIB = 1024 * 1024
@@ -78,32 +73,3 @@ def test_low_says_no_only_to_a_reading_below_the_last_bound(
 ) -> None:
     monkeypatch.setattr(memory, "available_mib", lambda: free)
     assert memory.low() is expected
-
-
-@pytest.mark.parametrize("low", [True, False])
-def test_no_login_container_starts_without_the_last_memory(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, low: bool
-) -> None:
-    started: list[str] = []
-    made = object()
-
-    async def start(image: str, request_id: str, *_args: Any, **_options: Any) -> object:
-        started.append(request_id)
-        return made
-
-    monkeypatch.setattr(memory, "low", lambda: low)
-    monkeypatch.setattr(container, "start", start)
-    monkeypatch.setattr(requests, "load_playwright", lambda _given: None)
-    config = SimpleNamespace(login_sandbox="container", login_container_image="image")
-    job = cast(Any, SimpleNamespace(id="r1", context=SimpleNamespace(config=config)))
-
-    async def main() -> object:
-        return await requests._sandbox(job, "https://example.test/", tmp_path, LoginOptions())
-
-    if low:
-        with pytest.raises(SandboxError) as refused:
-            asyncio.run(main())
-        assert (refused.value.reason, started) == ("memory_low", [])
-    else:
-        assert asyncio.run(main()) is made
-        assert started == ["r1"]

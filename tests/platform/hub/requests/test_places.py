@@ -1,6 +1,7 @@
 """U-HUB-requests (rule E-76, 05-runner.md section 11.3): the hub decides which automatic sign-ins of a device run. The
 device reports every one it holds with its free memory to `POST /v1/device/sign-in-places`; the others wait in order
-with a place a person sees, and no wait counts against the 15 minutes of a request.
+with a place a person sees, and no wait counts against the 15 minutes of a request. Only a runner of a release before
+rule E-110 still reports; the hub serves it until the change that removes the login container.
 
 Against the real PostgreSQL of the hub harness.
 """
@@ -303,6 +304,19 @@ def test_a_report_does_not_wait_while_the_audit_lock_is_held(desk: Desk) -> None
         answer = worker.submit(_report, desk, _renewal(name)).result(timeout=10)  # a regression waits here
         assert [(row[1], row[2]) for row in waiting_rows(desk.hub.pool)] == [("request.write", None)]
     assert _places(answer) == {name: None}
+
+
+def test_a_login_whose_device_asks_for_no_place_waits_nowhere_and_keeps_its_time(desk: Desk, login: str) -> None:
+    """Every runner since rule E-110: no report, so no row, no wait to show and no expiry that moves."""
+    root = _asked(desk, login)
+    made = _expires(desk, root)
+    assert desk.client(desk.scene.device).get(f"/v1/device/requests/{root}").status_code == 200
+    desk.hub.clock.advance(FIFTEEN_MINUTES - 60)
+    assert jobs.expire(desk.hub.app.state.hub) == 0
+    assert (_waits(desk, root), _names(desk), _expires(desk, root)) == (None, set(), made)
+    desk.hub.clock.advance(61)
+    assert jobs.expire(desk.hub.app.state.hub) == 1
+    assert (desk.state(root), _waits(desk, root)) == ("expired", None)
 
 
 def test_a_waiting_login_of_a_device_that_reports_no_more_still_expires(desk: Desk, login: str) -> None:

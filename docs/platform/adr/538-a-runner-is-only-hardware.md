@@ -319,6 +319,10 @@ The owner decided on 2027-01-02 (rule [E-110](../KONZEPT.md#e-110)) that a login
   It waits at most until the rest of its request is as long as the wait for a sign-in mail; then the link goes to the person instead, and room that frees later goes to another start.
   Logins take their room from the existing pool and queue of the work VMs, so they have no capacity bound of their own: no limit of their memory, no limit of how many run at the same time, and no pool or queue of their own.
   A limit on how often the platform repeats its own login after failures is no such bound.
+  So the runner asks the hub for no place before a login (`POST /v1/device/sign-in-places`, pull request #5741) and never looks at the free memory of its host for one.
+  That measurement belonged to the logins in containers: on a device whose host has little memory free, a login would have waited for its place and never reached the queue of the work VMs or the link.
+  The expiry of a request therefore never moves, and the wait for the work VM counts in it.
+  Only a runner of a release before this one still asks for places; the hub answers it as before.
   This wait is by design, so it raises no alert `workvm_start_wait` and never makes the doctor's queue check fail.
 - **What differs from a session's work VM.**
   Only the owner of the row: a login has no session, task or organization, so no credit is checked and nothing is billed, and the hub's tickets, which belong to a task, do not cover it.
@@ -348,7 +352,9 @@ The owner decided on 2027-01-02 (rule [E-110](../KONZEPT.md#e-110)) that a login
   An executor of a release before this one still starts its own logins in containers until it is updated; an updated one starts none, also not one that waited during its update.
   Then the runner devices and the executor follow.
 - **What a following pull request removes**, once this one is released: `agent_runner.login.container`, `src/agent_runner/login/image`, the settings `LOGIN_SANDBOX=container` and `LOGIN_CONTAINER_IMAGE` and the checks of the login image in `scripts/release/runner_update.py`.
-  Until then they exist and no login reaches them.
+  With them go the places: `agent_runner.login.slots`, `agent_runner.login.memory`, `agent_hub.requests.places`, the route `POST /v1/device/sign-in-places`, the field `waits` of a request and, by a migration of its own, the table `hub.sign_in_place`.
+  The hub's part may go only once no runner asks for places any more.
+  Until then all of them exist, and no login of a runner of this release reaches them.
 
 ### 3. Model access through the central model relay
 

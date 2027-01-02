@@ -46,8 +46,7 @@ A request is announced by the hint `request {request_id}` or listed in `requests
    response carries a picture; the picture of a check for humans goes to the hub's unlogged relay instead
    (`Flow.picture`, ADR-100 amendment of 2026-12-12);
 5. **ends** a flow: the handler's final response; the request's 15 minutes (twelve hours for `terminal.attach`, ten
-   minutes for `telegram.link`, `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`), which begin anew when an automatic
-   login gets its place after a wait (`Flow.lives_until`); a
+   minutes for `telegram.link`, `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`); a
    handler error or a handler that returns without a final response (`upstream_error`); the hub no longer listing
    the root in two consecutive desired states (answered, expired or replaced: the flow is abandoned without answer);
    shutdown (`device_shutdown`, best effort; the row stays `active` until that answer arrived). A request that was
@@ -283,8 +282,6 @@ class Flow:
     chain: list[str] = field(default_factory=list)
     """IDs of the follow-ups handed to this flow."""
     task: asyncio.Task[None] | None = None
-    bound: asyncio.Timeout | None = None
-    """What ends the running handler at the deadline (`RequestService.run_flow`)."""
 
     @property
     def context(self) -> Any:
@@ -316,15 +313,6 @@ class Flow:
     def remaining(self) -> float:
         """Seconds until the request expires (host clock)."""
         return self.deadline - self.service.clock()
-
-    def lives_until(self, expires_at: str) -> None:
-        """The hub let the request expire later (`login.slots`: the wait for a place does not count); never earlier."""
-        seconds = parse_ms_time(expires_at) - self.service.sync.wall()
-        if seconds <= self.remaining():
-            return
-        self.deadline = self.service.clock() + seconds
-        if self.bound is not None and not self.bound.expired():
-            self.bound.reschedule(asyncio.get_running_loop().time() + seconds)
 
     async def sleep(self, seconds: float) -> None:
         await self.service.sleep(seconds)
@@ -768,11 +756,8 @@ class RequestService:
         try:
             if flow.remaining() <= 0:
                 raise TimeoutError
-            try:
-                async with asyncio.timeout(flow.remaining()) as flow.bound:
-                    await handler(flow)
-            finally:
-                flow.bound = None
+            async with asyncio.timeout(flow.remaining()):
+                await handler(flow)
             if not flow.finished:
                 await flow.respond({"step": "failed", "code": "upstream_error"}, final=True)
         except asyncio.CancelledError:

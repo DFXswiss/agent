@@ -1,5 +1,9 @@
 """The places of the automatic sign-ins of a device (05-runner.md section 11.3, 03-api.md section 6.1, rule E-76).
 
+Only a runner of a release before rule E-110 asks for places: since then a login runs in an ordinary work VM and takes
+its room from the queue of the work VMs (ADR-538 section 2a). Without a report there is no row, no request waits here
+and no expiry moves. The route, this module and its table go with the login container.
+
 An automatic sign-in of a subscription, of either agent program, runs a browser of its own on the device, and many at
 once used up its memory. Any number may be asked for; how many run, and in which order the others follow, the hub
 decides here. The device only reports (`POST /v1/device/sign-in-places`): every sign-in it holds and the memory it

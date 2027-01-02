@@ -99,7 +99,7 @@ from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused,
 from agent_runner.errors import RunnerError
 from agent_runner.github import account_check
 from agent_runner.httpshare import AsyncClient
-from agent_runner.login import automation, program_login, slots
+from agent_runner.login import automation, program_login
 from agent_runner.login.automation import (
     CODE_RE,
     EMAIL_RE,
@@ -475,11 +475,6 @@ async def _sandbox(
     return await vm_sandbox(workvms, flow.id, lambda text: _line(flow, text), patience=wait)
 
 
-def sign_in(flow: Flow) -> slots.SignIn:
-    """The automatic login of a request, as it asks for its place (`slots`)."""
-    return slots.SignIn(flow.id, slots.REQUEST, lambda text: _line(flow, text), flow.lives_until)
-
-
 async def _automate(
     flow: Flow,
     url: str,
@@ -645,16 +640,15 @@ async def _login(flow: Flow, session: LoginSession, opts: LoginOptions) -> None:
         _line(flow, f"automation_failed reason={reason}")
     known = await _address(flow, session, wanted, stored, plan)
     code: str | None = None
-    async with slots.place(flow.context, None if plan is None else sign_in(flow)):
-        url = await session.start(opts)
-        _line(flow, f"started mode={mode}")
-        if plan is not None:
-            try:
-                vnc = wanted.get("vnc") is True
-                code = await _automate(flow, url, plan, opts, session.workdir, extended=extended, vnc=vnc)
-            except AutomationFailed as failed:
-                _line(flow, f"automation_failed reason={failed.reason}")
-                reason = failed.answer
+    url = await session.start(opts)
+    _line(flow, f"started mode={mode}")
+    if plan is not None:
+        try:
+            vnc = wanted.get("vnc") is True
+            code = await _automate(flow, url, plan, opts, session.workdir, extended=extended, vnc=vnc)
+        except AutomationFailed as failed:
+            _line(flow, f"automation_failed reason={failed.reason}")
+            reason = failed.answer
     target: FollowUp | None = None
     email: str | None = None
     if code is None:

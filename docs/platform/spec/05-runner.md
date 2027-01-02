@@ -5391,9 +5391,14 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   The login is through when the program ends by itself, whatever page is shown.
 - Progress `browser_started`, `email_entered`, `magic_link_received`, `mail_code_received`, `registered`,
   `verified`, `authorized`; the last three, `mail_code_received` and the `reason` only for a root with `extended`.
-- **Places** (`login/slots.py`, rule E-76): each automatic login holds a browser of its own, so it waits for a place before its program starts.
+- **No place, no memory check** (rule [E-110](../KONZEPT.md#e-110), ADR-538 §2a): the program of an automatic login starts at once, and the login waits for nothing but its work VM (**Sandbox** above).
+  The runner asks the hub for no place, never looks at the free memory of its host for a login, and bounds neither their memory nor how many run at the same time.
+  The expiry of the request does not move, and the wait for the work VM counts in it.
+- **Places of an older runner:** a runner of a release before this rule still asks for a place before the program of an automatic login starts, and the hub still answers it.
+  Here `login/slots.py` and `login/memory.py` hold that code, no login calls it, and it goes with the container of the logins.
+  The rest of this point describes such a runner and the hub's answer.
   Any number may be asked for; the hub decides how many run and in which order the others follow.
-  The device reports every automatic sign-in it holds, its own renewals of §11.7 included, and its free memory (`login/memory.py`) with `POST /v1/device/sign-in-places`: at once when one comes or ends, and every 15 s while there are any.
+  The device reports every automatic sign-in it holds, its own renewals of §11.7 included, and its free memory with `POST /v1/device/sign-in-places`: at once when one comes or ends, and every 15 s while there are any.
   A list of more than 5,000 goes in several reports one after the other, in the order the contract names, and the hub counts over the whole list.
   The hub admits a login while 1 GiB is free for it and, when others run, 2 GiB beside it; one admitted less than 60 s ago counts with its whole 1 GiB, because the measurement does not show it yet.
   One the device still reports as not running never heard of its admission: it is decided again, with its memory and its full 15 minutes.
@@ -5402,9 +5407,8 @@ Same PTY start; instead of step 3 the runner drives the provider's pages itself:
   The wait does not count: the expiry of the request moves while it waits, and its 15 minutes begin with its place.
   The person sees since when the login waits and its place (`waits` of `GET /v1/device-requests/{id}`).
   A login that falls back to the person gives its place back first, and a `manual` one needs none.
-- The device decides nothing of it and has no number of its own.
-  While the hub cannot be reached the logins wait; a hub that refuses the report ends them with `upstream_error`.
-  One plain bound stays on the device: with less than 512 MiB free it starts no login container (`memory_low`), whatever it was told.
+  Such a device decides nothing of it and has no number of its own.
+  While the hub cannot be reached its logins wait; a hub that refuses the report ends them with `upstream_error`.
 
 Any failure falls back to §11.2 step 3 with `{step:"authorize", url, automation:"failed", reason?}` (the web shows
 `login_automation_failed`); follow-ups `{click}`/`{relay}` that arrive while the runner waits for the code are passed
@@ -5885,8 +5889,7 @@ A central executor, known by its host or its certificate, starts no such login (
 While a central executor measures, no login of this section runs anywhere.
 The poller tries again after 6 h (`human_check`)
 or 1 h (the others), one login per record at a time, in the background; the logins end with the daemon.
-Each of these logins waits for a place like an automatic login of §11.3 (`login/slots.py`); the hub decides which of them run, and a login a person asked for comes first.
-Nobody asked for such a login, so its wait stands in the log (`runner.unattended waits_for_a_place place=… id=…`).
+None of these logins asks the hub for a place or looks at the free memory of the host: each starts at once and waits only in the device's queue of work VMs (§11.3, rule E-110).
 A login that succeeded but whose token the usage endpoint refuses counts as `login_failed` of the new version, so repeated refusals never start one login after the other.
 Logged:
 `runner.unattended started|renewed|failed id=… reason=…` - never a token, code, URL, address or password.
