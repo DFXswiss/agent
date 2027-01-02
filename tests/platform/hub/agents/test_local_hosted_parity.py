@@ -112,12 +112,7 @@ OUT_OF_SCOPE: dict[tuple[str, ...], str] = {
     ("register",): "registering this computer's agent (ADR-1750 section 2)",
     ("recover",): "taking the account to this computer (ADR-1750 section 2)",
     ("passkey", "add"): "a WebAuthn ceremony of the person's authenticator in the person's browser; no agent adds one",
-    ("host", "on"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
-    ("host", "off"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
-    ("host", "release"): "the setup of the laptop bridge on that laptop (ADR-1750 section 2)",
-    ("host", "confirm"): "a confirmation on the person's own laptop (ADR-1750 section 2)",
-    ("host", "allow"): "an allowance on the person's own laptop (ADR-1750 section 2)",
-    ("host", "revoke"): "an allowance on the person's own laptop (ADR-1750 section 2)",
+    ("host", "local"): "the person's choice, on the computer of the bridge, whether its gate takes orders (ADR-5576)",
     ("claude",): "the Claude Code login and service of this computer (ADR-1750 section 2)",
     ("program", "login"): "a program login of this computer (ADR-1750 section 2)",
     ("vault", "telegram"): "a Telegram sign-in with this computer's terminal (ADR-1750 section 2)",
@@ -150,7 +145,7 @@ person's computer, and the tool refuses `--click` and `--from-kas` to every agen
 PATH_OPTION_REASON = "a path of this computer; the platform actions with a file reach both sides (ADR-1750 gap G2)"
 
 ORIGIN_PREDICATE = re.compile(
-    r"\b(session_paired|orchestrator_agent|session_agent|session_of_agent|full_access|require_personal)\("
+    r"\b(session_paired|orchestrator_agent|session_agent|session_of_agent|full_access|require_owners)\("
     r"|attributes\.get\(\"(in_session|orchestrator)\"\)"
     r"|hub\.agent\b[^\"\n]*\bsession_id\b|\bsession_id\b[^\"\n]*hub\.agent\b"
 )
@@ -195,7 +190,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
         " an entry that makes an admin (`admin_gate`, ADR-1528 section 3): the hosted orchestrator with the person's"
         " confirmation, another session's agent not (E-72)",
     ),
-    "hostbridge/routes.py": (5, "out of scope: the person's own laptop bridge (ADR-1750 section 2)"),
+    "hostbridge/routes.py": (
+        6,
+        "the laptop bridge admits the agent on the person's computer and the hosted orchestrator alike: the switch and "
+        "the release (ADR-5429), taking and answering a request (ADR-5552); a session rule (E-72) for every other one",
+    ),
     "hostbridge/service.py": (3, "out of scope: the definition of the laptop bridge's check"),
     "modes/choice.py": (8, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "orchestration/delivery.py": (1, "the delivery of a pass to the hosted orchestrator's session, no admission"),
@@ -207,6 +206,11 @@ ORIGIN_BRANCHES: dict[str, tuple[int, str]] = {
     "orchestration/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
     "orchestration/store.py": (1, "a handover names an agent paired to no session, or the hosted orchestrator"),
     "modes/routes.py": (1, "a session rule (E-72): the hosted orchestrator is its user, like a local agent"),
+    "redrepair/routes.py": (
+        1,
+        "a session rule (E-72): a session never decides who owns the tasks that repair a red branch (ADR-4983); the "
+        "hosted orchestrator is its user, like a local agent",
+    ),
     "automerge/routes.py": (
         7,
         "a session rule (E-72): the hosted orchestrator is its user, like a local agent; the last four are the merge "

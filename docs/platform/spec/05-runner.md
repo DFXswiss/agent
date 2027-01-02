@@ -7579,6 +7579,31 @@ The tool sends no anonymous
 request in session mode (`not_in_session`) and verifies every answer with the hub key pinned from the `pair
 --session` input.
 
+### 17.4b The bridge of the orchestrator's computer (ADR-5552)
+
+The hosted orchestrator serves the laptop bridge of its person on its own computer (`agent-platform host on` in its session).
+Polling and execution are apart (`agent_guest.bridge`):
+
+- **Polling** is the tool in the account `agent-orch`, as the transient unit `agent-orch-bridge` (`agent-platform host on --respect-off`, through the relay).
+  It carries out nothing itself: it hands each request it took and verified to the guest.
+- **Execution** is one transient unit `agent-bridge-<operation>` per request, in the account `agent-bridge` (no login, a group of its own), which is neither the tool's nor a session's account.
+  Its one work directory `/var/lib/agent-bridge/work` is a file system of its own of 1 GiB (`/var/lib/agent-bridge/work.img`, `nosuid`, `nodev`); it stays between operations and is the unit's only writable place beside a temporary `/tmp`.
+  The unit has no network (`PrivateNetwork`, no address family but unix sockets), sees no process of another account (`ProtectProc=invisible`), and `/var/lib/agent-orch`, `/opt/agent-orch`, `/run/agent-orch`, `/run/agent-guest`, `/etc/agent-guest`, `/var/lib/agent-guest` and the sessions' directories are not in its file system.
+  It runs with the system call filter of a session unit, 1 GiB of memory, 128 tasks and the request's timeout plus 15 s.
+- The control process creates the account and the work directory at the first use; no image changes.
+
+Two operations on `orch.sock`, answered only to the claimed orchestrator's running session (`refused` otherwise):
+
+- `bridge.serve` `{enabled}` → `{serving}`: starts or stops the polling unit; stopping also stops every execution unit.
+- `bridge.run` `{operation_id, document}` → the result of the runner `agent_guest.bridge_exec`: `document` is one `host.exec` (`{type, command, cwd?, stdin?, timeout_seconds}` → `{exit_code, stdout, stderr, timed_out, duration_ms, …}`, each stream's first 64 KiB) or `host.file` (`{type, action, path, content?, encoding?}`, at most 128 KiB).
+  A refusal is `{reason}` of `invalid`, `not_found`, `no_permission`, `too_large`, `failed`.
+  The document reaches the unit on standard input, never as an argument, and is not journaled; `~/` is the work directory.
+  Errors: `request_invalid`, `refused`, `unavailable`.
+
+The guest stops both kinds of unit wherever it stops the tool's units (§17.4).
+The probe `tests/platform/guest_linux/test_bridge_linux.py` runs on a real kernel with systemd: an operation reads no key and no process of the tool's account, no session directory, reaches no socket of the guest and no network; it fails when the execution runs in the tool's account.
+Open work: network for an operation of this bridge (ADR-4749 section 4, D4).
+
 ### 17.5 The second MCP server (session API, `03-api.md` §8)
 
 `POST /mcp-orchestrator` on `127.0.0.1:7700` authenticates like `/mcp` (session token bound to the peer UID); it answers

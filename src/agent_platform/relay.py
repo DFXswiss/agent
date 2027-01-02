@@ -32,6 +32,7 @@ import contextvars
 import json
 import os
 import re
+import socket
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from typing import Any
 
@@ -80,13 +81,13 @@ SESSION_REFUSED: dict[tuple[str, ...], str] = {
     # the agent that sends it (`agent_hub.merging.routes`, `modes.choice.session_agent`) - the hosted orchestrator
     # acts for its user like the user's local agents, and an agent acting as a session is refused there
     # (`mode_needs_instruction`): a session asks for its own task's merge with its operation `github.merge` (ADR-1905).
-    # the person's own laptop (ADR-904 section 4: only the personal agent tool there)
-    ("host", "on"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
-    ("host", "off"): "switches the bridge of the person's own laptop: only the agent tool on that laptop",
-    ("host", "release"): "releases the bridge of the person's own laptop: only the person or the agent tool there",
-    ("host", "confirm"): "confirms a request on the person's own laptop: an approval of the person there",
-    ("host", "allow"): "allows a request on the person's own laptop: an approval of the person there",
-    ("host", "revoke"): "revokes an allowance on the person's own laptop: only the agent tool on that laptop",
+    # the person's own laptop (ADR-904 section 4). `host on`, `host off` and `host release` are no entry since
+    # ADR-5429: they set the person's switch and release at the hub, which admits the hosted orchestrator there and
+    # refuses the agent of every other session; `host on` there also serves the bridge of the orchestrator's own
+    # computer (ADR-5552). `host confirm`, `host allow` and `host revoke` are no entry since ADR-5576: in a session they
+    # send an order this agent signs for the gate of the person's laptop, which verifies and bounds it there. Whether
+    # that gate takes such orders at all is the person's own choice on that computer
+    ("host", "local"): "the person's own choice on the computer of the bridge: only the agent tool there sets it",
     ("vnc",): "opens the VNC viewer on the person's own computer (ADR-106 section 3b)",
     # the organization's KAS login (ADR-418 as amended on 2026-12-23, the owner's order "never to a session"): no
     # session reads, stores, moves or removes it, and its password is shown to the person only; the hub refuses its
@@ -399,6 +400,47 @@ class RelayTransport(httpx.AsyncBaseTransport):
             writer.close()
             with contextlib.suppress(OSError):
                 await writer.wait_closed()
+
+
+class GuestRefused(Exception):
+    """The guest did not carry an op out: its code (`refused`, `unavailable`, `request_invalid`, ...), or `unanswered`
+    for a socket that broke, answered nothing in time or answered another shape."""
+
+    def __init__(self, code: str) -> None:
+        super().__init__(code)
+        self.code = code
+
+
+def guest_op(op: str, args: Mapping[str, Any], timeout: float) -> dict[str, Any]:
+    """One op of the guest's own on the relay socket (`bridge.run`, `bridge.serve`; ADR-5552): nothing of it goes to
+    the hub, the guest's control process carries it out. The result object, or `GuestRefused`."""
+    path = relay_path()
+    if path is None:
+        raise GuestRefused("unanswered")
+    frame = json.dumps({"id": 1, "op": op, "args": dict(args)}, separators=(",", ":")) + "\n"
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(timeout)
+            connection.connect(path)
+            connection.sendall(frame.encode("utf-8"))
+            line = bytearray()
+            while not line.endswith(b"\n"):
+                chunk = connection.recv(65536)
+                if not chunk or len(line) + len(chunk) > MAX_LINE:
+                    raise GuestRefused("unanswered")
+                line.extend(chunk)
+        answer = json.loads(line)
+    except (OSError, ValueError):
+        raise GuestRefused("unanswered") from None
+    if not isinstance(answer, dict):
+        raise GuestRefused("unanswered")
+    if answer.get("ok") is not True:
+        code = answer.get("error")
+        raise GuestRefused(code if isinstance(code, str) else "unanswered")
+    result = answer.get("result")
+    if not isinstance(result, dict):
+        raise GuestRefused("unanswered")
+    return result
 
 
 def transport() -> RelayTransport | None:

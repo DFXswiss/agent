@@ -166,6 +166,11 @@ NEXT: dict[str, str] = {
         "mailbox signin` again."
     ),
     "state_damaged": ("The state directory has a wrong mode, owner or a symlink; fix it or remove it and pair again."),
+    # `host on` in a session (ADR-5552): the guest did not start the bridge's polling; the switch is off again
+    "bridge_unavailable": (
+        "The computer of this session could not start the bridge (`reason`); the bridge is switched off again. Run "
+        "`agent-platform host on` again."
+    ),
     "internal": "An unexpected error happened; run the command again.",
     "mac_unsupported": (
         "This Mac cannot be an execution device (see `reason`); when `opened` is true the settings that fix it are "

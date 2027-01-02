@@ -984,7 +984,7 @@ The canary task of a release (`release_request` of `POST /v1/tasks`, ADR-1821 se
   - State: done
 - Action: screen-take-over
   - Screen: screens/session (tab Browser), screens/task (chat card of an open platform browser): "Take over the screen", for the task owner only (ADR-106 section 3a)
-  - Command: `vnc --session|--task|--login|--mac` (the agent opens the screen for its user in the native viewer, connected; ADR-106 section 3b), `browser handover --session` (the same for the browser the agent operates, and it goes on afterwards)
+  - Command: `vnc --session|--task|--login|--mac` (the agent opens the screen for its user in the native viewer, connected; ADR-106 section 3b), `vnc --join|--pass` (the screen the user opened; ADR-5429), `browser handover --session` (the same for the browser the agent operates, and it goes on afterwards)
   - State: done
 - Action: task-waiting
   - Screen: screens/task (held operations: the waiting card that asks the task owner to connect GitHub, ADR-066 as amended by ADR-636, or to take the one step that gives the connection access to the repository, ADR-077)
@@ -2613,10 +2613,10 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: `subscriptions mailbox --id --mailbox-password-stdin` stores a mailbox password the agent was given; replacing or showing the passwords at the mail provider needs the account's own identity, which only the agent of an account of an agent alone holds (ADR-418), and stays a step of the person (ADR-1528 §3) – defect to be opened, group D, ADR-4749 D5
   - Kind: outside
 - Step: action:screen-take-over
-  - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --session` opens it in the native viewer on the person's computer when the person is needed (ADR-106 §3b) – defect to be opened, group D, ADR-4749 D1
+  - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --session` opens it in the native viewer on the person's computer when the person is needed (ADR-106 §3b), and `vnc --join`, `vnc --pass` take the screen the person opened (ADR-5429); from the hosted orchestrator – defect to be opened, group D, ADR-4749 D3
   - Kind: outside
 - Step: next:screen_not_opened
-  - Way without a person: `browser show`, `browser frames` (an agent watches the screen; only the person's own click on the page makes a link that opens it, ADR-106 §3a) – defect to be opened, group D, ADR-4749 D1
+  - Way without a person: `browser show`, `browser frames` (an agent watches the screen); `vnc --pass` takes the pass the person's click on the page takes, and `vnc --join` opens the screen the person opened (ADR-106 §3a, ADR-5429); from the hosted orchestrator – defect to be opened, group D, ADR-4749 D3
   - Kind: outside
 - Step: next:deploy_refused
   - Way without a person: `deploy pending` and `deploy sign` read and check every request without a person; the signature itself is made by a key the target's receiving device lists, which lies outside the platform by design, and a session or script never signs (ADR-849 sections 1 and 6) – defect to be opened, group B, ADR-4749 B4
@@ -2716,7 +2716,7 @@ It is a defect to be opened by group A (E-107, ADR-4749 A1), not a step that sta
   - Way without a person: the person's passkey approval of a further orchestrator of an account with a passkey (concept idea 34, E-49, ADR-432): `pair --remote` – defect to be opened, group A, ADR-4749 A1
   - Kind: person
 - Step: next:not_in_session
-  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`, `host on`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it is still refused (ADR-1528 §3) – defect to be opened, groups A and D, ADR-4749 A1, A6, A11 and D4
+  - Way without a person: the account's own agent tool outside a session runs the step a session refuses (`agents confirm`, `recovery new`, `vault decide`; an account of an agent alone needs no passkey, ADR-563 §10); in the hosted orchestrator's session it is still refused (ADR-1528 §3) – defect to be opened, group A, ADR-4749 A1, A6 and A11; the laptop bridge: ADR-5429
   - Kind: built
 - Step: next:claim_held
   - Way without a person: `mission claim show` (who holds the passes and until when), `mission claim take` once the claim expired; the holder's own agent hands it over with `mission claim handover` (ADR-2807)

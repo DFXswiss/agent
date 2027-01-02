@@ -59,6 +59,7 @@ ALLOWED: dict[str, dict[str, tuple[int, str]]] = {
         "displays.read": (1, "a reader of the local tool, which names the code in `unknown`"),
         "hostbridge._polled": (2, "a round of the service; the next one asks again"),
         "hostbridge.close_browser": (1, "the end of the service: closing its browser window has no effect at the hub"),
+        "hostbridge.gate_orders": (1, "a round of the service on the laptop; it sends the hub no write"),
         "hostbridge.serve": (3, "a round of the service, which prints its outcome and answers the request as failed"),
         "hostchrome.Browser.close": (1, "closes the connection to the browser on this computer, not at the hub"),
         "identities.rewrap_own": (1, "raised once every other record was tried"),

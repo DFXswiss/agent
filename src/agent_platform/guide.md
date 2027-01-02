@@ -2538,7 +2538,20 @@ agent-platform host off                         # stop at once: a running comman
 agent-platform host confirm on                  # ask before every operation (the default); `off` stops asking
 agent-platform host allow --task <task_id> --category shell --minutes 30   # no question for this task's commands
 agent-platform host revoke --task <task_id>     # end its standing permissions (no --task: all of them)
+agent-platform host local on                    # change this computer's gate on this computer only (`off`: the default)
 ```
+
+Your hosted orchestrator runs `host on`, `host off`, `host release` and `host status` from its session too (ADR-5429):
+there they set and read the switch and the release at the hub, and `host on` serves the bridge of the orchestrator's
+own computer (ADR-5552).
+A session's `host.exec` and `host.file` then run there without a question, in an account of
+their own with one work directory of 1 GiB that stays (`~/` is that directory), without network and without sight of
+the orchestrator's tool and key; every other operation type is answered `failed` there.
+Your hosted orchestrator also sets the gate of your laptop (ADR-5576): its `host confirm`, `host allow` and
+`host revoke` send an order it signs, which your laptop verifies and applies with its next poll.
+What it switches off ends after 480 minutes at the latest, every entry names the agent that set it, and revoking that
+agent removes its entries; your own `host confirm off` has no end and is not changed by it.
+`agent-platform host local on` on your laptop keeps its gate to that computer alone: then no such order is taken.
 
 With the bridge on, a session of one of your own tasks can act on this computer: `host.exec` runs a command in your
 account (`request_operation {type: "host.exec", params: {command, cwd?, timeout_seconds?, stdin?, wait_seconds?}}`)
@@ -2963,6 +2976,8 @@ agent-platform subscriptions add --name "Ada" --automatic --vnc   # a check for 
 agent-platform vnc --task <task_id>   # your user is needed: opens the open platform browser in the native viewer on this computer, connected (Screen Sharing on macOS, else vncviewer); or --login <request_id>, --mac <session_id>
 agent-platform vnc --session <session_id>   # the same for the open platform browser of one session
 agent-platform vnc --session <session_id> --trace vnc-trace.jsonl   # only when the viewer loses the screen: type, size and time of every message, never its content
+agent-platform vnc --join <request_id>   # the screen your user opened (its vnc.open request): joined as your user's agent with full access, in the native viewer on this computer; your user is told
+agent-platform vnc --pass <request_id>   # the one-time pass to the screen your user opened, as the result (60 s, one use); your user is told
 printf '%s' "$PASSWORD" | agent-platform subscriptions mailbox --id <subscription_id> --mailbox-host imap.example.com --mailbox-user me --mailbox-email me@example.com --mailbox-password-stdin
 agent-platform subscriptions mailbox --id <subscription_id> --check   # or --clear: the single mailbox is used again
 printf '%s' "$KAS_PASSWORD" | agent-platform credentials set-kas --login w0000000   # once: the KAS login of the mail provider

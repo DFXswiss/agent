@@ -29,9 +29,13 @@ agent tool: this gate is the person's own, like a passkey, not a policy of the p
   ID is never evicted: at `MAX_HANDLED` young IDs a new request is refused instead.
 
 The file `host.json` (0600, in the agent tool's directory) holds `{confirm, permissions:[{task, category, granted,
-until}]}`. A permission counts only while `until` lies at most `MAX_PERMISSION_MINUTES` after `granted` and `granted`
-is not in the future, whatever the file says. `host.file` never reads or writes the agent tool's state directory, so a
-session cannot change the gate through the bridge's file operation. The residual: a command the owner allows (or a
+until, agent?}], agent_confirm?, local_only?}`. A permission counts only while `until` lies at most
+`MAX_PERMISSION_MINUTES` after `granted` and `granted` is not in the future, whatever the file says. The owner's hosted
+orchestrator sets this gate with orders the laptop verifies (`hostorder`, ADR-5576): its `confirm off` is the entry
+`agent_confirm` with the same bound, every entry names its agent, an entry of an agent counts only while the agent
+does (`asks`, `permitted`, `reset_agents`), and `local_only` is the owner's choice to take no such order. `host.file`
+never reads or writes the agent tool's state directory, so a session cannot change the gate through the bridge's file
+operation. The residual: a command the owner allows (or a
 standing `shell` permission) runs in the owner's account and can write `host.json` like any other file of the account -
 the gate protects against the hub and the platform, not against a command the owner let run.
 """
@@ -210,9 +214,20 @@ class Settings:
 
     confirm: bool = True
     permissions: list[dict[str, str]] | None = None
+    agent_confirm: dict[str, str] | None = None
+    """`{agent, granted, until}`: the confirmation switched off by an agent of the owner (ADR-5576). It ends at
+    `until`, at most `MAX_PERMISSION_MINUTES` after `granted`, whatever the file says; the owner's own `confirm` false
+    has no end."""
+    local_only: bool = False
+    """The owner's choice that this gate is changed on this computer only: no order of an agent elsewhere is taken."""
 
     def to_json(self) -> dict[str, Any]:
-        return {"confirm": self.confirm, "permissions": list(self.permissions or [])}
+        found: dict[str, Any] = {"confirm": self.confirm, "permissions": list(self.permissions or [])}
+        if self.agent_confirm is not None:
+            found["agent_confirm"] = dict(self.agent_confirm)
+        if self.local_only:
+            found["local_only"] = True
+        return found
 
 
 def _file(home: Home) -> Path:
@@ -232,7 +247,10 @@ def load(home: Home) -> Settings:
     permissions = data.get("permissions") if isinstance(data, dict) else None
     if not isinstance(data, dict) or type(data.get("confirm")) is not bool or not isinstance(permissions, list):
         raise PlatformError("state_damaged", reason=SETTINGS_FILE)
-    return Settings(data["confirm"], [item for item in permissions if isinstance(item, dict)])
+    by_agent, local_only = data.get("agent_confirm"), data.get("local_only", False)
+    if (by_agent is not None and not isinstance(by_agent, dict)) or type(local_only) is not bool:
+        raise PlatformError("state_damaged", reason=SETTINGS_FILE)
+    return Settings(data["confirm"], [item for item in permissions if isinstance(item, dict)], by_agent, local_only)
 
 
 def save(home: Home, settings: Settings) -> None:
@@ -258,9 +276,11 @@ def _parsed(text: object) -> datetime | None:
         return None
 
 
-def permit(home: Home, task: str, category: str, minutes: int, now: datetime) -> dict[str, str]:
+def permit(
+    home: Home, task: str, category: str, minutes: int, now: datetime, *, agent: str | None = None
+) -> dict[str, str]:
     """A standing permission for the task's operations of `category` until `minutes` from now (it replaces one of the
-    same task and category)."""
+    same task and category). `agent` names the agent that set it."""
     if category not in CATEGORIES.values() or not 1 <= minutes <= MAX_PERMISSION_MINUTES:
         raise PlatformError("invalid_argument", reason="category" if category not in CATEGORIES.values() else "minutes")
     settings = load(home)
@@ -270,10 +290,80 @@ def permit(home: Home, task: str, category: str, minutes: int, now: datetime) ->
         "category": category,
         "granted": _time(now),
         "until": _time(now + timedelta(minutes=minutes)),
+        **({} if agent is None else {"agent": agent}),
     }
     settings.permissions = [*kept, entry]
     save(home, settings)
     return entry
+
+
+def _in_time(entry: Mapping[str, Any], now: datetime) -> bool:
+    """The entry counts now: granted not in the future, `until` at most `MAX_PERMISSION_MINUTES` after it (a longer
+    one in the file counts for nothing), and not ended."""
+    granted, until = _parsed(entry.get("granted")), _parsed(entry.get("until"))
+    if granted is None or until is None:
+        return False
+    return granted <= now < until and until - granted <= timedelta(minutes=MAX_PERMISSION_MINUTES)
+
+
+def _trusted(entry: Mapping[str, Any], trusted: frozenset[str] | None) -> bool:
+    """An entry without an agent is the owner's from before entries named one. `trusted` None: nobody was judged (the
+    caller names no agents); else an entry of an agent counts only while `trusted` names the agent."""
+    agent = entry.get("agent")
+    return agent is None or trusted is None or agent in trusted
+
+
+def asks(settings: Settings, now: datetime, trusted: frozenset[str] | None = None) -> bool:
+    """Whether the laptop asks before an operation no standing permission covers: not while the owner switched the
+    confirmation off (no end), and not while an agent's `confirm off` counts (`agent_confirm`: in time and its agent
+    among `trusted`)."""
+    if not settings.confirm:
+        return False
+    by_agent = settings.agent_confirm
+    return by_agent is None or not (_in_time(by_agent, now) and _trusted(by_agent, trusted))
+
+
+def agent_confirm(home: Home, agent: str, off: bool, minutes: int, now: datetime) -> dict[str, Any]:
+    """An agent's `confirm off` for at most `MAX_PERMISSION_MINUTES` from now (it replaces an earlier one), or its
+    `confirm on`, which ends any agent's `confirm off`. The owner's own `confirm` stays as it is."""
+    if not 1 <= minutes <= MAX_PERMISSION_MINUTES:
+        raise PlatformError("invalid_argument", reason="minutes")
+    settings = load(home)
+    settings.agent_confirm = (
+        {"agent": agent, "granted": _time(now), "until": _time(now + timedelta(minutes=minutes))} if off else None
+    )
+    save(home, settings)
+    return settings.to_json()
+
+
+def agents_named(settings: Settings) -> frozenset[str]:
+    """The agents the entries of the gate name."""
+    entries = [*(settings.permissions or []), *([] if settings.agent_confirm is None else [settings.agent_confirm])]
+    return frozenset(str(entry["agent"]) for entry in entries if entry.get("agent") is not None)
+
+
+def reset_agents(home: Home, gone: frozenset[str]) -> int:
+    """Remove exactly the entries the agents `gone` set (a revoked agent's, ADR-5576); how many were removed."""
+    if not gone:
+        return 0
+    settings = load(home)
+    before = list(settings.permissions or [])
+    settings.permissions = [item for item in before if item.get("agent") not in gone]
+    removed = len(before) - len(settings.permissions)
+    if settings.agent_confirm is not None and settings.agent_confirm.get("agent") in gone:
+        settings.agent_confirm = None
+        removed += 1
+    if removed:
+        save(home, settings)
+    return removed
+
+
+def set_local_only(home: Home, on: bool) -> dict[str, Any]:
+    """The owner's choice that this gate is changed on this computer only (off by default)."""
+    settings = load(home)
+    settings.local_only = on
+    save(home, settings)
+    return settings.to_json()
 
 
 def revoke(home: Home, task: str | None) -> int:
@@ -285,16 +375,17 @@ def revoke(home: Home, task: str | None) -> int:
     return len(before) - len(settings.permissions)
 
 
-def permitted(settings: Settings, task: str, op_type: str, now: datetime) -> bool:
+def permitted(
+    settings: Settings, task: str, op_type: str, now: datetime, trusted: frozenset[str] | None = None
+) -> bool:
     """A standing permission of the task covers the operation's category now: granted not in the future, `until` at
-    most `MAX_PERMISSION_MINUTES` after it (a longer one in the file counts for nothing), and not ended."""
+    most `MAX_PERMISSION_MINUTES` after it (a longer one in the file counts for nothing), not ended, and - with
+    `trusted` - set by an agent it names (`_trusted`)."""
     category = CATEGORIES[op_type]
-    longest = timedelta(minutes=MAX_PERMISSION_MINUTES)
     for item in settings.permissions or []:
-        granted, until = _parsed(item.get("granted")), _parsed(item.get("until"))
-        if item.get("task") != task or item.get("category") != category or granted is None or until is None:
+        if item.get("task") != task or item.get("category") != category:
             continue
-        if granted <= now < until and until - granted <= longest:
+        if _in_time(item, now) and _trusted(item, trusted):
             return True
     return False
 

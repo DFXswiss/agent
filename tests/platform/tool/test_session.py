@@ -418,9 +418,10 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
         ["subscriptions", "check", "--cli=10,20"],
         ["subscriptions", "mailbox", "--from-kas"],
         ["subscriptions", "mailbox", "--from-k"],
-        ["host", "on"],
-        ["host", "release", "--wg", "w"],
+        # whether the laptop's gate takes orders is the person's choice on that computer (ADR-5576)
+        ["host", "local", "on"],
         ["vnc"],
+        ["vnc", "--join", "r"],
         ["window", "new"],
         ["program", "login"],
         ["community", "serve"],
@@ -484,6 +485,15 @@ PARITY = [
     ["platform", "invite"],
     ["vault", "list"],
     ["host", "status"],
+    # ADR-5429: the switch and the release of the person's laptop bridge are set at the hub
+    ["host", "on"],
+    ["host", "off"],
+    ["host", "release", "--wg", "w"],
+    ["host", "release", "--wg", "w", "--off"],
+    # ADR-5576: an order of the orchestrator for the gate of its person's laptop
+    ["host", "confirm", "off"],
+    ["host", "allow", "--task", "t", "--category", "shell", "--minutes", "5"],
+    ["host", "revoke"],
     ["telegram", "connect"],
     ["telegram", "unlink", "1"],
     ["milestone", "list", "--org", "o"],
