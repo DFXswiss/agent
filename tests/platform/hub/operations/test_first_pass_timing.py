@@ -32,6 +32,7 @@ import threading
 import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
+from threading import local
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
@@ -258,7 +259,7 @@ def _holds(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     """How long each part of the passes held the audit lock: from the try that took it to the flush of the part's
     effects, which follows its commit at once. Each process is a thread here, so each keeps its own start."""
     found: list[float] = []
-    taken = threading.local()
+    taken = local()
 
     def tried(connection: psycopg.Connection[Any]) -> None:
         try_audit_lock(connection)  # raises while another transaction holds the lock: no hold
