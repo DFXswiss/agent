@@ -121,6 +121,12 @@ CHECKER = re.compile(
     re.IGNORECASE,
 )
 """A tool that checks something, in the name of an action."""
+CHECKING = re.compile(
+    r"\b(?:npm|pnpm|yarn|bun)(?: run)? (?:tests?|lint|type-?check|check)\b|\b(?:go|cargo|make|dotnet|flutter) test\b"
+    r"|(?:^\s*|[;&|] *|\b(?:npx|-m) )(?:pytest|ruff|mypy|eslint|jest|vitest|playwright test)\b"
+)
+"""The plain form of a check, wherever it stands in a line, also in a quoted text: a refusal is seen, a missed check is
+not. What it does not find `runs_check` reads word by word."""
 TOOL = re.compile(
     r"[\w-]*lint(?:-cli\d?)?|py\.?test|ruff|mypy|pyright|tox|nox|jest|vitest|cypress|shellcheck|trivy|semgrep|gitleaks"
 )
@@ -136,12 +142,15 @@ TOOL_WITH = {
 RUNNERS = {"npm", "pnpm", "yarn", "bun", "go", "cargo", "dotnet", "flutter"}
 TARGETS = {"make", "mvn", "mvnw", "gradle", "gradlew"}
 """The commands that run the script or target they name; those of `TARGETS` take several."""
-VALUED = {"-C", "-f", "-F", "-w", "-x", "--prefix", "--filter", "--dir", "--cwd", "--workspace", "--exclude-task"}
+VALUED = {"-C", "-f", "-F", "-x", "--prefix", "--filter", "--dir", "--cwd", "--workspace", "--exclude-task"}
 """The options of such a command whose next word is a value."""
 TARGET = re.compile(r"(?:type)?checks?|tests?(?:[A-Z]\w*)?|lint|vet|clippy|analyze|verify|e2e")
-SILENT = {"echo", "printf", "rm", "cp", "mv", "mkdir", "cat", "cd", "export", "grep"}
+SILENT = {"echo", "printf", "rm", "cp", "mv", "mkdir", "cat", "cd", "export", "grep", "git"}
 """The commands whose words run nothing."""
+IMAGE = {"push", "pull", "tag", "image", "build", "buildx"}
+"""The commands of docker that run nothing of what they name."""
 PREFIX = re.compile(r"\w+=.*|if|then|else|elif|while|until|do|!|\{|sudo|time|env", re.DOTALL)
+INSTALLERS = {"npm", "pnpm", "yarn", "bun", "pip", "pip3", "pipx", "uv", "poetry", "apt", "apt-get", "apk", "brew"}
 INSTALLING = {"install", "add", "ci"}
 BUILD = re.compile(r"(?<![a-z])build(?![a-z])", re.IGNORECASE)
 ASKED = re.compile(r"\b(?:pr|pull request) #?[0-9]+\b", re.IGNORECASE)
@@ -298,6 +307,19 @@ def commands(job: Json) -> list[str]:
     return re.sub(r"\\\n\s*", " ", "\n".join(lines)).splitlines()
 
 
+def without_comment(line: str) -> str:
+    """A line up to its comment; a `#` in a quoted text or inside a word starts none."""
+    quote = ""
+    for at, char in enumerate(line):
+        if quote:
+            quote = "" if char == quote else quote
+        elif char in "'\"":
+            quote = char
+        elif char == "#" and (at == 0 or line[at - 1].isspace()):
+            return line[:at]
+    return line
+
+
 def words_of(line: str) -> list[list[str]]:
     """The words of each simple command of a line; a quoted text is one word."""
     reader = shlex.shlex(line, posix=True, punctuation_chars=True)
@@ -305,11 +327,9 @@ def words_of(line: str) -> list[list[str]]:
     try:
         words = list(reader)
     except ValueError:  # a quote that ends on another line
-        words = re.findall(r"[();<>|&]+|[^\s();<>|&]+", line)
+        words = [word.strip("'\"") for word in re.findall(r"[();<>|&]+|[^\s();<>|&]+", line)]
     found: list[list[str]] = [[]]
     for word in words:
-        if word.startswith("#"):
-            break
         if set(word) <= set("();<>|&"):
             found.append([])
         else:
@@ -318,9 +338,9 @@ def words_of(line: str) -> list[list[str]]:
 
 
 def is_target(word: str) -> bool:
-    """Whether a script or target checks something: `test:e2e`, `check-deploy` and `:app:testDebug`, not `deploy:test`,
-    which names an environment."""
-    parts = [part for part in re.split(r"[:_-]", word) if part]
+    """Whether a script or target checks something: `test:e2e`, `check-deploy`, `test/unit` and `:app:testDebug`, not
+    `deploy:test`, which names an environment."""
+    parts = [part for part in re.split(r"[:_.-]", re.split(r"[/$]", word)[0]) if part]
     return bool(parts) and bool(
         TARGET.fullmatch(parts[0]) or (TARGET.fullmatch(parts[-1]) and not DEPLOYMENT.search(word))
     )
@@ -331,37 +351,43 @@ def runs_check(words: list[str]) -> bool:
     `docker run`, unless the command only installs it or prints its name."""
     start = next((at for at, word in enumerate(words) if not PREFIX.fullmatch(word)), len(words))
     words = words[start:]
-    if not words or words[0] in SILENT:
+    if not words or words[0] in SILENT or (words[0] == "docker" and IMAGE & set(words[1:2])):
         return False
     names = [word.rsplit("/", 1)[-1].split("@")[0] for word in words]
-    for at, name in enumerate(names):
-        if name in INSTALLING and not TARGETS & set(names[:at]):
+    for at, (word, name) in enumerate(zip(words, names, strict=True)):
+        if word in INSTALLING and words[at - 1] not in VALUED and INSTALLERS & set(names[:at]):
             return False
         if TOOL.fullmatch(name) or (name in TOOL_WITH and TOOL_WITH[name] & set(words[at + 1 :])):
             return True
-        if name in RUNNERS | TARGETS and any(map(is_target, scripts(words[at + 1 :]))):
+        if name in RUNNERS | TARGETS and names_target(words[at + 1 :], several=name in TARGETS):
             return True
-        if at and re.fullmatch(r"-\w*c", words[at - 1]) and " " in words[at] and line_checks(words[at]):
+        if " " in word and line_checks(word):
             return True  # the script of a shell, as in `sh -c "npx jest"`
     return False
 
 
-def scripts(words: list[str]) -> list[str]:
-    """The scripts or targets among the arguments of a runner: no option, no value of one, no variable, and nothing
-    after `--` or an installation."""
-    found: list[str] = []
-    valued = False
+def names_target(words: list[str], *, several: bool) -> bool:
+    """Whether the arguments of a runner name a script or target that checks something: no option, no value of one, no
+    variable, and nothing after `--` or an installation. What follows a deployment is its argument, as in `npm publish
+    --tag test`; only a command that takes `several` targets may name a check there."""
+    valued = deployed = False
     for word in words:
-        if word == "--" or word in INSTALLING - {"install"}:
-            break
-        if not valued and not word.startswith("-") and "=" not in word:
-            found.append(word)
-        valued = word in VALUED
-    return found
+        if valued or word.startswith("-") or "=" in word:
+            if word == "--":
+                return False
+            valued = not valued and word in VALUED
+            continue
+        if (TARGET.fullmatch(word) if deployed else is_target(word)) and (several or not deployed):
+            return True
+        if word in INSTALLING and not several:
+            return False
+        deployed = deployed or DEPLOYMENT.search(word) is not None
+    return False
 
 
 def line_checks(line: str) -> bool:
-    return any(runs_check(words) for words in words_of(line))
+    """Whether a line tests or lints: by the plain form anywhere in it, or by one of its commands."""
+    return CHECKING.search(line) is not None or any(runs_check(words) for words in words_of(without_comment(line)))
 
 
 def deploying_action(step: Json) -> bool:
