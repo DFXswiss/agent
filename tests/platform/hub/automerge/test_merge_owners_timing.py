@@ -78,7 +78,9 @@ INSERT INTO hub.github_account (user_id, account_id, named_at, confirmed_at)
 SELECT person_id, 7000 + row_number() OVER (ORDER BY person_id), %(now)s, %(now)s FROM hub.org_merge_owner
 WHERE org_id = %(org)s;
 UPDATE hub.core_repo SET github_id = 900000 + split_part(full_name, '-', 2)::int WHERE org_id = %(org)s;
-UPDATE hub.core_pull SET author = 'owner-' || number %% {owners.OWNERS_MAX} WHERE org_id = %(org)s AND number %% 4 = 0;
+UPDATE hub.core_pull p SET author = 'owner-' || p.number %% {owners.OWNERS_MAX},
+  github_id = r.github_id * 10000 + p.number
+FROM hub.core_repo r WHERE r.id = p.repo_id AND p.org_id = %(org)s AND p.number %% 4 = 0;
 INSERT INTO hub.gh_pull (id, owner, repository_id, number, state, merged, draft, author_id, author_login, head_ref,
   head_sha, base_ref, base_sha, label_ids, labels, created_at, auto_merge, declared_switches, text_seq, text_digest,
   fact_digest, seq, as_of, written_at, source)

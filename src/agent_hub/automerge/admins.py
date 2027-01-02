@@ -56,7 +56,7 @@ def creation_counts(row: LiteralString) -> LiteralString:
     a row of anybody else always does, whatever pull request it names (`CORE`, `agent_hub.automerge.owners`).
 
     First the ID the reader keeps with its row (`hub.core_pull.github_id`, GitHub's ID of the present pull request,
-    written by every delivery and read together with the rest of the row, migration
+    written with the rest of the row by every accepted delivery and read, as GitHub's answer names it, migration
     `20270101234500_merge_release_identity`): a creation that names another ID is never proven, whatever the mirror and
     the times say. An equal ID, or one missing on either side, proves nothing by itself: the rules below decide, so this
     comparison only ever takes a proof away. An equal ID is not enough, as a hub of the version before that migration
@@ -79,13 +79,16 @@ def creation_counts(row: LiteralString) -> LiteralString:
     creation the hub cannot compare yet counts once the mirror or the row arrives.
 
     One gap stays (ADR-695, addendum of 2027-01-02), only where the two IDs cannot tell the pull requests apart: the
-    creation has none (an older device), the reader's row has none (nothing wrote it since that migration), or the row
-    still has the old pull request's (a hub of the version before wrote the replacement on it), until the next delivery
-    or read of the pull request by this version. Then a creation without an ID, or of a pull request the mirror never
+    creation has none (an older device), the reader's row has none (nothing wrote it since that migration, or the newest
+    accepted delivery or read named no usable ID), or the row still has the old pull request's (a hub of the version
+    before wrote the replacement on it). A creation stored without an ID stays so; a row gets the present ID with the
+    next delivery or read of the pull request this version accepts and that names a usable one: an older payload is
+    skipped, and an answer without an ID leaves the row without one, or a read of the same node ID with the one it had.
+    Then a creation without an ID, or of a pull request the mirror never
     held, is decided by the times, so an end the hub received late, or within `CREATION_SKEW` before GitHub created the
     replacement, is taken for the creation of the replacement; and nothing tells an old pull request the same login
-    opened in the same second as the replacement from it. In the last case the creation of the replacement, which names
-    its own ID, is not proven until then either."""
+    opened in the same second as the replacement from it. While the row has the old pull request's ID, the creation of
+    the replacement, which names its own, is not proven either."""
     return (
         "EXISTS (SELECT 1 FROM hub.core_pull cc JOIN hub.core_repo cr ON cr.id = cc.repo_id LEFT JOIN hub.gh_pull cg"
         " ON cg.repository_id = cr.github_id AND cg.number = cc.number AND cg.owner = lower(split_part(cr.full_name,"

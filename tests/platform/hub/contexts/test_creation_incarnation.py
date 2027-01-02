@@ -150,8 +150,9 @@ def incarnation(
 
 
 def held(ops: Ops, repo_id: str, pull_id: int | None) -> None:
-    """The reader's row of the number names GitHub's ID `pull_id` of the present pull request, as every delivery and
-    read writes it; None for a row nothing wrote since the column exists (`hub.core_pull.github_id`)."""
+    """The reader's row of the number names GitHub's ID `pull_id` of the present pull request, as every accepted
+    delivery and read that names a usable one writes it; None for a row nothing wrote since the column exists, or whose
+    newest accepted delivery or read named none (`hub.core_pull.github_id`)."""
     ops.desk.execute(
         "UPDATE hub.core_pull SET github_id = %s WHERE repo_id = %s AND number = %s", pull_id, repo_id, NUMBER
     )

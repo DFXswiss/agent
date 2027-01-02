@@ -574,6 +574,28 @@ def test_an_older_pull_request_of_the_number_opened_in_the_same_second_counts_on
     assert requests(checkpoints) == merged
 
 
+@pytest.mark.parametrize(
+    ("present", "merged"),
+    [(515151, 0), (424242, 1), (None, 1)],
+    ids=["another-id", "the-same-id", "no-id"],
+)
+def test_the_author_of_another_pull_request_by_the_same_login_counts_for_nobody(
+    checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], present: int | None, merged: int
+) -> None:
+    """GitHub gives a login that was given up to another account, so an equal login and creation time do not prove that
+    the mirror's row, whose account the owner confirmed, is the present pull request. GitHub's ID of the present one in
+    the reader's row (`hub.core_pull.github_id`) tells them apart (red before it was compared: the hub merged it); the
+    ID of the mirror's row, or none in the reader's, leaves the decision to the time and the login."""
+    switched(checkpoints, facts(**PROTECTED), repo=OTHER)
+    authored(checkpoints, owner_role, "confirmed")
+    repo, number = pull_of(checkpoints)
+    checkpoints.outbox.desk.execute(
+        "UPDATE hub.core_pull SET github_id = %s WHERE repo_id = %s AND number = %s", present, str(repo), number
+    )
+    assert hub_pass(checkpoints) == merged
+    assert requests(checkpoints) == merged
+
+
 @pytest.mark.parametrize("admin", [False, True], ids=["a member", "another admin"])
 def test_a_push_of_somebody_else_to_the_owners_own_pull_request_makes_it_nobodys(
     checkpoints: Checkpoints, owner_role: psycopg.Connection[Any], admin: bool
