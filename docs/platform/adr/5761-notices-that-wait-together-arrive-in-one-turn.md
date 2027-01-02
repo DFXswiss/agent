@@ -42,13 +42,16 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
    The hook context names the sender line of every notice, each different one once, and at its end the numbers of its notices.
 6. **Each notice stays its own.**
    It keeps its registration, its prompt ID and its attempt, and its source learns its outcome from its own `prompt_accepted` or `prompt_refused`.
-   The guest accepts all notices of a text in one transaction, or none of them.
+   The guest accepts all notices of a text in one transaction, or none of them: when one is missing or was withdrawn since, nothing of the text runs.
+   What it kept of the text it typed decides, before any waiting prompt of the same text, so no notice is attributed to a person and no person's prompt to the platform.
+   A submission of a joined text that counts no more is refused and never taken as typed text, also by a control process that started since, so no notice runs twice.
    It keeps the digest of the text with the IDs before it types, so the acceptance also holds when its control process restarts in between; a restart of the runner changes nothing, as it reads the same records.
 7. **A text that does not go through loses no notice.**
    When the program does not take the joined text, the guest refuses nobody: it hands each of its notices over alone, and each has its own outcome.
    A pause of the session withdraws them one by one, as single notices before.
 8. **The watch hands its notices of one session over one after the other** (`agent_runner.prompts.inorder`), so those of one moment wait at the guest together.
-   As before, a person's prompt comes first, and once one hand-over does not go through those behind it are left to a later round.
+   Each asks only when its turn comes whether the session may take it: a person's prompt comes first as before, and a pause or a refused turn that began meanwhile holds it.
+   Once one hand-over does not go through, those behind it are left to a later round.
 
 ## Consequences
 
@@ -57,6 +60,8 @@ It amends section 1 of [ADR-083](083-who-speaks-in-a-shared-session.md) (the sen
 - The turn of several notices is attributed to the person of them when it is the same one, else to nobody, as for every turn with several accepted prompts ([ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)).
 - A guest before the change `NOTICES-ONE-TURN` gets no mark and hands each notice over in a turn of its own.
 - A hub from before the mark sets none, so each of its notices has a turn of its own until it is updated; an older runner ignores the mark.
+- When a notice is reported does not change: the runner reports a notice of the hub once the guest registered it, with the mark or without it.
+  A restart of the guest's control process before the text is typed still loses what its queue held, a shared notice as any other; the conflict watch hands its own notices over again, and the hub does not.
 - There is no feature switch: the change holds on every device whose guest and runner have it.
 
 ## Rejected

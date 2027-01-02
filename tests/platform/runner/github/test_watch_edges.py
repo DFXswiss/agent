@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 
+from agent_runner.billing import pause
 from agent_runner.credentials import acting
 from agent_runner.crypto import aead, prnotice
 from agent_runner.crypto.encoding import b64u_encode, canonical
@@ -197,6 +198,39 @@ def test_notices_of_one_moment_all_reach_the_guest_marked_to_share_a_turn(
         monkeypatch.setattr(speaker, "register", down)
         _ids, told = await at_once()
         assert (told, len(asked)) == ([False] * 3, 1)
+
+    run10(store_dsn, start_github(world=world()), tmp_path, body, guest=files, extra=SIGNED)
+
+
+@pytest.mark.parametrize("begins", ["pause", "refused turn"])
+def test_a_notice_behind_another_waits_for_a_pause_or_a_refused_turn_that_began_meanwhile(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, begins: str
+) -> None:
+    """Review 2 of #5761 at caa99f0d, finding 3: red before, a notice that waited behind another hand-over of its
+    session was handed although a credit or model pause, or the continuation of a refused turn, had begun since."""
+    files = guest(tmp_path)
+
+    async def body(r: R10) -> None:
+        sid, deliverer = await checked_out(r)
+        register = speaker.register
+
+        async def then_it_begins(*args: Any, **kwargs: Any) -> Any:
+            await asyncio.sleep(0.2)  # the other notice queues behind this one meanwhile
+            if begins == "pause":
+                monkeypatch.setattr(pause, "deferred", lambda *_args: True)
+            else:
+                async with r.ok.env.pool.connection() as conn:
+                    await conn.execute(
+                        "INSERT INTO runner.turn_retry (session_id, stop_error, failed_at, due_at)"
+                        " VALUES (%s, 'rate_limit', now(), now())",
+                        (sid,),
+                    )
+            return await register(*args, **kwargs)
+
+        monkeypatch.setattr(speaker, "register", then_it_begins)
+        first, second = uuid7(), uuid7()
+        told = await asyncio.gather(*(watch._hand(deliverer, sid, one, "Fix it.", None) for one in (first, second)))
+        assert (told, [prompt[1] for prompt in files.prompts]) == ([True, False], [first])
 
     run10(store_dsn, start_github(world=world()), tmp_path, body, guest=files, extra=SIGNED)
 

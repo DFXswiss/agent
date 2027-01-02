@@ -1874,7 +1874,7 @@ class SessionManager:
             queue_ = list(running.prompts.queue)
         waiting = [prompt]
         for notice in queue_:
-            if not isinstance(notice, tuple) or notice[0] not in running.shared:
+            if len(waiting) == bundles.MEMBERS or not isinstance(notice, tuple) or notice[0] not in running.shared:
                 break
             if prompts.waits(self.context.journal, session_id, notice[0]):
                 waiting.append(notice)

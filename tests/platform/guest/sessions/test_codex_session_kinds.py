@@ -23,6 +23,7 @@ from typing import Any, cast
 import pytest
 
 from agent_guest import bundles, contexts, files, harness, orchestrator, relay, sessions, turn_rules
+from agent_guest import prompts as guest_prompts
 from agent_guest.codex_terminal import Typed
 from agent_guest.control import ControlContext
 from agent_guest.orchestrator import Orchestrator
@@ -926,6 +927,29 @@ def test_a_withdrawn_notice_is_left_out_of_the_turn(manager: sessions.SessionMan
     wait_for(lambda: len(turns(launcher)) > before and state_of(context) == "idle")
     assert turns(launcher)[before:] == [bundles.text(["One.", "Two."])]
     manager.stop(SESSION)
+
+
+def test_no_more_notices_are_looked_at_than_one_turn_takes(
+    manager: sessions.SessionManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5761 at caa99f0d, finding 5, for a piped program. Red before: every waiting one was read."""
+    enable(manager, ThreadLauncher())
+    manager.create(codex_request())
+    running = sessions._CodexRunning(manager._starts[SESSION], [], {})
+    ids = [f"01a1ee56-5e00-7007-8f1b-340691d9a{number:03x}" for number in range(bundles.MEMBERS + 10)]
+    running.shared.update(ids)
+    for prompt_id in ids[1:]:
+        running.prompts.put((prompt_id, "Look."))
+    looked: list[str] = []
+
+    def waits(_journal: Any, _session_id: str, prompt_id: str) -> bool:
+        looked.append(prompt_id)
+        return True
+
+    monkeypatch.setattr(guest_prompts, "waits", waits)
+    together = manager._together(SESSION, (ids[0], "Look."), running)
+    assert [prompt_id for prompt_id, _text in together] == ids[: bundles.MEMBERS]
+    assert looked == ids[1 : bundles.MEMBERS]
 
 
 def test_notices_still_share_a_turn_after_a_reload(manager: sessions.SessionManager, context: ControlContext) -> None:

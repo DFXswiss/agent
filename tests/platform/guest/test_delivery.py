@@ -1393,22 +1393,115 @@ def test_notices_of_a_session_a_pause_suspends_are_not_lost(
     assert without_at(journal(context)) == accepted(NOTICES[1], NOTICES[0])
 
 
+def restarts_at_enter(
+    engine: delivery.Delivery,
+    make: Callable[..., delivery.Delivery],
+    tui: FakeTui,
+    meanwhile: Callable[[], None] = lambda: None,
+) -> list[delivery.Delivery]:
+    """The control process ends and starts again between the ``Enter`` of its delivery and the hook the TUI then runs
+    itself; ``meanwhile`` happens before that hook. The deliveries of the next process."""
+    later: list[delivery.Delivery] = []
+
+    def restart() -> None:
+        tui.on_enter = None
+        engine.close()
+        later.append(make())
+        meanwhile()
+
+    tui.on_enter = restart
+    return later
+
+
 def test_a_restarted_control_process_recognises_the_common_text(
-    context: ControlContext, make: Callable[..., delivery.Delivery], tui: FakeTui
+    context: ControlContext, engine: delivery.Delivery, make: Callable[..., delivery.Delivery], tui: FakeTui
 ) -> None:
-    """The text was typed, the control process ended before the hook asked: the next one accepts every notice by what
-    was kept, and the runner's registrations once more hand nothing over twice."""
+    """The delivery typed and sent the text, and the control process ended before the hook asked: the next one accepts
+    every notice by what the delivery kept, and a hand-over once more types nothing."""
     put(context, "idle")
-    texts = ["One.", "Two."]
-    for prompt_id, text in zip(NOTICES, texts, strict=False):
-        register(context, text, prompt_id)
-    guest_prompts.keep_bundle(context.journal, SESSION_ID, bundles.text(texts), NOTICES[:2])
-    assert PromptRegistry(context.journal, context.state).check(SESSION_ID, bundles.text(texts))
-    later = make()
-    for prompt_id, text in zip(NOTICES, texts, strict=False):
-        later.submit(SESSION_ID, prompt_id, text, shared=True)
-    assert tui.submitted == []
+    later = restarts_at_enter(engine, make, tui)
+    held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))()
+    assert tui.submitted == [bundles.text(["One.", "Two."])]
     assert without_at(journal(context)) == accepted(*NOTICES[:2])
+    set_state(context, "idle")
+    for prompt_id, text in zip(NOTICES, ["One.", "Two."], strict=False):
+        later[0].submit(SESSION_ID, prompt_id, text, shared=True)
+    assert len(tui.submitted) == 1
+
+
+def test_a_restarted_control_process_runs_no_common_text_with_a_withdrawn_notice(
+    context: ControlContext, engine: delivery.Delivery, make: Callable[..., delivery.Delivery], tui: FakeTui
+) -> None:
+    """Review 2 of #5761 at caa99f0d, finding 2: red before, the late hook took it as typed text, and the notice that
+    was left ran a second time when it was handed over again."""
+    put(context, "idle")
+
+    def withdrawn() -> None:
+        with context.journal.transaction() as db:
+            assert guest_prompts.withdraw(db, SESSION_ID, NOTICES[1]) is True
+
+    later = restarts_at_enter(engine, make, tui, withdrawn)
+    held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))()
+    assert [body["state"] for body in journal(context)] == ["prompt_refused"]
+    later[0].submit(SESSION_ID, NOTICES[0], "One.", shared=True)
+    assert tui.submitted == [bundles.text(["One.", "Two."]), "One."]
+    assert without_at(journal(context))[1:] == accepted(NOTICES[0])
+
+
+@pytest.mark.parametrize("shared", [True, False])
+def test_a_restart_before_the_text_is_typed_treats_a_shared_notice_as_every_other_prompt(
+    context: ControlContext,
+    engine: delivery.Delivery,
+    make: Callable[..., delivery.Delivery],
+    tui: FakeTui,
+    shared: bool,
+) -> None:
+    """Review 2 of #5761 at caa99f0d, finding 4: the queue goes with the control process, the registration stays, and
+    a hand-over once more types it - the mark changes none of that."""
+    put(context, "working")
+    held(context, engine, (NOTICES[0], "One.", shared))
+    engine.close()
+    later = make()
+    set_state(context, "idle")
+    assert registered(context, NOTICES[0])
+    assert tui.submitted == []
+    later.submit(SESSION_ID, NOTICES[0], "One.", shared=shared)
+    assert tui.submitted == ["One."]
+    assert without_at(journal(context)) == accepted(NOTICES[0])
+
+
+def test_a_persons_prompt_with_the_common_text_keeps_its_own_turn(
+    context: ControlContext, engine: delivery.Delivery, tui: FakeTui, clock_: Clock
+) -> None:
+    """Review 2 of #5761 at caa99f0d, finding 1, through the delivery: the person's prompt was registered first."""
+    put(context, "idle")
+    ends_turns(context, clock_)
+    common = bundles.text(["One.", "Two."])
+    register(context, common, PROMPT_ID)
+    work = held(context, engine, (NOTICES[0], "One.", True), (NOTICES[1], "Two.", True))
+    engine.submit(SESSION_ID, PROMPT_ID, common)
+    work()
+    assert tui.submitted == [common, common]
+    assert without_at(journal(context)) == accepted(*NOTICES[:2], PROMPT_ID)
+
+
+def test_no_more_notices_are_looked_at_than_one_turn_takes(
+    context: ControlContext, engine: delivery.Delivery, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #5761 at caa99f0d, finding 5: each look is a transaction. Red before: every waiting one was read."""
+    put(context, "working")
+    ids = [f"01a1ee56-5e00-7007-8f1b-340691d9a{number:03x}" for number in range(bundles.MEMBERS + 10)]
+    held(context, engine, *[(prompt_id, "Look.", True) for prompt_id in ids])
+    looked: list[str] = []
+
+    def used(_session_id: str, prompt_id: str) -> bool | None:
+        looked.append(prompt_id)
+        return False
+
+    monkeypatch.setattr(engine, "_used", used)
+    together = engine._together(SESSION_ID, ids[0], "Look.")
+    assert [prompt_id for prompt_id, _text in together] == ids[: bundles.MEMBERS]
+    assert looked == ids[1 : bundles.MEMBERS]
 
 
 def test_a_closed_delivery_leaves_the_queue(context: ControlContext, engine: delivery.Delivery, tui: FakeTui) -> None:

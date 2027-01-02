@@ -70,7 +70,8 @@ text is typed. The first prompt that is not ``shared`` ends the group, so every 
 for company: a notice alone is typed as it is, and one that arrives later comes with the next turn. Only when further
 ones are already queued once the text stands in the input box - notices handed over back to back to an idle session -
 the text is typed once more with them before ``Enter``, at most once per delivery (``_Tries.late``). The common text
-is kept with the IDs of its notices (``prompts.keep_bundle``) and the hook accepts all of them or none. A common text
+is kept with the IDs of its notices (``prompts.keep_bundle``) and the hook accepts all of them or none, never another
+prompt of the same text. A common text
 that is not accepted in the end refuses nobody: it is emptied from the input and kept no longer (``_apart``), and each
 of its notices is delivered alone, so one bad text never holds the others back.
 
@@ -490,7 +491,7 @@ class Delivery:
             return alone
         waiting = alone
         for other, notice in queue[1:]:
-            if other not in shared or not deliverable(notice):
+            if len(waiting) == bundles.MEMBERS or other not in shared or not deliverable(notice):
                 break
             if self._used(session_id, other) is False:
                 waiting.append((other, notice))
@@ -568,9 +569,8 @@ class Delivery:
                     # withdrawn meanwhile (the acceptance of a newer turn, `prompts`) or accepted: nothing is typed
                     return True, True
                 together = self._together(session_id, prompt_id, text)
-                if len(together) > 1:
-                    text = bundles.text([notice for _id, notice in together])
-                    keep_bundle(self.context.journal, session_id, text, [member for member, _text in together])
+                text = bundles.text([notice for _id, notice in together])
+                keep_bundle(self.context.journal, session_id, text, [member for member, _text in together])
 
                 def grown() -> bool:
                     """More notices came while the text was typed: once, it is typed again with them."""

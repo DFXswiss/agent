@@ -487,6 +487,67 @@ def test_a_common_text_is_accepted_whole_or_not_at_all(context: ControlContext, 
         assert prompts_module.part_bundle(db, session_id()) is None
 
 
+def test_a_common_text_is_never_taken_for_a_waiting_prompt_of_a_person_with_the_same_text(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    """Review 2 of #5761 at caa99f0d, finding 1: red before, the person's prompt was accepted for the notices the guest
+    had typed. What the guest typed decides, and the person's prompt is accepted once the guest types it."""
+    person = "01a1ee56-6000-7003-8f1b-340691d99f14"
+    prompts.register(session_id(), person, "Both.", SPEAKER)
+    for notice in (PROMPT_ID, PROMPT_ID_2):
+        prompts.register(session_id(), notice, f"Notice {notice}.", OTHER_SPEAKER)
+    prompts_module.keep_bundle(context.journal, session_id(), "Both.", [PROMPT_ID, PROMPT_ID_2])
+    told = f"{OTHER_SPEAKER} (This is the sender of notice 1, 2 of 2.)"
+    assert prompts.decide(session_id(), "Both.", delivering=True) == (True, told)
+    assert prompts.decide(session_id(), "Both.") == (False, None)  # a late hook: neither the person's nor typed text
+    assert prompts_module.waits(context.journal, session_id(), person) is True
+    prompts_module.keep_bundle(context.journal, session_id(), "Both.", [person])
+    assert prompts.decide(session_id(), "Both.", delivering=True) == (True, SPEAKER)
+    taken = [body["prompt_id"] for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    assert taken == [PROMPT_ID, PROMPT_ID_2, person]
+
+
+@pytest.mark.parametrize("meanwhile", ["withdrawn", "registered again", "delivered alone", "another prompt"])
+def test_a_late_hook_never_runs_a_common_text_that_counts_no_more(
+    context: ControlContext, prompts: PromptRegistry, meanwhile: str
+) -> None:
+    """Review 2 of #5761 at caa99f0d, finding 2: a hook that comes after a restart of the control process, when no
+    delivery writes. Red before: the common text ran as typed text, and its notices ran again after it."""
+    prompts.register(session_id(), PROMPT_ID, "One.")
+    prompts.register(session_id(), PROMPT_ID_2, "Two.")
+    prompts_module.keep_bundle(context.journal, session_id(), "Both.", [PROMPT_ID, PROMPT_ID_2])
+    left = PROMPT_ID
+    if meanwhile in ("withdrawn", "registered again"):
+        with context.journal.transaction() as db:
+            assert prompts_module.withdraw(db, session_id(), PROMPT_ID_2) is True
+        if meanwhile == "registered again":
+            prompts.register(session_id(), PROMPT_ID_2, "Two.")
+    elif meanwhile == "delivered alone":
+        prompts_module.keep_bundle(context.journal, session_id(), "One.", [PROMPT_ID])
+        assert prompts.decide(session_id(), "One.", delivering=True) == (True, None)
+        left = PROMPT_ID_2
+    else:
+        assert prompts.decide(session_id(), "typed into the pane") == (True, None)
+    before = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    for _hook in range(2):
+        assert prompts.decide(session_id(), "Both.") == (False, None)
+    after = [body for body in bodies(context, "session.state") if body["state"] == "prompt_accepted"]
+    assert after == before
+    assert prompts_module.waits(context.journal, session_id(), left) is True
+
+
+def test_the_ended_common_texts_of_a_session_are_bounded_and_go_with_its_purge(
+    context: ControlContext, prompts: PromptRegistry
+) -> None:
+    for number in range(prompts_module.ENDED_MAX + 2):  # the last one is kept, the ones before it ended
+        prompts_module.keep_bundle(context.journal, session_id(), f"Text {number}.", [PROMPT_ID, PROMPT_ID_2])
+    assert prompts.decide(session_id(), "Text 1.") == (False, None)
+    assert prompts.decide(session_id(), "Text 0.") == (True, None)  # older than the newest ended ones: typed text
+    with context.journal.transaction() as db:
+        prompts_module.forget(db, session_id())
+        assert db.execute("SELECT count(*) FROM guest_meta WHERE key LIKE 'bundle%'").fetchone() == (0,)
+
+
 ATTEMPT = "01a1ee56-6000-7003-8f1b-340691d99f16"
 ATTEMPT_2 = "01a1ee56-6000-7003-8f1b-340691d99f17"
 """The runner's identities of two registrations of a continuation (`attempt`, Review 2 of #2335 at 25f020d)."""

@@ -796,17 +796,16 @@ async def _hand(deliverer: Any, session_id: str, prompt_id: str, text: str, acto
     when it must wait for a later round: the session was only resumed now, a prompt of a person waits - also one that
     arrived while the session was resumed (checked again before and inside the lock) -, a pause holds the session, the
     deliverer's lock is taken, the guest refused. The notices of one session follow one another, so those of one moment
-    reach its guest together and share a turn (ADR-5761, `prompts.inorder`)."""
-    return await _ready(deliverer, session_id) and await inorder.hand(
-        deliverer, session_id, lambda: _hand_now(deliverer, session_id, prompt_id, text, actor)
-    )
+    reach its guest together and share a turn (ADR-5761, `prompts.inorder`); each asks for all of this only when its
+    turn comes, as a pause or a refused turn may have begun while it waited behind the others."""
+    return await inorder.hand(deliverer, session_id, lambda: _hand_now(deliverer, session_id, prompt_id, text, actor))
 
 
 async def _hand_now(deliverer: Any, session_id: str, prompt_id: str, text: str, actor: str | None) -> bool:
-    """`_hand` once the session may take a notice and the ones before it are handed over."""
-    env: SessionEnv = deliverer.env
-    if (lock := deliverer.lock(session_id)).locked():
+    """`_hand` once the notices before it are handed over."""
+    if not await _ready(deliverer, session_id) or (lock := deliverer.lock(session_id)).locked():
         return False
+    env: SessionEnv = deliverer.env
     # a prompt that arrived while `_ready` resumed the session comes first; the lock and the deliverer's wish are read
     # again with no await before the acquire: a delivery that took or queued for the lock meanwhile comes first
     if await _waits(deliverer, session_id) or lock.locked() or session_id in deliverer.wanted:
