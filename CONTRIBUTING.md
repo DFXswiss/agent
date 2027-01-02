@@ -102,6 +102,7 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
 - **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device.
   Never build something that keeps it only on one device, only in one browser or only with one local agent.
   "Centrally" means at the central executor of the platform, never on a runner device ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), next point).
+  Only the login that renews a subscription runs elsewhere, in an ordinary work VM of a runner device ([KONZEPT E-109](docs/platform/KONZEPT.md#e-109)); its result is stored centrally like everything else.
 - **Local agents and the hosted orchestrator have the same platform actions** ([KONZEPT E-91](docs/platform/KONZEPT.md#e-91), [ADR-1750](docs/platform/adr/1750-full-parity-of-local-agents-and-the-hosted-orchestrator.md)): for the same user, every action available on agent.dfx.swiss to a locally connected agent is equally available to the hosted platform orchestrator, and vice versa.
   With the same user rights, resource, state and inputs, both have the same effective capabilities, scope, approval requirements and results.
   Connection origin alone never grants or denies a platform action.
@@ -116,8 +117,14 @@ The rule is [KONZEPT E-106](docs/platform/KONZEPT.md#e-106), and an older text t
   It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it.
   Never build anything that makes a runner device hold, store, open, renew, measure or log in a subscription or credential, run an operation with a credential, or need Claude Code or another login program on its host.
   Such functions belong to the central executor of the platform, never to a runner device; this applies to devices that run today as well.
+  [KONZEPT E-109](docs/platform/KONZEPT.md#e-109) changes this for the subscription login alone ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a): a runner device carries it out, in an ordinary work VM of the kind every task session gets, from the same devices and through their queue.
+  The hub host runs no login, neither in a container nor in a VM nor as a process.
+  Never build a separate kind of login VM, a login container, or a proxy, a list of destinations or a bound for logins alone.
+  The login program and the token stay outside the VM, and so does the password of the mailbox.
+  Tokens, mailbox passwords and codes stay out of every log and every rest of the VM, and the VM is deleted after the login, also after one that failed or was cancelled.
+  For that login alone the device opens the record and seals the new login; measuring and renewing stay with the central executor.
   Scope and exceptions as in [REVIEW.md](REVIEW.md#a-runner-device-is-only-hardware-e-62) and ADR-538 §6: "runner device" means a runner device of the platform, by its role; the central executor's code is not a runner device; devices of an organization keep their functions until open decision D-538-1, except subscriptions;
-  since [E-95](docs/platform/KONZEPT.md#e-95) (2026-12-21) only the central executor measures and renews any subscription and, among devices, reads an organization's key;
+  since [E-95](docs/platform/KONZEPT.md#e-95) (2026-12-21) only the central executor measures and renews any subscription and, among devices, reads an organization's key, except a runner device that serves a login of that organization's subscription, for as long as the login cannot be stored without the key (ADR-538 section 2a);
   the former exception for the registry token of the CI controller is withdrawn ([E-78](docs/platform/KONZEPT.md#e-78)); fixes of the functions that still exist on runner devices until the strip are allowed.
 - **A device decides nothing** ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76), [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)): a device is only a runner and holds no logic beyond doing what the hub orders it to do.
   The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes the CI jobs, sessions and VMs the hub sends and reports back.

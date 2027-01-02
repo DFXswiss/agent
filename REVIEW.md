@@ -540,12 +540,24 @@ Each of these is a defect:
 
 ## A runner device is only hardware (E-62)
 
-A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform (the login VMs a central executor starts for its own logins do not make its host one, ADR-538) - a new way to hold, store, open, renew, measure or log in a subscription or credential,
+A change that gives a runner device of the platform - by its role: the code, install profiles and runbooks that run on a device that provides VMs for the sessions and the work of the platform - a new way to hold, store, open, renew, measure or log in a subscription or credential,
 to run an operation or device request with a credential, or to need Claude Code, Chromium or another login program on its host is a defect ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)).
 So is a new `AGENT_RUNNER_*` setting of a runner device that names a credential file.
+
+[KONZEPT E-109](docs/platform/KONZEPT.md#e-109) changes this for the login that renews a subscription, and for nothing else ([ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a): a runner device carries it out, in an ordinary work VM.
+Each of these is a defect:
+
+- A change runs the browser of a login anywhere but in an ordinary work VM of a runner device, of the kind every task session gets, or lets a login pass over the queue of its device.
+- A change adds or extends a separate kind of login VM, or gives logins an image, a size, a proxy, a list of destinations or a bound of their own.
+- A change lets the hub host run a login, as a process, in a container or in a VM, or lets the hub send one to the central executor.
+- A change adds or extends a login container, on any host.
+- A change brings the login program, the token or the password of the mailbox into the VM, or leaves a token, a mailbox password or a code in a log or in a rest of the VM.
+- A change keeps the VM of a login after the login ended, failed or was cancelled, or hands it to a session or to the warm pool.
+
 Not a defect: code of the central executor (ADR-538 §1), also where it reuses handlers that live in `src/agent_runner` today, as long as it never runs on a device that provides VMs for the sessions and the work of the platform; fixes of the functions that devices of an organization have under the recorded exception of ADR-538 §6 until D-538-1 (no extension, E-78);
-that exception no longer covers subscriptions (E-95: only the central executor measures and renews them and, among devices, reads an organization's key);
-and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward.
+that exception no longer covers subscriptions (E-95: only the central executor measures and renews them and, among devices, reads an organization's key, except a runner device that serves a login of that organization's subscription, for as long as the login cannot be stored without the key, ADR-538 section 2a);
+and fixes of the functions that still exist on runner devices until the strip of ADR-538 (its open deviation in KONZEPT part D) - moving them to the central executor is the way forward, except for the subscription login, which stays on a runner device.
+Not a defect either: that the runner device which serves a login runs the login program, opens the record and seals the new login, for this login alone; and login container code that is already on the base branch, until it is removed.
 
 ## Runner devices are plain, interchangeable VM hosts (E-78)
 
@@ -610,6 +622,8 @@ Each of these is a blocking defect, whoever ordered the change and whatever an o
   It allows new runner devices of the platform before P6, with no operator secret file or setting and with `LOGIN_AUTOMATION=off`, everything else as for a runner device, stripped by P6.
   Recording or applying exactly this exception is no defect; anything wider is.
   The owner's own exception to point 6 of 2026-12-25 is none either ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78), [ADR-1821](docs/platform/adr/1821-one-step-production-release-of-dfxswiss-agent.md) section 13): the one canary task of a production rollout stays bound to the canary device it checks, and it runs in a Lima VM.
+  The change of E-62 for the subscription login is the owner's own as well ([KONZEPT E-109](docs/platform/KONZEPT.md#e-109), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md) section 2a).
+  Recording or applying it as the section on E-62 above describes it is no defect; anything wider is.
   Not a defect: a row in part D and its `DEVIATIONS` entry for a contradiction that already exists
   on the base branch, when the pull request names the base commit and the place.
   A row about a runner device that does
