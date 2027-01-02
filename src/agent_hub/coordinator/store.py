@@ -774,7 +774,7 @@ def leading(connection: Connection, pull_id: UUID) -> bool:
     setting says since: a conflict the machine ordered on this very head while the hub led
     (`machine.conflict_ordered_led`), so switching the setting off never brings a second order of it. Every other
     conflict of a workgroup whose setting is off, and every one of a task whose mode is off or that the hub never led,
-    stays auto-fix's, as before."""
+    stays auto-fix's, as before - but for a job a session still works on (`still_fixing`)."""
     row = connection.execute(_LEADING, (pull_id,)).fetchone()
     if row is None:
         return False
@@ -788,6 +788,75 @@ def leading(connection: Connection, pull_id: UUID) -> bool:
     if any(machine.conflict_ordered(state) for state in kept):
         return True
     return not idle and not any(machine.asks_on(state) for state in kept)
+
+
+_LEFT_CONFLICTS = (
+    "SELECT s.state FROM hub.core_pull p JOIN hub.core_repo r ON r.id = p.repo_id"
+    " CROSS JOIN LATERAL (SELECT tm.driver_state FROM (SELECT DISTINCT ct.task_id FROM hub.core_pull_task ct"
+    " WHERE ct.repo_id = p.repo_id AND ct.number = p.number) l JOIN hub.task lt ON lt.id = l.task_id"
+    f" JOIN hub.task_mode tm ON tm.task_id = l.task_id AND tm.mode = '{MODE}'"
+    " WHERE tm.state = 'off' OR lt.state = 'closed' OFFSET 0) tm"
+    " CROSS JOIN LATERAL (SELECT CASE WHEN tm.driver_state ->> 'repo' = r.full_name"
+    f" AND tm.driver_state ->> 'number' = p.number::text THEN tm.driver_state - '{OTHERS}'"
+    f" ELSE tm.driver_state -> '{OTHERS}' -> (r.full_name || '#' || p.number) END AS state) s"
+    " WHERE p.id = %s AND s.state -> 'order' ->> 'head' = p.head_sha"
+    f" AND s.state -> 'order' ->> 'kind' = '{machine.CONFLICT}' AND s.state -> 'order' ->> 'delivered_at' IS NOT NULL"
+)
+"""The states with a delivered conflict job for exactly the present head of the pull request that tasks out of the
+machine (mode off, or closed) keep (`still_fixing`), by the index `core_pull_task_pull` and the key of the mode. `OFFSET
+0` keeps the planner from unpacking the driver state of a task that is still in the machine."""
+_ON_CONFLICT = (
+    "SELECT s.state, GREATEST(s.wait_until, s.github_wait_until, s.retry_wait_until),"
+    " (SELECT max(t.at) FROM hub.session_transition t WHERE t.session_id = s.id),"
+    " EXISTS (SELECT 1 " + autofix._TURN_ENDS.format(session="s.id", handed="%(given)s") + "),"
+    " EXISTS (SELECT 1 FROM hub.operation o WHERE o.task_id = s.task_id"
+    " AND (o.state = ANY(%(pending)s) OR o.finished_at > %(settled)s))"
+    " OR EXISTS (SELECT 1 FROM hub.session c WHERE c.task_id = s.task_id AND c.depth > 0 AND c.state <> ALL(%(quiet)s))"
+    " FROM hub.session s WHERE s.id = %(session)s"
+)
+"""What the session of a delivered conflict job does (`_on_conflict`): its state, until when it waits, its newest state
+change, whether the job's turn ended, and whether an operation or a subagent of its task runs or an operation just
+ended; by the keys of the session and the indexes `operation_task` and `session_task`."""
+
+
+def still_fixing(connection: Connection, pull_id: UUID, now: datetime) -> bool:
+    """Whether a session may still work on a conflict job of the pull request's present head that the machine gave it
+    before the mode of its task went off or the task was closed (ADR-1417 addendum "The way back"): auto-fix then orders
+    no second fix beside it (`agent_hub.autofix.store._led`). A job no session got counts for nothing."""
+    kept = [failing.readable(row[0]) for row in connection.execute(_LEFT_CONFLICTS, (pull_id,)).fetchall()]
+    orders = [state.order for state in kept if state is not None and state.order is not None]
+    return any(_on_conflict(connection, order, now) for order in orders)
+
+
+def _on_conflict(connection: Connection, order: machine.Order, now: datetime) -> bool:
+    """Whether the session of the delivered conflict job may still work on it. Never once the session ended, and never
+    `machine.CHECKS_WAIT` after the delivery. While its turn, an operation or a subagent runs, or it waits for a known
+    time, it may; so it may for `DELIVERY_BOUND` after an operation ended, within which the hub reads the head a push
+    wrote. Else it may not once the job's turn ended, and where the hub saw no such turn only within the machine's own
+    bound for a job nobody works on (`machine.again_at`)."""
+    from agent_hub.openpulls import store as openpulls  # noqa: PLC0415 - as `newest_main`
+    from agent_hub.sessions.prompts import PLATFORM_TURN  # noqa: PLC0415 - as `delivered`
+
+    began = order.delivered_at
+    if began is None or order.session_id is None or now >= began + machine.CHECKS_WAIT:
+        return False
+    asked = {
+        "session": order.session_id,
+        "given": max(order.at, began - timedelta(seconds=autofix.TURN_SKEW_S)),
+        "ended": ["idle"],  # a suspended session goes on with its turn, so only the bound ends it
+        "reason": PLATFORM_TURN,
+        "skew": 0,
+        "pending": list(openpulls.PENDING_OPERATIONS),
+        "settled": max(began, now - DELIVERY_BOUND),
+        "quiet": list(QUIET),
+    }
+    row = connection.execute(_ON_CONFLICT, asked).fetchone()
+    if row is None or row[0] in openpulls.ENDED:
+        return False
+    state, waits, changed, ended, busy = row
+    if state not in TURN_ENDED or busy or (waits is not None and waits > now):
+        return True
+    return not ended and now < machine.again_at(began, order.rested, (changed,))
 
 
 WRITING_ROLES = ("created", "adopted", "pushed", "rebased", "resolved_conflicts")

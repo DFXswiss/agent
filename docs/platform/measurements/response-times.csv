@@ -1967,11 +1967,15 @@ WORK step_wake.missed,0,0,,500,
 
 WORK store.executed,0,0,,500,
 
+WORK stream.heartbeat,0,0,,500,
+
 WORK subscriptions.overview,0,0,,500,
 
 WORK tasks.counts_backlog,0,0,,500,
 
 WORK taskstate.device_tasks,0,0,,500,
+
+WORK taskstate.first_pass,0,0,,500,
 
 WORK taskstate.lagging,0,0,,500,
 
