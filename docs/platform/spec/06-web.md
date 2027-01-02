@@ -4938,6 +4938,7 @@ Die VM bleibt auf ihrer Fassung, bis du von Hand wechselst; die Session macht da
 lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the messages of its task".
 A row shows at most ten outdated VMs and ten holds of each, the confirmation at most ten sessions of each kind; "Show all {n}" leads to `/o/:org/workgroups/:wg/vms`, filtered to the VM and the kind.
 While a hub names no number of the outdated VMs, the link stands without one, "Show all", as long as the hub says there are more (`outdated_more`).
+The row and the list page read again at once when a device was retired and after a reconnect (§7.3).
 The row reads no more than it shows (`outdated=10`); the list page reads all of them and offers "Switch now" of each VM as well, on its first row that the filters and the search leave.
 
 ### 7.3 Devices (`/o/:org/devices`)
@@ -5053,6 +5054,11 @@ The measured values open by themselves only for the warnings of the host beside 
   It is the last entry of the destructive group in the row menu of the device, in the lists and in its detail; a platform device has none there.
   It opens the confirmation of §7.6, and after it a dialog names the sessions and VMs the hub counted and the removal the organization still owes.
   The lists of the page are read again at once, so the device moves to the retired ones.
+- **Every other open page** learns of a retirement by the live frame `device_retired` (03-api.md §5, [KONZEPT E-105](../KONZEPT.md#e-105)), which names the device alone.
+  On each such frame, and after every reconnect or resync of the live channel, each view that shows devices reads its lists again at once, with the reader's own rights (`ui/hooks/useDeviceRound.ts`).
+  These are the active and the retired list of this section, the page of one device with its VMs, the workgroups with their device counts and outdated VMs (§7.2), the presence beside a session, the platform overview (§7.6) and the monitoring (§9.1).
+  The intervals of these views are only the net for a lost frame, and the retired list has none.
+  The page of a device that was retired, and the list page of its VMs, say in its place "This device was retired for good."
 - Rename (admin, `device.profile`).
 - **Runner below the minimum version (KONZEPT E-89).**
   The card of a device whose `runner_version` the hub judged `below_minimum_version` shows the red badge "Outdated" / "Veraltet" followed by the running and the minimum version, "Runner 1, minimum version 2 – gets no new work" / "Runner 1, Mindestversion 2 – bekommt keine neuen Aufträge".
@@ -5322,6 +5328,8 @@ all still shown, in these places:
   The notice also names the hub's `sessions` and `vms` ("Sessions affected: 3", "VMs affected: 2"), each only when the answer carries it and the call changed something.
   A refusal is a catalog sentence (`403`, `404`, `400`), its code a detail on request.
   A retired device is in none of the three pages (the hub lists it no more).
+  Every other open page of the overview reads again at once on the live frame `device_retired` and after a reconnect (§7.3), and once more 2 s later, because the first answer may be older than the change.
+  The open page of the retired device then says that the hub's overview has it no more.
 - No ID is on any of these pages: an organization the admin cannot name is "a private organization of another
   person" or "an organization without a readable name", a workgroup "Workgroup without a readable name", the session
   of a work VM "one session", each with the copy control of its ID.
@@ -6311,6 +6319,7 @@ the client shows nothing of this section and sends no `handling`.
 ### 9.1 Monitoring (`/o/:org/monitoring`)
 
 - Overview (`GET /v1/monitoring/overview?org=`, live via SSE with `monitoring=1`).
+  It is read again at once on the live frame `device_retired` and after a reconnect (§7.3), and every minute as the net for a lost frame.
   The devices are not shown here
   (ADR-760): each device is shown once, as its card on the page "Devices" (§7.3), which holds its measured values,
   the drill-down to the VMs of own workgroups, then sessions (CPU, memory, tasks, workspace size, state, usage: tokens,

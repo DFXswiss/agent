@@ -6,8 +6,8 @@
 //
 // Live: while a page is open the org's channel carries `metrics` frames (`AppSession.watchMonitoring`); values are
 // greyed with their age once the client clock is past the hub's `stale_at` of their sample (counted every second). The
-// overview is read again every `POLL_MS` and when a live sample names an entity it does not list yet (at most every
-// `RELOAD_MS`).
+// overview is read again at once when a device was retired and after a reconnect (`useDeviceRound`), every `POLL_MS` and
+// when a live sample names an entity it does not list yet (at most every `RELOAD_MS`).
 //
 // Volume (ADR-086 sections 1 and 2): the tree is flattened into rows (`tree.ts`, memoized on the overview, the open
 // nodes, the names and the titles); rows are memoized on their content. The ages count in their own cells (one shared
@@ -29,6 +29,7 @@ import type { Selector, StoreState } from '../../../core/store/store';
 import { selectTitle } from '../../../core/tasks/directory';
 import { keyedTitle } from '../../../core/work/label';
 import { titles as pullTitles } from '../../../core/tasks/list';
+import { useDeviceRound } from '../../hooks/useDeviceRound';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -89,12 +90,13 @@ function useLive(org: string): void {
   const { app } = useAppEnv();
   const unknown = useStore((state) => orgMonitoring(state.monitoring, org).unknown, app.store);
   const loadedAt = useStore((state) => orgMonitoring(state.monitoring, org).loadedAt, app.store);
+  const round = useDeviceRound(app.store);
   useEffect(() => app.watchMonitoring(org), [app, org]);
   useEffect(() => {
     void loadOverview(app.tasks, org);
     const timer = setInterval(() => void loadOverview(app.tasks, org), POLL_MS);
     return () => clearInterval(timer);
-  }, [app, org]);
+  }, [app, org, round]);
   useEffect(() => {
     if (!unknown) return;
     // `unknown` is only set on a loaded overview, so `loadedAt` is known

@@ -10,6 +10,7 @@ import figures from '../../../contracts/fixtures/api/monitoring-overview.respons
 import { putEvents } from '../../src/core/store/slices/events';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { frames, RELOAD_MS } from '../../src/core/store/slices/monitoring';
+import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import type { HubDevice } from '../../src/core/org/devices';
 import { DevicesScreen } from '../../src/ui/screens/devices/DevicesScreen';
@@ -339,6 +340,27 @@ describe('monitoring screen', () => {
     low = 2;
     fireEvent.click(screen.getByTestId('monitoring.reload'));
     await waitFor(() => expect(screen.getByTestId('monitoring.capacity-warning')).toHaveTextContent('on 2 device(s)'));
+    expect(reads()).toBe(before + 1);
+  });
+
+  it.each([
+    ['device_retired', { device_id: GONE }],
+    ['resync', { reason: 'buffer_overflow' }],
+  ])('reads the overview again at once on the frame %s, without a timer', async (type, data) => {
+    vi.useFakeTimers({ toFake: ['setInterval'] });
+    let low = 2;
+    const t = await setup({
+      body: (w) => {
+        const body = overview(w, Date.now());
+        return { ...body, summary: { ...body.summary, capacity_low: low } };
+      },
+    });
+    expect(await screen.findByTestId('monitoring.capacity-warning')).toHaveTextContent('on 2 device(s)');
+    const reads = () => t.w.client.of('GET /v1/monitoring/overview').length;
+    const before = reads();
+    low = 1;
+    act(() => void applyFrame(t.w.store, type, data, 0));
+    await waitFor(() => expect(screen.getByTestId('monitoring.capacity-warning')).toHaveTextContent('on 1 device(s)'));
     expect(reads()).toBe(before + 1);
   });
 
@@ -1614,7 +1636,23 @@ describe('monitoring tree volume', () => {
     await waitFor(() => expect(screen.getAllByTestId('monitoring.session')).toHaveLength(3));
   });
 
-  it('reads the open device again when the page becomes visible again', async () => {
+  it('reads the unassigned entries again at once when a device was retired', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval'] });
+    let count = 2;
+    const t = await setup({ body: () => many(count), path: unassignedPath });
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.session')).toHaveLength(2));
+    count = 3;
+    act(() => void applyFrame(t.w.store, 'device_retired', { device_id: GONE }, 0));
+    await waitFor(() => expect(screen.getAllByTestId('monitoring.session')).toHaveLength(3));
+  });
+
+  it.each([
+    ['becomes visible again', () => showAgain()],
+    [
+      'hears of a retired device',
+      (w: OrgWorld) => act(() => void applyFrame(w.store, 'device_retired', { device_id: GONE }, 0)),
+    ],
+  ])('reads the open device again when the page %s', async (_when, change) => {
     const t = await setup({ path: devicesPath });
     const body = overview(t.w, t.now) as unknown as Listed;
     let vms = body.vms;
@@ -1624,7 +1662,7 @@ describe('monitoring tree volume', () => {
     expect(vm('vm-00000001')).toBeDefined();
     expect(vm('vm-0000000a')).toBeUndefined();
     vms = [...vms, { ...vms[0]!, vm_id: 'vm-0000000a' }];
-    showAgain();
+    change(t.w);
     await waitFor(() => expect(vm('vm-0000000a')).toBeDefined());
   });
 

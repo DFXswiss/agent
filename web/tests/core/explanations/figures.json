@@ -138,6 +138,7 @@
     "devices.assign.none": "empty",
     "devices.assign.note": "warning",
     "devices.assign.truncated": "state",
+    "devices.device.retired": "state",
     "devices.invites.truncated": "state",
     "devices.org-notice": "warning",
     "devices.retired.remove-each": "action",

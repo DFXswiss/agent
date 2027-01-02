@@ -2823,6 +2823,58 @@ describe('platform overview: an answer being built or outdated', () => {
     expect(badge()!.dataset.count).toBe('8');
   });
 
+  it.each([
+    ['the live frame of a retirement', 'device_retired', { device_id: DEVICE }],
+    ['a reconnect', 'resync', { reason: 'buffer_overflow' }],
+  ])('drops a device another person retired at once after %s, no timer run', async (_what, type, data) => {
+    for (const path of ['/platform/fleet', '/platform/fleet/all']) {
+      const w = await admin();
+      let count = 2;
+      w.client.on(GET, () => answer(FRESH, count));
+      mount(w, at, path);
+      await run();
+      expect(devices()).toHaveLength(2);
+      const before = reads(w);
+      count = 1;
+      act(() => void applyFrame(w.store, type, data, 0));
+      await run();
+      expect(reads(w)).toBe(before + 1);
+      expect(devices()).toHaveLength(1);
+      cleanup();
+      vi.useRealTimers();
+    }
+  });
+
+  it('says on the page of a device at once that the overview has it no more, and stays calm for another one', async () => {
+    const w = await admin();
+    let listed = [deviceJson({ org_ids: [] })];
+    w.client.on(GET, () => ({ ...answer(FRESH), devices: listed }));
+    mount(w, at, `/platform/fleet/${DEVICE}`);
+    await run();
+    const retired = async (device: string) => {
+      act(() => void applyFrame(w.store, 'device_retired', { device_id: device }, 0));
+      await run();
+    };
+    await retired(OTHER_DEVICE);
+    expect(screen.getByTestId('platform-fleet.device')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.device.gone')).toBeNull();
+    listed = [];
+    await retired(DEVICE);
+    expect(screen.getByTestId('platform-fleet.device.gone')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.device')).toBeNull();
+  });
+
+  it.each(['vms', 'orgs'])('reads the %s of a device again on the frame of a retirement', async (of) => {
+    const w = await admin();
+    w.client.on(GET, () => answer(FRESH));
+    mount(w, at, `/platform/fleet/${DEVICE}/${of}`);
+    await run();
+    const before = reads(w);
+    act(() => void applyFrame(w.store, 'device_retired', { device_id: DEVICE }, 0));
+    await run();
+    expect(reads(w)).toBe(before + 1);
+  });
+
   it('names the wait of a 503 with Retry-After only, within 1 s and the poll', () => {
     expect(buildingWait(building(2))).toBe(2000);
     expect(buildingWait(building(0))).toBe(1000);

@@ -170,7 +170,8 @@ export function DevicesScreen() {
   const view = useDeviceOrg(org);
   const { state, verified, labels, admin, context, setOpen } = view;
   const newest = useHubDevices(org, view.head, NEWEST, true);
-  // whom nobody expects back has no presence to poll: read again only when the log changes, and after a failure
+  // whom nobody expects back has no presence to poll: read again when the log changes, on the live frame of a
+  // retirement, after a reconnect and after a failure
   const gone = useHubDevices(org, view.head, RETIRED, false);
   const serves = useMemo(() => state !== null && hasPlatformDevice(state), [state]);
   const leaving = useHubDevices(org, serves ? view.head : null, LEAVING, false);

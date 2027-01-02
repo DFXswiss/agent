@@ -142,6 +142,7 @@ import { type Tone, TONE_TEXT } from '../../calm/tone';
 import { asGiven } from '../../calm/orders';
 import { useHubView } from '../../calm/useHubView';
 import { useQueryParam, useUrlFilters } from '../../calm/useQuery';
+import { useRetirements } from '../../hooks/useDeviceRound';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -2283,7 +2284,7 @@ export function PlatformFleetVmsScreen() {
       })),
     [t],
   );
-  const list = usePagedList(useBuiltRead(read), vmRowKey, turn, admin === true);
+  const list = usePagedList(useBuiltRead(read), vmRowKey, turn + useRetirements(app.store), admin === true);
   useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
   const { rows, code } = list;
   const items = useMemo(
@@ -2396,7 +2397,7 @@ export function PlatformFleetOrgsScreen() {
     [app, device, view, took],
   );
   const [turn, setTurn] = useState(0);
-  const list = usePagedList(useBuiltRead(read), fleetOrgKey, turn, admin === true);
+  const list = usePagedList(useBuiltRead(read), fleetOrgKey, turn + useRetirements(app.store), admin === true);
   useFreshReload(app.store, () => setTurn((value) => value + 1), POLL_MS);
   const { rows, code } = list;
   const items = useMemo(() => (rows ?? []).map((org): OrgItem => ({ org, names })), [rows, names]);

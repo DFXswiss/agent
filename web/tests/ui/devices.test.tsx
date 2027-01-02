@@ -122,7 +122,7 @@ async function deviceWorld(options: { as?: 'ada' | 'bob'; private?: boolean; sel
 
 const at = [{ path: '/o/:org/devices', element: <DevicesScreen /> }];
 
-/** The reads of the newest devices: the ones a poll repeats (the retired devices are read on log changes only). */
+/** The reads of the newest devices: the ones a poll repeats (no poll reads the retired devices). */
 const reads = (w: OrgWorld) =>
   w.client.of(`GET /v1/orgs/${w.org}/devices`).filter((call) => call.target.includes('retired=none'));
 
@@ -2018,6 +2018,50 @@ describe('retired devices (ADR-1006)', () => {
     expect(await screen.findByTestId('devices.empty')).toBeVisible();
     expect(within(screen.getByTestId('devices.retired')).getAllByTestId('devices.retired.item')).toHaveLength(2);
     expect(screen.queryAllByTestId('devices.item')).toHaveLength(0);
+  });
+});
+
+describe('a device another person retired (ADR-5845, KONZEPT E-105)', () => {
+  const mark = { at: '2026-12-12T10:15:30.123Z', by: '01930003-0000-7000-8000-000000000009', reason: 'sold' };
+  const push = (w: OrgWorld, type: string, data: unknown) => act(() => void applyFrame(w.store, type, data, 0));
+  /** The page of an admin who retires nothing, its polls stopped: what changes came by the live channel. */
+  async function watching() {
+    const { w, devices } = await deviceWorld();
+    vi.useFakeTimers({ toFake: ['setInterval'] });
+    mount(w, at, `/o/${w.org}/devices`);
+    await waitFor(() => expect(deviceRow(w.others.dev1.id)).toBeDefined());
+    const list = (of: string) =>
+      w.client.of(`GET /v1/orgs/${w.org}/devices`).filter((call) => call.target.includes(`retired=${of}`)).length;
+    await waitFor(() => expect(list('only')).toBe(1));
+    return { w, devices, list, dev1: w.others.dev1.id, dev2: w.others.dev2.id };
+  }
+
+  it.each([
+    ['on the live frame', 'device_retired', (id: string): unknown => ({ device_id: id })],
+    ['after a reconnect that missed the frame', 'resync', (): unknown => ({ reason: 'buffer_overflow' })],
+  ])('moves from the list to the retired ones %s, without a timer', async (_when, type, data) => {
+    const { w, devices, list, dev1, dev2 } = await watching();
+    expect(screen.queryByTestId('devices.retired')).toBeNull();
+    const before = { none: list('none'), only: list('only') };
+    devices[0] = hubRow(dev1, { online: false, retired: mark });
+    push(w, type, data(dev1));
+    await waitFor(() => expect(deviceRow(dev1)).toBeUndefined());
+    expect((await screen.findByTestId('devices.retired.item')).dataset.device).toBe(dev1);
+    expect(deviceRow(dev2)).toBeDefined();
+    // both lists were read once more, by the frame alone
+    expect({ none: list('none'), only: list('only') }).toEqual({ none: before.none + 1, only: before.only + 1 });
+  });
+
+  it('changes nothing and shows no error when the page does not list the device', async () => {
+    const { w, list, dev1, dev2 } = await watching();
+    const before = list('none');
+    push(w, 'device_retired', { device_id: '01930014-0000-7000-8000-0000000000ff' });
+    await waitFor(() => expect(list('none')).toBe(before + 1));
+    await act(async () => undefined);
+    expect(deviceRow(dev1)).toBeDefined();
+    expect(deviceRow(dev2)).toBeDefined();
+    expect(screen.queryByTestId('devices.retired')).toBeNull();
+    expect(screen.queryByTestId('devices.error')).toBeNull();
   });
 });
 

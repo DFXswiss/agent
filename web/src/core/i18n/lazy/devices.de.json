@@ -118,5 +118,6 @@
   "vms.sessions.none": "Auf dieser VM läuft keine Sitzung.",
   "vms.workvms": "Alle Arbeits-VMs einer Session",
   "vms.failed": "Die Liste konnte nicht gelesen werden. {reason}",
-  "device.not-found": "Dieses Gerät wurde nicht gefunden."
+  "device.not-found": "Dieses Gerät wurde nicht gefunden.",
+  "device.retired": "Dieses Gerät wurde endgültig stillgelegt."
 }

@@ -29,6 +29,7 @@ import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { ReadState, StaleFailure } from '../../calm/ReadState';
 import { useHubView } from '../../calm/useHubView';
 import { useQueryParam } from '../../calm/useQuery';
+import { useRetirements } from '../../hooks/useDeviceRound';
 import { useFreshReload } from '../../hooks/useFreshReload';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
@@ -138,13 +139,13 @@ interface PageProps {
   readonly deviceFailed: string | null;
 }
 
-/** Raised for every further read of a page, and by hand. */
+/** Raised for every further read of a page, when a device was retired, and by hand. */
 function useTurn(): readonly [number, () => void] {
   const { app } = useAppEnv();
   const [turn, setTurn] = useState(0);
   const again = useCallback(() => setTurn((value) => value + 1), []);
   useFreshReload(app.store, again, POLL_MS);
-  return [turn, again];
+  return [turn + useRetirements(app.store), again];
 }
 
 function VmsOfDevice({ org, device, name, deviceFailed }: PageProps) {
@@ -288,11 +289,11 @@ export function DeviceVmsScreen() {
   const { org, device } = useParams() as { readonly org: string; readonly device: string };
   const view: DeviceOrg = useDeviceOrg(org);
   const { t } = useI18n();
-  const { row, code } = useOneDevice(view, device);
+  const { row, retired, code } = useOneDevice(view, device);
   const [vm] = useQueryParam(VM_KEY);
   const [session] = useQueryParam(SESSION_KEY);
   if (view.state === null || !view.member) return <DevicesClosed view={view} />;
-  if (row === null) return <DeviceGone />;
+  if (row === null) return <DeviceGone retired={retired} />;
   const page: PageProps = { org, device, name: deviceName(t, row), deviceFailed: code };
   if (session !== '') return <WorkvmsOfSession key={session} {...page} vm={vm === '' ? null : vm} session={session} />;
   return vm === '' ? <VmsOfDevice key={device} {...page} /> : <SessionsOfVm key={vm} {...page} vm={vm} />;

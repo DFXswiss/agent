@@ -18,8 +18,9 @@
 //   answer comes. An answer of a read that left before the page was shown again is shown, but never as current: the
 //   number of the read decides. One without a `built_at` (an older hub) stays as it is. A page that becomes hidden
 //   changes nothing and reads nothing.
-// - After each new round of the live channel (`connection.round`: a reconnect, a resync) it reads at once and, since
-//   that answer may have been built before what the page missed, once more after `REBUILT_MS`.
+// - On each live frame `device_retired` and after each new round of the live channel (`useDeviceRound`: a reconnect, a
+//   resync) it reads at once and, since that answer may have been built before what the page missed, once more after
+//   `REBUILT_MS`.
 // One timer for such a read at a time, none while the page is hidden; the poll skips its read while such a read is
 // scheduled (it comes within `POLL_MS`) and while a younger read is still out, and a page shown again reads at once
 // in place of the scheduled one; an answer older than the one shown is dropped, and nothing changes after the page is
@@ -28,7 +29,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { HubError } from '../../../core/net/signedFetch';
 import { actionErrorCode } from '../../../core/org/batch';
 import { type Fleet, readFleet, WHOLE_FLEET } from '../../../core/platform/fleet';
-import { useStore } from '../../hooks/useStore';
+import { useDeviceRound } from '../../hooks/useDeviceRound';
 import { useAppEnv } from '../../shell/context';
 
 /** The overview is read again this often while the page is visible (the runners sample every 15 s). */
@@ -100,7 +101,7 @@ function notCurrent(fleet: Fleet | null): Fleet | null {
 export function useFleet(enabled: boolean, target: string = WHOLE_FLEET): Loaded {
   const { app } = useAppEnv();
   const [loaded, setLoaded] = useState<Loaded>({ fleet: null, code: null, asked: null });
-  const round = useStore((state) => state.connection.round, app.store);
+  const round = useDeviceRound(app.store);
   const opened = useRef(round);
   useEffect(() => {
     if (!enabled) return;
