@@ -56,8 +56,8 @@ SETTING_ROUTE = "/v1/orgs/{org}/pull-overview"
 READ_ROUTES = ("/v1/orgs/{org}/pulls/open-counts", "/v1/orgs/{org}/pulls/open-list", "/v1/orgs/{org}/pulls/open-all")
 COUNTED_OR_SET = "SELECT c.repos, c.size, c.uncounted, c.known, c.counted_at, c.uncounted_named,"
 """The start of `shown.COUNTED_OR_SET`, the one statement of the state of the setting behind the reads, as the shape of
-a statement keeps it (`timing.SQL_SHOWN` characters): up to the stored statement on the marks (`shown.NAMED`), since the
-columns of the setting after it no longer fit."""
+a statement keeps it (`timing.SQL_SHOWN` characters): up to the stored column `uncounted_named` (`shown.NAMED`), since
+the columns of the setting after it no longer fit."""
 
 
 @dataclass

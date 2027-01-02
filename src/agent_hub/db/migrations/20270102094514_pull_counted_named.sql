@@ -16,7 +16,7 @@
 -- value of `repos` that is no array names nothing.
 --
 -- Back-fill: one row per organization with a setting, rewritten once so that the trigger sets the column; the table
--- keeps no versions (derived, class `3c`). The lock of the table is the one 20270101060005_pull_counted_lock_order
+-- keeps no versions (derived, class `3c`). The lock of the table is the one 20270101060002_pull_counted_lock_order
 -- took with the other tables of the pending migrations, before the first of them, so this file waits for no request
 -- while it holds another table. The previous hub code runs on this schema unchanged.
 --
