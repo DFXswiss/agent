@@ -186,8 +186,8 @@ def test_a_new_cause_with_the_same_blocker_is_told_once_after_the_notice_before_
     assert told() == ["token_expiring"]  # the same need as before, no news
     report(30, "token_refused")
     assert told() == ["token_expiring", "token_refused"]
+    read_all()
     for ago, cause in ((20, "token_expiring"), (10, "token_refused")):
-        read_all()
         report(ago, cause)
         assert told() == ["token_expiring", "token_refused"]
 
