@@ -14,10 +14,11 @@
 -- requires: 20261231140500_rules_release
 -- requires: 20270101060000_core_branch_place
 --
--- 20270101060040_core_pull_order_lock_order waits for eighteen tables in an order of its own. `agent-hub rebuild`
--- (`agent_hub.backup.rebuild`) locks the same tables in the order of their names, so each could hold what the other one
--- waits for until PostgreSQL aborts one of them. Here they are taken in the order of the names, in the weak mode that
--- step begins with: whoever comes second waits at the first table they share and holds none of the later ones.
+-- 20270101060040_core_pull_order_lock_order waits for eighteen tables in an order of its own. `agent-hub
+-- rebuild-projections` (`agent_hub.backup.rebuild`) locks the same tables in the order of their names, so each could
+-- hold what the other one waits for until PostgreSQL aborts one of them. Here they are taken in the order of the names,
+-- in the weak mode that step begins with: whoever comes second waits at the first table they share and holds none of
+-- the later ones.
 --
 -- 20270102013500_task_mode_reason_hub_leads_off changes a nineteenth, `task_mode`, which a running hub reads and writes
 -- in the same transactions as some of the others. So all nineteen are then locked as strongly as the pending migrations
