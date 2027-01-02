@@ -108,8 +108,8 @@ Answer handling:
   alone: one that is `replayed` is done, whatever its age, and the log names it (`item_unproven`). One the hub proves
   to be foreign moves behind the range (`item_moved`), and with it the later ones the hub does not have and that must
   not go before it (`others`, `outbox._follow_aside`). Such a one the hub may have is only compared, as a combined item
-  above (`outbox.follows`): a hub restored to right before it would store it at once. Every other keeps its number, also when the hub is restored to a
-  position in the range: then the items go again from there. With no item left, and a position of the hub that came in
+  above (`outbox.follows`): a hub restored to right before it would store it at once. Every other keeps its number,
+  also when the hub is restored to a position in the range: then the items go again from there. With no item left, and a position of the hub that came in
   time (`SERIES_S`), the range is closed and the outbox stops, in one commit. `outbox.step_range` alone decides
   all of it. Nothing behind the range is sent before, but for the steps of a start (`start_ahead`), which the hub
   stores under no number: so a hub that is not beyond it has no item under a second number, whatever commits the
