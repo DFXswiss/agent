@@ -2,6 +2,10 @@
 
 Status: Accepted (2026-12-07)
 Superseded in part by [ADR-1316](1316-hub-work-runs-only-on-the-hub.md) (work package P9a, #1965, decision D-4): the branch keeper is gone, so no scratch directory `op-keeper-*` is made and no merge of it finds conflict paths; the table `runner.branch_keeper`, which the conflict watch keeps, is wiped as before.
+Amended by [ADR-5806](5806-an-agent-ends-with-its-job-and-leaves-nothing-on-the-device.md) (2027-01-02, rule [E-109](../KONZEPT.md#e-109)) for the target design: the device removes what an agent left at the end of that agent, once its final archive is complete at the hub, and no longer only when the task is closed.
+The local cache of the newest checkpoint of an open task falls away with it, because nothing of an ended agent stays on a device.
+This decision describes the built state until step 10 of ADR-5806 is merged.
+What this decision says about results owed to the hub and about a refused upload, which holds the wipe and is never deleted silently, stays.
 
 - [KONZEPT](../KONZEPT.md): [E-62](../KONZEPT.md#e-62), [Idee 39](../KONZEPT.md#k-idee-39), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
