@@ -77,7 +77,9 @@ TABLE = """\
 | [gate](../.github/workflows/gate.yml) (release PR only) | ~ | ~ | ~ | not measured |
 | Total | 3.3 min | 3.9 min | ~ | not measured |
 
-Starts nothing by itself: `hand.yaml`, `agent/lint`.
+Starts nothing by itself:
+[hand.yaml](../.github/workflows/hand.yaml),
+[agent/lint](../.agent/ci.json).
 """.replace("~", m.NONE)
 
 
@@ -114,8 +116,10 @@ def test_an_incomplete_total_says_so_and_a_bracketed_time_is_left_out() -> None:
     assert m.total(RECORD, "main") == 0
 
 
-def test_the_mean_is_rounded_half_up_to_one_decimal() -> None:
-    assert m.minutes({"runs": [[1, "push", T0, "2027-01-01T10:00:09Z"]]}) == Decimal("0.2")
+def test_the_mean_is_rounded_up_to_one_decimal() -> None:
+    """A mean of 3:02 is over the limit, so its cell must not read 3.0."""
+    assert m.minutes({"runs": [[1, "push", T0, "2027-01-01T10:03:00Z"]]}) == Decimal("3.0")
+    assert m.minutes({"runs": [[1, "push", T0, "2027-01-01T10:03:02Z"]]}) == Decimal("3.1")
     assert m.minutes({"runs": []}) is None
 
 
@@ -162,6 +166,27 @@ def test_brackets_need_a_job_that_deploys() -> None:
     ]
 
 
+def test_only_what_a_job_names_or_runs_makes_it_a_deployment() -> None:
+    def job_with(**step: str) -> dict[str, Any]:
+        return {"steps": [step]}
+
+    assert m.deploys("roll-out", job_with(uses="docker/build-push-action@v6"))
+    assert m.deploys("a", {"uses": "./.github/workflows/deploy.yml"})
+    assert m.deploys("a", job_with(run="set -e\nnpx wrangler pages deploy dist"))
+    assert m.deploys("a", job_with(run="docker push image"))
+    assert not m.deploys("a", job_with(run="# docker push image\npublish(verdict)"))
+    gate = yaml.safe_load((ROOT / ".github/workflows/platform-release-gate.yml").read_text(encoding="utf-8"))["jobs"]
+    assert not any(m.deploys(name, body) for name, body in gate.items())
+    row = {**RECORD["rows"][1], "release": True}
+    assert m.deploy_errors(row, FILES) == ["ship: a release check is no deployment"]
+
+
+def test_a_malformed_record_fails_by_name_and_computes_nothing(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (repo / m.RECORD).write_text(json.dumps(record(PR={"mean": "about 5"})))
+    assert m.main(["--root", str(repo), "check"]) == 1
+    assert "the reading about 5 is no time in minutes" in capsys.readouterr().out
+
+
 def test_a_wrong_record_is_named() -> None:
     assert m.record_errors(RECORD) == []
     run = [1, "push", T0, T90]
@@ -202,6 +227,20 @@ def test_the_total_has_its_own_limit_and_brackets_count_in_neither() -> None:
     full["rows"][1]["cells"]["develop"]["mean"] = "1.1"
     assert m.over_limit(full) == [("Total", "develop", Decimal("10.1"))]
     assert m.judge(full, None, {".github/workflows/0.yml"})[0] == ["Total, develop: 10.1 min, at most 10 min"]
+
+
+def test_a_total_is_red_only_for_a_change_that_made_its_own_workflow_slower() -> None:
+    def rows(own: str, other: str) -> dict[str, Any]:
+        means = {"0": own, "1": other, "2": "3.0", "3": "3.0"}
+        cells = [{"name": n, "files": [f"{n}.yml"], "cells": {"PR": {"mean": mean}}} for n, mean in means.items()]
+        return {"rows": cells, "others": []}
+
+    base, touched = rows("2.0", "2.0"), {".github/workflows/0.yml"}
+    text = ["Total, PR: 10.5 min, at most 10 min"]
+    assert m.judge(rows("1.5", "3.0"), base, touched) == ([], text)
+    assert m.judge(rows("2.5", "2.0"), base, touched) == (text, [])
+    # slower itself, but the total fell
+    assert m.judge(rows("2.5", "2.0"), rows("2.0", "3.0"), touched) == ([], text)
 
 
 def test_the_check_reads_the_base_from_git(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -259,6 +298,42 @@ def test_a_job_of_a_called_workflow_or_a_matrix_is_known_by_its_name() -> None:
     )
 
 
+def test_a_check_after_a_deployment_leaves_out_what_only_the_deployment_took() -> None:
+    at = "2027-01-01T10:{}:00Z".format
+    jobs = [job("test", T0, at("01")), job("roll", at("01"), at("04")), job("smoke", at("04"), at("05"))]
+    checks, ships = m.spans(run(0, "push", "main"), jobs, ["roll"])
+    assert checks == [0, "push", T0, at("02")]
+    assert ships == [0, "push", at("01"), at("04")]
+    # beside a check the deployment takes nothing extra, and its time after the last check does not count
+    jobs = [job("test", T0, at("05")), job("roll", at("01"), at("08"))]
+    assert m.spans(run(0, "push", "main"), jobs, ["roll"])[0] == [0, "push", T0, at("05")]
+
+
+def test_an_unmeasured_part_stays_visible_and_a_part_no_run_did_is_left_out() -> None:
+    def cell(runs: list[Any], jobs: list[Any], *, others: bool = True) -> Any:
+        github = GitHub({("ship.yml", "push", "main"): runs}, jobs)
+        row = RECORD["rows"][1]
+        return m.measured(github, "o/r", row, "main", {}, since=T0, deploy=["roll"], others=others)
+
+    assert cell([], []) == {"runs": [], "deploy": {"runs": []}}
+    assert m.cell_text(cell([], [])) == "not measured (not measured)"
+    assert cell([], [], others=False) == {"deploy": {"runs": []}}
+    one = [run(0, "push", "main")]
+    assert cell(one, [job("test", T0, T90)]) == {"runs": [[0, "push", T0, T90]]}
+    assert cell(one, [job("roll", T0, T90)]) == {"deploy": {"runs": [[0, "push", T0, T90]]}}
+
+
+def test_the_row_of_a_platform_check_keeps_its_reading(repo: Path) -> None:
+    kept = copy.deepcopy(RECORD)
+    kept["rows"].append({"name": "lint", "files": ["agent/lint"], "cells": {"PR": {"mean": "0.5"}}})
+    kept["others"].remove("agent/lint")
+    m.write(repo, kept)
+    m.measure(repo, GitHub({}, []), "o/r", T0)
+    found = json.loads((repo / m.RECORD).read_text())
+    assert found["rows"][-1]["cells"] == {"PR": {"mean": "0.5"}}
+    assert found["reading"] == RECORD["reading"]
+
+
 def job(name: str, start: str, end: str, conclusion: str = "success") -> dict[str, str]:
     return {"name": name, "started_at": start, "completed_at": end, "conclusion": conclusion}
 
@@ -308,7 +383,7 @@ def test_the_measurement_replaces_every_cell_by_recorded_runs(repo: Path) -> Non
         "runs": [[4, "push", "2027-01-01T10:00:04Z", T90]],
         "deploy": {"runs": [[4, "push", T90, T300]]},
     }
-    assert ship["main"] == {"deploy": {"runs": []}}
+    assert ship["main"] == {"runs": [], "deploy": {"runs": []}}
     assert [entry[0] for entry in gate["main"]["runs"]] == [5]
     assert (repo / m.TABLE).read_text() == m.render(found)
     assert m.errors_of(repo, found) == []

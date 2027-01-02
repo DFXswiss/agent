@@ -19,14 +19,16 @@ A cell holds `runs`, each `[run ID, event, start, end]`, or `mean`, a reading in
 neither it was not measured. `deploy` holds the same for the deployment jobs of the run, and a cell without `runs` and
 `mean` beside `deploy` has no check. The time of a run is from its creation to the end of its last job, as a person
 waits for it, so the wait for a runner counts. The time of a deployment is from the start of its first job to the end of
-its last one; it stands in round brackets and counts in neither limit.
+its last one; it stands in round brackets and counts in neither limit. The time of a check after a deployment leaves
+out what only the deployment took. A mean is rounded up, so none over a limit looks like one within it.
 
 Limits: a cell at most 3 minutes, the total of a column at most 10. `check` fails when the table is not the one the
 record gives, when a workflow file is named nowhere or twice, or when a deployment job is none. With `--base` it
 also fails for a limit the change itself breaks: a row whose workflow file the change touches is over a limit and slower
-than at the base. Every other value over a limit is an open defect, which it names as a warning. Exit code 2: the
-history of the base is missing, so the change was not judged. The light check runs it (`scripts/light_consistency.py`),
-and other repositories through the action `.github/actions/ci-workflow-table`.
+than at the base, or the total of its column is over the limit and rose with it. Every other value over a limit is an
+open defect, which it names as a warning. Exit code 2: the history of the base is missing, so the change was not judged.
+The light check runs it (`scripts/light_consistency.py`), and other repositories through the action
+`.github/actions/ci-workflow-table`.
 
 `measure` reads GitHub's REST API with `GITHUB_TOKEN` or `GH_TOKEN`: per cell the newest 20 successful first attempts
 since the last change of the workflow file on the default branch, or since `--since`.
@@ -45,8 +47,8 @@ import sys
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from datetime import UTC, datetime
-from decimal import ROUND_HALF_UP, Decimal
+from datetime import UTC, datetime, timedelta
+from decimal import ROUND_CEILING, Decimal
 from pathlib import Path
 from typing import Any
 
@@ -73,7 +75,12 @@ DEPLOYMENT = re.compile(
     r"deploy|publish|rollout|docker push|build-push-action|wrangler|kubectl|app ?store|testflight|play ?store|fastlane",
     re.IGNORECASE,
 )
-"""What a job that carries out a deployment names: in its ID, its name or one of its steps."""
+"""What a job that carries out a deployment names: in its ID, its name, or the name or action of one of its steps."""
+DEPLOYING = re.compile(
+    r"\bdocker (?:buildx )?push\b|\bdocker buildx build\b.*--push\b|\bkubectl (?:apply|rollout|set)\b|\bhelm upgrade\b"
+    r"|\bwrangler\b.*\bdeploy\b|\b(?:npm|pnpm|yarn)\b.*\b(?:publish|deploy)|\bmake [\w-]*deploy|\bfastlane\b"
+)
+"""A command of a step that deploys. Other text of a script proves nothing: the release gate has a function `publish`."""
 
 Json = Any
 Get = Callable[[str, dict[str, str | int]], Json]
@@ -87,12 +94,12 @@ def parse_time(text: str) -> datetime:
 
 
 def minutes(part: Json) -> Decimal | None:
-    """The mean of a part of a cell in minutes with one decimal; None when nothing was measured."""
+    """The mean of a part of a cell in minutes with one decimal, rounded up; None when nothing was measured."""
     runs = part.get("runs", [])
     if not runs:
         return Decimal(part["mean"]) if "mean" in part else None
     seconds = sum(int((parse_time(end) - parse_time(start)).total_seconds()) for _, _, start, end in runs)
-    return (Decimal(seconds) / (60 * len(runs))).quantize(Decimal("0.1"), ROUND_HALF_UP)
+    return (Decimal(seconds) / (60 * len(runs))).quantize(Decimal("0.1"), ROUND_CEILING)
 
 
 def has_check(cell: Json) -> bool:
@@ -153,8 +160,8 @@ def render(record: Json) -> str:
     lines += [(name_cell(row), *(cell_text(row["cells"].get(column)) for column in COLUMNS)) for row in record["rows"]]
     lines.append(("Total", *(total_text(record, column) for column in COLUMNS)))
     table = "".join(f"| {' | '.join(line)} |\n" for line in lines)
-    others = ", ".join(f"`{file}`" for file in record["others"])
-    return table + (f"\nStarts nothing by itself: {others}.\n" if others else "")
+    others = ",\n".join(link(file, file) for file in record["others"])  # one sentence, a link on each of its lines
+    return table + (f"\nStarts nothing by itself:\n{others}.\n" if others else "")
 
 
 # --- the check
@@ -191,14 +198,27 @@ def record_errors(record: Json) -> list[str]:
     return errors
 
 
+def deploys(name: str, job: Json) -> bool:
+    """Whether a job carries out a deployment, by what it names and by the commands it runs."""
+    steps = job.get("steps") or []
+    named = [name, job.get("name"), job.get("uses"), *(step.get(key) for step in steps for key in ("name", "uses"))]
+    lines = [line for step in steps for line in str(step.get("run") or "").splitlines()]
+    return any(DEPLOYMENT.search(str(text)) for text in named if text) or any(
+        DEPLOYING.search(line) for line in lines if not line.lstrip().startswith("#")
+    )
+
+
 def deploy_errors(row: Json, files: dict[str, Json]) -> list[str]:
-    """A deployment job the workflow files of the row do not have, or one that deploys nothing."""
+    """A deployment job the workflow files of the row do not have, one that deploys nothing, or one of a release check,
+    which is no deployment."""
     jobs = {name: job for file in row["files"] for name, job in ((files.get(file) or {}).get("jobs") or {}).items()}
     errors = []
+    if row.get("release") and row.get("deploy_jobs"):
+        errors.append(f"{row['name']}: a release check is no deployment")
     for name in row.get("deploy_jobs", []):
         if name not in jobs:
             errors.append(f"{row['name']}: no job {name} in its workflow files")
-        elif not DEPLOYMENT.search(json.dumps({name: jobs[name]}, default=str)):
+        elif not deploys(name, jobs[name]):
             errors.append(f"{row['name']}: the job {name} carries out no deployment")
     return errors
 
@@ -236,21 +256,26 @@ def value_at(record: Json | None, name: str, column: str) -> Decimal | None:
 
 
 def judge(record: Json, base: Json | None, changed: set[str]) -> tuple[list[str], list[str]]:
-    """The values over a limit: those the change itself brings (the workflow file is among `changed` and the value is
-    higher than at the base), and the open defects."""
+    """The values over a limit: those the change itself brings, and the open defects. A change brings the time of a
+    workflow file among `changed` that is higher than at the base, and a total that rose in the column of such a time."""
     red: list[str] = []
     defects: list[str] = []
-    touched = {
+
+    def rose(name: str, column: str, value: Decimal) -> bool:
+        before = value_at(base, name, column)
+        return before is None or value > before
+
+    slower = {
         (name, column)
         for row in record["rows"]
         if any(WORKFLOWS + file in changed for file in row["files"])
-        for column in row["cells"]
+        for column, cell in row["cells"].items()
+        if has_check(cell) and (value := minutes(cell)) is not None and rose(row["name"], column, value)
         for name in (row["name"], "Total")
     }
     for name, column, value in over_limit(record):
-        before = value_at(base, name, column)
         limit = TOTAL_LIMIT if name == "Total" else RUN_LIMIT
-        own = (name, column) in touched and (before is None or value > before)
+        own = (name, column) in slower and rose(name, column, value)
         (red if own else defects).append(f"{name}, {column}: {value} min, at most {limit} min")
     return red, defects
 
@@ -290,6 +315,10 @@ def check(root: Path, base: str | None) -> int:
         print(f"::error title=CI workflow table::{RECORD} is missing (rule 8 of docs/a38.md)")
         return 1
     record = json.loads((root / RECORD).read_text(encoding="utf-8"))
+    if wrong := record_errors(record):  # nothing can be computed from such a record
+        for text in wrong:
+            print(f"::error title=CI workflow table::{text}")
+        return 1
     errors, before, changed = errors_of(root, record), None, set()
     if base is not None:
         fork = (git(root, "merge-base", base, "HEAD") or "").strip()
@@ -342,6 +371,19 @@ def belongs(run: Json, column: str) -> bool:
     return bool(run["run_attempt"] == 1 and own)
 
 
+def covered(jobs: list[Json]) -> set[int]:
+    """The seconds in which one of the jobs ran."""
+    times = [(parse_time(job["started_at"]), parse_time(job["completed_at"])) for job in jobs]
+    return {second for start, end in times for second in range(int(start.timestamp()), int(end.timestamp()))}
+
+
+def check_end(checks: list[Json], ships: list[Json]) -> str:
+    """The end of the last check, earlier by the seconds before it in which only a deployment ran."""
+    last = parse_time(max(job["completed_at"] for job in checks))
+    alone = {second for second in covered(ships) - covered(checks) if second < last.timestamp()}
+    return (last - timedelta(seconds=len(alone))).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def spans(run: Json, jobs: list[Json], deploy: list[str]) -> tuple[Json | None, Json | None]:
     """The recorded run of the checks and the one of the deployment; None for a part no job of the run did."""
 
@@ -354,7 +396,7 @@ def spans(run: Json, jobs: list[Json], deploy: list[str]) -> tuple[Json | None, 
     checks = [job for job in done if not ships_it(job)]
     head = [run["id"], run["event"]]
     return (
-        [*head, run["created_at"], max(job["completed_at"] for job in checks)] if checks else None,
+        [*head, run["created_at"], check_end(checks, ships)] if checks else None,
         [*head, min(job["started_at"] for job in ships), max(job["completed_at"] for job in ships)] if ships else None,
     )
 
@@ -366,9 +408,18 @@ def job_names(row: Json, files: dict[str, Json]) -> list[str]:
 
 
 def measured(
-    get: Get, repo: str, row: Json, column: str, release: dict[str, str], *, since: str | None, deploy: list[str]
+    get: Get,
+    repo: str,
+    row: Json,
+    column: str,
+    release: dict[str, str],
+    *,
+    since: str | None,
+    deploy: list[str],
+    others: bool = True,
 ) -> Json:
-    """The cell of a row and a column from the newest successful runs."""
+    """The cell of a row and a column from the newest successful runs. A part no run did is left out; without any run
+    every part the workflow files have stays `not measured`."""
     runs: list[Json] = []
     for file in row["files"]:
         start = since
@@ -392,19 +443,32 @@ def measured(
         ships += [deploy_run] if deploy_run else []
     if not deploy:
         return {"runs": checks}
-    return ({"runs": checks} if checks else {}) | {"deploy": {"runs": ships}}
+    return ({"runs": checks} if checks or (not runs and others) else {}) | (
+        {"deploy": {"runs": ships}} if ships or not runs else {}
+    )
 
 
 def measure(root: Path, get: Get, repo: str, since: str | None) -> None:
-    """Replace every cell by its newest runs, then write the record and the table."""
+    """Replace every cell by its newest runs, then write the record and the table. The row of a platform check keeps its
+    times: no run of GitHub Actions holds them."""
     record = json.loads((root / RECORD).read_text(encoding="utf-8"))
     files = workflow_files(root)
     for row in record["rows"]:
+        if any(file not in files for file in row["files"]):
+            print(f"{row['name']}: no workflow file, its times stay")
+            continue
         deploy = job_names(row, files)
+        others = any(name not in row.get("deploy_jobs", []) for file in row["files"] for name in files[file]["jobs"])
         for column in row["cells"]:
-            row["cells"][column] = measured(get, repo, row, column, record["release"], since=since, deploy=deploy)
+            row["cells"][column] = measured(
+                get, repo, row, column, record["release"], since=since, deploy=deploy, others=others
+            )
             print(f"{row['name']}, {column}: {cell_text(row['cells'][column])}")
-    record.pop("reading", None)
+    parts = [
+        part for row in record["rows"] for cell in row["cells"].values() for part in (cell, cell.get("deploy", {}))
+    ]
+    if not any("mean" in part for part in parts):
+        record.pop("reading", None)
     write(root, record)
 
 
