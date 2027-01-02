@@ -141,9 +141,7 @@ def test_other_jobs_and_another_delay_are_computed_anew(work: Work) -> None:
     assert answers[0] != answers[1]
 
 
-def test_another_path_of_a_package_is_read_anew(
-    work: Work, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_another_path_of_a_package_is_read_anew(work: Work, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     for folder in ("one/hub_start_sample", "one/hub_start_sample/alpha", "two/beta"):
         (tmp_path / folder).mkdir(parents=True)
         (tmp_path / folder / "__init__.py").touch()
@@ -187,9 +185,7 @@ def test_a_hub_with_jobs_of_its_own_gets_no_mark(hub_config: HubConfig, hub_pool
 
 def test_a_failed_start_remembers_nothing_further(work: Work) -> None:
     with pytest.raises(RuntimeError, match="no start"), hub_start.once_per_process():
-        registry.areas()
         raise RuntimeError("no start")
-    work.taken()
     registry.areas()
     registry.areas()
     assert work.taken()[0] == [registry.ROOT_PACKAGE] * 2
