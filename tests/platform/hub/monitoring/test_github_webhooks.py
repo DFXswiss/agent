@@ -1072,7 +1072,7 @@ def test_a_relay_that_breaks_hands_the_delivery_on_again(watch: Watch, monkeypat
     post(watch, delivery)
     original = store.advance
 
-    def broken(*args: Any) -> None:
+    def broken(*args: Any, **named: Any) -> None:
         raise RuntimeError("the connection broke")
 
     monkeypatch.setattr(store, "advance", broken)

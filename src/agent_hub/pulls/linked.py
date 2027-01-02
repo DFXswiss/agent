@@ -1280,10 +1280,10 @@ TOLD = Told()
 def installation_told(changes: tuple[Change, ...]) -> None:
     """Have the job ask GitHub at once what its installations reach and may do, after a delivery that says that one
     changed - an organization accepted further permissions, chose other repositories, suspended or removed it - or that
-    a repository is new, gone, renamed or moved (`deliveries.changes_installation`). The delivery decides nothing itself: GitHub's answer to the hub does (`Scope.refresh_installed`, `anew`). Until the
-    answer is kept, and when the delivery is lost, the timed ask is the safety net (KONZEPT E-105), and what that one
-    finds is logged (`_keep`, `UNTOLD`). `changes` is what the delivery says changed, only to tell such a find from a
-    change it told of."""
+    a repository is new, gone, renamed or moved (`deliveries.changes_installation`). The delivery decides nothing
+    itself: GitHub's answer to the hub does (`Scope.refresh_installed`, `anew`). Until the answer is kept, and when the
+    delivery is lost, the timed ask is the safety net (KONZEPT E-105), and what that one finds is logged (`_keep`,
+    `UNTOLD`). `changes` is what the delivery says changed, only to tell such a find from a change it told of."""
     TOLD.tell(changes)
     wake_job(JOB)
 

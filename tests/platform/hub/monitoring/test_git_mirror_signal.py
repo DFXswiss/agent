@@ -93,4 +93,4 @@ def test_the_relay_goes_on_whatever_the_mirror_answers(
     assert relayed(mirrored) == 2
     mirror.counted(*((0, 1) if down else (1, 0)))
     with mirrored.hub.pool.connection() as connection:
-        assert store.next_step(connection) == (2, None)
+        assert store.next_step(connection) == (2, 0, None)
