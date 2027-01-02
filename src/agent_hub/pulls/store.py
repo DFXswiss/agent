@@ -60,7 +60,7 @@ from uuid import UUID
 from psycopg.types.json import Jsonb
 
 from agent_hub.github_access import IN_EFFECT
-from agent_hub.pulls import a38_reviews, derive, leftovers, locks, moves, review_source, rules, tasks
+from agent_hub.pulls import a38_reviews, derive, leftovers, locks, moves, review_source, rules, still, tasks
 from agent_hub.pulls.graphql import Branch, Check, Pull
 from agent_hub.pulls.sync import TICK, end_apart, ended_runs, head_rows, lock_head, new_id, own_displays, rollup
 from agent_hub.records import contained
@@ -1432,6 +1432,27 @@ def _default_branch(connection: Any, repo: Repo) -> str | None:
     return None if row[0] is None else str(row[0])
 
 
+_QUIET = frozenset({"read_at", "written_by", "delivery_seq", "ci", "ci_counts", "class", "merge_ready"})
+"""The columns of `_COLUMNS` whose change moves no `changed_at` (the trigger function `hub.core_pull_changed()`)."""
+
+
+def _pending_alone(before: dict[str, Any] | None, values: Mapping[str, Any]) -> bool:
+    """Whether the read changes nothing of an open pull request out of draft but since when GitHub computes its merge
+    state, while the last one, `clean`, stays current: no kept fact changes with it (`agent_hub.pulls.still`)."""
+    if before is None or values["state"] != "open" or values["draft"]:
+        return False
+    if values["mergeable"] != "clean" or not values["mergeable_current"]:
+        return False
+    return {name for name in _COLUMNS if before[name] != values[name]} - _QUIET == {"mergeable_pending_since"}
+
+
+def _changed_at(connection: Any, repo: Repo, number: int) -> datetime | None:
+    row = connection.execute(
+        "SELECT changed_at FROM hub.core_pull WHERE repo_id = %s AND number = %s", (repo.id, number)
+    ).fetchone()
+    return None if row is None else row[0]
+
+
 def write_pull(
     connection: Any,
     repo: Repo,
@@ -1538,6 +1559,8 @@ def write_pull(
         "written_by": cause,
         "delivery_seq": None,
     }
+    # read after the checks were written, which may have moved it, and under the row's lock (`_REACHED`)
+    knew = _changed_at(connection, repo, pull.number) if _pending_alone(before, values) else None
     connection.execute(
         f"INSERT INTO hub.core_pull (id, org_id, repo_id, number, node_id, github_id, {_PULL_COLUMNS})"
         " VALUES (%s, %s, %s, %s, %s, %s, "
@@ -1558,6 +1581,8 @@ def write_pull(
             *(Jsonb(values[name]) if name == "ci_counts" else values[name] for name in _COLUMNS),
         ),
     )
+    if knew is not None:
+        still.known(connection, repo.id, pull.number, knew)
     linked = None
     if before is None or before["title"] != pull.title:
         linked = tasks.link_title(

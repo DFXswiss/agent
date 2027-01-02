@@ -578,11 +578,11 @@ def state_of(explanation: str) -> str:
 
 _READY = (
     "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id})"
-    " { pullRequest { headRefOid isDraft } } }"
+    " { pullRequest { headRefOid isDraft mergeable mergeStateStatus } } }"
 )
 """The Ready, answered with the head GitHub marked ready (the write's own answer, no read of its own, E-93): the hub's
 job compares it with the head it decided (`prflow.ready`, ADR-1939 section 2), because the mutation takes no expected
-head."""
+head. The same answer names the merge state, which a draft does not have (`Marked`, ADR-3487)."""
 _HEAD = re.compile(r"[0-9a-f]{40}([0-9a-f]{24})?")
 _DRAFT = "mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { clientMutationId } }"
 _NODE_ID = re.compile(r"[A-Za-z0-9_=+/-]{1,128}")
@@ -601,14 +601,32 @@ runs no runner takes there; the planner plans none of them for such a repository
 stopped to (#5132) is refused here before any request (Review 2 of #5132). A cancellation starts none."""
 
 
-def _answered_head(answer: object) -> str | None:
-    """The head of `markPullRequestReadyForReview`'s answer (`pullRequest.headRefOid`); None when the answer names none
-    in form (the hub then falls back to the reader, `readying.revert`)."""
+class Marked(str):
+    """The head GitHub marked ready, with what the same answer says of its merge."""
+
+    __slots__ = ("state",)
+    state: str | None
+    """GitHub's merge state in the words of its REST answer (`clean`, `unstable`, ...) of a head out of draft that has
+    no conflict; None when it is a draft, has a conflict or GitHub did not compute it yet."""
+
+    def __new__(cls, head: str, state: str | None = None) -> Marked:
+        found = super().__new__(cls, head)
+        found.state = state
+        return found
+
+
+def _answered_head(answer: object) -> Marked | None:
+    """The head of `markPullRequestReadyForReview`'s answer (`pullRequest.headRefOid`) with its merge state; None when
+    the answer names no head in form (the hub then falls back to the reader, `readying.revert`)."""
     data = answer.get("data") if isinstance(answer, Mapping) else None
     marked = data.get("markPullRequestReadyForReview") if isinstance(data, Mapping) else None
     pull = marked.get("pullRequest") if isinstance(marked, Mapping) else None
     head = pull.get("headRefOid") if isinstance(pull, Mapping) else None
-    return head if isinstance(head, str) and _HEAD.fullmatch(head) else None
+    if not isinstance(pull, Mapping) or not isinstance(head, str) or not _HEAD.fullmatch(head):
+        return None
+    state, out = pull.get("mergeStateStatus"), pull.get("isDraft") is False
+    known = out and pull.get("mergeable") == "MERGEABLE" and isinstance(state, str) and state != "UNKNOWN"
+    return Marked(head, str(state).lower() if known else None)
 
 
 class GitHubWriter:
@@ -699,9 +717,11 @@ class GitHubWriter:
         if not isinstance(node, str) or _NODE_ID.fullmatch(node) is None:
             raise WriteRefused("no_node_id")
         answer = self._ok("POST", "/graphql", {"query": query, "variables": {"id": node}})
-        if isinstance(answer, Mapping) and answer.get("errors"):
+        marked = _answered_head(answer) if write.kind == "ready" else None
+        # an answer that names the head marked it; only what it was asked besides may have failed then (`Marked`)
+        if isinstance(answer, Mapping) and answer.get("errors") and marked is None:
             raise WriteRefused("graphql_error")
-        return _answered_head(answer) if write.kind == "ready" else None
+        return marked
 
     def _posted(self, write: Write, verb: str) -> None:
         self._each((f"/repos/{write.repo}/actions/runs/{ident}/{verb}", None) for ident in write.runs)

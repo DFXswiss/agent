@@ -2849,6 +2849,12 @@ async def _check_facts(
             if uncomputed(pull) and pull.get("draft") is not True and not _github_merge(repo, base_ref, pull)
             else {}
         ),
+        # what the hub's own Ready reads GitHub's word `unstable` with (ADR-3487)
+        **(
+            {readied.OWN_OPEN: True}
+            if pull.get("draft") is True and listed is not None and checks.only_hub_statuses_open(*listed, heavy)
+            else {}
+        ),
         # named for the release page (ADR-1821 section 12)
         **({} if still_open is None else {checks.LIFECYCLE_OPEN: still_open}),
         **alone,
@@ -5802,6 +5808,7 @@ def facts_of(found: Kept, conditions: Conditions, *, records: bool = False) -> F
         holds.AFTER_PULLS,
         mergerules.KEY,
         leftovers.KEY,
+        readied.OWN_OPEN,
     )
     for name in (*alone, MIGRATIONS_UNREAD, MERGEABLE_UNREAD, CHANGES_BY, CHANGES_UNREAD, *kept_apart):
         # the Ready rule's, the light start's, a resting task's, the coordinator's, the release executor's, the tree's,
