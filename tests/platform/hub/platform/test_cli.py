@@ -25,7 +25,8 @@ from agent_hub.crypto import identity as identity_codes
 from agent_hub.crypto import invite as invite_codes
 from agent_hub.crypto.encoding import b64u_encode
 from agent_hub.crypto.keys import Identity, ed25519_public_raw, ed25519_seed
-from agent_hub.platform import cli
+from agent_hub.platform import cli, rules
+from agent_hub.platformkey import routes as key_routes
 from agent_hub.scheduler import waiting as scheduler_waiting
 from agent_hub.users import identity as users_identity
 from tests.platform.hub.conftest import (
@@ -230,6 +231,21 @@ def test_certify_pending_selects_devices(run: Callable[..., tuple[int, str, str]
         0,
         f"certified {first.device_id} (seq 4)\nplatform key epoch 1 kept; wraps stored 1 ignored 0\n",
     )
+
+
+def test_certify_pending_sends_as_many_batches_as_it_needs(
+    run: Callable[..., tuple[int, str, str]], plat: Platform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """At most `MAX_CERTIFICATIONS` per append, all pending ones as well as named ones."""
+    for module in (cli, rules):
+        monkeypatch.setattr(module, "MAX_CERTIFICATIONS", 2)
+    named = [plat.enroll().device_id for _ in range(3)]
+    others = [plat.enroll().device_id for _ in range(3)]
+    for devices, options in ((named, [part for device in named for part in ("--device", device)]), (others, [])):
+        code, out, _ = run("certify-pending", *options)
+        lines = [line.split() for line in out.splitlines() if line.startswith("certified ")]
+        assert (code, sorted(line[1] for line in lines)) == (0, sorted(devices))
+    assert plat.query("SELECT count(*) FROM hub.device WHERE state = 'active'") == [(6,)]
 
 
 def test_central_names_a_certified_device(run: Callable[..., tuple[int, str, str]], plat: Platform) -> None:
@@ -780,6 +796,104 @@ def test_a_refused_later_page_is_reported(
         "",
         "agent-hub platform: refused: request_invalid\n",
     )
+
+
+def test_certify_pending_ends_with_the_last_named_device(
+    run: Callable[..., tuple[int, str, str]], plat: Platform, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An answer that lists a named device again behind the first batch adds no device the operator did not name."""
+    for module in (cli, rules):
+        monkeypatch.setattr(module, "MAX_CERTIFICATIONS", 2)
+    first, second, other = (plat.enroll().device_id for _ in range(3))
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        target = request.url.raw_path.decode("ascii")
+        response = hub.base.request(request.method, target, content=request.content, headers=request.headers)
+        if request.url.path == cli.ENROLLMENTS:
+            data = response.json()
+            again = [item for item in data["enrollments"] if item["device_id"] == first]
+            return resign(hub, request, 200, {**data, "enrollments": data["enrollments"] + again})
+        return httpx.Response(response.status_code, headers=response.headers, content=response.content)
+
+    client = httpx.Client(base_url="http://localhost:8788", transport=httpx.MockTransport(handler))
+    code, out, err = run("certify-pending", "--device", first, "--device", second, http=client)
+    assert (code, err) == (0, "")
+    lines = [line.split() for line in out.splitlines() if line.startswith("certified ")]
+    assert sorted(line[1] for line in lines) == sorted([first, second])
+    active = plat.query("SELECT id::text FROM hub.device WHERE state = 'active'")
+    assert {row[0] for row in active} == {first, second}
+    assert plat.query("SELECT state FROM hub.device WHERE id = %s", (other,)) == [("pending_certification",)]
+
+
+REPORTED = {
+    "refused": "refused: request_invalid",
+    "malformed": "refused: unavailable (the hub's answer is malformed)",
+    "disconnected": "the hub cannot be reached",
+}
+
+
+@pytest.mark.parametrize("failure", sorted(REPORTED))
+@pytest.mark.parametrize("key_works", [True, False])
+def test_a_failed_later_batch_leaves_the_certified_devices_with_the_key(
+    run: Callable[..., tuple[int, str, str]],
+    plat: Platform,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: str,
+    key_works: bool,
+) -> None:
+    """The command reports the failure of the batch, also when the key cannot be written either."""
+    hub = plat.hub
+    for module in (cli, rules):
+        monkeypatch.setattr(module, "MAX_CERTIFICATIONS", 2)
+    for _ in range(3):
+        plat.enroll()
+    appends: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if (request.method, path) == ("POST", "/v1/platform/log"):
+            appends.append(path)
+            if len(appends) == 2:
+                if failure == "disconnected":
+                    raise httpx.ConnectError("refused", request=request)
+                refused = failure == "refused"
+                return resign(hub, request, 400 if refused else 200, {"error": "request_invalid"} if refused else {})
+        if path == "/v1/platform/key" and not key_works:
+            return resign(hub, request, 503, {"error": "unavailable"})
+        target = request.url.raw_path.decode("ascii")
+        response = hub.base.request(request.method, target, content=request.content, headers=request.headers)
+        return httpx.Response(response.status_code, headers=response.headers, content=response.content)
+
+    client = httpx.Client(base_url="http://localhost:8788", transport=httpx.MockTransport(handler))
+    code, out, err = run("certify-pending", http=client)
+    assert (code, err) == (1, f"agent-hub platform: {REPORTED[failure]}\n")
+    lines = out.splitlines()
+    assert [line.split()[0] for line in lines[:-1]] == ["certified", "certified"]
+    written = "platform key epoch 1 created; wraps stored 2 ignored 0"
+    assert lines[-1] == (written if key_works else "platform key not written; the command key writes it")
+    assert plat.query("SELECT count(*) FROM hub.platform_key_wrap") == [(2 if key_works else 0,)]
+
+
+def test_the_wraps_of_the_platform_key_are_sent_in_bounded_requests(
+    run: Callable[..., tuple[int, str, str]], plat: Platform, hub: HubHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One more certified device than a request holds wraps: each of them gets its wrap."""
+    assert cli.WRAP_PAGE == key_routes.MAX_WRAPS
+    monkeypatch.setattr(cli, "WRAP_PAGE", 2)
+    for _ in range(3):
+        plat.enroll()
+    sent: list[tuple[bool, int]] = []
+
+    def note(request: httpx.Request) -> bool:
+        if (request.method, request.url.path) == ("POST", "/v1/platform/key"):
+            body = json.loads(request.content)
+            sent.append((body["certificate"] is not None, len(body["wraps"])))
+        return False
+
+    code, out, _ = run("certify-pending", http=forwarding(hub, note))
+    assert (code, out.splitlines()[-1]) == (0, "platform key epoch 1 created; wraps stored 3 ignored 0")
+    assert sent == [(True, 2), (False, 1)]
+    assert plat.query("SELECT count(*) FROM hub.platform_key_wrap") == [(3,)]
 
 
 def test_the_support_role_with_a_name(run: Callable[..., tuple[int, str, str]], hub: HubHarness) -> None:

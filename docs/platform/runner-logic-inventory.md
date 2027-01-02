@@ -2993,6 +2993,7 @@ covers that.
   - Kind: policy-check, choose
   - Where: `src/agent_runner/workvm/manager.py` `WorkVms.session_ended` (2967), `WorkVms.pause` (2429), `WorkVms._release_unneeded` (2843), `WorkVms._needed` (2887), `WorkVms.slot_pass` (2780); `session_state.py` `observe` (34)
   - Decides: on a final or suspended state the guest journals, deletes the session VM, deletes the task VM "when no other session of the task is active on this device", stops VMs of a paused session unless a job runs, cancels its test runs and closes its browser; the slot pass deletes VMs whose local sessions all ended.
+    After an end for a move of the workgroup VM the task VM stays while a job runs in it (SE-66).
   - Package: WP-03
 - ID: WV-26
   - Risk: medium
@@ -4651,8 +4652,9 @@ covers that.
   - Risk: low
   - Verdict: stays
   - Kind: local-state, threshold
-  - Where: `src/agent_runner/subagents/turns.py` `Turns._jobs`, `JOBS_S`, asked in `rests` and again in `_release`
-  - Decides: that a resting child is not ended for the move of its VM while a job runs for it on this device: a job of this daemon the child started, or any job in a work VM the child's end would delete.
+  - Where: `src/agent_runner/subagents/turns.py` `Turns._ends_with`, `JOBS_S`, asked in `rests` and again in `_release`
+  - Decides: that a resting child is not ended for the move of its VM while a job runs or starts for it or for a session below it: a job of this daemon, any job in a work VM the child's end would delete, or a job below it the hub names (`jobs_below`).
+    Once the end began no job starts for these sessions, and the task VM stays after it while a job runs in it.
     The work VMs are asked for at most 5 s, and no answer in time or an unreadable one counts as a running job, so nothing is ended on a guess.
     Whether the child is ended for the move at all is SE-58, which moves; this item only holds that end back for a fact of the device's own work VMs, as SE-33 does for a main session that leaves the device.
   - Package: -

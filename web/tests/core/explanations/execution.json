@@ -505,6 +505,7 @@
     "model.platform-note": "state",
     "model.saved": "state",
     "model.task.lost": "error",
+    "model.task.preparing": "state",
     "model.task.wait": "state",
     "model.task.wait.open": "state",
     "model.urgency.hold": "state",

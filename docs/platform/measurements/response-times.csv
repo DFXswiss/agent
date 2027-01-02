@@ -1829,6 +1829,8 @@ WORK measuring.pending,0,0,,500,
 
 WORK measuring.refreshed,0,0,,500,
 
+WORK measuring.told,0,0,,500,
+
 WORK merge_owners.answer,0,0,,500,
 
 WORK merge_owners.attention_follows,0,0,,500,
@@ -1884,6 +1886,10 @@ WORK merge_releases.store,0,0,,500,
 WORK merge_releases.unlinked_reviewed,0,0,,500,
 
 WORK models.access_queue,0,0,,500,
+
+WORK models.lists,0,0,,500,
+
+WORK models.lists_named,0,0,,500,
 
 WORK models.refused_logins,0,0,,500,
 

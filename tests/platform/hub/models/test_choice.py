@@ -16,11 +16,10 @@ from agent_hub.agents import combinations, programs, relay, retirement
 from agent_hub.crypto.encoding import b64u_encode, format_time, parse_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.device.features import AGENT_CODEX
-from agent_hub.models import access, choice, limits, quotas
-from agent_hub.models import routes as model_routes
+from agent_hub.models import access, choice, limits, lists, quotas
 from tests.platform.hub.conftest import TEST_MODEL_CATALOG
 from tests.platform.hub.events.support import Json
-from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.support import Keys, stored_models
 from tests.platform.hub.models.test_quotas import _grant_operator_subscriptions, _subscription
 from tests.platform.hub.orgs.support import PlatformLog, insert_platform_entries, new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -46,9 +45,12 @@ def day(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _models(keys: Keys, actor: Any = None) -> Json:
-    response = (actor or keys.bill.scene.writer).browser.get(f"/v1/orgs/{keys.org}/models")
+    response = stored_models(keys.hub, actor or keys.bill.scene.writer, keys.org)
     assert response.status_code == 200, response.text
-    return dict(response.json())
+    found = dict(response.json())
+    # the time of the computation is that of the stored row; the list itself is compared as before ADR-5092
+    assert found.pop("computed_at") == format_time(keys.hub.clock())
+    return found
 
 
 def _access(found: Json, model: str) -> dict[str, tuple[bool, str | None, str | None]]:
@@ -320,10 +322,10 @@ def test_an_own_login_of_an_account_the_organization_holds_offers_nothing_of_its
 
 def test_off_the_list_is_the_catalogs_without_families(keys: Keys, monkeypatch: pytest.MonkeyPatch) -> None:
     """ADR-1027 section 8: while the feature `multi_agent` is off no model names a family and no model of a relayed
-    family is listed - the answer is the one before ADR-1027. (The route asks the hub's switches for the feature by
+    family is listed - the answer is the one before ADR-1027. (The job asks the hub's switches for the feature by
     its name; a name no switch knows is off - the fixtures of this package build their hub without the `switches`
     fixture that `switched_off` replaces.)"""
-    monkeypatch.setattr(model_routes, "MULTI_AGENT", "multi_agent_switched_off")
+    monkeypatch.setattr(lists, "MULTI_AGENT", "multi_agent_switched_off")
     found = _models(keys)
     assert [item["model_id"] for item in found["models"]] == LISTED
     assert all("provider_family" not in item for item in found["models"])
@@ -685,7 +687,7 @@ def test_off_a_model_of_dfx_access_only_is_judged_by_the_settings_as_before(
 ) -> None:
     """While the feature `multi_agent` is off no task is pinned, so a task with a model of DFX access only walks its
     owner's preference and crossing rules: the list says `dfx_setting` and `not_preferred` for it as before ADR-1027."""
-    monkeypatch.setattr(model_routes, "MULTI_AGENT", "multi_agent_switched_off")
+    monkeypatch.setattr(lists, "MULTI_AGENT", "multi_agent_switched_off")
     writer = keys.bill.scene.writer
     keys.bill.platform(keys.issuer)
     keys.online(keys.issuer)
