@@ -7457,12 +7457,14 @@ The target is a percentile of a chain and no maximum: each call of the hub in it
 - Endpoint: `POST /v1/device/work-placements/cancel` **(ML-18)**
   - Right: device, `device` (the placement's source, else `404 not_found`); served whether the feature `work_vm_anywhere` is on or off, like the report
   - Request → Response: body `{placement_id, reason}` (`released`, `stopped`, `session_ended`, `task_closed`, `restart`) → `{state}`: a live placement ends `cancelled` and its ticket closes; an ended one keeps its state.
-  - Request → Response, second form: body `{held}` → `{ended}` (contracts/changes/ML-18-ORPHANED-PLACEMENTS.md): the complete list of the placements the source still holds, also empty, once a minute per device that announced `work.placed`; at most 1,000, a longer list is refused whole.
+  - Request → Response, second form: body `{held}` → `{ended, standing}` (contracts/changes/ML-18-ORPHANED-PLACEMENTS.md, ML-18-STANDING-OF-THE-LIST.md): the complete list of the placements the source still holds, also empty, once a minute per device that announced `work.placed`; at most 1,000, a longer list is refused whole.
     A running placement of the caller that two lists in a row do not name, at least 45 seconds apart, ends `cancelled` with the reason `source_forgot`, and `ended` names it; its target gets the hint `reconcile` and deletes the VM on its usual path.
     One list without it marks it only (`missing_since`), a list that names it again clears the mark, and no list ends nothing: an offline source and an older runner lose no VM.
     A placement of another source is never touched, and one that has not started is left to its ticket's time.
     The list waits for no row: a placement whose ticket another request holds is judged by the next list, so it also keeps its mark until then, and one list changes at most 100 placements.
     A stopped placement and one being resumed count as a running one here: the source names them too.
+    `standing` lists `{placement_id, placement_state, reason}` of every named placement of the caller whose VM ran once, as the poll of its closed work start answers it.
+    It leaves out one the source has to poll: a VM that starts or resumes, a running one whose target fell silent past its lease (that poll ends it `lost`), and one of a session or task that is over.
   - Request → Response, third form: body `{placement_id, action, resumed_at?}` (`stop`, `resume`) → `{state, kept_until, reason, resumed_at}` (contracts/changes/ML-18-STOPPED-PLACEMENTS.md): the VM stops and its target keeps the disk, or the target starts that disk again.
     `stop` of a running placement: `stopped`, and `kept_until` is now plus the target's `decisions.idle.workvm_keep_stopped_s` (24 hours by default); a repeated stop, and one of a resume whose VM does not run yet, keep the first `kept_until`.
     `resume` of a stopped placement: `placed` on the same target with `kept_until` still set until the VM runs; the target's physical check decides about the room, and the source polls its closed work start for `running`.
