@@ -16,6 +16,7 @@ from typing import Any, Protocol
 import httpx
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
+from agent_runner.contexts.env import existing
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sync.http import hub_origin
 
@@ -60,6 +61,14 @@ class OrchestratorEnv:
 
     def line(self, text: str) -> None:
         self.sessions.log(f"runner.orchestrator {text}")
+
+    def marked(self) -> None:
+        """A session became the orchestrator (`store.mark`), and the transaction that says so is committed: what the
+        device proves of its files is `unknown` from now on, so the export loop reports it in a round of its own
+        (`contexts.rest`), not at its next poll (rule E-105). Before the commit the round would not see the mark."""
+        contexts = existing(self.sessions.context)
+        if contexts is not None:
+            contexts.wake.set()
 
 
 def orchestrator_for(context: Any) -> OrchestratorEnv | None:

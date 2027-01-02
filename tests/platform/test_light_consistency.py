@@ -1281,7 +1281,7 @@ def test_the_platform_run_takes_the_raise_guard(
         ("true", 1, 4, 4),
     ],
 )
-@pytest.mark.parametrize("what", ["endpoints", "heavy test runs", "inventory entries", "page times"])
+@pytest.mark.parametrize("what", list(TOOL.TOUCHED_GUARDS))
 def test_the_platform_run_takes_the_guards_of_what_the_change_touches(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], what: str, case: tuple[str, int, int, int]
 ) -> None:
@@ -1307,7 +1307,7 @@ def test_the_merge_queue_leaves_the_rows_of_the_branch_to_its_head(monkeypatch: 
     monkeypatch.setenv("GITHUB_EVENT_NAME", "merge_group")
     monkeypatch.setenv("GITHUB_REF", "refs/heads/gh-readonly-queue/develop/pr-1-a")
     monkeypatch.setattr(TOOL.subprocess, "run", lambda command, **_: subprocess.CompletedProcess(command, 1))
-    assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0, 0, 1]
+    assert [TOOL.touched_guard(what) for what in TOOL.TOUCHED_GUARDS] == [1, 0, 0, 1, 1]
 
 
 def test_the_page_times_are_a_guard_of_what_the_change_touches() -> None:

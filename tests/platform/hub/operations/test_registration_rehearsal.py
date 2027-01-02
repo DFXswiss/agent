@@ -20,10 +20,20 @@ from agent_hub.models import access
 from agent_hub.operations import placement, rehearsal
 from tests.platform.hub.conftest import HubDatabase
 from tests.platform.hub.operations.support import Ops
+from tests.platform.hub.renewed_connections import renewed
 
 PREPARED = "SELECT statement, generic_plans, custom_plans FROM pg_prepared_statements"
 READS = 25
 """At least so many reads are prepared: those whose planning took a measurable part of the request."""
+
+
+@pytest.fixture(autouse=True)
+def patient(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rehearsal with more time for each statement. Its own bound cancels a read that takes longer, and the reads
+    after it stay unprepared; on a busy test machine that happened to a read these tests wait for."""
+    longer = rehearsal.BEGIN.replace("statement_timeout = '90ms'", "statement_timeout = '30s'")
+    assert longer != rehearsal.BEGIN
+    monkeypatch.setattr(rehearsal, "BEGIN", longer)
 
 
 def planned(connection: psycopg.Connection[Any]) -> dict[str, tuple[int, int]]:
@@ -93,12 +103,7 @@ def test_a_request_takes_the_prepared_plans(ops: Ops) -> None:
     organization's subscriptions (`access.rehearse`): there are none here."""
     _task, parent = ops.session()
     pool = ops.hub.pool
-    lent = [pool.getconn() for _ in range(int(pool.get_stats().get("pool_size", 1)))]
-    for connection in lent:
-        connection.close()
-        pool.putconn(connection)
-    pool.wait()
-    warmed = [pool.getconn() for _ in lent]
+    warmed = renewed(pool)
     with pool_module.prepared_at_first_use(warmed[0]), every_list():
         access.rehearse(warmed[0], uuid4(), datetime.now(UTC))
     decision = {str(text) for text, _one, _own in warmed[0].execute(PREPARED, prepare=False)}
@@ -112,7 +117,7 @@ def test_a_request_takes_the_prepared_plans(ops: Ops) -> None:
     response = ops.register(ops.request(parent, "subagent.request"))
     assert response.status_code == 200, response.text
     used: set[str] = set()
-    for connection in [pool.getconn() for _ in lent]:
+    for connection in [pool.getconn() for _ in warmed]:
         others = {query.decode() for query, _types in connection._prepared._counts}
         assert sorted(prepared & others) == []
         uses = {text: found for text, found in planned(connection).items() if text in prepared}

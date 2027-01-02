@@ -130,10 +130,13 @@ _TAKERS: LiteralString = (
 _WAITED: LiteralString = (
     "SELECT EXISTS (SELECT 1 FROM hub.core_branch_repair p JOIN hub.core_branch_repair_order o"
     " ON o.repair_id = p.id AND o.kind = 'order' AND o.attempt = p.attempt"
-    " WHERE p.ended_at IS NULL AND p.state = 'ordered' AND p.reason = %s AND o.task_id = ANY(%s))"
+    " LEFT JOIN LATERAL (SELECT n.state FROM hub.session n WHERE n.task_id = o.task_id AND n.depth = 0"
+    " ORDER BY n.created_at DESC, n.id DESC LIMIT 1) s ON true"
+    " WHERE p.ended_at IS NULL AND p.state = 'ordered' AND p.reason = %s AND o.task_id = ANY(%s)"
+    " AND (o.delivered_at IS NOT NULL OR s.state IS NULL OR s.state <> ALL(%s)))"
 )
-"""Whether an open repair still names the wait for the start of a session of these tasks, also after the session took
-the order; from the open repairs (`core_branch_repair_open`), which are few."""
+"""Whether an open repair names the wait for the start of a session of these tasks although it is over (`starting`),
+also after the session took the order; from the open repairs (`core_branch_repair_open`), which are few."""
 
 
 @dataclass(frozen=True)
@@ -245,9 +248,9 @@ def _new(connection: Connection, case: Case, now: datetime, hub: Hub) -> Placed 
 
 def _created(connection: Connection, org_id: UUID, owner: UUID, wg_id: UUID, *, now: datetime, hub: Hub) -> TaskRow:
     """The row of a new task as `POST /v1/tasks` stores it for this person, with the program and model the hub chooses
-    for them, and without an event. The caller holds the audit lock, so the choice never takes the lock of the choices
-    of new tasks (`choice.Asked.starts` stays false, as in `agent_hub.sessions.rechoice`): `POST /v1/tasks` takes the
-    audit lock while it holds that one, so the two could wait for each other."""
+    for them, and without an event. The caller holds the audit lock, under which `POST /v1/tasks` chooses as well, so
+    the two count each other. The choice takes no access lock (`choice.Asked.starts` stays false, as in
+    `agent_hub.sessions.rechoice`): the caller places the session next, and the placement lock comes before that one."""
     pinned, model = None, None
     if hub.features.enabled(MULTI_AGENT):
         admin_on = hub.features.enabled(ADMIN_PRIVATE_ACCESSES)
@@ -387,5 +390,6 @@ def takers(connection: Connection, task_ids: Sequence[UUID]) -> list[UUID]:
 
 
 def waited(connection: Connection, task_ids: Sequence[UUID]) -> bool:
-    """Whether a repair names the wait for the start of one of these tasks' sessions (`_WAITED`)."""
-    return cast(tuple[bool], connection.execute(_WAITED, (WAITS_FOR_START, list(task_ids))).fetchone())[0]
+    """Whether a repair names the wait for the start of one of these tasks' sessions that is over (`_WAITED`)."""
+    values = (WAITS_FOR_START, list(task_ids), list(STARTS))
+    return cast(tuple[bool], connection.execute(_WAITED, values).fetchone())[0]
