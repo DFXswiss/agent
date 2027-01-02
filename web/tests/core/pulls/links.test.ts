@@ -8,6 +8,7 @@ import { Secret } from '../../../src/core/crypto/secret';
 import { epochKey, WG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
 import {
+  beginRead,
   findLinks,
   heldEpochs,
   isLinkRow,
@@ -22,6 +23,7 @@ import {
 import { parseUntold, UNKNOWN_REASONS, UNTOLD_REASONS } from '../../../src/core/store/slices/pulls';
 import { addKeys } from '../../../src/core/store/slices/orgs';
 import { linkList, listKey, listPage, type PullLink } from '../../../src/core/pulls/state';
+import { createStore } from '../../../src/core/store/store';
 import { taskWorld, type TaskWorld } from '../tasks/world';
 
 const TASK = '0190f000-0000-7000-8000-000000000001';
@@ -422,6 +424,48 @@ describe('loadLinks', () => {
     });
     await loadLinks(t.context, t.org, t.wg, null);
     expect(t.store.getState().pulls.lists).toEqual({});
+  });
+});
+
+describe('the numbers of the reads of a store', () => {
+  it('numbers each read after the one that began last, however many lists the store read', () => {
+    // review 2 of DFXswiss/agent#5260: the next number was the highest one over every list the store ever read, all of
+    // them handed to one call as its arguments - work that grew with every list, and past the most arguments of a call
+    const store = createStore();
+    const lists = 300_000;
+    const first = beginRead(store, 'list 0');
+    expect(first.number).toBe(1);
+    let last = first;
+    for (let list = 1; list < lists; list += 1) last = beginRead(store, `list ${list}`);
+    expect(last.number).toBe(lists);
+    // a list read again takes the next number, and each list keeps its own newest read
+    const again = beginRead(store, 'list 0');
+    expect(again.number).toBe(lists + 1);
+    expect([first.newest(), again.newest(), last.newest()]).toEqual([false, true, true]);
+  });
+
+  it('holds no read of before a sign-out, and counts on after it', async () => {
+    const store = createStore();
+    const before = [beginRead(store, 'list'), beginRead(store, 'other')];
+    expect(before.map((read) => read.newest())).toEqual([true, true]);
+    store.reset();
+    // the first read after it drops the lists of before: none of their reads is the newest one of a list any more
+    const after = beginRead(store, 'other');
+    expect(before.map((read) => read.newest())).toEqual([false, false]);
+    expect(after.newest()).toBe(true);
+    // the numbers go on, so a read of the new sign-in is never taken for an older one
+    expect(after.number).toBe(3);
+    // and a list read after it is the hub's answer to that read
+    const t = await taskWorld();
+    const key = listKey(t.wg, null);
+    const answer = { items: [await row(t)], next_cursor: null };
+    t.client.on(listRoute(t), () => answer);
+    await loadLinks(t.context, t.org, t.wg, null);
+    const shown = linkList(t.store.getState().pulls, key).ids;
+    expect(shown).toHaveLength(1);
+    t.store.reset();
+    await loadLinks(t.context, t.org, t.wg, null);
+    expect(linkList(t.store.getState().pulls, key)).toMatchObject({ status: 'ready', ids: shown });
   });
 });
 
