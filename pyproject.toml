@@ -55,9 +55,7 @@ platform = [
 hub = [
   "fastapi>=0.115.0",
   "uvicorn[standard]>=0.32.0",
-  # pinned exactly: `agent_hub.db.statements` replaces a private object of its connections, whose calls changed with
-  # 3.3.11 (tests/platform/hub/db/test_statements.py)
-  "psycopg[binary]==3.3.11",
+  "psycopg[binary]>=3.2",
   # pinned exactly: `agent_hub.db.opener` and `HubPool` rely on its behaviour (tests/platform/hub/db/test_opener.py)
   "psycopg-pool==3.3.4",
   "cryptography>=50",
@@ -65,6 +63,9 @@ hub = [
   "websockets>=13",
   "cbor2>=5.6,<6",
   "PyYAML>=6.0.2,<7",
+  # pinned exactly: `agent_hub.db.statements` replaces a private object of its connections, whose calls changed with
+  # 3.3.11 (tests/platform/hub/db/test_statements.py); at the end, as the entries above keep their values
+  "psycopg[binary]==3.3.11",
 ]
 # Gates of the platform packages (docs/platform/spec/07-testing.md section 3).
 platform-test = [
@@ -78,8 +79,8 @@ platform-test = [
   "types-jsonschema",
   "types-PyYAML",
   # the versions of the extra `hub`, so that the tests run with what the hub runs with
-  "psycopg[binary]==3.3.11",
   "psycopg-pool==3.3.4",
+  "psycopg[binary]==3.3.11",
 ]
 # Mailbox and login automation of the runner (docs/platform/spec/05-runner.md section 11).
 login = ["playwright>=1.65"]
