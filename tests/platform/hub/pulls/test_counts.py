@@ -456,7 +456,13 @@ def test_every_statement_of_a_pass_stays_below_the_maximum(
         " CROSS JOIN (SELECT gen_random_uuid() AS id FROM generate_series(1, %s::integer)) u WHERE p.number <= 50",
         (seed.now, PERSONS),
     )
-    quiet(migrated_db, "hub.core_pull", "hub.core_pull_ignore")
+    owner.execute(
+        "INSERT INTO hub.org_member (org_id, principal_id, kind, role, joined_seq) SELECT %s, u.id, 'user', 'member', 1"
+        " FROM (SELECT DISTINCT user_id AS id FROM hub.core_pull_ignore"
+        " UNION ALL SELECT gen_random_uuid() FROM generate_series(1, %s::integer)) u",
+        (ORG, MANY),
+    )
+    quiet(migrated_db, "hub.core_pull", "hub.core_pull_ignore", "hub.org_member")
     figures = timing.Timings()
     run: Callable[[Any], int] = timing.owned("job", counts.JOB.name, counts.run_job)
     hub = context(seed.pool, clock)
@@ -465,7 +471,15 @@ def test_every_statement_of_a_pass_stays_below_the_maximum(
         assert run(hub) == (REPOS + 1) * (PERSONS + 1)
         for _ in range(20):
             assert run(hub) == 0
+        # another pull request takes the place of an ignored one: the frame goes to the persons, by their membership
+        owner.execute(
+            "UPDATE hub.core_pull SET state = 'closed', closed_at = %s WHERE repo_id = %s AND number = 1",
+            (seed.now, repos[0]),
+        )
+        seed.pull(repos[0], MANY + 1)
+        assert run(hub) == 2 * PERSONS
     found = figures.snapshot()
+    assert any("hub.org_member" in one.shape.text for one in found.statements)
     assert found.failures == 0
     slowest = max(found.statements, key=lambda one: one.largest)
     print(f"the slowest statement: {slowest.largest * 1000:.1f} ms of {slowest.count}: {slowest.shape.text[:90]!r}")
